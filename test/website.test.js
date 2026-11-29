@@ -71,6 +71,15 @@ test('nothing from WordPress, Cloudflare or the old numbers is left in a page', 
   }
 });
 
+test('every page has real content, not just a title', () => {
+  for (const [f, html] of pageFiles()) {
+    const main = (html.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/g, '').match(/<main[\s\S]*?<\/main>/) || [html.replace(/<header[\s\S]*?<\/header>|<footer[\s\S]*?<\/footer>/g, '')])[0];
+    const text = main.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    assert.ok(text.length > 150, `${f}: only ${text.length} characters of content`);
+    assert.ok(!/<\?php/.test(html), `${f}: PHP left in the page`);
+  }
+});
+
 test('the contact page posts to the app', () => {
   const html = fs.readFileSync(path.join(PAGES_DIR, website.PAGES['/contact']), 'utf8');
   assert.ok(html.includes('/api/website/contact'));

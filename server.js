@@ -4531,7 +4531,12 @@ app.post('/api/website/contact', async (req, res) => {
     sendEmail(config.ROI_ADMIN_EMAIL, 'New message from the website contact form', full.text, { htmlBody: full.html, phi: true })
       .then(r => (r && r.success === false) ? Promise.reject(new Error(r.error || 'refused')) : r)
       .catch(() => {
-        const vague = emailTemplates.renderGfcEmail({ headline: 'New message from the website', paragraphs: [`A message came in through the website contact form (reference ${row.id}). It is saved in the app.`] });
+        // Who to call back is not health information; the message text may be.
+        const vague = emailTemplates.renderGfcEmail({
+          headline: 'New message from the website',
+          paragraphs: ['Someone wrote in through the website contact form. Please call or email them back. The message text could not be emailed, so ask them what they need.', `Reference: ${row.id}`],
+          fields: [{ label: 'Name', value: name }, { label: 'Email', value: email }, { label: 'Phone', value: phone }],
+        });
         return sendEmail(config.ROI_ADMIN_EMAIL, 'New message from the website contact form', vague.text, { htmlBody: vague.html });
       })
       .catch(err => console.error('Website contact notice error (non-fatal):', err.message));
