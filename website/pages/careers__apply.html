@@ -249,17 +249,622 @@ src="https://www.facebook.com/tr?id=2216588288614760&ev=PageView
 				</div>
 				</header>
 		
-<main id="content" class="site-main post-1322 page type-page status-publish hentry">
+<main id="content" class="site-main">
 
-			<div class="page-header">
-			<h1 class="entry-title">Caregiver Application</h1>		</div>
-	
-	<div class="page-content">
-		
-		
-			</div>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 
-	
+<style>
+  :root {
+    --navy: #033D50;
+    --navy-mid: #054f67;
+    --gold: #F5CD85;
+    --gold-deep: #C9A44A;
+    --cream: #FAF7F2;
+    --white: #ffffff;
+    --text: #1a2a32;
+    --text-muted: #2d3e48;
+    --border: #d8dfe3;
+    --border-light: #eef1f3;
+    --green: #2a7d5a;
+    --red: #9b2626;
+  }
+
+  .gfc-app * { box-sizing: border-box; margin: 0; padding: 0; }
+  .gfc-app { font-family: 'DM Sans', sans-serif; background: var(--white); color: var(--text); font-size: 14px; line-height: 1.5; }
+  .gfc-app .page { max-width: 100%; }
+
+  /* HEADER */
+  .gfc-app .header { background: var(--navy); padding: 32px 48px 28px; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 16px; }
+  .gfc-app .header-eyebrow { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.4px; color: var(--gold); margin-bottom: 8px; }
+  .gfc-app .header h1 { font-family: 'Cormorant Garamond', serif; font-size: 26px; font-weight: 600; color: var(--white); line-height: 1.2; }
+  .gfc-app .header-sub { font-size: 13px; color: rgba(255,255,255,0.5); margin-top: 6px; line-height: 1.5; max-width: 560px; }
+  .gfc-app .header-badge { background: var(--gold); color: var(--navy); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; padding: 5px 14px; border-radius: 2px; white-space: nowrap; align-self: flex-start; }
+
+  /* PROGRESS BAR */
+  .gfc-app .progress-bar { background: var(--navy-mid); padding: 0 48px; display: flex; border-bottom: 1px solid rgba(245,205,133,0.15); overflow-x: auto; }
+  .gfc-app .progress-step { display: flex; align-items: center; gap: 8px; padding: 12px 20px 12px 0; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px; color: rgba(255,255,255,0.35); white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; transition: all 0.15s; }
+  .gfc-app .progress-step.active { color: var(--gold); border-bottom-color: var(--gold); }
+  .gfc-app .progress-step.done { color: rgba(255,255,255,0.6); }
+  .gfc-app .step-num { width: 20px; height: 20px; border-radius: 50%; background: rgba(255,255,255,0.1); font-size: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .gfc-app .progress-step.active .step-num { background: var(--gold); color: var(--navy); }
+  .gfc-app .progress-step.done .step-num { background: var(--green); color: white; }
+
+  /* BODY */
+  .gfc-app .body { padding: 36px 48px 48px; }
+  .gfc-app .app-page { display: none !important; flex-direction: column; gap: 28px; }
+  .gfc-app .app-page.active { display: flex !important; }
+
+  /* SECTION */
+  .gfc-app .section { border: 1px solid var(--border-light); border-radius: 6px; overflow: hidden; }
+  .gfc-app .section-head { background: var(--navy); padding: 11px 20px; display: flex; align-items: center; gap: 10px; }
+  .gfc-app .section-num { font-family: 'Cormorant Garamond', serif; font-size: 13px; color: rgba(245,205,133,0.45); }
+  .gfc-app .section-head h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.2px; color: var(--gold); }
+  .gfc-app .section-body { padding: 22px 20px; background: var(--white); display: flex; flex-direction: column; gap: 18px; }
+
+  /* FIELD */
+  .gfc-app .field { display: flex; flex-direction: column; gap: 6px; }
+  .gfc-app .field label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.7px; color: var(--text); }
+  .gfc-app .field-hint { font-size: 12px; color: #3a4a52; font-style: italic; margin-top: -3px; }
+  .gfc-app .req { color: var(--red); }
+  .gfc-app .field input[type="text"], .gfc-app .field input[type="date"], .gfc-app .field input[type="tel"], .gfc-app .field input[type="email"], .gfc-app .field select, .gfc-app .field textarea {
+    font-family: 'DM Sans', sans-serif; font-size: 13.5px; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 9px 12px; background: var(--cream); outline: none; transition: border-color 0.15s; width: 100%; }
+  .gfc-app .field input:focus, .gfc-app .field select:focus, .gfc-app .field textarea:focus { border-color: var(--navy); background: var(--white); }
+  .gfc-app .field textarea { resize: vertical; min-height: 72px; line-height: 1.6; }
+
+  /* GRIDS */
+  .gfc-app .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; }
+  .gfc-app .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px 20px; }
+  .gfc-app .grid-4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px 16px; }
+  .gfc-app .span-2 { grid-column: span 2; }
+  .gfc-app .span-3 { grid-column: span 3; }
+
+  /* CHECKBOX GROUP */
+  .gfc-app .check-group { display: flex; flex-wrap: wrap; gap: 8px; }
+  .gfc-app .check-item { display: flex; align-items: center; gap: 6px; background: var(--cream); border: 1px solid var(--border); border-radius: 4px; padding: 7px 11px; cursor: pointer; font-size: 13px; user-select: none; transition: all 0.15s; }
+  .gfc-app .check-item:has(input:checked) { background: var(--navy); border-color: var(--navy); color: var(--white); }
+  .gfc-app .check-item input { width: 13px; height: 13px; accent-color: var(--gold); cursor: pointer; }
+
+  /* SUBHEAD */
+  .gfc-app .section-subhead { font-family: 'DM Sans', sans-serif; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.2px; color: var(--navy); padding: 12px 0 8px; border-bottom: 1px solid var(--border); margin: 4px 0 8px; }
+  .gfc-app .divider { height: 1px; background: var(--border-light); }
+
+  /* REPEAT BLOCK */
+  .gfc-app .repeat-block { padding: 14px; background: var(--cream); border-radius: 6px; border: 1px solid var(--border-light); }
+  .gfc-app .repeat-block + .repeat-block { margin-top: 12px; }
+  .gfc-app .repeat-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--gold-deep); margin-bottom: 10px; }
+
+  /* CONSENT */
+  .gfc-app .consent-block { background: var(--cream); border: 1px solid var(--border); border-radius: 6px; padding: 16px 18px; font-size: 12.5px; color: var(--text); line-height: 1.65; }
+  .gfc-app .consent-block h3 { font-family: 'Cormorant Garamond', serif; font-size: 15px; font-weight: 600; color: var(--navy); margin-bottom: 8px; }
+  .gfc-app .consent-block p { margin-bottom: 8px; }
+  .gfc-app .consent-block p:last-child { margin-bottom: 0; }
+
+  /* ATTESTATION */
+  .gfc-app .attest { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; background: var(--white); border: 1px solid var(--border); border-radius: 6px; margin-top: 10px; font-size: 13px; color: var(--text); line-height: 1.5; }
+  .gfc-app .attest input[type="checkbox"] { margin-top: 2px; width: 16px; height: 16px; accent-color: var(--gold); flex-shrink: 0; }
+
+  /* SIGNATURE */
+  .gfc-app .sig-block { border: 1px solid var(--border); border-radius: 6px; padding: 16px 18px; background: var(--cream); }
+  .gfc-app .sig-input { width: 100%; border: 1px solid var(--border); background: var(--white); padding: 14px 16px; font-family: 'Cormorant Garamond', serif; font-size: 22px; font-style: italic; color: var(--navy); border-radius: 4px; }
+  .gfc-app .sig-input:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
+  .gfc-app .sig-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.6px; margin-top: 10px; }
+
+  /* NAV */
+  .gfc-app .nav-row { display: flex; justify-content: space-between; align-items: center; padding: 24px 48px; background: var(--cream); border-top: 1px solid var(--border-light); }
+  .gfc-app .btn { font-family: 'DM Sans', sans-serif; font-size: 13px; font-weight: 600; border-radius: 4px; padding: 11px 28px; cursor: pointer; border: none; transition: all 0.15s; white-space: nowrap; }
+  .gfc-app .btn-primary { background: var(--navy); color: var(--white); }
+  .gfc-app .btn-primary:hover { background: var(--navy-mid); }
+  .gfc-app .btn-ghost { background: transparent; color: var(--text-muted); border: none; font-size: 13px; padding: 11px 0; }
+  .gfc-app .page-indicator { font-size: 12px; color: var(--text-muted); font-weight: 500; }
+
+  /* PRIVACY NOTICE */
+  .gfc-app .privacy-notice { display: flex; gap: 14px; align-items: flex-start; background: #fdf4dc; border: 1px solid var(--gold); border-left: 5px solid var(--gold); border-radius: 8px; padding: 16px 20px; }
+  .gfc-app .privacy-icon { flex-shrink: 0; width: 40px; height: 40px; background: var(--navy); border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+  .gfc-app .privacy-title { font-family: 'Cormorant Garamond', serif; font-size: 16px; font-weight: 600; color: var(--navy); margin: 0 0 4px 0; }
+  .gfc-app .privacy-body { font-size: 13px; color: var(--text); line-height: 1.6; margin: 0; }
+
+  /* SUCCESS */
+  .gfc-app .success-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 80px 40px; min-height: 400px; }
+  .gfc-app .success-icon { width: 64px; height: 64px; border-radius: 50%; background: var(--navy); display: flex; align-items: center; justify-content: center; margin-bottom: 24px; }
+  .gfc-app .success-screen h2 { font-family: 'Cormorant Garamond', serif; font-size: 28px; font-weight: 600; color: var(--navy); margin-bottom: 12px; }
+  .gfc-app .success-screen p { font-size: 14px; color: var(--text-muted); max-width: 440px; line-height: 1.6; margin-bottom: 8px; }
+  .gfc-app .success-contact { font-size: 13px; color: var(--navy); font-weight: 500; margin-top: 16px; }
+
+  @media print { .gfc-app .progress-bar, .gfc-app .nav-row { display: none; } .gfc-app .app-page { display: flex !important; } }
+  @media (max-width: 680px) {
+    .gfc-app .grid-2, .gfc-app .grid-3, .gfc-app .grid-4 { grid-template-columns: 1fr; }
+    .gfc-app .span-2, .gfc-app .span-3 { grid-column: span 1; }
+    .gfc-app .body, .gfc-app .header, .gfc-app .nav-row { padding-left: 20px; padding-right: 20px; }
+  }
+</style>
+
+<div class="gfc-app">
+<div class="page">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div>
+      <p class="header-eyebrow">Godwins Family Care LLC</p>
+      <h1>Caregiver Application</h1>
+      <p class="header-sub">Thank you for your interest in joining our care team. Please complete every section. We review applications within a few business days and follow up about next steps.</p>
+    </div>
+    <span class="header-badge">Confidential</span>
+  </div>
+
+  <!-- PROGRESS -->
+  <div class="progress-bar" id="progress-bar"></div>
+
+  <div class="body">
+
+    <!-- PAGE 0: PERSONAL INFORMATION -->
+    <div class="app-page active" id="page-0">
+      <div class="privacy-notice">
+        <div class="privacy-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#F5CD85" stroke-width="2" width="22" height="22"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </div>
+        <div>
+          <p class="privacy-title">Your information is confidential.</p>
+          <p class="privacy-body">The information you provide is used only to evaluate your application and is stored securely. Last Four Digits of your Social Security & License Number is required for the state-mandated background check and personnel file.</p>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span class="section-num">01</span><h2>Personal Information</h2></div>
+        <div class="section-body">
+          <div class="grid-3">
+            <div class="field"><label>First Name <span class="req">*</span></label><input type="text" id="firstName"></div>
+            <div class="field"><label>Middle Name</label><input type="text" id="middleName"></div>
+            <div class="field"><label>Last Name <span class="req">*</span></label><input type="text" id="lastName"></div>
+          </div>
+          <div class="field"><label>Street Address <span class="req">*</span></label><input type="text" id="streetAddress" placeholder="Street, city, state, ZIP"></div>
+          <div class="field"><label>Previous Address (if at current address less than 5 years)</label><input type="text" id="prevAddress"></div>
+          <div class="grid-3">
+            <div class="field"><label>Phone</label><input type="tel" id="phone"></div>
+            <div class="field"><label>Cell <span class="req">*</span></label><input type="tel" id="cell"></div>
+            <div class="field"><label>Date of Birth <span class="req">*</span></label><input type="date" id="dob"></div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>Email <span class="req">*</span></label><input type="email" id="email"></div>
+            <div class="field"><label>Last Four Digits of Social Security <span class="req">*</span></label><input type="text" id="ssn" placeholder="XXXX"></div>
+            <div class="field"><label>Driver's License #</label><input type="text" id="dlNumber"></div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>Eligible to work in the U.S.? <span class="req">*</span></label>
+              <select id="workEligible"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+            <div class="field"><label>U.S. Citizen?</label>
+              <select id="citizen"><option value="">Select</option><option>Yes</option><option>No</option><option>Other</option></select></div>
+            <div class="field"><label>If other, explain</label><input type="text" id="citizenOther"></div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label>Can you perform the essential functions of this job, without accommodations? <span class="req">*</span></label>
+              <select id="essentialFunctions"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+            <div class="field"><label>Do you have reliable transportation to work? <span class="req">*</span></label>
+              <select id="reliableTransport"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 1: AVAILABILITY & EDUCATION -->
+    <div class="app-page" id="page-1">
+      <div class="section">
+        <div class="section-head"><span class="section-num">02</span><h2>Availability &amp; Position</h2></div>
+        <div class="section-body">
+          <div class="field"><label>Days Available</label>
+            <div class="check-group">
+              <label class="check-item"><input type="checkbox" name="daysAvailable" value="Monday">Monday</label>
+              <label class="check-item"><input type="checkbox" name="daysAvailable" value="Tuesday">Tuesday</label>
+              <label class="check-item"><input type="checkbox" name="daysAvailable" value="Wednesday">Wednesday</label>
+              <label class="check-item"><input type="checkbox" name="daysAvailable" value="Thursday">Thursday</label>
+              <label class="check-item"><input type="checkbox" name="daysAvailable" value="Friday">Friday</label>
+              <label class="check-item"><input type="checkbox" name="daysAvailable" value="Saturday">Saturday</label>
+              <label class="check-item"><input type="checkbox" name="daysAvailable" value="Sunday">Sunday</label>
+            </div>
+          </div>
+          <div class="grid-3">
+            <div class="field"><label>Hours Available From</label><input type="text" id="hoursFrom" placeholder="e.g. 8 AM"></div>
+            <div class="field"><label>To</label><input type="text" id="hoursTo" placeholder="e.g. 5 PM"></div>
+            <div class="field"><label>Date Available to Start</label><input type="date" id="startDateAvail"></div>
+          </div>
+          <div class="field"><label>Position(s) applying for / will accept</label>
+            <div class="check-group">
+              <label class="check-item"><input type="checkbox" name="positionsAccepted" value="Companion/Sitter">Companion / Sitter</label>
+              <label class="check-item"><input type="checkbox" name="positionsAccepted" value="PCA">Personal Care Assistant (PCA)</label>
+              <label class="check-item"><input type="checkbox" name="positionsAccepted" value="CNA">Certified Nursing Assistant (CNA)</label>
+              <label class="check-item"><input type="checkbox" name="positionsAccepted" value="HHA">Home Health Aide (HHA)</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span class="section-num">03</span><h2>Education</h2></div>
+        <div class="section-body">
+          <div class="repeat-block">
+            <div class="repeat-label">School 1</div>
+            <div class="grid-2">
+              <div class="field"><label>School</label><input type="text" id="school1"></div>
+              <div class="field"><label>Location</label><input type="text" id="school1Location"></div>
+            </div>
+            <div class="grid-4" style="margin-top:12px;">
+              <div class="field"><label>From</label><input type="text" id="school1From"></div>
+              <div class="field"><label>To</label><input type="text" id="school1To"></div>
+              <div class="field"><label>Graduated?</label><select id="school1Grad"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+              <div class="field"><label>Degree / Diploma</label><input type="text" id="school1Degree"></div>
+            </div>
+          </div>
+          <div class="repeat-block">
+            <div class="repeat-label">School 2</div>
+            <div class="grid-2">
+              <div class="field"><label>School</label><input type="text" id="school2"></div>
+              <div class="field"><label>Location</label><input type="text" id="school2Location"></div>
+            </div>
+            <div class="grid-4" style="margin-top:12px;">
+              <div class="field"><label>From</label><input type="text" id="school2From"></div>
+              <div class="field"><label>To</label><input type="text" id="school2To"></div>
+              <div class="field"><label>Graduated?</label><select id="school2Grad"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+              <div class="field"><label>Degree / Diploma</label><input type="text" id="school2Degree"></div>
+            </div>
+          </div>
+          <div class="field"><label>Other Licenses, Skills, Training</label><textarea id="otherLicenses" placeholder="CPR, first aid, medication aide, languages, etc."></textarea></div>
+
+          <div class="divider"></div>
+          <div class="section-subhead">Certification (CNA / HHA / PCA, if applicable)</div>
+          <p class="field-hint">If you are certified, enter your credential below. We verify registry status during onboarding.</p>
+          <div class="grid-3">
+            <div class="field"><label>Certification Type</label>
+              <select id="certType"><option value="">Select</option><option>CNA</option><option>HHA</option><option>PCA</option><option>None</option><option>Other</option></select></div>
+            <div class="field"><label>Certificate / Registry Number</label><input type="text" id="certNumber"></div>
+            <div class="field"><label>Expiration Date</label><input type="date" id="certExpiration"></div>
+          </div>
+
+          <div class="divider"></div>
+          <div class="field">
+            <label>Resume (optional)</label>
+            <p class="field-hint">PDF or Word document, up to 5 MB. Saved with your application.</p>
+            <input type="file" id="resumeFile" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onchange="validateResume()" style="font-family:'DM Sans',sans-serif; font-size:13px; padding:8px 0; border:none; background:transparent;">
+            <p id="resume-note" style="font-size:12px; margin-top:2px; min-height:16px;"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 2: WORK HISTORY & REFERENCES -->
+    <div class="app-page" id="page-2">
+      <div class="section">
+        <div class="section-head"><span class="section-num">04</span><h2>Work History</h2></div>
+        <div class="section-body">
+          <p class="field-hint">We require five years of work history. Add your most recent positions first.</p>
+          <div id="wh-list"></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span class="section-num">05</span><h2>Personal References</h2></div>
+        <div class="section-body">
+          <div class="repeat-block">
+            <div class="repeat-label">Reference 1</div>
+            <div class="grid-2">
+              <div class="field"><label>Name</label><input type="text" id="ref1Name"></div>
+              <div class="field"><label>Title</label><input type="text" id="ref1Title"></div>
+            </div>
+            <div class="grid-2" style="margin-top:12px;">
+              <div class="field"><label>Phone</label><input type="tel" id="ref1Phone"></div>
+              <div class="field"><label>Address</label><input type="text" id="ref1Address"></div>
+            </div>
+          </div>
+          <div class="repeat-block">
+            <div class="repeat-label">Reference 2</div>
+            <div class="grid-2">
+              <div class="field"><label>Name</label><input type="text" id="ref2Name"></div>
+              <div class="field"><label>Title</label><input type="text" id="ref2Title"></div>
+            </div>
+            <div class="grid-2" style="margin-top:12px;">
+              <div class="field"><label>Phone</label><input type="tel" id="ref2Phone"></div>
+              <div class="field"><label>Address</label><input type="text" id="ref2Address"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 3: CRIMINAL HISTORY, BACKGROUND AUTH, EMERGENCY, SIGNATURE -->
+    <div class="app-page" id="page-3">
+      <div class="section">
+        <div class="section-head"><span class="section-num">06</span><h2>Criminal History</h2></div>
+        <div class="section-body">
+          <p class="field-hint">Have you ever been convicted, pled guilty, or pled nolo contendere within the last five years to:</p>
+          <div class="grid-2">
+            <div class="field"><label>Any crime involving violence to another person?</label>
+              <select id="crimeViolence"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+            <div class="field"><label>Any crime involving dishonesty, theft, fraud, or embezzlement?</label>
+              <select id="crimeDishonesty"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+            <div class="field"><label>Any sexual crime, including rape, assault, or involving minors?</label>
+              <select id="crimeSexual"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+            <div class="field"><label>Any crime involving distribution or intent to distribute controlled substances?</label>
+              <select id="crimeSubstances"><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+          </div>
+          <div class="field"><label>If yes to any above, please explain</label><textarea id="crimeExplain"></textarea></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span class="section-num">07</span><h2>Background Check Authorization</h2></div>
+        <div class="section-body">
+          <div class="consent-block">
+            <h3>Authorization</h3>
+            <p>Upon submission, I understand and agree that background inquiries may be requested by Godwins Family Care LLC seeking information as to my character, work habits, performance, experience, and reasons for termination of past employment. I understand that Godwins Family Care LLC may request information from federal, state, and other agencies, including public and private sources, concerning any criminal record, civil matters, previous employment, and educational background.</p>
+            <p>I agree that a copy of this authorization is as valid as the original, and that this release is valid for all federal, state, and local authorities. The information I have provided is true and correct to the best of my knowledge.</p>
+          </div>
+          <label class="attest"><input type="checkbox" id="bgConsent"><span>I authorize the background check described above and certify the information I have provided is true and correct. <span class="req">*</span></span></label>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span class="section-num">08</span><h2>Emergency Contact</h2></div>
+        <div class="section-body">
+          <div class="grid-3">
+            <div class="field"><label>Name</label><input type="text" id="emergName"></div>
+            <div class="field"><label>Phone</label><input type="tel" id="emergPhone"></div>
+            <div class="field"><label>Relationship</label><input type="text" id="emergRelationship"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-head"><span class="section-num">09</span><h2>Certification &amp; Signature</h2></div>
+        <div class="section-body">
+          <div class="consent-block">
+            <p>I certify that all information contained in this application is true and complete. I understand that false information may be grounds for not hiring me, or for immediate termination at any point in the future if I am hired. I authorize the verification of any or all information listed above.</p>
+          </div>
+          <label class="attest"><input type="checkbox" id="certAck"><span>I certify the statement above is true. <span class="req">*</span></span></label>
+
+          <div class="sig-block" style="margin-top:8px;">
+            <input type="text" class="sig-input" id="sig-typed" placeholder="Type your full legal name to sign" autocomplete="off">
+            <label class="attest" style="margin-top:12px;"><input type="checkbox" id="sig-ack"><span>By typing my name above and checking this box, I am providing my electronic signature on this application. <span class="req">*</span></span></label>
+            <p class="sig-label">Applicant Signature</p>
+          </div>
+          <div class="field" style="max-width:260px; margin-top:12px;"><label>Date</label><input type="date" id="sigDate"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUCCESS -->
+    <div class="app-page" id="page-success">
+      <div class="success-screen">
+        <div class="success-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#F5CD85" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="30" height="30"><polyline points="20 6 9 17 4 12"/></svg>
+        </div>
+        <h2 id="success-title">Application Received</h2>
+        <p id="success-msg">Thank you for applying to Godwins Family Care. Our team will review your application and reach out within a few business days regarding next steps.</p>
+        <span class="success-contact">(404) 913-6705 &nbsp;&middot;&nbsp; info@godwinsfamilycarellc.com</span>
+      </div>
+    </div>
+
+  </div><!-- /body -->
+
+  <!-- NAV -->
+  <div class="nav-row" id="nav-row">
+    <button class="btn btn-ghost" id="btn-back">&larr; Back</button>
+    <span class="page-indicator" id="page-indicator">Page 1 of 4</span>
+    <button class="btn btn-primary" id="btn-submit">Continue &rarr;</button>
+  </div>
+
+</div>
+</div>
+
+<script>
+  // Deploy the companion Apps Script as a web app and paste its /exec URL here.
+  const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyWSQajSuTJEZok5MAd3A48SSyJavhen5GPEfTqXZwyiemOXMwpIXSdFY_j_lwp0cfXJA/exec';
+
+  const PAGES = ['page-0','page-1','page-2','page-3'];
+  const STEP_LABELS = ['Personal Info','Availability & Education','Work History','Authorize & Sign'];
+  let currentIndex = 0;
+
+  document.addEventListener('DOMContentLoaded', function() {
+    buildWorkHistory();
+    buildProgressBar();
+    var d = document.getElementById('sigDate');
+    if (d && !d.value) d.value = new Date().toISOString().slice(0,10);
+
+    document.addEventListener('click', function(e) {
+      var t = e.target;
+      while (t && t !== document.body) {
+        if (t.id === 'btn-submit') { e.preventDefault(); handleNextOrSubmit(); return; }
+        if (t.id === 'btn-back') { e.preventDefault(); prevPage(); return; }
+        t = t.parentElement;
+      }
+    });
+    goToIndex(0);
+  });
+
+  function buildWorkHistory() {
+    var list = document.getElementById('wh-list');
+    if (!list) return;
+    var html = '';
+    for (var i = 1; i <= 5; i++) {
+      html += '<div class="repeat-block">'
+        + '<div class="repeat-label">Position ' + i + '</div>'
+        + '<div class="grid-2">'
+        +   '<div class="field"><label>Job Title</label><input type="text" id="wh'+i+'Title"></div>'
+        +   '<div class="field"><label>Employer</label><input type="text" id="wh'+i+'Employer"></div>'
+        + '</div>'
+        + '<div class="grid-4" style="margin-top:12px;">'
+        +   '<div class="field"><label>From</label><input type="text" id="wh'+i+'From"></div>'
+        +   '<div class="field"><label>To</label><input type="text" id="wh'+i+'To"></div>'
+        +   '<div class="field"><label>Hrs/Week</label><input type="text" id="wh'+i+'Hours"></div>'
+        +   '<div class="field"><label>May we contact?</label><select id="wh'+i+'MayContact"><option value="">Select</option><option>Yes</option><option>No</option></select></div>'
+        + '</div>'
+        + '<div class="grid-3" style="margin-top:12px;">'
+        +   '<div class="field"><label>Address</label><input type="text" id="wh'+i+'Address"></div>'
+        +   '<div class="field"><label>Phone</label><input type="tel" id="wh'+i+'Phone"></div>'
+        +   '<div class="field"><label>Supervisor</label><input type="text" id="wh'+i+'Supervisor"></div>'
+        + '</div>'
+        + '</div>';
+    }
+    list.innerHTML = html;
+  }
+
+  function buildProgressBar() {
+    var bar = document.getElementById('progress-bar');
+    if (!bar) return;
+    bar.innerHTML = STEP_LABELS.map(function(label, i) {
+      return '<div class="progress-step" data-idx="'+i+'" onclick="goToIndex('+i+')"><div class="step-num">'+(i+1)+'</div> '+label+'</div>';
+    }).join('');
+  }
+
+  function goToIndex(idx) {
+    if (idx < 0 || idx >= PAGES.length) return;
+    document.querySelectorAll('.app-page').forEach(function(p){ p.classList.remove('active'); });
+    var active = document.getElementById(PAGES[idx]);
+    if (active) active.classList.add('active');
+    document.querySelectorAll('.progress-step').forEach(function(s, i){
+      s.classList.remove('active','done');
+      if (i === idx) s.classList.add('active');
+      if (i < idx) s.classList.add('done');
+    });
+    currentIndex = idx;
+    var ind = document.getElementById('page-indicator');
+    if (ind) ind.textContent = 'Page ' + (idx+1) + ' of ' + PAGES.length;
+    var back = document.getElementById('btn-back');
+    if (back) back.style.visibility = idx === 0 ? 'hidden' : 'visible';
+    var btn = document.getElementById('btn-submit');
+    if (btn) btn.textContent = idx === PAGES.length - 1 ? 'Submit Application' : 'Continue \u2192';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function nextPage() { handleNextOrSubmit(); }
+  function prevPage() { if (currentIndex > 0) goToIndex(currentIndex - 1); }
+
+  function handleNextOrSubmit() {
+    var err = validatePage(currentIndex);
+    if (err) { alert(err); return; }
+    if (currentIndex === PAGES.length - 1) handleSubmit();
+    else goToIndex(currentIndex + 1);
+  }
+
+  function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
+  function checked(id) { var el = document.getElementById(id); return el ? el.checked : false; }
+  function getChecked(name) {
+    return Array.from(document.querySelectorAll('input[name="'+name+'"]:checked')).map(function(el){ return el.value; }).join(', ');
+  }
+
+  function validatePage(idx) {
+    if (idx === 0) {
+      if (!val('firstName') || !val('lastName')) return 'Please enter your first and last name.';
+      if (!val('streetAddress')) return 'Please enter your street address.';
+      if (!val('cell')) return 'Please enter a contact number.';
+      if (!val('dob')) return 'Please enter your date of birth.';
+      if (!val('email')) return 'Please enter your email.';
+      if (!val('ssn')) return 'SSN is required for the background check.';
+      if (!val('workEligible')) return 'Please confirm your work eligibility.';
+      if (!val('essentialFunctions')) return 'Please answer the essential functions question.';
+      if (!val('reliableTransport')) return 'Please answer the transportation question.';
+    }
+    if (idx === 3) {
+      if (!checked('bgConsent')) return 'Please authorize the background check to continue.';
+      if (!checked('certAck')) return 'Please certify the statement is true.';
+      if (!val('sig-typed')) return 'Please type your full legal name to sign.';
+      if (!checked('sig-ack')) return 'Please check the box to confirm your electronic signature.';
+    }
+    return '';
+  }
+
+  function collect() {
+    var d = {
+      formType: 'caregiver-application',
+      firstName: val('firstName'), middleName: val('middleName'), lastName: val('lastName'),
+      streetAddress: val('streetAddress'), prevAddress: val('prevAddress'),
+      phone: val('phone'), cell: val('cell'), dob: val('dob'), email: val('email'),
+      ssn: val('ssn'), dlNumber: val('dlNumber'),
+      workEligible: val('workEligible'), citizen: val('citizen'), citizenOther: val('citizenOther'),
+      essentialFunctions: val('essentialFunctions'), reliableTransport: val('reliableTransport'),
+      daysAvailable: getChecked('daysAvailable'), hoursFrom: val('hoursFrom'), hoursTo: val('hoursTo'),
+      startDateAvail: val('startDateAvail'), positionsAccepted: getChecked('positionsAccepted'),
+      school1: val('school1'), school1Location: val('school1Location'), school1From: val('school1From'),
+      school1To: val('school1To'), school1Grad: val('school1Grad'), school1Degree: val('school1Degree'),
+      school2: val('school2'), school2Location: val('school2Location'), school2From: val('school2From'),
+      school2To: val('school2To'), school2Grad: val('school2Grad'), school2Degree: val('school2Degree'),
+      otherLicenses: val('otherLicenses'),
+      certType: val('certType'), certNumber: val('certNumber'), certExpiration: val('certExpiration'),
+      ref1Name: val('ref1Name'), ref1Title: val('ref1Title'), ref1Phone: val('ref1Phone'), ref1Address: val('ref1Address'),
+      ref2Name: val('ref2Name'), ref2Title: val('ref2Title'), ref2Phone: val('ref2Phone'), ref2Address: val('ref2Address'),
+      crimeViolence: val('crimeViolence'), crimeDishonesty: val('crimeDishonesty'),
+      crimeSexual: val('crimeSexual'), crimeSubstances: val('crimeSubstances'), crimeExplain: val('crimeExplain'),
+      bgConsent: checked('bgConsent'),
+      emergName: val('emergName'), emergPhone: val('emergPhone'), emergRelationship: val('emergRelationship'),
+      certAck: checked('certAck'), sigName: val('sig-typed'), sigDate: val('sigDate')
+    };
+    for (var i = 1; i <= 5; i++) {
+      d['wh'+i+'Title'] = val('wh'+i+'Title'); d['wh'+i+'Employer'] = val('wh'+i+'Employer');
+      d['wh'+i+'From'] = val('wh'+i+'From'); d['wh'+i+'To'] = val('wh'+i+'To');
+      d['wh'+i+'Hours'] = val('wh'+i+'Hours'); d['wh'+i+'MayContact'] = val('wh'+i+'MayContact');
+      d['wh'+i+'Address'] = val('wh'+i+'Address'); d['wh'+i+'Phone'] = val('wh'+i+'Phone');
+      d['wh'+i+'Supervisor'] = val('wh'+i+'Supervisor');
+    }
+    return d;
+  }
+
+  function validateResume() {
+    var input = document.getElementById('resumeFile');
+    var note = document.getElementById('resume-note');
+    if (!input || !note) return true;
+    if (!input.files || !input.files[0]) { note.textContent = ''; return true; }
+    var f = input.files[0];
+    if (!/\.(pdf|doc|docx)$/i.test(f.name)) {
+      note.textContent = 'Please upload a PDF or Word document.'; note.style.color = '#9b2626'; input.value = ''; return false;
+    }
+    if (f.size > 5 * 1024 * 1024) {
+      note.textContent = 'That file is over 5 MB. Please upload a smaller file.'; note.style.color = '#9b2626'; input.value = ''; return false;
+    }
+    note.textContent = f.name + ' ready to upload.'; note.style.color = '#2a7d5a';
+    return true;
+  }
+
+  function handleSubmit() {
+    var btn = document.getElementById('btn-submit');
+    if (btn) { btn.disabled = true; btn.textContent = 'Submitting\u2026'; }
+    var data = collect();
+    var input = document.getElementById('resumeFile');
+    var file = input && input.files && input.files[0];
+    if (file) {
+      var reader = new FileReader();
+      reader.onload = function() {
+        var result = reader.result || '';
+        data.resumeBase64 = result.indexOf(',') >= 0 ? result.split(',')[1] : result;
+        data.resumeName = file.name;
+        data.resumeType = file.type || 'application/octet-stream';
+        sendData(data);
+      };
+      reader.onerror = function() { sendData(data); };
+      reader.readAsDataURL(file);
+    } else {
+      sendData(data);
+    }
+  }
+
+  function sendData(data) {
+    var btn = document.getElementById('btn-submit');
+    fetch(SCRIPT_URL, {
+      method: 'POST', mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify(data)
+    })
+    .then(function() {
+      document.querySelectorAll('.app-page').forEach(function(p){ p.classList.remove('active'); });
+      var s = document.getElementById('page-success');
+      if (s) s.classList.add('active');
+      var nav = document.getElementById('nav-row');
+      if (nav) nav.style.display = 'none';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    })
+    .catch(function() {
+      if (btn) { btn.disabled = false; btn.textContent = 'Submit Application'; }
+      alert('Something went wrong. Please try again or call (404) 913-6705.');
+    });
+  }
+</script>
+
 </main>
 
 			<footer data-elementor-type="footer" data-elementor-id="172" class="elementor elementor-172 elementor-location-footer" data-elementor-post-type="elementor_library">

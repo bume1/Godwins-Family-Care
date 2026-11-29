@@ -108,10 +108,40 @@ fetch('/api/website/contact',{method:'POST',headers:{'Content-Type':'application
 .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});}).then(function(x){out.textContent=x.ok?x.j.message:(x.j.error||'Something went wrong. Please call (404) 913-6705.');if(x.ok)f.reset();})
 .catch(function(){out.textContent='Something went wrong. Please call (404) 913-6705.';}).then(function(){btn.disabled=false;});});})();</script>'''
 
+# Pages whose custom PHP template was missing on the live server, so they
+# rendered title-only. Their bodies come from the backup's theme templates.
+TEMPLATE_FOR={
+  '/lpn/':'page-careers-lpn.php',
+  '/nurse-practitioner-behavioral/':'page-careers-np-behavioral.php',
+  '/business-development-reps/':'page-careers-sales-rep-CCL.php',
+  '/collaborating-physician/':'page-careers-md-collaborating.php',
+  '/caregiver-application/':'template-gfc-caregiver-application.php',
+}
+def fill_from_template(h,tpl):
+  t=open(S+'/wp/theme/'+tpl).read()
+  if 'get_header()' in t:
+    t=re.sub(r'^\s*<\?php[\s\S]*?\?>','',t,count=1)
+    t=re.sub(r'<\?php\s*get_footer\(\);\s*\?>\s*$','',t)
+  else:
+    # a standalone document: keep its styles and body, inside the site chrome
+    title=re.search(r'<title>([\s\S]*?)</title>',t).group(1)
+    styles=''.join(re.findall(r'<style[\s\S]*?</style>',t.split('</head>')[0]))
+    body=re.search(r'<body[^>]*>([\s\S]*)</body>',t).group(1)
+    cls=re.search(r'<body[^>]*class="([^"]*)"',t)
+    t=styles+'<div class="%s">'%(cls.group(1) if cls else '')+body+'</div>'
+    h=re.sub(r'<title>[\s\S]*?</title>','<title>%s</title>'%title,h,count=1)
+  assert '<?php' not in t and '<?=' not in t, tpl
+  new_main='<main id="content" class="site-main">'+t+'</main>'
+  h2,n=re.subn(r'<main id="content"[\s\S]*?</main>',lambda m:new_main,h,count=1)
+  assert n==1, tpl
+  return h2
+
 os.makedirs(R+'/pages',exist_ok=True)
 manifest={}
 for old,new in PAGES.items():
   h=d['pages'][old]
+  if old in TEMPLATE_FOR:
+    h=fill_from_template(h,TEMPLATE_FOR[old])
   h=fix(h,new)
   if old=='/contact/':
     h=h.replace('action="/contact/#wpcf7-f450-p443-o1"','action="/api/website/contact"')
