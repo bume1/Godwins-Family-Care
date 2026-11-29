@@ -187,3 +187,33 @@ test('the staff tab calls all three routes and the notice links to it', () => {
   assert.ok(/\['assessments', 'Free Assessments'\]/.test(staffPage));
   assert.equal(require('../appLinks').PATHS.ASSESSMENTS, '/clients?tab=assessments');
 });
+
+// ---------------------------------------------------------------------------
+// Owner, 2026-11-29: "there should be no alert for assessment submitted to
+// anyone but admin." It used to go to every staff account, several of them
+// personal Gmail addresses, with the person's name in it. Run through the real
+// notifier, wired the way server.js wires it, and read the queued rows back.
+// ---------------------------------------------------------------------------
+test('the free assessment notice reaches the admin account and nobody else', async () => {
+  const { createNotifier } = require('../notifications');
+  const users = [
+    { id: 'a1', name: 'Bianca Ume', email: 'admin@test.local', role: 'admin' },
+    { id: 'a2', name: 'Old Admin', email: 'old@test.local', role: 'admin', accountStatus: 'inactive' },
+    { id: 'u1', name: 'Bethel Godwins', email: 'bethel@test.local', role: 'user' },
+    { id: 'u2', name: 'Kelvin Ume', email: 'kelvin@gmail.test', role: 'user', isManager: true },
+    { id: 'cm', name: 'Courtney Godwins', email: 'cm@test.local', role: 'caseManager' },
+    { id: 'c1', name: 'A Client', email: 'client@test.local', role: 'client' }
+  ];
+  const sent = [];
+  const notify = createNotifier({
+    getUsers: async () => users,
+    queueNotification: async (type, id, email) => { sent.push({ type, email }); return { id: 'q' }; },
+    getAppBaseUrl: async () => 'https://app.test.local',
+    emailTransport: { transportStatus: () => ({ baaCovered: true }) },
+    staffRoles: ['admin', 'user', 'caseManager'], clientRole: 'client', familyRole: 'family'
+  });
+  const r = await notify.freeAssessmentReceived({ assessmentId: 'x', clientName: 'Ada Bell', submitterName: 'Sam Bell', urgency: 'Immediately', ctaUrl: 'https://app.test.local/admin/enrollment' });
+  assert.deepStrictEqual(sent.map(s => s.email), ['admin@test.local']);
+  assert.ok(sent.every(s => s.type === 'free_assessment_received'));
+  assert.strictEqual(r.notified, 1);
+});
