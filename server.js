@@ -306,6 +306,15 @@ app.use((req, res, next) => {
   next();
 });
 
+// ============== PUBLIC WEBSITE (owner, 2026-11-29) ==============
+// godwinsfamilycarellc.com is served from here instead of WordPress. On the
+// website host every request is answered by the site router (pages, old-link
+// redirects, and anything else sent on to the app host). On the app host the
+// site is previewable under /site. The rules live in website.js.
+const website = require('./website');
+app.use(website.siteHostRouter());
+app.use(website.PREVIEW, website.previewRouter());
+
 // ============== ROOT ROUTE - UNIFIED LOGIN ==============
 // Root serves the unified login page (MUST be before static middleware)
 app.get('/', (req, res) => {
@@ -4480,6 +4489,55 @@ app.post('/api/assessment', async (req, res) => {
     res.json({ message: ASSESSMENT_DONE, id: row.id });
   } catch (error) {
     console.error('Free assessment error:', error);
+    res.status(500).json({ error: 'Something went wrong. Please try again or call the office.' });
+  }
+});
+
+// ============== WEBSITE CONTACT FORM (owner, 2026-11-29) ==============
+// The contact page on the public website used to post to WordPress. It posts
+// here now. The message is kept and the office is emailed. A visitor may write
+// about someone's health, so the stored row is PHI and the office email is
+// marked PHI; if the mail transport is ever not BAA-covered the office gets a
+// vague notice instead and reads the message in the store.
+const websiteContactLimited = signups.makeLimiter({ max: 5, windowMs: 3600 * 1000 });
+const WEBSITE_CONTACT_DONE = 'Thank you. Your message was sent and someone from our office will get back to you within one business day.';
+app.post('/api/website/contact', async (req, res) => {
+  try {
+    const b = req.body || {};
+    if (b.website) return res.json({ message: WEBSITE_CONTACT_DONE }); // honeypot
+    const clip = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+    const name = clip(b.name, 120);
+    const email = clip(b.email, 200);
+    const phone = clip(b.phone, 40);
+    const subject = clip(b.subject, 200);
+    const message = String(b.message == null ? '' : b.message).replace(/\r\n?/g, '\n').trim().slice(0, 5000);
+    const missing = [];
+    if (!name) missing.push('name');
+    if (!email && !phone) missing.push('email or phone');
+    if (!message) missing.push('message');
+    if (missing.length) return res.status(400).json({ error: `Please fill in your ${missing.join(', ')}.`, code: 'CONTACT_INCOMPLETE', missingFields: missing });
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'That email address does not look right.', code: 'CONTACT_BAD_EMAIL' });
+    const ipKey = roiRepo.hashIp(clientIpFrom(req), JWT_SECRET);
+    if (websiteContactLimited(ipKey)) return res.status(429).json({ error: 'Too many messages from here. Please try again in an hour, or call the office.', code: 'CONTACT_RATE_LIMITED' });
+    const row = { id: uuidv4(), name, email, phone, subject, message, at: new Date().toISOString(), ipHash: ipKey, source: 'website_contact' };
+    const rows = (await db.get('website_contact_messages')) || [];
+    rows.push(row);
+    await db.set('website_contact_messages', rows);
+    await logActivity('public', 'Website visitor', 'website_contact_received', 'website_contact', row.id, {});
+    const fields = [
+      { label: 'Name', value: name }, { label: 'Email', value: email }, { label: 'Phone', value: phone }, { label: 'Subject', value: subject },
+    ];
+    const full = emailTemplates.renderGfcEmail({ headline: 'New message from the website', paragraphs: [message], fields });
+    sendEmail(config.ROI_ADMIN_EMAIL, 'New message from the website contact form', full.text, { htmlBody: full.html, phi: true })
+      .then(r => (r && r.success === false) ? Promise.reject(new Error(r.error || 'refused')) : r)
+      .catch(() => {
+        const vague = emailTemplates.renderGfcEmail({ headline: 'New message from the website', paragraphs: [`A message came in through the website contact form (reference ${row.id}). It is saved in the app.`] });
+        return sendEmail(config.ROI_ADMIN_EMAIL, 'New message from the website contact form', vague.text, { htmlBody: vague.html });
+      })
+      .catch(err => console.error('Website contact notice error (non-fatal):', err.message));
+    res.json({ message: WEBSITE_CONTACT_DONE, id: row.id });
+  } catch (error) {
+    console.error('Website contact error:', error);
     res.status(500).json({ error: 'Something went wrong. Please try again or call the office.' });
   }
 });

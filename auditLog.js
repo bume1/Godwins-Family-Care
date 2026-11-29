@@ -45,6 +45,8 @@ const PHI_PREFIXES = Object.freeze([
   '/api/veterans',
   // The website's free assessment: a family describing someone's care needs.
   '/api/assessment',
+  // The website contact form: a visitor may write about someone's health.
+  '/api/website',
   // The IME record analyzer: a veteran's claim file and what was read from it.
   '/api/ime',
   // Staff onboarding and credentialing. Not PATIENT data, so the collection

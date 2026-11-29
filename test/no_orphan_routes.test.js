@@ -42,6 +42,9 @@ const NOT_UI_CALLED = [
   { method: 'POST', path: '/api/webhook/hubspot/ticket-created', reason: 'HubSpot ticket webhook. Never a browser.' },
   { method: 'POST', path: '/api/webhook/hubspot/ticket-stage-change', reason: 'HubSpot ticket webhook. Never a browser.' },
 
+  // --- Called by the public website, which lives in website/pages, not public/ -
+  { method: 'POST', path: '/api/website/contact', reason: 'The contact page of the public website posts here; that page is served from website/pages.', evidence: 'website/pages/contact.html' },
+
   // --- Clicked from an email, so the URL is built in the mail, not a page -
   { method: 'GET', path: '/api/unsubscribe', reason: 'Clicked from an email; the URL is built in emailTemplates.js.', evidence: 'emailTemplates.js' },
   { method: 'GET', path: '/api/resubscribe', reason: 'Clicked from an email; the URL is built in emailTemplates.js.', evidence: 'emailTemplates.js' },

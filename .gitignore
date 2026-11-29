@@ -26,3 +26,7 @@ scripts/consent_lane_split_migration.log
 # large binary files that do not belong in source control. See
 # scripts/ncci_source/README.md.
 scripts/ncci_source/*.zip
+
+# Website media (images, video, PDFs) is fetched onto the server by
+# scripts/fetch_website_media.js, not committed. See website.js.
+website/static/wp-content/uploads/

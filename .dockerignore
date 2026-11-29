@@ -8,3 +8,4 @@ docs/prototype
 *.pdf
 .env
 !sales-portal/files/*.pdf
+!website/static/wp-content/uploads/**/*.pdf
