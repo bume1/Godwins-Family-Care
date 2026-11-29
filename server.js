@@ -4547,6 +4547,49 @@ app.post('/api/website/contact', async (req, res) => {
   }
 });
 
+// ============== WEBSITE FEEDBACK FORM (owner, 2026-11-29) ==============
+// "Share your experience" on the public website: patients, families, partners
+// and veterans seen for a VA exam. Rules live in websiteFeedback.js. The row
+// is PHI (someone may type a health detail), so the office email is marked
+// PHI with a vague fallback, exactly as the contact form does. The Google
+// review link, once GOOGLE_REVIEW_URL is set, goes back to EVERY submitter:
+// Google bans offering it only to happy reviewers.
+const websiteFeedback = require('./websiteFeedback');
+const websiteFeedbackLimited = signups.makeLimiter({ max: 5, windowMs: 3600 * 1000 });
+const WEBSITE_FEEDBACK_DONE = 'Thank you. Your feedback reached our team, and we read every one.';
+app.post('/api/website/feedback', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const googleUrl = websiteFeedback.googleReviewUrl();
+    if (b.website) return res.json({ message: WEBSITE_FEEDBACK_DONE, googleReviewUrl: googleUrl }); // honeypot
+    const out = websiteFeedback.normalize(b);
+    if (!out.ok) return res.status(out.status).json({ error: out.error, code: out.code, missingFields: out.missingFields });
+    const ipKey = roiRepo.hashIp(clientIpFrom(req), JWT_SECRET);
+    if (websiteFeedbackLimited(ipKey)) return res.status(429).json({ error: 'Too many submissions from here. Please try again in an hour, or call the office.', code: 'FEEDBACK_RATE_LIMITED' });
+    const row = { id: uuidv4(), ...out.row, at: new Date().toISOString(), ipHash: ipKey, source: 'website_feedback' };
+    const rows = (await db.get('website_feedback')) || [];
+    rows.push(row);
+    await db.set('website_feedback', rows);
+    await logActivity('public', 'Website visitor', 'website_feedback_received', 'website_feedback', row.id, { who: row.who, rating: row.rating });
+    const headline = row.who === 'veteran' ? 'New veteran feedback from the website' : 'New feedback from the website';
+    const full = emailTemplates.renderGfcEmail({ headline, paragraphs: [row.comments || '(No comments, rating only.)'], fields: websiteFeedback.officeFields(row) });
+    sendEmail(config.ROI_ADMIN_EMAIL, headline, full.text, { htmlBody: full.html, phi: true })
+      .then(r => (r && r.success === false) ? Promise.reject(new Error(r.error || 'refused')) : r)
+      .catch(() => {
+        const vague = emailTemplates.renderGfcEmail({
+          headline,
+          paragraphs: ['Someone left feedback through the website. The comments could not be emailed; read them in the app.', `Reference: ${row.id}`],
+        });
+        return sendEmail(config.ROI_ADMIN_EMAIL, headline, vague.text, { htmlBody: vague.html });
+      })
+      .catch(err => console.error('Website feedback notice error (non-fatal):', err.message));
+    res.json({ message: WEBSITE_FEEDBACK_DONE, id: row.id, googleReviewUrl: googleUrl });
+  } catch (error) {
+    console.error('Website feedback error:', error);
+    res.status(500).json({ error: 'Something went wrong. Please try again or call the office.' });
+  }
+});
+
 // ============== VETERANS: IME ROSTER + CLINIC CHECK-IN (owner, 2026-10-30) ==============
 // The clinic iPad at /veterans, and the roster it matches against. The rules
 // live in veteranRoster.js. A veteran signs in with name, date of birth and

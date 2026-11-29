@@ -16,6 +16,7 @@ function serve() {
   app.use(website.siteHostRouter());
   app.use(website.PREVIEW, website.previewRouter());
   app.post('/api/website/contact', (req, res) => res.json({ reached: 'contact' }));
+  app.post('/api/website/feedback', (req, res) => res.json({ reached: 'feedback' }));
   app.get('/', (req, res) => res.send('APP LOGIN'));
   return new Promise(r => { const s = app.listen(0, () => r(s)); });
 }
@@ -106,6 +107,10 @@ test('on the website host: pages, redirects, gone paths, and everything else to 
     assert.strictEqual(r.status, 301); assert.strictEqual(r.location, 'https://app.godwinsfamilycarellc.com/portal');
     r = await get(s, '/api/website/contact', SITE, 'POST');
     assert.strictEqual(r.body, JSON.stringify({ reached: 'contact' }));
+    r = await get(s, '/api/website/feedback', SITE, 'POST');
+    assert.strictEqual(r.body, JSON.stringify({ reached: 'feedback' }));
+    r = await get(s, '/feedback/veterans', SITE);
+    assert.strictEqual(r.status, 200);
   } finally { s.close(); }
 });
 

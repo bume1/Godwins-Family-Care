@@ -70,6 +70,9 @@ const COLLECTION_REGISTRY = Object.freeze([
   { key: 'signup_requests', phi: true, owner: 'portal redesign 10/2026' },
   { key: 'assessment_requests', phi: true, owner: 'website free assessment 11/2026' },
   { key: 'website_contact_messages', phi: true, owner: 'website move 11/2026' },
+  // Feedback from the website form: who they are, a rating, comments, optional
+  // name and contact, and whether we may quote them. Someone may type a health detail.
+  { key: 'website_feedback', phi: true, owner: 'website feedback form 11/2026' },
   // A veteran signing in at the clinic iPad for an IME / medical disability
   // exam: first and last name and a phone number. Nothing clinical.
   { key: 'veteran_checkins', phi: true, owner: 'veterans check-in 10/2026' },

@@ -70,6 +70,9 @@ const REDIRECTS = Object.freeze({
   '/command-center': 'app:/',
   '/godwins-family-care-visit-log': 'app:/caregiver',
   '/gfc-upload': '/contact',
+  '/review': '/feedback',
+  '/reviews': '/feedback',
+  '/veterans/feedback': '/feedback/veterans',
 });
 
 // WordPress machinery nobody should be able to find any more.
@@ -134,8 +137,8 @@ function siteHostRouter() {
   return (req, res, next) => {
     if (!isSiteHost(req)) return next();
     const p = req.path;
-    // The site's own contact form posts here; let the app route handle it.
-    if (p === '/api/website/contact') return next();
+    // The site's own forms post here; let the app routes handle them.
+    if (p === '/api/website/contact' || p === '/api/website/feedback') return next();
     if (p.startsWith('/wp-content/') || p.startsWith('/wp-includes/')) return assets(req, res, next);
     if (GONE.some(rx => rx.test(p))) return res.status(410).type('text').send('Gone');
     const file = PAGES[trimSlash(p)];
