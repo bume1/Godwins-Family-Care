@@ -42,6 +42,14 @@ const PRESCRIBER_CREDENTIAL_LABELS = Object.freeze({
 });
 // Who may not put their name on a Schedule II prescription in Georgia.
 const SCHEDULE_II_PROHIBITED_CREDENTIALS = Object.freeze(['NP', 'PA']);
+// A Georgia NP prescribes only under a nurse protocol agreement filed with the
+// Georgia Composite Medical Board, and a PA only under a board-approved
+// delegation (O.C.G.A. 43-34-25 and 43-34-103). No agreement on file, no
+// prescription: the app records its NUMBER, admin-set, and refuses without it
+// (owner, 2026-11-30). Whether the agreement is current is checked by a person
+// against the Board; the app holds what they recorded.
+const PROTOCOL_REQUIRED_CREDENTIALS = Object.freeze(['NP', 'PA']);
+const protocolOnFile = (user) => !!String((user && user.protocolNumber) || '').trim();
 
 // ---- The Schedule II agents this file is confident about -----------------
 // Generic agents and the brand names actually seen in home-based primary care.
@@ -215,6 +223,12 @@ const evaluatePrescription = ({ user, drug, schedule, pdmp, today }) => {
       error: `${(user && user.name) || 'This prescriber'} has no prescriber credential on file (MD, DO, NP or PA). A prescription cannot be recorded until an admin sets it, because Georgia's scope rules differ by credential.`
     };
   }
+  if (PROTOCOL_REQUIRED_CREDENTIALS.includes(credential) && !protocolOnFile(user)) {
+    return {
+      ok: false, code: 'PROTOCOL_NOT_ON_FILE', prescriberCredential: credential,
+      error: `${(user && user.name) || 'This prescriber'} has no ${credential === 'PA' ? 'delegation agreement' : 'nurse protocol agreement'} number on file. A Georgia ${credential} cannot prescribe without one, so an admin records it on their user record once it is filed.`
+    };
+  }
   const declared = SCHEDULES.includes(String(schedule || '')) ? String(schedule) : null;
   if (!declared) {
     return {
@@ -288,6 +302,7 @@ const buildUnclassifiedWarning = (flagged) => {
 module.exports = {
   SCHEDULES, CONTROLLED_SCHEDULES, SCHEDULE_LABELS, isControlled,
   PRESCRIBER_CREDENTIALS, PRESCRIBER_CREDENTIAL_LABELS, SCHEDULE_II_PROHIBITED_CREDENTIALS,
+  PROTOCOL_REQUIRED_CREDENTIALS, protocolOnFile,
   CII_TERMS, NOT_CII_TERMS, matchScheduleTwoTerm,
   DEA_SCHEDULES, normalizeDea, normalizeDeaSchedules, normalizeDeaRegistration, checkDeaAuthority,
   buildPdmpAttestation,

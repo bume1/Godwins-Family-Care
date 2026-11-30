@@ -76,6 +76,8 @@ test('the header keeps every action behind its gate', () => {
 // lower case c… I want succinct/concise text buttons." Every button label is
 // Title Case and at most five words; small joining words stay lower case.
 // Progress text ("Saving…") and sentences are not labels and are skipped.
+// Product names keep their own capitalisation (owner, 2026-11-30: iPrescribe).
+const BRANDS = new Set(['iPrescribe']);
 const SMALL = new Set(['a', 'an', 'the', 'and', 'or', 'to', 'of', 'in', 'on', 'for', 'as', 'at', 'by', 'vs', 'via', 'with', 'from', 'per', 'no']);
 const buttonLabelProblems = (src) => {
   const bad = [];
@@ -92,7 +94,7 @@ const buttonLabelProblems = (src) => {
       const words = t.split(/\s+/);
       const line = src.slice(0, m.index).split('\n').length;
       if (words.length > 5) bad.push(`${line}: "${t}" is longer than five words`);
-      else if (words.slice(1).some(w => /^[a-z]/.test(w) && !SMALL.has(w))) bad.push(`${line}: "${t}" is not Title Case`);
+      else if (words.slice(1).some(w => /^[a-z]/.test(w) && !SMALL.has(w) && !BRANDS.has(w))) bad.push(`${line}: "${t}" is not Title Case`);
     }
   }
   return bad;
@@ -112,7 +114,7 @@ test('the label guard actually catches a sentence-case button', () => {
 test('Inbox, Results and the visit checklist open the right chart section', () => {
   const inbox = slice('const InboxView = (', '\n    // ── Session 4.12 — the persistent patient banner');
   // 2026-10-12: a referral from the team opens on the Referrals tab.
-  assert.match(inbox, /onOpenChart\(i\.clientId, i\.kind === 'care_plan_co_sign' \? \{ tab: 'careplan' \} : i\.kind === 'internal_referral' \? \{ tab: 'referrals' \} : undefined\)/);
+  assert.match(inbox, /onOpenChart\(i\.clientId, i\.kind === 'care_plan_co_sign' \? \{ tab: 'careplan' \} : i\.kind === 'internal_referral' \? \{ tab: 'referrals' \} : i\.kind === 'rx_to_send' \? \{ tab: 'medications' \} : undefined\)/);
   const app = slice('const App = () => {', 'ReactDOM.createRoot');
   assert.match(app, /<InboxView[\s\S]{0,200}onOpenChart=\{\(clientId, opts\) => openChartById\(clientId, opts\)\}/);
   assert.match(app, /<ResultsInbox onOpenChart=\{\(clientId, opts\) => openChartById\(clientId, opts\)\} \/>/);

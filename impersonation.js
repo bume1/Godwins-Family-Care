@@ -38,6 +38,9 @@ const BLOCKED_WHILE_ACTING_AS = Object.freeze([
   { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/encounters\/[^/]+\/co-signatures$/, what: 'co-signing a note' },
   { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/encounters\/[^/]+\/addenda$/, what: 'adding an addendum' },
   { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/encounters\/[^/]+\/prescriptions$/, what: 'recording a prescription' },
+  { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/prescriptions$/, what: 'entering a refill or a change' },
+  // "Sent in iPrescribe" is the prescriber saying they sent it: their word, never a viewer's.
+  { method: 'POST', pattern: /^\/api\/clinical\/prescriptions\/[^/]+\/transmission$/, what: 'marking a prescription sent' },
   { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/care-plan$/, what: 'signing a care plan' },
   { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/care-plan\/provider-cosign$/, what: 'co-signing a care plan' },
   { method: 'POST', pattern: /^\/api\/clinical\/orders\/[^/]+\/co-sign$/, what: 'co-signing an order' },

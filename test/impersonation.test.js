@@ -105,7 +105,7 @@ test('ordinary work is NOT blocked (full act-as)', () => {
 test('every signature route the server registers is on the block list', () => {
   const sources = [read('server.js'), ...fs.readdirSync(path.join(root, 'routes')).map(f => read(path.join('routes', f)))].join('\n');
   const re = /(?:app|router)\.(post|put)\('([^']+)'/g;
-  const signy = /(\/sign$|co-sign|cosign|co-signatures|addenda$|\/prescriptions$|\/consents$|attestations\/|welcome-packet\/submit$|transfer-roi\/submit$|standing-orders(\/:id\/revise)?$|\/acknowledge$|change-password$|recovery-codes)/;
+  const signy = /(\/sign$|co-sign|cosign|co-signatures|addenda$|\/prescriptions$|\/prescriptions\/:[A-Za-z]+\/transmission$|\/consents$|attestations\/|welcome-packet\/submit$|transfer-roi\/submit$|standing-orders(\/:id\/revise)?$|\/acknowledge$|change-password$|recovery-codes)/;
   const missing = [];
   let m; let seen = 0;
   while ((m = re.exec(sources))) {

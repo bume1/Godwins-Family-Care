@@ -2601,6 +2601,7 @@
         // text that gates nothing. So both are structured, admin-set, and
         // nothing in the app infers either.
         prescriberCredential: '', employmentType: '',
+        protocolNumber: '', protocolEffectiveDate: '',
         deaNumber: '', deaSchedules: [], deaExpiresAt: '',
         medicareEnrollment: { status: '', effectiveDate: '' },
         // What WE PAY a caregiver — never the same number as the client's
@@ -2848,6 +2849,8 @@
           // a DEA registration silently stops a prescriber recording a
           // controlled substance with nobody having decided that.
           prescriberCredential: user.prescriberCredential || '',
+          protocolNumber: user.protocolNumber || '',
+          protocolEffectiveDate: user.protocolEffectiveDate || '',
           employmentType: user.employmentType || '',
           deaNumber: user.deaNumber || '',
           deaSchedules: Array.isArray(user.deaSchedules) ? user.deaSchedules : [],
@@ -3579,6 +3582,25 @@
                             A Georgia NP or PA may not prescribe a Schedule I or II substance. Absent, no prescription can
                             be recorded at all — the app does not guess a credential from a licence string.
                           </p>
+
+                          {['NP', 'PA'].includes(formData.prescriberCredential) && (
+                            <div className="mt-3">
+                              <label className="block text-sm font-medium text-gray-700 mb-1">
+                                {formData.prescriberCredential === 'PA' ? 'Delegation agreement number' : 'Nurse protocol number'}
+                              </label>
+                              <input type="text" maxLength={40} value={formData.protocolNumber}
+                                onChange={(e) => setFormData({ ...formData, protocolNumber: e.target.value })}
+                                placeholder="As filed with the Georgia Composite Medical Board"
+                                className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary" />
+                              <label className="block text-sm font-medium text-gray-700 mb-1 mt-2">Effective date</label>
+                              <input type="date" value={formData.protocolEffectiveDate}
+                                onChange={(e) => setFormData({ ...formData, protocolEffectiveDate: e.target.value })}
+                                className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary" />
+                              <p className="text-xs text-gray-500 mt-1">
+                                Required before this person can prescribe. Leave blank until the agreement is filed with the board.
+                              </p>
+                            </div>
+                          )}
 
                           <label className="block text-sm font-medium text-gray-700 mb-1 mt-3">DEA number</label>
                           <input type="text" maxLength={9} value={formData.deaNumber}
