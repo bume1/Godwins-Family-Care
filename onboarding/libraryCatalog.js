@@ -35,8 +35,8 @@ const PHC = (sections) => ({ doc: 'PHC_MANUAL', sections });
 const e = (group, policy, next, note) => Object.freeze({ group, policy: policy ? Object.freeze(policy) : null, next, note: note || '' });
 
 const CATALOG = Object.freeze({
-  'TRN-001': e(ALL, { doc: 'TEAM_ROLES', sections: 'Whole guide' }, 'attach', 'Attached: Team Roles & Responsibilities v2. The Team Onboarding Deck slides 2 to 17 cover the same ground.'),
-  'TRN-002': e(ALL, { doc: 'TEAM_ROLES', sections: 'Role cards, pages 12 to 21' }, 'attach', 'Attached: the guide. Split per role later if wanted.'),
+  'TRN-001': e(ALL, { doc: 'TEAM_ROLES', sections: 'Whole directory' }, 'attach', 'Attached: the GFC Team Directory, which replaced Team Roles v2. The Team Onboarding Deck slides 2 to 17 cover the same ground.'),
+  'TRN-002': e(ALL, { doc: 'TEAM_ROLES', sections: 'Your role' }, 'attach', 'Attached: the GFC Team Directory. Split per role later if wanted.'),
   'TRN-004': e(ALL, { doc: 'ADMIN_SOPS_SET1', sections: 'SOP-ACC-01 signing in, SOP-ONB-01 onboarding · Set 2 SOP-SIG-02 signing documents · Admin Manual 3' }, 'write', 'Attached: SOP Set 1, SOP Set 2, SOP Set 4 (your pay stub) and the Staff Pay Guide (in Drive). The same pay guide is also on the pay setup step of every onboarding list. The working SOP 1 Google Doc is retired. Still to write: SOP-SCH-01 Scheduling & Availability.'),
   'TRN-005': e(ALL, SOP('SOP-SYS-01', '3, 10.7–10.10, 21'), 'done'),
   'TRN-216': e(ALL, M('19.1–19.3'), 'write', 'Hole: 19.2 says report to the authority Georgia law requires, within the time it requires, and names neither. Verify against primary sources.'),
@@ -93,12 +93,9 @@ const CATALOG = Object.freeze({
 // in the app and are listed so a role's path reads complete.
 const REFERENCE_ROWS = Object.freeze([
   Object.freeze({ id: 'Care Courses', title: 'Forty-hour training program and annual refresher (Care Courses)', group: CG,
-    policy: Object.freeze(PHC('17.2 the forty-hour training program')), where: "Each caregiver's onboarding, Training tab" }),
-  // Office only: moving payroll records off Gusto (owner, 2026-11-11). Not a
-  // staff training, so it is a reference row rather than a module.
-  Object.freeze({ id: 'SOP Set 3', title: 'Payroll records, Gusto to the app (admins and managers)', group: SY,
-    policy: Object.freeze({ doc: 'ADMIN_SOPS_SET3', sections: 'SOP-PAY-01 moving the records, SOP-PAY-02 what staff set up' }), where: 'Admin hub, User Management and Payroll',
-    guide: Object.freeze({ doc: 'GUSTO_RECORDS_GUIDE' }) })
+    policy: Object.freeze(PHC('17.2 the forty-hour training program')), where: "Each caregiver's onboarding, Training tab" })
+  // SOP Set 3 (Gusto records) was retired with Gusto (owner, 2026-11-30) and
+  // moved to Superseded, so it is no longer listed here.
 ]);
 
 const entryFor = (id) => CATALOG[id] || null;

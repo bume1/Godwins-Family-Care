@@ -31,11 +31,22 @@ test('a live TRN-004 seeded before the guide existed gets it, once', () => {
   assert.deepStrictEqual(TM.seedDefaults(again.all, 'T3').seeded, []);
 });
 
-test('the Gusto records how-to sits on the office SOP Set 3 row, never a staff training', () => {
-  const row = LC.referenceRows().find(r => r.id === 'SOP Set 3');
-  assert.strictEqual(row.guide.url, driveViewUrl('GUSTO_RECORDS_GUIDE'));
+test('Gusto is retired: no SOP Set 3 row in the library, and its guide is in no staff material (owner, 2026-11-30)', () => {
+  assert.ok(!LC.referenceRows().some(r => r.id === 'SOP Set 3' || /Gusto/.test(r.title)));
   const all = TM.seedDefaults({}, 'T1').all;
   for (const e of Object.values(all)) assert.ok(!e.links.some(l => /1FrWwUksOxQ1LivUbSZ/.test(l.url)), 'not in staff material');
-  const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
-  assert.match(page, /\{r\.guide && <div style=\{\{ marginTop: 4 \}\}><a href=\{r\.guide\.url\}/);
+});
+
+test('TRN-001 and TRN-002 open the GFC Team Directory, and the superseded Team Roles v2 link is retired', () => {
+  const S = require('../onboarding/sources');
+  assert.strictEqual(S.SOURCES.TEAM_ROLES.title, 'GFC Team Directory');
+  const old = 'https://drive.google.com/file/d/1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc/view';
+  // An office that already has the old link seeded gets it removed and the directory added.
+  const prior = { 'TRN-001': { links: [{ id: 'l1', url: old, label: 'Team Roles v2' }], defaultKeysSeeded: ['team-roles'] } };
+  const all = TM.seedDefaults(prior, 'T1').all;
+  for (const id of ['TRN-001', 'TRN-002']) {
+    const live = all[id].links.filter(l => !l.removedAt);
+    assert.ok(!live.some(l => l.url === old), `${id} still links Team Roles v2`);
+    assert.ok(live.some(l => /1zsNL57BkvscuQx5HJDbRvEs8mPgWMGA8v_teF5AnAU0/.test(l.url)), `${id} links the Team Directory`);
+  }
 });

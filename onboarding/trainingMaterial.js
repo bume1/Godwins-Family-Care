@@ -238,8 +238,10 @@ const DEFAULT_MATERIAL = Object.freeze({
     fromSource('app-updates', 'STAFF_APP_UPDATES_GUIDE')
   ]),
   // Material that already exists in Drive (owner's Training Material Tracker).
-  'TRN-001': Object.freeze([Object.freeze({ key: 'team-roles', label: 'Team Roles and Responsibilities v2', url: drive('1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc'), kind: 'document' })]),
-  'TRN-002': Object.freeze([Object.freeze({ key: 'team-roles', label: 'Team Roles and Responsibilities v2: your role card (pages 12 to 21)', url: drive('1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc'), kind: 'document' })]),
+  // The Team Directory replaced Team Roles v2 (owner, 2026-11-30); the old
+  // link is retired below.
+  'TRN-001': Object.freeze([fromSource('team-directory', 'TEAM_ROLES')]),
+  'TRN-002': Object.freeze([fromSource('team-directory', 'TEAM_ROLES', 'find your role')]),
   'TRN-501': Object.freeze([Object.freeze({ key: 'video', label: 'Video: Accepting Shifts, Clocking In', url: drive('1YcwdwNhYIa1NKqmEdibsAYKlhekcQgHA'), kind: 'video' })]),
   'TRN-502': Object.freeze([Object.freeze({ key: 'video', label: 'Video: Submitting the Visit Report, Clocking Out', url: drive('1wWRk_njfMZIeJH0ogOwxheEXjv2fS04P'), kind: 'video' })]),
   'TRN-503': Object.freeze([
@@ -262,7 +264,10 @@ const currentLink = (l) => (DEFAULT_SOURCE_BY_LINK[l.id] ? Object.assign({}, l, 
 // withdrawn document. A link the office added by hand to the same document is
 // taken off too: the document itself is withdrawn.
 const RETIRED_URLS = Object.freeze({
-  'TRN-004': Object.freeze(['https://docs.google.com/document/d/1Bs-wgsurXK3SbJt2aLFD1AtmUEqp2FPqapqM_OA0oFw/view'])
+  'TRN-004': Object.freeze(['https://docs.google.com/document/d/1Bs-wgsurXK3SbJt2aLFD1AtmUEqp2FPqapqM_OA0oFw/view']),
+  // Team Roles v2, superseded by the GFC Team Directory (owner, 2026-11-30).
+  'TRN-001': Object.freeze([drive('1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc')]),
+  'TRN-002': Object.freeze([drive('1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc')])
 });
 function seedDefaults(all, now) {
   const out = Object.assign({}, all || {});
