@@ -67,3 +67,9 @@
 /wp-content/uploads/2026/06/14.jpeg
 /wp-content/uploads/2026/06/16-scaled.jpeg
 /wp-content/uploads/2026/06/GFC_ROI_Obtain_Records.pdf
+/wp-content/uploads/elementor/css/custom-apple-webkit.min.css
+/wp-content/uploads/elementor/css/custom-frontend.min.css
+/wp-content/uploads/elementor/css/custom-pro-widget-loop-grid.min.css
+/wp-content/uploads/elementor/css/custom-pro-widget-nav-menu.min.css
+/wp-content/uploads/elementor/css/custom-widget-icon-box.min.css
+/wp-content/uploads/elementor/css/custom-widget-icon-list.min.css

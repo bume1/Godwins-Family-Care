@@ -137,6 +137,23 @@ test('the media fetch reads a manifest of upload paths only', () => {
   for (const l of lines) assert.match(l, /^\/wp-content\/uploads\/[^*\s]+$/);
 });
 
+test('every upload a page links to is in the media manifest', () => {
+  // The fetch copies only what the manifest lists. A page linking an upload
+  // the manifest leaves out breaks the day the domain moves (the Elementor
+  // stylesheets were missed this way, 2026-11-29).
+  const root = path.join(__dirname, '..', 'website');
+  const listed = new Set(fs.readFileSync(path.join(root, 'media-manifest.txt'), 'utf8').split('\n').map(s => s.trim()));
+  const missing = new Set();
+  for (const f of fs.readdirSync(path.join(root, 'pages')).filter(n => n.endsWith('.html'))) {
+    const html = fs.readFileSync(path.join(root, 'pages', f), 'utf8');
+    for (const m of html.matchAll(/\/wp-content\/uploads\/[^"' )?&*]+/g)) {
+      const p = m[0].replace(/[.,]$/, '');
+      if (!listed.has(p)) missing.add(p);
+    }
+  }
+  assert.deepStrictEqual([...missing], []);
+});
+
 test('the website router is mounted before the app login at /', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const mount = src.indexOf('app.use(website.siteHostRouter())');
