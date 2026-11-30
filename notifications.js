@@ -1580,6 +1580,32 @@ function createNotifier(deps) {
     }
   }
 
+  // ---- A3b. A clinician or office staff member filed an incident ---------
+  // (owner, 2026-11-30; SOP-INC-01 3.2). The office is told THAT one was filed
+  // and where to read it. Never the patient, never the facts: those are in the
+  // Incident Log, and a subject line shows in places the body does not.
+  async function staffIncidentFiled({ users, incidentId, categoryLabel, nearMiss, reporterName, ctaUrl, actorId }) {
+    let n = 0;
+    for (const user of users || []) {
+      try {
+        if (!user || !user.email || user.id === actorId) continue;
+        if (await send({
+          type: 'staff_incident_filed', user,
+          subject: nearMiss ? 'A near miss was reported' : 'An incident was reported',
+          headline: 'A new report is in the Incident Log',
+          paragraphs: [`${reporterName || 'A team member'} filed ${nearMiss ? 'a near miss' : 'an incident report'}${categoryLabel ? ` (${categoryLabel})` : ''}.`,
+            'Open the Incident Log to read it, follow up, and close it with what was done.'],
+          ctaUrl, ctaLabel: 'Open the Incident Log',
+          relatedEntityId: `incident:${incidentId}:filed:${user.id}`, relatedEntityType: 'incident_report',
+          actorId, phi: false
+        })) n += 1;
+      } catch (e) {
+        console.error('[INCIDENT] filed notice failed (non-fatal):', e.message);
+      }
+    }
+    return { notified: n };
+  }
+
   // ---- A3. An incident the caregiver reported has been closed --------------
   // Closing REQUIRES a follow-up note saying what was done. The person who
   // raised the concern is the one who most needs to know it was dealt with,
@@ -2291,7 +2317,7 @@ function createNotifier(deps) {
     staffDocumentSent, staffOfferSigned, staffOfferDeclined, staffOnboardingStarted, staffOnboardingReturned, staffItemSubmitted,
     staffOnboardingDigest, staffCredentialExpiring, staffOnboardingWeekly,
     // gaps closed by the 2026-11-09 notification audit
-    caregiverPacketSubmitted, caregiverDocumentReturned, incidentClosed,
+    caregiverPacketSubmitted, caregiverDocumentReturned, incidentClosed, staffIncidentFiled,
     clientDocumentRemoved, contractorInvoiceDecided,
     passwordResetRequested, selfSignupVerified, freeAssessmentReceived, familyInviteRequested, feedbackSubmitted,
     // tier 2 of the same audit: somebody blocked or affected and not told

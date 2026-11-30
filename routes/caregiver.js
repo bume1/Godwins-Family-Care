@@ -1145,14 +1145,17 @@ module.exports = function createCaregiverRoutes(deps) {
       // who raised the concern is the person who most needs to know it was
       // dealt with, and was the only one not told (2026-11-09 audit).
       const n = notifier();
-      const reporter = await caregiverById(rows[i].caregiver_id);
+      // A staff-filed report (2026-11-30) has no caregiver: its reporter is
+      // whoever filed it, and they read the answer in My GFC.
+      const staffFiled = rows[i].source === 'staff';
+      const reporter = await caregiverById(rows[i].caregiver_id || rows[i].reporter_id);
       if (n && reporter) {
         await n.incidentClosed({
           user: reporter, incidentId: rows[i].id,
           kindLabel: rows[i].label || rows[i].kind,
-          occurredAt: rows[i].reported_at,
+          occurredAt: rows[i].occurred_at || rows[i].reported_at,
           note: text, closedByName: req.user.name || req.user.email,
-          ctaUrl: `${await getAppBaseUrl()}${links.PATHS.CAREGIVER_APP}`,
+          ctaUrl: `${await getAppBaseUrl()}${staffFiled ? links.PATHS.MY_GFC : links.PATHS.CAREGIVER_APP}`,
           actorId: req.user.id
         });
       }
@@ -1162,6 +1165,139 @@ module.exports = function createCaregiverRoutes(deps) {
       console.error('Incident close error:', error);
       res.status(500).json({ error: 'Server error' });
     }
+  });
+
+  // ==========================================================================
+  // STAFF INCIDENT REPORT (owner, 2026-11-30; SOP-INC-01 step 3.2).
+  // ==========================================================================
+  // Caregivers report falls and abuse on the visit log. Clinicians and office
+  // staff had no form at all, so an incident they saw lived in an email or
+  // nowhere. This is that form. It writes into the SAME `incident_reports`
+  // store, so the office works one Incident Log, closes with the same note,
+  // and the reporter is told when it is closed. Near misses are filed the
+  // same way (SOP-INC-01 2.1). The categories and what each one asks the
+  // reporter to do next are served, never restated in the page.
+  const STAFF_INCIDENT_CATEGORIES = Object.freeze([
+    { id: 'clinical', label: 'Clinical', hint: 'A medication error, a missed or wrong treatment, a fall or injury during a visit, a change in condition that was missed.' },
+    { id: 'home_care', label: 'Home care', hint: 'Something on a home care visit: a missed visit, an injury, property damage, a caregiver concern.' },
+    { id: 'privacy', label: 'Privacy or security', hint: 'Patient information sent to the wrong person, a lost device, a shared password, or patient details put into an AI tool GFC has not approved. Tell the Privacy Officer the same day.' },
+    { id: 'staff_safety', label: 'Staff safety', hint: 'A threat, an unsafe home, an injury to you or a colleague.' },
+    { id: 'abuse_neglect', label: 'Suspected abuse, neglect or exploitation', hint: 'Follow SOP-RPT-01 first: make the required report to Adult Protective Services or law enforcement, then file this.' }
+  ]);
+  const STAFF_INCIDENT_IDS = new Set(STAFF_INCIDENT_CATEGORIES.map(c => c.id));
+  const STAFF_INCIDENT_LIMITS = Object.freeze({ place: 200, present: 500, patientRef: 40, whatHappened: 4000, actionsTaken: 2000, notified: 1000 });
+  // Who may file: any signed-in staff member. A client or family member is
+  // refused; they have their own ways to raise a concern.
+  const requireIncidentFiler = (req, res, next) => {
+    const r = req.user && req.user.role;
+    if (r && r !== ROLES.CLIENT && r !== ROLES.FAMILY) return next();
+    return res.status(403).json({ error: 'Incident reports are filed by GFC staff.', code: 'INCIDENT_STAFF_ONLY' });
+  };
+  // Who may pick a client from the list. Everyone else types an initials or
+  // app ID reference instead (SOP-INC-01 3.3), so the form never hands the
+  // client list to someone who is not allowed to read it.
+  const canPickClient = (u) => !!(u && (u.role === ROLES.ADMIN || u.hasClinicalAccess || u.role === ROLES.CASE_MANAGER ||
+    accountTypes.isHomeCareOffice(u) || accountTypes.hasModule(u, 'incidents')));
+
+  // GET /api/incidents/report-form — what the form shows this viewer.
+  router.get('/api/incidents/report-form', authenticateToken, requireIncidentFiler, async (req, res) => {
+    try {
+      let clients = null;
+      if (canPickClient(req.user)) {
+        clients = (await getUsers()).filter(u => u && u.role === ROLES.CLIENT && u.accountStatus !== 'inactive')
+          .map(u => ({ id: u.id, name: u.name || '' }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      }
+      res.json({ categories: STAFF_INCIDENT_CATEGORIES, clients, limits: STAFF_INCIDENT_LIMITS });
+    } catch (error) {
+      console.error('Incident form error:', error);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  // POST /api/incidents — file a staff incident report or near miss.
+  router.post('/api/incidents', authenticateToken, requireIncidentFiler, async (req, res) => {
+    try {
+      const b = req.body || {};
+      const str = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+      const category = String(b.category || '');
+      if (!STAFF_INCIDENT_IDS.has(category)) {
+        return res.status(400).json({ error: 'Pick what kind of incident this is.', code: 'INCIDENT_CATEGORY_REQUIRED' });
+      }
+      const occurred = new Date(String(b.occurredAt || ''));
+      if (!b.occurredAt || isNaN(occurred.getTime())) {
+        return res.status(400).json({ error: 'Say when it happened.', code: 'INCIDENT_WHEN_REQUIRED' });
+      }
+      if (occurred.getTime() > Date.now() + 5 * 60 * 1000) {
+        return res.status(400).json({ error: 'The time it happened cannot be in the future.', code: 'INCIDENT_WHEN_FUTURE' });
+      }
+      const whatHappened = str(b.whatHappened, STAFF_INCIDENT_LIMITS.whatHappened);
+      const actionsTaken = str(b.actionsTaken, STAFF_INCIDENT_LIMITS.actionsTaken);
+      const notified = str(b.notified, STAFF_INCIDENT_LIMITS.notified);
+      const missing = [];
+      if (!whatHappened) missing.push('what happened');
+      if (!actionsTaken) missing.push('what you did');
+      if (!notified) missing.push('who you told and when');
+      if (missing.length) {
+        return res.status(400).json({ error: `Fill in ${missing.join(', ')}.`, code: 'INCIDENT_FIELDS_REQUIRED', missing });
+      }
+      // A client picked from the list is checked against the store, and only a
+      // viewer allowed the list may pick one. Anyone else gives a reference.
+      let clientId = null;
+      if (b.clientId) {
+        if (!canPickClient(req.user)) {
+          return res.status(403).json({ error: 'Give the patient\'s initials or app ID instead.', code: 'INCIDENT_CLIENT_PICK_NOT_ALLOWED' });
+        }
+        const c = (await getUsers()).find(u => u && String(u.id) === String(b.clientId) && u.role === ROLES.CLIENT);
+        if (!c) return res.status(404).json({ error: 'Client not found.', code: 'CLIENT_NOT_FOUND' });
+        clientId = c.id;
+      }
+      const at = new Date().toISOString();
+      const nearMiss = b.nearMiss === true || b.nearMiss === 'true';
+      const cat = STAFF_INCIDENT_CATEGORIES.find(c => c.id === category);
+      const row = {
+        id: uuidv4(), source: 'staff', visit_log_id: null,
+        client_id: clientId, patient_ref: clientId ? null : (str(b.patientRef, STAFF_INCIDENT_LIMITS.patientRef) || null),
+        caregiver_id: null, caregiver_name: null,
+        reporter_id: req.user.id, reporter_name: req.user.name || req.user.email || null,
+        kind: category, label: nearMiss ? `Near miss: ${cat.label}` : cat.label, near_miss: nearMiss,
+        occurred_at: occurred.toISOString(),
+        place: str(b.place, STAFF_INCIDENT_LIMITS.place) || null,
+        present: str(b.present, STAFF_INCIDENT_LIMITS.present) || null,
+        detail: whatHappened, actions_taken: actionsTaken, notified,
+        status: 'open', reported_at: at
+      };
+      const rows = await readRows('incident_reports');
+      rows.push(row);
+      await db.set('incident_reports', rows);
+      const events = await readRows('incident_events');
+      events.push({ id: uuidv4(), incident_id: row.id, action: 'reported', at, by_id: req.user.id, by_name: row.reporter_name, note: null, state_report: null });
+      await db.set('incident_events', events);
+      // The activity log records THAT a report was filed and its category,
+      // never what was written in it.
+      await logActivity(req.user.id, row.reporter_name, 'incident_reported', 'incident_report', row.id,
+        { category, nearMiss, clientId, source: 'staff' });
+      const n = notifier();
+      if (n) {
+        const office = (await getUsers()).filter(u => u && u.accountStatus !== 'inactive' &&
+          (u.role === ROLES.ADMIN || accountTypes.hasModule(u, 'incidents')));
+        await n.staffIncidentFiled({
+          users: office, incidentId: row.id, categoryLabel: cat.label, nearMiss,
+          reporterName: row.reporter_name,
+          ctaUrl: `${await getAppBaseUrl()}${links.PATHS.INCIDENT_LOG}#${row.id}`,
+          actorId: req.user.id
+        });
+      }
+      res.status(201).json({ incident: { id: row.id, label: row.label, status: row.status, reported_at: row.reported_at } });
+    } catch (error) {
+      console.error('Incident report error:', error);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  // The report form page. The shell is public; the API decides who may file.
+  router.get('/incident-report', (req, res) => {
+    res.sendFile(require('path').join(__dirname, '..', 'public', 'incident-report.html'));
   });
 
   // GET /api/caregiver/clients/:clientId/care-history — everything caregivers

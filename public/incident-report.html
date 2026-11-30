@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Godwins Family Care — Report an Incident</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="/gfc-time.js"></script>
+  <script>window.GFC_TIME && window.GFC_TIME.installDefaultTimeZone();</script>
+  <link rel="icon" type="image/png" href="/brand/logo-mark-color-transparent.png">
+  <style>
+    /* Report an Incident (owner, 2026-11-30; SOP-INC-01 3.2): the form for
+       clinicians and office staff. Same look as the Incident Log. Built with
+       DOM nodes and textContent only. */
+    :root{--navy:#033D50;--gold:#C9A44A;--gold-ink:#9A7430;--cream:#FAF7F2;--wash:#F6EFE2;--ink:#1a2a32;--mut:#41555f;--edge:#ECE4D6;--edge2:#E1D7C5;--green:#1d7a5a;--red:#B5462E}
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:var(--cream);color:var(--ink);font-family:'DM Sans',system-ui,sans-serif;font-size:15px;line-height:1.5}
+    .wrap{max-width:1000px;margin:0 auto;padding:24px 16px 60px}
+    h1{font-family:'Cormorant Garamond',Georgia,serif;font-weight:600;color:var(--navy);font-size:34px;line-height:1.15}
+    .lead{color:var(--mut);margin:4px 0 18px}
+    .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+    .tabs button{padding:8px 16px;border-radius:999px;font-weight:600;font-size:14px;cursor:pointer;color:var(--navy);background:#fff;border:1px solid var(--edge2);font-family:inherit}
+    .tabs button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+    .card{background:#fff;border:1px solid var(--edge);border-radius:16px;padding:18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(3,61,80,.04),0 6px 18px -12px rgba(3,61,80,.18)}
+    .card.hl{border-color:var(--gold)}
+    .row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+    .t{font-weight:700;color:var(--navy);font-size:16px}
+    .mut{color:var(--mut);font-size:13.5px}
+    .pill{display:inline-flex;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:600}
+    .pill.open{background:#FBF1DC;color:#6b5121} .pill.closed{background:#e7f4ee;color:var(--green)}
+    a{color:var(--navy);font-weight:600}
+    .detail{white-space:pre-wrap;margin-top:8px}
+    .trail{margin-top:10px;border-top:1px solid var(--edge);padding-top:8px}
+    label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:10px 0 4px}
+    textarea,input{width:100%;border:1px solid var(--edge2);border-radius:11px;padding:9px 11px;font:inherit;background:#fff}
+    textarea{min-height:80px}
+    .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+    @media (max-width:640px){.grid3{grid-template-columns:1fr}}
+    .btn{border-radius:12px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--navy);background:var(--navy);color:#fff;margin-top:10px}
+    .btn.ghost{background:#fff;color:var(--navy);border-color:var(--edge2)}
+    .btn[disabled]{opacity:.5;cursor:not-allowed}
+    .err{background:#fdecea;border:1px solid rgba(181,70,46,.3);color:var(--red);border-radius:11px;padding:10px 12px;margin:10px 0;font-size:14px}
+    .note{background:var(--wash);border:1px solid var(--edge);border-radius:12px;padding:12px 14px;color:var(--mut)}
+      select{width:100%;border:1px solid var(--edge2);border-radius:11px;padding:9px 11px;font:inherit;background:#fff}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    @media (max-width:640px){.grid2{grid-template-columns:1fr}}
+    .chk{display:flex;gap:8px;align-items:center;font-weight:600;color:var(--ink);margin-top:12px}
+    .chk input{width:auto}
+    .hint{font-size:13px;color:var(--mut);margin-top:4px}
+    .ok{background:#e7f4ee;border:1px solid rgba(29,122,90,.3);color:var(--green);border-radius:11px;padding:12px 14px;margin:10px 0}
+</style>
+  <script src="/session-guard.js"></script>
+  <script src="/staff-nav.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Report an Incident</h1>
+    <p class="lead">For anything that harmed or could have harmed a patient, a colleague, or patient information. File near misses here too. Write what you saw and did, not your opinion of it.</p>
+    <div class="note" style="margin-bottom:14px">If anyone is in danger right now, call 911 first. Suspected abuse, neglect or exploitation is reported to Adult Protective Services under SOP-RPT-01 before you file this. Use the patient's initials or app ID in texts and emails, never their full name.</div>
+    <div id="app"><p class="mut">Loading…</p></div>
+  </div>
+<script>
+(function () {
+  'use strict';
+  var token = localStorage.getItem('admin_token') || localStorage.getItem('unified_token') || localStorage.getItem('portal_token');
+  if (!token) { window.location.replace('/login'); return; }
+  var root = document.getElementById('app');
+
+  function h(tag, attrs, kids) {
+    var el = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      var v = attrs[k];
+      if (v === null || v === undefined || v === false) return;
+      if (k === 'onclick') el.onclick = v;
+      else if (k === 'onchange') el.onchange = v;
+      else if (k === 'className') el.className = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    });
+    (Array.isArray(kids) ? kids : [kids]).forEach(function (c) {
+      if (c === null || c === undefined || c === false) return;
+      el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    });
+    return el;
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function api(method, path, body) {
+    var opts = { method: method, headers: { Authorization: 'Bearer ' + token } };
+    if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, body: j }; });
+    });
+  }
+  // datetime-local wants the viewer's local wall time, not UTC.
+  function localNow() {
+    var d = new Date(); d.setSeconds(0, 0);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+
+  function form(cfg) {
+    var lim = cfg.limits || {};
+    var cats = cfg.categories || [];
+    var category = h('select', {}, [h('option', { value: '' }, 'Choose one')].concat(cats.map(function (c) { return h('option', { value: c.id }, c.label); })));
+    var catHint = h('div', { className: 'hint' });
+    category.onchange = function () {
+      var c = cats.filter(function (x) { return x.id === category.value; })[0];
+      catHint.textContent = c ? c.hint : '';
+    };
+    var nearMiss = h('input', { type: 'checkbox' });
+    var occurred = h('input', { type: 'datetime-local', value: localNow(), max: localNow() });
+    var place = h('input', { maxlength: lim.place || 200, placeholder: 'e.g. patient home, Vinings clinic, phone call' });
+    var who;
+    if (cfg.clients) {
+      who = h('select', {}, [h('option', { value: '' }, 'No patient, or not listed')].concat(cfg.clients.map(function (c) { return h('option', { value: c.id }, c.name || c.id); })));
+    }
+    var ref = h('input', { maxlength: lim.patientRef || 40, placeholder: 'Initials or app ID only' });
+    var present = h('input', { maxlength: lim.present || 500, placeholder: 'Who was there' });
+    var what = h('textarea', { maxlength: lim.whatHappened || 4000, placeholder: 'What happened and what you observed, in order' });
+    var did = h('textarea', { maxlength: lim.actionsTaken || 2000, placeholder: 'What you did right away' });
+    var told = h('textarea', { maxlength: lim.notified || 1000, placeholder: 'Who you notified and when (e.g. Dr. Ume by phone at 2:15 PM)' });
+    var msg = h('div');
+    var btn = h('button', { className: 'btn', onclick: function () {
+      clear(msg);
+      var body = {
+        category: category.value, nearMiss: nearMiss.checked,
+        occurredAt: occurred.value ? new Date(occurred.value).toISOString() : '',
+        place: place.value, present: present.value,
+        whatHappened: what.value, actionsTaken: did.value, notified: told.value
+      };
+      if (who && who.value) body.clientId = who.value; else body.patientRef = ref.value;
+      btn.disabled = true;
+      api('POST', '/api/incidents', body).then(function (r) {
+        btn.disabled = false;
+        if (!r.ok) { msg.appendChild(h('div', { className: 'err', role: 'alert' }, r.body.error || 'That did not send. Try again.')); return; }
+        clear(root);
+        root.appendChild(h('div', { className: 'ok', role: 'status' }, 'Your report is in the Incident Log. The office will follow up, and you will get an email when it is closed.'));
+        root.appendChild(h('a', { href: '/incident-report' }, 'File another report'));
+        root.appendChild(document.createTextNode(' · '));
+        root.appendChild(h('a', { href: '/my' }, 'Back to My GFC'));
+      });
+    } }, 'Submit Report');
+
+    return h('div', { className: 'card' }, [
+      h('label', {}, 'What kind of incident (required)'), category, catHint,
+      h('label', { className: 'chk' }, [nearMiss, 'This was a near miss (caught before it reached anyone)']),
+      h('div', { className: 'grid2' }, [
+        h('div', {}, [h('label', {}, 'When it happened (required)'), occurred]),
+        h('div', {}, [h('label', {}, 'Where'), place])
+      ]),
+      who ? h('div', {}, [h('label', {}, 'Patient, if one was involved'), who]) : null,
+      h('div', {}, [h('label', {}, who ? 'Or a reference (initials or app ID)' : 'Patient, if one was involved (initials or app ID)'), ref]),
+      h('label', {}, 'Who was present'), present,
+      h('label', {}, 'What happened (required)'), what,
+      h('label', {}, 'What you did (required)'), did,
+      h('label', {}, 'Who you notified and when (required)'), told,
+      msg, btn
+    ]);
+  }
+
+  api('GET', '/api/incidents/report-form').then(function (r) {
+    clear(root);
+    if (!r.ok) { root.appendChild(h('div', { className: 'err', role: 'alert' }, r.body.error || 'The form could not be loaded.')); return; }
+    root.appendChild(form(r.body));
+  });
+})();
+</script>
+</body>
+</html>
