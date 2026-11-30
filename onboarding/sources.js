@@ -95,12 +95,14 @@ const RAW_SOURCES = Object.freeze({
   // Training material sources (owner, 2026-11-10, Training Material Tracker).
   TEAM_ROLES: Object.freeze({
     key: 'TEAM_ROLES',
-    title: 'Team Roles and Responsibilities',
+    // The GFC Team Directory replaced Team Roles v2 and v3 (owner, 2026-11-30).
+    // It is a Google Doc whose link never changes.
+    title: 'GFC Team Directory',
     docNumber: 'GFC-ROLES',
-    driveFileId: '1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc',
-    mimeType: 'application/pdf',
-    folder: 'Onboarding Library / 00 All Employees',
-    transcribedFromVersion: '2.0'
+    driveFileId: '1zsNL57BkvscuQx5HJDbRvEs8mPgWMGA8v_teF5AnAU0',
+    mimeType: 'application/vnd.google-apps.document',
+    folder: 'Team Directory (Google Doc)',
+    transcribedFromVersion: '4.1'
   }),
   ADMIN_MANUAL: Object.freeze({
     key: 'ADMIN_MANUAL',

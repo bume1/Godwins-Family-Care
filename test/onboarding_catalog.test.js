@@ -133,10 +133,11 @@ test('module ids are the Library\'s and are never renumbered', () => {
   const ids = MODULES.map(m => m.id);
   assert.strictEqual(new Set(ids).size, ids.length);
   // TRN-101 was retired and TRN-009, TRN-501–503 added (owner's Training
-  // Material Tracker, 2026-11-10). A retired id is never reused.
+  // Material Tracker, 2026-11-10). A retired id is never reused. TRN-601–604
+  // are the office SOP trainings (owner, 2026-11-30).
   const expected = ['TRN-102', 'TRN-103', 'TRN-104', 'TRN-105', 'TRN-106',
     'TRN-001', 'TRN-002', 'TRN-003', 'TRN-004', 'TRN-005', 'TRN-006', 'TRN-007', 'TRN-008',
-    'TRN-009', 'TRN-501', 'TRN-502', 'TRN-503',
+    'TRN-009', 'TRN-501', 'TRN-502', 'TRN-503', 'TRN-601', 'TRN-602', 'TRN-603', 'TRN-604',
     ...Array.from({ length: 20 }, (_, i) => `TRN-2${String(i + 1).padStart(2, '0')}`),
     'TRN-301', 'TRN-302', 'TRN-303', 'TRN-304', 'TRN-401', 'TRN-402', 'TRN-403', 'TRN-404', 'TRN-405'];
   assert.deepStrictEqual(ids, expected);

@@ -238,8 +238,16 @@ const DEFAULT_MATERIAL = Object.freeze({
     fromSource('app-updates', 'STAFF_APP_UPDATES_GUIDE')
   ]),
   // Material that already exists in Drive (owner's Training Material Tracker).
-  'TRN-001': Object.freeze([Object.freeze({ key: 'team-roles', label: 'Team Roles and Responsibilities v2', url: drive('1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc'), kind: 'document' })]),
-  'TRN-002': Object.freeze([Object.freeze({ key: 'team-roles', label: 'Team Roles and Responsibilities v2: your role card (pages 12 to 21)', url: drive('1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc'), kind: 'document' })]),
+  // The roles guide follows TEAM_ROLES (sources.js), so a seeded link moves
+  // with it: v2 was superseded by the GFC Team Directory (owner, 2026-11-30).
+  'TRN-001': Object.freeze([fromSource('team-roles', 'TEAM_ROLES')]),
+  'TRN-002': Object.freeze([fromSource('team-roles', 'TEAM_ROLES', 'your row and your lane')]),
+  // Office SOP trainings (owner, 2026-11-30).
+  'TRN-601': Object.freeze([fromSource('sop-set7', 'ADMIN_SOPS_SET7')]),
+  // The Gusto records how-to stays on the SOP Set 3 reference row only.
+  'TRN-602': Object.freeze([fromSource('sop-set3', 'ADMIN_SOPS_SET3')]),
+  'TRN-603': Object.freeze([fromSource('sop-set5', 'ADMIN_SOPS_SET5')]),
+  'TRN-604': Object.freeze([fromSource('sop-set6', 'ADMIN_SOPS_SET6')]),
   'TRN-501': Object.freeze([Object.freeze({ key: 'video', label: 'Video: Accepting Shifts, Clocking In', url: drive('1YcwdwNhYIa1NKqmEdibsAYKlhekcQgHA'), kind: 'video' })]),
   'TRN-502': Object.freeze([Object.freeze({ key: 'video', label: 'Video: Submitting the Visit Report, Clocking Out', url: drive('1wWRk_njfMZIeJH0ogOwxheEXjv2fS04P'), kind: 'video' })]),
   'TRN-503': Object.freeze([

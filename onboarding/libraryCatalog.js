@@ -20,23 +20,24 @@
 
 const { SOURCES } = require('./sources');
 
-const GROUPS = Object.freeze(['Every role', 'Caregivers', 'Exams lane', 'Systems and orientation',
+const GROUPS = Object.freeze(['Every role', 'Caregivers', 'Office operations', 'Exams lane', 'Systems and orientation',
   'Clinical prep', 'Ready to see patients', 'First 90 days']);
 const NEXT = Object.freeze({
   write: 'Write SOP', attach: 'Attach existing', done: 'Covered', external: 'External',
   none: 'No material needed', confirm: 'Confirm source', gap: 'Policy gap'
 });
 
-const ALL = 'Every role', CG = 'Caregivers', EX = 'Exams lane', SY = 'Systems and orientation',
+const ALL = 'Every role', CG = 'Caregivers', OF = 'Office operations', EX = 'Exams lane', SY = 'Systems and orientation',
   CP = 'Clinical prep', RD = 'Ready to see patients', F90 = 'First 90 days';
 const M = (sections) => ({ doc: 'CLINICAL_MANUAL', sections });
 const SOP = (sop, sections) => ({ doc: 'CLINICAL_SOPS_SET1', sections: `${sop} · Manual ${sections}` });
 const PHC = (sections) => ({ doc: 'PHC_MANUAL', sections });
+const ADM = (doc, sections) => ({ doc, sections });
 const e = (group, policy, next, note) => Object.freeze({ group, policy: policy ? Object.freeze(policy) : null, next, note: note || '' });
 
 const CATALOG = Object.freeze({
-  'TRN-001': e(ALL, { doc: 'TEAM_ROLES', sections: 'Whole guide' }, 'attach', 'Attached: Team Roles & Responsibilities v2. The Team Onboarding Deck slides 2 to 17 cover the same ground.'),
-  'TRN-002': e(ALL, { doc: 'TEAM_ROLES', sections: 'Role cards, pages 12 to 21' }, 'attach', 'Attached: the guide. Split per role later if wanted.'),
+  'TRN-001': e(ALL, { doc: 'TEAM_ROLES', sections: 'Whole guide' }, 'attach', 'Attached: the GFC Team Directory, the current roles guide (replaces Team Roles v2 and v3, 2026-11-30). The Team Onboarding Deck slides 2 to 17 cover the same ground.'),
+  'TRN-002': e(ALL, { doc: 'TEAM_ROLES', sections: 'Your row in the team table and your lane' }, 'attach', 'Attached: the GFC Team Directory. Split per role later if wanted.'),
   'TRN-004': e(ALL, { doc: 'ADMIN_SOPS_SET1', sections: 'SOP-ACC-01 signing in, SOP-ONB-01 onboarding · Set 2 SOP-SIG-02 signing documents · Admin Manual 3' }, 'write', 'Attached: SOP Set 1, SOP Set 2, SOP Set 4 (your pay stub) and the Staff Pay Guide (in Drive). The same pay guide is also on the pay setup step of every onboarding list. The working SOP 1 Google Doc is retired. Still to write: SOP-SCH-01 Scheduling & Availability.'),
   'TRN-005': e(ALL, SOP('SOP-SYS-01', '3, 10.7–10.10, 21'), 'done'),
   'TRN-216': e(ALL, M('19.1–19.3'), 'write', 'Hole: 19.2 says report to the authority Georgia law requires, within the time it requires, and names neither. Verify against primary sources.'),
@@ -45,6 +46,11 @@ const CATALOG = Object.freeze({
   'TRN-501': e(CG, PHC('11.1 scheduling, 11.2 attendance, 11.3 timekeeping'), 'done', 'Video: Accepting Shifts, Clocking In - GFC App.'),
   'TRN-502': e(CG, PHC('9.2 documenting services, 9.3 corrections, 11.3 timekeeping'), 'done', 'Video: Submitting Visit Report, Clocking Out - GFC App.'),
   'TRN-503': e(CG, PHC('17.1 qualification before client contact, 17.3 orientation'), 'done', 'Video: Home Care Staff Onboarding-Documents. Also attached: the Staff Pay Guide and SOP Set 2 (SOP-SIG-02, signing from the app). The same pay guide is on the pay step of the onboarding list.'),
+
+  'TRN-601': e(OF, ADM('ADMIN_SOPS_SET7', 'SOP-ONB-05, SOP-ONB-06, SOP-ONB-07'), 'attach', 'Attached: Administrative SOPs Set 7. Office only.'),
+  'TRN-602': e(OF, ADM('ADMIN_SOPS_SET3', 'SOP-PAY-01, SOP-PAY-02'), 'attach', 'Attached: Administrative SOPs Set 3. The Gusto records guide is on the SOP Set 3 row. Office only.'),
+  'TRN-603': e(OF, ADM('ADMIN_SOPS_SET5', 'Whole set'), 'attach', 'Attached: Administrative SOPs Set 5. Office only.'),
+  'TRN-604': e(OF, ADM('ADMIN_SOPS_SET6', 'Whole set'), 'attach', 'Attached: Administrative SOPs Set 6. Office only.'),
 
   'TRN-102': e(EX, null, 'external'),
   'TRN-103': e(EX, null, 'external'),

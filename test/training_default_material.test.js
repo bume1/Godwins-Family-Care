@@ -13,7 +13,7 @@ const ACTOR = { id: 'a', name: 'Admin' };
 
 test('existing Drive material is attached and those trainings read ready', () => {
   const { all, seeded } = TM.seedDefaults({}, '2026-11-10T00:00:00Z');
-  assert.deepStrictEqual(seeded.sort(), ['TRN-001', 'TRN-002', 'TRN-004', 'TRN-501', 'TRN-502', 'TRN-503']);
+  assert.deepStrictEqual(seeded.sort(), ['TRN-001', 'TRN-002', 'TRN-004', 'TRN-501', 'TRN-502', 'TRN-503', 'TRN-601', 'TRN-602', 'TRN-603', 'TRN-604']);
   for (const id of seeded) {
     const mat = TM.materialFor(findModule(id), all[id], null);
     assert.strictEqual(mat.ready, true, id);
@@ -32,6 +32,12 @@ test('existing Drive material is attached and those trainings read ready', () =>
   payLinks.forEach(l => assert.strictEqual(l.url, PAY_GUIDE.url));
   assert.ok(!all['TRN-503'].links.some(l => /15I0r9-OCLSQIdsLQwBFb4PuR1wTJ4QKY/.test(l.url)), 'the office payroll SOP never reaches staff');
   assert.strictEqual(all['TRN-501'].links[0].kind, 'video');
+  // The roles guide follows TEAM_ROLES, now the GFC Team Directory (owner, 2026-11-30).
+  assert.match(all['TRN-001'].links[0].url, /1zsNL57BkvscuQx5HJDbRvEs8mPgWMGA8v_teF5AnAU0/);
+  assert.ok(!Object.values(all).some(e => e.links.some(l => /1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc/.test(l.url))), 'the superseded Team Roles v2 is linked nowhere');
+  // Office SOPs reach the office modules only, never a caregiver training.
+  assert.match(all['TRN-601'].links[0].url, /1uRHBtPz6EmQyRBx8siBpIr-zi_qC4WSA/);
+  for (const id of ['TRN-601', 'TRN-602', 'TRN-603', 'TRN-604']) assert.ok(findModule(id).audience.every(t => ['admin', 'manager', 'coordinator'].includes(t)), id);
   assert.ok(['NONE', 'ATTEST'].includes(findModule('TRN-004').signoff), 'staff can mark the app training complete themselves');
 });
 

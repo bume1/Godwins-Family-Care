@@ -116,6 +116,14 @@ const MODULES_RAW = [
   { id: 'TRN-501', title: 'Accepting shifts and clocking in', phase: 'A.7', stage: 'CAREGIVER', format: 'VIDEO', minutes: null, host: H.SELF_PACED, signoff: S.ATTEST, requiredFor: [], audience: ['caregiver'] },
   { id: 'TRN-502', title: 'Submitting the visit report and clocking out', phase: 'A.7', stage: 'CAREGIVER', format: 'VIDEO', minutes: null, host: H.SELF_PACED, signoff: S.ATTEST, requiredFor: [], audience: ['caregiver'] },
   { id: 'TRN-503', title: 'Onboarding documents for home care staff', phase: 'A.7', stage: 'CAREGIVER', format: 'VIDEO', minutes: null, host: H.SELF_PACED, signoff: S.ATTEST, requiredFor: [], audience: ['caregiver'] },
+  // Office SOP trainings (owner, 2026-11-30): the administrative SOP sets that
+  // govern the office's own day-to-day work, assigned to the account types
+  // that run it, so each is on their checklist with a sign-off instead of only
+  // sitting in Policy & SOP Files.
+  { id: 'TRN-601', title: 'Running staff onboarding: clinicians and home care staff', phase: 'F.7', stage: 'OFFICE', format: 'READ', minutes: 45, host: H.SELF_PACED, signoff: S.ATTEST, requiredFor: [], audience: ['admin', 'manager', 'coordinator'] },
+  { id: 'TRN-602', title: 'Payroll records: moving employee records from Gusto into the app', phase: 'F.7', stage: 'OFFICE', format: 'READ', minutes: 20, host: H.SELF_PACED, signoff: S.ATTEST, requiredFor: [], audience: ['admin', 'manager'] },
+  { id: 'TRN-603', title: 'Issuing pay stubs', phase: 'F.7', stage: 'OFFICE', format: 'READ', minutes: 20, host: H.SELF_PACED, signoff: S.ATTEST, requiredFor: [], audience: ['admin', 'manager'] },
+  { id: 'TRN-604', title: 'Running payroll', phase: 'F.7', stage: 'OFFICE', format: 'READ', minutes: 30, host: H.SELF_PACED, signoff: S.ATTEST, requiredFor: [], audience: ['admin', 'manager'] },
 
   // §3.3 Systems Access and Clinical Orientation, clinical preparation stage (C.7)
   { id: 'TRN-201', title: 'Referral to first visit: acceptance, intake, consents, and the first-visit standard', phase: 'C.7', stage: 'CLINICAL_PREP', lanes: ['CLINICAL'], format: 'VIDEO', minutes: 15, host: H.CLINICAL_OPS_COORDINATOR, signoff: S.ATTEST, requiredFor: ['phase:C.8'] },
