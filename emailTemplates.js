@@ -38,12 +38,17 @@ const PALETTE = Object.freeze({
   white:  '#ffffff'
 });
 
-// Hosted on the public marketing site, which is where the sequence engine
-// already points. An email client cannot reach an asset behind the app's auth,
-// so a locally served logo would render as a broken image.
+// Served by the app itself from public/brand, which is committed and ships in
+// every image. They were on the WordPress site's uploads; the signature logo's
+// path was never in the media copied when the site moved into the app
+// (website/media-manifest.txt), so it rendered as a broken image (owner report,
+// 2026-11-30). /brand is public with no sign-in, so an email client and
+// Gmail's image proxy can fetch it. Always an absolute https URL: a relative
+// path cannot load in an inbox.
+const ASSET_ORIGIN = (process.env.APP_BASE_URL || 'https://app.godwinsfamilycarellc.com').replace(/\/+$/, '');
 const ASSETS = Object.freeze({
-  headerLogo:    'https://godwinsfamilycarellc.com/wp-content/uploads/2024/10/Godwins-llc-3.png',
-  signatureLogo: 'https://godwinsfamilycarellc.com/wp-content/uploads/2026/05/logo-full-color-transparent.png'
+  headerLogo:    `${ASSET_ORIGIN}/brand/logo-full-white-trimmed.png`,
+  signatureLogo: `${ASSET_ORIGIN}/brand/logo-full-color-transparent.png`
 });
 
 const ORG = Object.freeze({
@@ -134,7 +139,7 @@ const safeUrl = (u) => {
 
 function headerBlock() {
   return `<tr><td style="background:${PALETTE.navy};padding:28px 40px;border-radius:8px 8px 0 0;">
-<img src="${ASSETS.headerLogo}" alt="${esc(ORG.short)}" height="44" style="display:block;border:0;" />
+<img src="${ASSETS.headerLogo}" alt="${esc(ORG.short)}" width="135" height="44" style="display:block;border:0;width:135px;height:44px;" />
 </td></tr><tr><td style="background:${PALETTE.gold};height:4px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
 }
 
@@ -150,7 +155,7 @@ O: ${esc(ORG.phone)}<br>
 <a href="${ORG.site}" style="color:${PALETTE.navy};">godwinsfamilycarellc.com</a>
 </p>
 <p style="margin:18px 0 0 0;">
-<img src="${ASSETS.signatureLogo}" alt="${esc(ORG.name)}" width="160" style="display:block;max-width:160px;height:auto;border:0;" />
+<img src="${ASSETS.signatureLogo}" alt="${esc(ORG.name)}" width="160" height="56" style="display:block;width:160px;height:56px;border:0;" />
 </p>`;
 }
 

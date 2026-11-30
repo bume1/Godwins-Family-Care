@@ -79,7 +79,7 @@ What it does on its own:
 | QuickBooks sync | Nightly 2 AM | Retries anything that failed to post. |
 | W-2 / 1099 build | Jan 2 | The year's W-2s and 1099s are built and you are emailed what is ready and what is missing. Nothing is released. |
 | W-2 / 1099 reminders | Jan 20 | Anyone who has not opened an electronic form gets one reminder; you hear about paper copies not yet mailed, or forms not released. |
-| Tax source watch | Weekly (daily in Dec and Jan) | When an IRS or Georgia source changes, you get an email to review and stage new rates. |
+| Tax source watch | Weekly (daily in Dec and Jan) | When a watched IRS or state tax page changes, you get an email saying what the page covers. A page change is only a hint: often only wording changed. Open the page, compare it to Payroll → Tax Tables → Show Figures, and stage a new table only if the figures differ. Nothing in pay changes on its own. |
 
 **None of these approves, pays or switches on anything.** Those stay your clicks in the app.
 

@@ -43,7 +43,7 @@ var FALLBACK_TAX_SOURCES = [
   { name: 'IRS Publication 15', url: 'https://www.irs.gov/pub/irs-pdf/p15.pdf' },
   { name: 'Georgia Employer\'s Tax Guide', url: 'https://dor.georgia.gov/withholding-tax' },
   { name: 'Georgia Form G-4', url: 'https://dor.georgia.gov/document/form/tsdemployeeswithholdingallowancecertificateg-4pdf/download' },
-  { name: 'Georgia DOL employer tax', url: 'https://dol.georgia.gov/employers' }
+  { name: 'Georgia DOL unemployment tax FAQ', url: 'https://dol.georgia.gov/faqs-employers/employers-faqs-unemployment-insurance' }
 ];
 
 function appRequest_(method, path, body) {
