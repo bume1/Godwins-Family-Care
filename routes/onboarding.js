@@ -73,6 +73,7 @@ const { contentDisposition } = require('../contentDisposition');
 const staffDocs = require('../staffDocuments');
 const TM = require('../onboarding/trainingMaterial');
 const DL = require('../onboarding/documentLinks');
+const INV = require('../onboarding/inventorySheet');
 
 const RECORDS = 'onboarding_records';
 const EVENTS = 'onboarding_events';
@@ -1306,6 +1307,12 @@ module.exports = function createOnboardingRoutes(deps) {
 
   // ---- the training library (office) --------------------------------------
   router.get('/api/onboarding/admin/library', authenticateToken, requireOffice, async (req, res) => {
+    const body = await officeLibrary();
+    body.inventorySheet = await inventorySheetState();
+    return res.json(body);
+  });
+  // The office's library view, shared by the page and the inventory sheet sync.
+  async function officeLibrary() {
     const m = await manual();
     const revs = await reviews();
     const added = LT.live(await libraryRows()).map(LT.toModule);
@@ -1315,7 +1322,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const mats = await materials();
     const flags = Object.fromEntries(VF.evaluateAll(MODULES, { currentVersion: m.ok ? m.currentVersion : '2.2', reviews: revs, changeLog: m.changeLog }).map(f => [f.moduleId, f]));
     const holders = await trainingHolders();
-    return res.json({
+    return {
       settings: await settings(),
       manual: { ok: !!m.ok, version: m.ok ? m.currentVersion : null, reason: m.ok ? null : m.reason },
       roles: LT.STAFF_TYPES.map(t => ({ value: t, label: LT.TYPE_LABELS[t] })),
@@ -1345,7 +1352,86 @@ module.exports = function createOnboardingRoutes(deps) {
       groups: LC.GROUPS.concat(['Added by GFC']), nextSteps: LC.NEXT,
       referenceRows: LC.referenceRows(),
       sopDocument: { ok: !!mm.sops.ok, version: mm.sops.version || null, reason: mm.sops.ok ? null : (mm.sops.reason || null), url: driveViewUrl('CLINICAL_SOPS_SET1') }
-    });
+    };
+  }
+
+  // ---- the training inventory sheet (owner, 2026-11-30) ---------------------
+  // "A living version ... in the app ... and a spreadsheet version that powers
+  // that." The office connects a Google Sheet; a sync applies the office's
+  // edits from the sheet, then rewrites the sheet from the app. The link lives
+  // in the store, never in code. See onboarding/inventorySheet.js.
+  const INVENTORY = 'training_inventory_sheet';
+  const sheetsClient = deps.getSheetsClient || (drive && drive.getSheetsClient ? () => drive.getSheetsClient() : null);
+  async function inventorySheetState() {
+    const st = (await db.get(INVENTORY)) || {};
+    return { sheetId: st.sheetId || null, url: st.sheetId ? `https://docs.google.com/spreadsheets/d/${st.sheetId}/edit` : null,
+      connectedByName: st.connectedByName || null, lastSync: st.lastSync || null };
+  }
+  router.put('/api/onboarding/admin/library/inventory-sheet', authenticateToken, requireOffice, async (req, res) => {
+    const raw = trim((req.body || {}).link, 500);
+    const st = (await db.get(INVENTORY)) || {};
+    if (!raw) {
+      await db.set(INVENTORY, Object.assign(st, { sheetId: null, connectedByName: req.user.name || req.user.email, connectedAt: nowIso() }));
+      await logActivity(req.user.id, req.user.name, 'training_inventory_sheet_disconnected', 'onboarding_settings', null, {});
+      return res.json(await inventorySheetState());
+    }
+    const id = DL.parseDriveId(raw);
+    if (!id) return res.status(400).json({ error: 'Paste the Google Sheet link, or its id.', code: 'INVENTORY_SHEET_LINK_INVALID' });
+    await db.set(INVENTORY, Object.assign(st, { sheetId: id, connectedByName: req.user.name || req.user.email, connectedAt: nowIso() }));
+    await logActivity(req.user.id, req.user.name, 'training_inventory_sheet_connected', 'onboarding_settings', null, { sheetId: id });
+    return res.json(await inventorySheetState());
+  });
+  async function syncInventory(actor) {
+    const st = (await db.get(INVENTORY)) || {};
+    if (!st.sheetId) { const e = new Error('No inventory sheet is connected yet.'); e.code = 'INVENTORY_SHEET_NOT_SET'; e.status = 409; throw e; }
+    if (!sheetsClient) { const e = new Error('Google Sheets is not available on this server.'); e.code = 'INVENTORY_SHEETS_UNAVAILABLE'; e.status = 503; throw e; }
+    const sheets = await sheetsClient();
+    const sid = st.sheetId;
+    // The tab is the app's: create it when missing.
+    const meta = await sheets.spreadsheets.get({ spreadsheetId: sid, fields: 'sheets.properties' });
+    const tabs = ((meta.data || {}).sheets || []).map(x => x.properties || {});
+    let created = false;
+    if (!tabs.some(t => t.title === INV.TAB)) {
+      await sheets.spreadsheets.batchUpdate({ spreadsheetId: sid, requestBody: { requests: [{ addSheet: { properties: { title: INV.TAB, index: 0, gridProperties: { frozenRowCount: 1, frozenColumnCount: 2 } } } }] } });
+      created = true;
+    }
+    // 1) The office's edits in the sheet reach the app.
+    let lib = await officeLibrary();
+    const current = created ? [] : (((await sheets.spreadsheets.values.get({ spreadsheetId: sid, range: INV.range() })).data || {}).values || []);
+    const read = INV.readEdits(current, lib.modules, lib.nextSteps);
+    if (current.length && !read.headerOk) {
+      const e = new Error(`The "${INV.TAB}" tab's first row is not the app's header, so nothing was read or written. Restore the header row or delete the tab and sync again.`);
+      e.code = 'INVENTORY_SHEET_HEADER_CHANGED'; e.status = 409; throw e;
+    }
+    const applied = [], refused = [];
+    const mats = await materials();
+    for (const ed of read.edits) {
+      try { mats[ed.id] = TM.setOffice(mats[ed.id] || null, ed.body, actor, nowIso()); applied.push(ed.id); }
+      catch (err) { refused.push({ id: ed.id, error: err.message }); }
+    }
+    if (applied.length) { await db.set(MATERIALS, mats); lib = await officeLibrary(); }
+    // 2) The app's state goes back to the sheet, whole.
+    const at = nowIso();
+    const labels = Object.fromEntries(LT.STAFF_TYPES.map(t => [t, LT.TYPE_LABELS[t]]));
+    const rows = INV.buildRows(lib.modules, lib.nextSteps, at, labels);
+    await sheets.spreadsheets.values.clear({ spreadsheetId: sid, range: INV.range() });
+    await sheets.spreadsheets.values.update({ spreadsheetId: sid, range: INV.range(), valueInputOption: 'RAW', requestBody: { values: rows } });
+    const result = { at, byName: actor.name, applied, refused, unknownIds: read.unknownIds, badNextSteps: read.badNextSteps, rowsWritten: rows.length - 1, createdTab: created };
+    await db.set(INVENTORY, Object.assign((await db.get(INVENTORY)) || {}, { lastSync: result }));
+    return result;
+  }
+  router.post('/api/onboarding/admin/library/inventory-sheet/sync', authenticateToken, requireOffice, async (req, res) => {
+    try {
+      const result = await syncInventory(officeActor(req));
+      await logActivity(req.user.id, req.user.name, 'training_inventory_sheet_synced', 'onboarding_settings', null,
+        { applied: result.applied.length, rowsWritten: result.rowsWritten });
+      return res.json(result);
+    } catch (e) {
+      const status = e.status || 502;
+      const reason = e.code ? e.message : `Google Sheets refused the sync: ${e.message}`;
+      return res.status(status).json({ error: reason, code: e.code || 'INVENTORY_SHEET_SYNC_FAILED',
+        hint: e.code ? null : 'Check that the sheet is shared with the app\'s Google account and that the Sheets scope is on its delegation.' });
+    }
   });
   // The office adds a training to the library for chosen roles (owner,
   // 2026-11-10). It is required in the onboarding of everyone of those roles,
