@@ -1717,10 +1717,14 @@ function createNotifier(deps) {
   // help; the office calls them back. On a transport outside the BAA the
   // notice says only that one arrived, because the name of the person who
   // needs care, next to the word "care", is PHI.
+  // It goes to the admin account ONLY (owner, 2026-11-29: "there should be no
+  // alert for assessment submitted to anyone but admin"). It used to go to
+  // every staff account, several of them personal Gmail addresses outside the
+  // Workspace BAA, with the person's name in it.
   async function freeAssessmentReceived({ assessmentId, clientName, submitterName, urgency, ctaUrl }) {
     try {
-      const office = await staffRecipients();
-      if (!office.length) return { notified: 0, reason: 'no office recipient with an email address' };
+      const office = await adminRecipients();
+      if (!office.length) return { notified: 0, reason: 'no admin account with an email address' };
       const detail = transportAllowsDetail();
       const urgent = urgency === 'Immediately';
       let n = 0;
