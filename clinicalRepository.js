@@ -1523,6 +1523,35 @@ const buildAttestation = ({ id, record, actor, at, billingNpi, narrativeNoteSid 
   };
 };
 const isEncounterClosed = (attestation) => !!(attestation && attestation.signedAt);
+// An ORDERS-ONLY visit is signed closed (owner, 2026-11-30, "like Epic"). The
+// signature is on the ORDERS: there is no note and nothing bills. It lives in
+// the same store as a note's attestation, so everything that already reads
+// "signed" (closed, not deletable, out of the inbox and the open coding queue)
+// reads it the same way. Only live orders are named: a cancelled one was not
+// signed for.
+const ORDERS_ONLY_ATTESTATION_TEXT = 'I have reviewed and signed the orders on this encounter.';
+const buildOrdersOnlyAttestation = ({ id, record, orders, actor, at }) => {
+  const live = (orders || []).filter(o => o && String(o.status || '') !== 'cancelled');
+  const npi = normalizeNpiValue(actor && actor.npi);
+  return {
+    id,
+    clientId: record.clientId,
+    encounterUuid: record.encounterUuid,
+    signedAt: at || new Date().toISOString(),
+    signedBy: actorRecord(actor),
+    attestationText: ORDERS_ONLY_ATTESTATION_TEXT,
+    ordersOnly: true,
+    billable: false,
+    coSignStatus: 'not_required',
+    orderIds: live.map(o => o.id),
+    orderReferences: live.map(o => o.orderReference).filter(Boolean),
+    diagnosisCodes: (record.diagnoses || []).map(d => d.code),
+    serviceCodes: [],
+    billingProviderNpi: null,
+    narrativeNoteSid: null,
+    warnings: npi ? [] : ['Signing clinician has no NPI on file — add it in the admin user form before real clinical use (spec §4).']
+  };
+};
 // Corrections after close are addenda: own text, own signer, own timestamp.
 const buildAddendum = ({ id, encounterUuid, clientId, text, actor, at, source }) => {
   const body = String(text || '').trim();
@@ -2442,8 +2471,9 @@ const renderAttestationBlock = (att, record) => {
   return renderBlock('ATTESTATION', [
     `signed_at: ${att.signedAt}`,
     `signed_by: ${providerCell(att.signedBy)}`,
-    `signed_as: ${r.coSignStatus === 'pending' || r.coSignStatus === 'cleared' ? 'author (not a billing signature)' : 'billing signature'}`,
+    `signed_as: ${att.ordersOnly ? 'orders only (not a billing signature)' : r.coSignStatus === 'pending' || r.coSignStatus === 'cleared' ? 'author (not a billing signature)' : 'billing signature'}`,
     `attestation: ${cell(att.attestationText)}`,
+    ...(att.ordersOnly ? [`orders: ${(att.orderReferences || []).join(',')}`] : []),
     `dx: ${(att.diagnosisCodes || []).join(',')}`,
     `svc: ${(att.serviceCodes || []).join(',')}`,
     ...(r.coSignStatus === 'pending' ? ['billing: AWAITING CLINICIAN ADDENDUM'] : []),
@@ -3064,6 +3094,8 @@ module.exports = {
   latestRiskAssessment, riskAssessmentRequired, highestRisk,
   ATTESTATION_TEXT,
   buildAttestation,
+  buildOrdersOnlyAttestation,
+  ORDERS_ONLY_ATTESTATION_TEXT,
   isEncounterClosed,
   buildAddendum, emrFailureResponse, mergeOrderDiagnoses,
   deriveEncounterState,

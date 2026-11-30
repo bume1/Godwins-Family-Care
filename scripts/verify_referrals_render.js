@@ -23,6 +23,8 @@
 //      diagnoses and asks for after-signing, every form carries one submit
 //      key, Referrals opens on a referral, and a view-only viewer gets no
 //      button.
+//   G. An unsigned orders-only visit shows Sign Orders; the button posts the
+//      signature only once ticked; a viewer who may not sign is told who does.
 //   F. New Orders-Only Visit is offered and posts; a diagnosis picked in the
 //      order form is sent as addDiagnoses; a signed visit offers no picker.
 //
@@ -400,7 +402,7 @@ const run = async (viewer, startPath, scenario) => {
     await page.locator('button:text-is("+ New Order")').first().click();
     const sel = page.locator('select').filter({ has: page.locator('option[value="__orders_only__"]') }).first();
     ok('F1 with no visit, New Orders-Only Visit is offered and chosen', await sel.count() === 1 && await sel.inputValue() === '__orders_only__');
-    ok('F2 it says what an orders-only visit is', /holds orders only\. It has no note to write/.test(await page.locator('body').innerText()));
+    ok('F2 it says what an orders-only visit is', /holds orders only\. There is no note to write\. When the orders are in, sign them/.test(await page.locator('body').innerText()));
     await page.locator('button:text-is("Open Orders-Only Visit")').first().click();
     await page.waitForTimeout(300);
     ok('F3 Open Orders-Only Visit posts to the orders-only route', posted.some(x => x.path === `/api/clinical/patients/${PATIENT.id}/encounters/orders-only` && x.method === 'POST'), JSON.stringify(posted));
@@ -422,6 +424,37 @@ const run = async (viewer, startPath, scenario) => {
     await page.locator('button:text-is("+ New Order")').first().click();
     await page.locator('select').filter({ has: page.locator('option[value="e-2"]') }).first().selectOption('e-2');
     ok('F7 a signed visit offers no diagnosis picker', await page.locator('button:text-is("+ Add Diagnosis")').count() === 0);
+  });
+
+  // ── G. Signing an orders-only visit closed (2026-11-30)
+  console.log('\nG. signing an orders-only visit closed');
+  const OO_TARGET = [{ encounterUuid: 'e-1', date: '2026-11-30', visitLabel: 'Orders only', reason: 'Orders only', signed: false, afterSigning: false, ordersOnly: true, diagnoses: DX }];
+  PLACEMENT = (viewer) => ({ ...placementFor(viewer, OO_TARGET), canSignOrdersOnly: roles.canSignOrdersOnly(viewer), ordersOnlySigned: [] });
+  await run(PROVIDER, '/clinical', async (page, posted) => {
+    await openOrders(page);
+    const body = await page.locator('body').innerText();
+    ok('G1 the Orders tab shows the orders waiting to be signed', /Orders to sign · Orders-only visit/.test(body));
+    const btn = page.locator('button:text-is("Sign Orders")').first();
+    ok('G2 Sign Orders waits for the statement to be ticked', await btn.isDisabled());
+    await page.locator('label:has-text("I have reviewed and signed the orders") input[type=checkbox]').first().check();
+    await btn.click();
+    await page.waitForTimeout(300);
+    const sg = posted.find(x => x.path === `/api/clinical/patients/${PATIENT.id}/encounters/e-1/sign-orders`);
+    ok('G3 it posts the signature to the orders-only route', !!sg && sg.method === 'POST' && sg.body.attest === true, JSON.stringify(posted));
+    await page.locator('button:text-is("+ New Order")').first().click();
+    const opt = await page.locator('select option[value="e-1"]').first().textContent();
+    ok('G4 the visit dropdown names it as waiting to be signed', /Orders only · Orders to sign/.test(opt || ''), opt);
+  });
+  PLACEMENT = (viewer) => ({ ...placementFor(viewer, OO_TARGET), canSignOrdersOnly: false, ordersOnlySigned: [] });
+  await run(PROVIDER, '/clinical', async (page) => {
+    await openOrders(page);
+    ok('G5 a viewer who may not sign gets no button and is told who signs', await page.locator('button:text-is("Sign Orders")').count() === 0 &&
+      /A licensed clinician signs these orders/.test(await page.locator('body').innerText()));
+  });
+  PLACEMENT = (viewer) => ({ ...placementFor(viewer, TWO_VISITS), canSignOrdersOnly: true, ordersOnlySigned: [{ encounterUuid: 'e-1', signedAt: AT, signedByName: 'Ruth Nolan' }] });
+  await run(PROVIDER, '/clinical', async (page) => {
+    await openOrders(page);
+    ok('G6 orders on a signed orders-only visit read Orders Signed', await page.locator('.chip:text-is("Orders Signed")').count() >= 1);
   });
 
   console.log(`\n${pass} passed, ${fails.length} failed`);

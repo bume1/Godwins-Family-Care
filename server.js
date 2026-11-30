@@ -15466,6 +15466,10 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       notesError,
       record, state: encounterStateOf(record, ctx.attestation), closed: ctx.closed,
       prescriptions: ctx.prescriptions, orders: (ctx.orders || []).map(o => orderForViewer(o, req.user)), attestation: ctx.attestation, addenda: ctx.addenda,
+      // An orders-only visit is signed closed with its orders (2026-11-30).
+      // The server answers who may; the page only draws it.
+      ordersOnly: record.ordersOnly === true && !record.note,
+      canSignOrdersOnly: clinicalRoles.canSignOrdersOnly(req.user) && clinicalRoles.canClinicalWrite(req.user),
       // Readiness as it applies to THIS viewer: an RN's or LMSW's signature is
       // an author signature and is held to the note-only gate; everyone else,
       // and the clinician addendum, to the full one.
@@ -16176,6 +16180,73 @@ app.post('/api/clinical/patients/:clientId/encounters/orders-only', authenticate
   }
 });
 
+// ── Signing an orders-only visit closed (owner, 2026-11-30, "like Epic") ───
+// The signature is on the ORDERS: an orders-only visit has no note and bills
+// nothing, so this is NOT the note's Sign route. No note check, no billing
+// gate, no vitals, no portal publish, no signed-note PDF, no visit summary.
+// It writes an attestation into the same store a note's signature uses, so
+// everything that reads "signed" (closed, not deletable, out of the inbox and
+// the open coding queue) reads it the same way, and it is No Charge, so it
+// never waits in Awaiting Billing. The OpenEMR copy is the structured note's
+// attestation block, soft-fail: a failed EMR write never voids the signature.
+app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authenticateToken, requireClinicalWrite, async (req, res) => {
+  try {
+    if (!clinicalRoles.canSignOrdersOnly(req.user)) {
+      return res.status(403).json({ error: 'A licensed clinician signs orders. A care coordinator prepares them, and read-only staff cannot sign.', code: 'ORDERS_SIGN_NOT_PERMITTED' });
+    }
+    const ctx = await loadEncounterContext(req, res, { createRecord: false });
+    if (!ctx) return;
+    if (!ctx.record) return res.status(404).json({ error: 'Encounter not found', code: 'ENCOUNTER_NOT_FOUND' });
+    if (ctx.closed) return res.status(409).json({ error: `Already signed and closed ${ctx.attestation.signedAt} by ${(ctx.attestation.signedBy || {}).name || 'a clinician'}`, code: 'ENCOUNTER_CLOSED' });
+    if (ctx.record.noteStatus === clinicalNotes.NOTE_STATUS.VOIDED) {
+      return res.status(409).json({ error: 'This visit was deleted and cannot be signed.', code: 'NOTE_VOIDED' });
+    }
+    // Once a note is written on it, it is a visit like any other and is signed
+    // with its note, through Sign & Submit.
+    if (!(ctx.record.ordersOnly === true && !ctx.record.note)) {
+      return res.status(409).json({ error: 'This is not an orders-only visit. Sign it with its note, using Sign & Submit.', code: 'ORDERS_ONLY_NOT_APPLICABLE' });
+    }
+    const live = (ctx.orders || []).filter(o => o && String(o.status || '') !== 'cancelled');
+    if (!live.length) {
+      return res.status(409).json({ error: 'There are no orders on this visit to sign. Delete the visit instead.', code: 'ORDERS_ONLY_NOTHING_TO_SIGN' });
+    }
+    if (!(req.body || {}).attest) return res.status(400).json({ error: 'Confirm the statement to sign the orders.', code: 'SIGN_NO_ATTEST' });
+    const attestation = clinicalRepo.buildOrdersOnlyAttestation({ id: uuidv4(), record: ctx.record, orders: live, actor: ctx.actor });
+    attestation.signedByClinicalRole = clinicalRoles.resolveClinicalRole(req.user);
+    const atts = await loadRows('encounter_attestations');
+    atts.push(attestation);
+    await db.set('encounter_attestations', atts);
+    const record = {
+      ...ctx.record,
+      noteStatus: clinicalNotes.NOTE_STATUS.SIGNED,
+      closedAt: attestation.signedAt, updatedAt: attestation.signedAt,
+      coSignStatus: 'not_required',
+      billingStatus: clinicalRepo.BILLING_STATUS.NO_CHARGE,
+      noChargeReason: 'Orders only, nothing to bill.',
+      chargesPosted: false, chargeError: null
+    };
+    const warnings = [...attestation.warnings];
+    const syncWarning = await syncStructuredNote(ctx.emr, ctx.client, record);
+    if (syncWarning) warnings.push(syncWarning);
+    await saveBillingRecord(ctx.rows, record);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'orders_only_signed', 'client', ctx.client.id, {
+      encounterUuid: ctx.encounterUuid, attestationId: attestation.id,
+      orderIds: attestation.orderIds, orderReferences: attestation.orderReferences, diagnoses: attestation.diagnosisCodes
+    });
+    res.json({
+      message: `Orders signed. This orders-only visit is closed and bills nothing.`,
+      attestation, state: 'signed',
+      billingStatus: clinicalRepo.deriveBillingStatus(record, attestation),
+      warnings
+    });
+  } catch (error) {
+    console.error('Orders-only sign error:', error);
+    const f = clinicalRepo.emrFailureResponse(error) ||
+      { status: 500, body: { error: `The orders were not signed: ${error.message}`, code: 'ORDERS_SIGN_FAILED' } };
+    res.status(f.status).json(f.body);
+  }
+});
+
 app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authenticateToken, requireClinicalWrite, async (req, res) => {
   let inFlightKey = null;
   try {
@@ -16599,6 +16670,17 @@ app.get('/api/clinical/patients/:clientId/orders', authenticateToken, requireCli
             const [recs, atts] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
             const t = todaysOrdersOnlyVisit(recs, atts, client.id, practiceToday());
             return t ? t.encounterUuid : null;
+          })(),
+          // Signing an orders-only visit closed (2026-11-30): who may, and
+          // which ones already are, so an order row can say its orders were
+          // signed without the page deciding anything.
+          canSignOrdersOnly: clinicalRoles.canSignOrdersOnly(req.user) && clinicalRoles.canClinicalWrite(req.user),
+          ordersOnlySigned: await (async () => {
+            const [recs, atts] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
+            return recs.filter(r => r && r.clientId === client.id && r.ordersOnly === true && !r.note).map(r => {
+              const a = atts.find(x => x && x.encounterUuid === r.encounterUuid && x.signedAt);
+              return a ? { encounterUuid: r.encounterUuid, signedAt: a.signedAt, signedByName: (a.signedBy && a.signedBy.name) || null } : null;
+            }).filter(Boolean);
           })(),
           emptyReason: client.openEmrPatientId ? p.emptyReason : 'NOT_LINKED',
           orderTypes: clinicalRepo.ORDER_TYPES, orderPriorities: clinicalRepo.ORDER_PRIORITIES,
