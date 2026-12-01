@@ -532,7 +532,10 @@ test('an I-9 on file from before counts as complete; the copy must be filed firs
 // Timesheets before payroll (owner, 2026-11-13): the employee confirms or
 // flags, the Super Admin approves or sends back, an approval is tied to the
 // hours as they were, and approving payroll with unapproved ones needs a reason.
-test('timesheets: confirm or flag, approve or send back, and an approval goes stale when hours change', async () => {
+test('timesheets: confirm or flag, approve or send back, and an approval goes stale when hours change', async (t) => {
+  // My timesheets lists this period and the two before it, so pin the clock
+  // inside the week these fixtures use; on the real date the week ages out.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-10T15:00:00Z') });
   const store = new Map();
   store.set('time_logs', [log('a', '2026-11-02', 480), log('b', '2026-11-03', 300)]);
   store.set('payroll_settings', { gaSutaRatePct: 2.7, schedules: { caregivers: { frequency: 'weekly', anchor: '2026-11-02', payDateOffsetDays: 5 } } });
@@ -614,7 +617,10 @@ test('P2P: the Super Admin chooses it per run, it needs no bank details, and the
 // Timesheets show each shift's clock times and any change waiting on the Super
 // Admin (owner, 2026-11-13). A manager or care coordinator sees Timesheets
 // only, edits by request, and reaches no other payroll figure.
-test('timesheets: each line carries its times and pending change; managers see timesheets only', async () => {
+test('timesheets: each line carries its times and pending change; managers see timesheets only', async (t) => {
+  // My timesheets lists this period and the two before it, so pin the clock
+  // inside the week these fixtures use; on the real date the week ages out.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-10T15:00:00Z') });
   const store = new Map();
   store.set('time_logs', [log('a', '2026-11-02', 480), { ...log('b', '2026-11-03', 300), payroll_run_id: null, edited: true, edit_reason: 'Forgot to clock out', edited_by_name: 'Owner' }]);
   store.set('time_log_adjustment_requests', [{ id: 'q1', time_log_id: 'a', status: 'pending', requested_clock_in: '2026-11-02T14:00:00Z', requested_clock_out: '2026-11-02T21:00:00Z', reason: 'Left at 4', requested_by_name: 'Pat Care', requested_by_role: 'self', requested_at: 'x' }]);
