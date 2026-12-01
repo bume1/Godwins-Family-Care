@@ -476,7 +476,10 @@ test('every order is anchored to an encounter — there is no patient-scoped ord
     // 2026-11-22: opens an ORDERS-ONLY VISIT (an encounter) and places no
     // order; the order is then placed on that encounter like any other.
     const opensVisit = l.includes("encounters/orders-only'");
-    assert.ok(isExecution || isOnExisting || opensVisit,
+    // 2026-11-30: signs the orders on an existing ORDERS-ONLY encounter to
+    // close it; it places no order and is anchored to the encounter.
+    const signsVisit = l.includes("encounters/:euuid/sign-orders'");
+    assert.ok(isExecution || isOnExisting || opensVisit || signsVisit,
       `an order with no encounter has no clinical context and nothing to bill or audit against: ${l.slice(0, 90)}`);
   }
 });

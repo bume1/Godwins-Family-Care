@@ -2272,9 +2272,9 @@ module.exports = function createPayrollRoutes(deps) {
   // Payroll reminders reach whoever runs payroll: the Super Admin and anyone
   // with full payroll access (owner, 2026-11-27).
   const admins = async () => (await getUsers()).filter(u => u && isRunner(u) && u.accountStatus !== 'inactive' && u.email);
-  const tellOwner = async (type, subject, body, related) => {
+  const tellOwner = async (type, subject, body, related, path, label) => {
     for (const a of await admins()) {
-      await queueNotification(type, a.id, a.email, a.name, { subject, body, ctaUrl: `${getAppBaseUrl ? await getAppBaseUrl() : ''}${links.PATHS.PAYROLL_ADMIN}`, ctaLabel: 'Open Payroll' }, { relatedEntityId: related });
+      await queueNotification(type, a.id, a.email, a.name, { subject, body, ctaUrl: `${getAppBaseUrl ? await getAppBaseUrl() : ''}${path || links.PATHS.PAYROLL_ADMIN}`, ctaLabel: label || 'Open Payroll' }, { relatedEntityId: related });
     }
   };
   // Unopened electronic forms are reminded once; the owner hears about paper
@@ -2396,7 +2396,8 @@ module.exports = function createPayrollRoutes(deps) {
     // the new figures; nothing changes pay on its own.
     'tax-source-changed': async (b) => {
       const src = str(b.source, 200), url = str(b.url, 500);
-      await tellOwner('payroll_tax_source_changed', 'A payroll tax source changed', `${src || 'A tax source'}${b.jurisdiction ? ` (${str(b.jurisdiction, 20)})` : ''} changed (${url}). Review the new figures and approve a new table before they apply.`, `src:${src}:${str(b.hash, 80)}`);
+      const n = tables.sourceChangeNotice({ source: src, url, jurisdiction: b.jurisdiction ? str(b.jurisdiction, 20) : '' });
+      await tellOwner('payroll_tax_source_changed', n.subject, n.body, `src:${src}:${str(b.hash, 80)}`, links.PATHS.PAYROLL_ADMIN + '#tables', 'Open Tax Tables');
       return { summary: 'owner told' };
     },
     'qbo-sync': async () => (deps.qboRetry ? deps.qboRetry() : { summary: 'QuickBooks not connected' })

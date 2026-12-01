@@ -1112,7 +1112,11 @@ const orderPlacementTargets = ({ records, attestations, clientId, labelFor }) =>
       .filter(d => d && d.code).map(d => ({ code: d.code, description: d.description || '' }))
   });
   const drafts = mine.filter(r => !attOf(r)).sort(byNewest).map(r => shape(r, null));
-  const signed = mine.filter(r => attOf(r)).sort((a, b) => String(attOf(b).signedAt).localeCompare(String(attOf(a).signedAt)));
+  // A SIGNED orders-only visit (2026-11-30) is closed for good and never takes
+  // the latest-signed slot: that slot is the last real visit, whose signed
+  // diagnoses an order added after signing may use. A same-day order opens a
+  // fresh orders-only visit instead.
+  const signed = mine.filter(r => attOf(r) && !(r.ordersOnly === true && !r.note)).sort((a, b) => String(attOf(b).signedAt).localeCompare(String(attOf(a).signedAt)));
   const latestSigned = signed.length ? shape(signed[0], attOf(signed[0])) : null;
   const targets = latestSigned ? [...drafts, latestSigned] : drafts;
   return {

@@ -243,7 +243,7 @@ test('every notice renders BOTH html and a real plain-text alternative', async (
 
 test('the template carries the GFC house chrome from the marketing engine', () => {
   const r = templates.renderGfcEmail({ greeting: 'Ada', paragraphs: ['Body copy.'] });
-  assert.match(r.html, /Godwins-llc-3\.png/, 'header wordmark missing');
+  assert.match(r.html, /\/brand\/logo-full-white-trimmed\.png/, 'header wordmark missing');
   assert.match(r.html, /#033D50/, 'navy missing');
   assert.match(r.html, /#F5CD85/, 'gold rule missing');
   assert.match(r.html, /4300 Paces Ferry Road SE/, 'address footer missing');

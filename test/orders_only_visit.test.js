@@ -165,3 +165,104 @@ test('page: the order form picks a diagnosis and sends only the picked ones stil
 test('page: inside a visit, a diagnosis is picked in the order form only while the coding is saved', () => {
   assert.match(PAGE, /<OrderForm clientId=\{patient\.id\} diagnoses=\{d\.record\.diagnoses \|\| \[\]\}[^>]*\n\s*canAddDx=\{!dirty\}/);
 });
+
+// ---- signing it closed (owner, 2026-11-30, "like Epic") ---------------------
+// The clinician signs the ORDERS and the visit closes. It bills nothing, so it
+// is not the note's Sign route: no billing gate, no portal publish, no PDF.
+//   M11 the attestation claims to be billable
+//   M12 a care coordinator may sign
+//   M13 the inbox stops asking for the signature
+//   M14 the inbox asks even when every order is cancelled
+//   M15 a signed orders-only visit takes the latest-signed slot
+//   M16 the route sends it to Awaiting Billing
+//   M17 the route publishes to the portal
+//   M18 the route signs an empty visit
+//   M19 the route signs a visit that now has a note
+const roles = require('../clinicalRoles');
+
+test('the orders-only attestation names the live orders, is never billable, and keeps its own wording', () => {
+  const a = clinicalRepo.buildOrdersOnlyAttestation({
+    id: 'a1', record: { clientId: 'c1', encounterUuid: 'oo', diagnoses: [{ code: 'I10' }] },
+    orders: [{ id: 'o1', orderReference: 'GFC-ORD-AAA', status: 'ordered' }, { id: 'o2', orderReference: 'GFC-ORD-BBB', status: 'cancelled' }],
+    actor: { id: 'p1', name: 'Bethel', npi: '1234567893' }
+  });
+  assert.equal(a.ordersOnly, true);
+  assert.equal(a.billable, false);
+  assert.deepStrictEqual(a.orderIds, ['o1'], 'a cancelled order was not signed for');
+  assert.deepStrictEqual(a.orderReferences, ['GFC-ORD-AAA']);
+  assert.deepStrictEqual(a.serviceCodes, []);
+  assert.deepStrictEqual(a.diagnosisCodes, ['I10']);
+  assert.equal(a.attestationText, clinicalRepo.ORDERS_ONLY_ATTESTATION_TEXT);
+  assert.ok(clinicalRepo.isEncounterClosed(a), 'it reads as signed everywhere a note signature does');
+  const block = clinicalRepo.buildStructuredNote({ attestation: a, addenda: [], record: {} });
+  assert.match(JSON.stringify(block), /orders only \(not a billing signature\)/);
+});
+
+test('any licensed clinician signs orders; a coordinator and read-only staff do not', () => {
+  for (const r of ['provider', 'rn', 'lcsw', 'lmsw']) {
+    assert.equal(roles.canSignOrdersOnly({ id: 'u', role: 'user', clinicalRole: r, hasClinicalAccess: true }), true, r);
+  }
+  assert.equal(roles.canSignOrdersOnly({ id: 'u', role: 'user', clinicalRole: 'coordinator', hasClinicalAccess: true }), false);
+  assert.equal(roles.canSignOrdersOnly({ id: 'u', role: 'user', clinicalRole: 'readOnly', hasClinicalAccess: true }), false);
+});
+
+const inboxOf = (viewer, records, orders, attestations = []) => inbox.buildInbox({
+  viewer, encounterRecords: records, attestations, orders, carePlanClients: [], visitLogs: []
+}).items;
+test('the inbox asks for the signature while a live order is on it, and stops once signed', () => {
+  const rec = { clientId: 'c1', encounterUuid: 'oo', ordersOnly: true, updatedAt: '2026-11-30T10:00:00Z', diagnoses: [{ code: 'I10' }], renderingProvider: { id: 'p1' } };
+  const live = [{ id: 'o1', encounterUuid: 'oo', status: 'ordered' }];
+  const it = inboxOf(provider, [rec], live).filter(i => i.kind === 'orders_only_unsigned');
+  assert.equal(it.length, 1);
+  assert.equal(it[0].actionable, true);
+  assert.equal(it[0].waitingOn, 'you');
+  assert.equal(it[0].label, 'Orders to sign');
+  assert.match(it[0].detail, /1 order, 1 diagnosis/);
+  assert.equal(inboxOf(provider, [rec], [{ ...live[0], status: 'cancelled' }]).filter(i => i.kind === 'orders_only_unsigned').length, 0, 'an empty one waits on nobody');
+  assert.equal(inboxOf(provider, [rec], live, [{ encounterUuid: 'oo', signedAt: '2026-11-30T11:00:00Z' }]).filter(i => i.kind === 'orders_only_unsigned').length, 0);
+  const coordinator = { id: 'p1', role: 'user', clinicalRole: 'coordinator', hasClinicalAccess: true };
+  assert.equal(inboxOf(coordinator, [rec], live).find(i => i.kind === 'orders_only_unsigned').actionable, false);
+  assert.equal(inboxOf({ ...provider, id: 'p2' }, [rec], live).find(i => i.kind === 'orders_only_unsigned').waitingOn, 'the ordering clinician');
+});
+
+test('a signed orders-only visit never takes the latest-signed slot', () => {
+  const p = orderReq.orderPlacementTargets({
+    records: [
+      { clientId: 'c1', encounterUuid: 'real', date: '2026-11-20', note: { assessment: 'x' }, diagnoses: [{ code: 'I10' }] },
+      { clientId: 'c1', encounterUuid: 'oo', date: '2026-11-29', ordersOnly: true, diagnoses: [{ code: 'E11.9' }] }
+    ],
+    attestations: [
+      { encounterUuid: 'real', signedAt: '2026-11-20T12:00:00Z', diagnosisCodes: ['I10'] },
+      { encounterUuid: 'oo', signedAt: '2026-11-29T12:00:00Z', ordersOnly: true, diagnosisCodes: ['E11.9'] }
+    ],
+    clientId: 'c1'
+  });
+  assert.deepStrictEqual(p.targets.map(t => t.encounterUuid), ['real']);
+  assert.equal(p.targets[0].afterSigning, true);
+});
+
+const SIGN_ROUTE = routeBody("app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders'");
+test('route: signs orders only, closes as No Charge, and never publishes or bills', () => {
+  assert.match(SIGN_ROUTE, /requireClinicalWrite/);
+  assert.match(SIGN_ROUTE, /if \(!clinicalRoles\.canSignOrdersOnly\(req\.user\)\)/);
+  assert.match(SIGN_ROUTE, /if \(!\(ctx\.record\.ordersOnly === true && !ctx\.record\.note\)\) \{/);
+  assert.match(SIGN_ROUTE, /ORDERS_ONLY_NOTHING_TO_SIGN/);
+  assert.match(SIGN_ROUTE, /if \(!\(req\.body \|\| \{\}\)\.attest\)/);
+  assert.match(SIGN_ROUTE, /billingStatus: clinicalRepo\.BILLING_STATUS\.NO_CHARGE,/);
+  assert.match(SIGN_ROUTE, /clinicalRepo\.buildOrdersOnlyAttestation\(/);
+  assert.match(SIGN_ROUTE, /await syncStructuredNote\(/);
+  for (const banned of ['AWAITING_BILLING', 'publishEncounterToPortal', 'fileSignedNotePdf', 'postEncounterCharges', 'autoStartMdmExtraction', 'buildAvsSnapshot']) {
+    assert.ok(!SIGN_ROUTE.includes(banned), `the orders-only signature does not ${banned}`);
+  }
+});
+
+test('page: the Sign Orders card shows only what the server allows, on the panel and the encounter', () => {
+  const card = fnBody(PAGE, 'const SignOrdersCard = (', '\n    };\n');
+  assert.match(card, /api\.signOrdersOnly\(clientId, encounterUuid\)/);
+  assert.match(card, /\{canSign \? \(/);
+  assert.match(card, /disabled=\{!attest \|\| busy\}/);
+  const panel = fnBody(PAGE, 'const NewOrderPanel = (', '\n    };\n');
+  assert.match(panel, /canSign=\{!!placement\.canSignOrdersOnly\}/);
+  assert.match(PAGE, /canSign=\{!!d\.canSignOrdersOnly\}/);
+  assert.match(PAGE, /\{!locked && !d\.ordersOnly && ns\.status === 'draft' && na\.canEdit && na\.canSign !== false && \(/, 'no Sign & Submit on an orders-only visit');
+});

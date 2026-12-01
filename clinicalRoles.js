@@ -358,6 +358,12 @@ const canCoSignEncounter = (user) => CO_SIGN_ROLES.includes(resolveClinicalRole(
 // participation and review. It never changes who bills, so it is open to every
 // licensed clinical role; unlicensed read-only staff cannot attest a note.
 const canCoSignNote = (user) => LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user));
+// Signing an ORDERS-ONLY visit closed (owner, 2026-11-30, "like Epic"). It
+// attests the orders on it and bills nothing, so any licensed clinical role
+// signs it and no addendum follows. A care coordinator and read-only staff do
+// not: a coordinator prepares and a licensed clinician signs, the same rule the
+// note's own signature follows.
+const canSignOrdersOnly = (user) => LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user));
 // BILLING (owner, 2026-09-29): after a clinician signs, the codes, the modifiers
 // and the place of service belong to billing, and billing submits the claim.
 // Until a dedicated billing role exists (B-series `hasBillingAccess`), billing
@@ -739,6 +745,7 @@ module.exports = {
   evaluateEncounterSignature,
   CO_SIGN_ROLES,
   canCoSignEncounter,
+  canSignOrdersOnly,
   canCoSignNote,
   canSubmitBilling,
   canEditOrderDestination,

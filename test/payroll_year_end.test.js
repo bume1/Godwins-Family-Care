@@ -302,3 +302,47 @@ test('once the forms are released, the Jan 2 build stays quiet', async () => {
   } finally { srv.close(); }
   assert.equal(mail.length, before);
 });
+
+// Owner report, 2026-11-30: the "tax source changed" email read as though a
+// rate had changed and told her to "approve a new table" that did not exist.
+test('a watched page changing sends a plain email that says nothing in pay moved and opens Tax Tables', async () => {
+  const { app, mail } = harness('own');
+  const srv = app.listen(0);
+  try {
+    const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/payroll/automation/tax-source-changed`, { method: 'POST', headers: { 'X-GFC-Payroll-Key': 'k'.repeat(40), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'Georgia DOL unemployment tax FAQ', url: 'https://dol.georgia.gov/faqs-employers/employers-faqs-unemployment-insurance', hash: 'abc', jurisdiction: 'GA' }) });
+    assert.equal(r.status, 200);
+  } finally { srv.close(); }
+  const note = mail.find(m => m[0] === 'payroll_tax_source_changed');
+  assert.ok(note, 'the owner is told');
+  const t = note[4];
+  assert.match(t.subject, /Georgia DOL unemployment tax FAQ page changed/);
+  assert.match(t.body, /Georgia unemployment tax/, 'says what the page decides');
+  assert.match(t.body, /does not always mean a rate changed/);
+  assert.match(t.body, /Nothing in payroll has changed/);
+  assert.match(t.body, /Show Figures/);
+  assert.match(t.body, /Settings/, 'an unemployment page points at GFC\'s own rate');
+  assert.doesNotMatch(t.body, /approve a new table before they apply/, 'the old wording is gone');
+  assert.match(t.ctaUrl, /\/payroll#tables$/);
+  assert.equal(t.ctaLabel, 'Open Tax Tables');
+  assert.ok(t.body.split('\n\n').length >= 5, 'short paragraphs, one step each');
+});
+
+test('a state page served from payrollStateSources still gets a plain "covers" line', () => {
+  const n = T.sourceChangeNotice({ source: 'Texas: Your 2026 Tax Rates', url: 'https://www.twc.texas.gov/programs/unemployment-tax/your-tax-rates', jurisdiction: 'TX' });
+  assert.match(n.body, /covers Texas unemployment tax/);
+  const w = T.sourceChangeNotice({ source: 'Alabama withholding', url: 'https://www.revenue.alabama.gov/individual-corporate/withholding-tax/', jurisdiction: 'AL' });
+  assert.match(w.body, /covers Alabama income tax withholding/);
+  assert.doesNotMatch(w.body, /Settings/);
+});
+
+test('Georgia DOL is watched on its unemployment FAQ, not the general employer landing page', () => {
+  const ga = T.sourcesFor([]).sources.filter(s => s.jurisdiction === 'GA');
+  assert.ok(!ga.some(s => s.url === 'https://dol.georgia.gov/employers'), 'the landing page changes with every news post');
+  assert.ok(ga.some(s => /employers-faqs-unemployment-insurance/.test(s.url)));
+  // The watcher keys its saved fingerprint on the name; reusing the old name
+  // on a new URL would alert once on the switch.
+  assert.ok(!ga.some(s => s.name === 'Georgia DOL employer tax'));
+  const gs = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'payroll_automations.gs'), 'utf8');
+  assert.doesNotMatch(gs, /dol\.georgia\.gov\/employers'/, 'the script fallback matches');
+});

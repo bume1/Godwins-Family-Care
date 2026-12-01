@@ -20,7 +20,8 @@ const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'
 test('every source carries a Drive file id and a transcribed-from version', () => {
   for (const s of Object.values(SOURCES)) {
     assert.match(s.driveFileId, /^[A-Za-z0-9_-]{20,}$/, s.key);
-    assert.match(s.transcribedFromVersion, /^\d+\.\d+$/, s.key);
+    // A live Google Doc (the Team Directory) has no version to pin; a file does.
+    if (s.mimeType !== 'application/vnd.google-apps.document') assert.match(s.transcribedFromVersion, /^\d+\.\d+$/, s.key);
   }
   assert.match(driveViewUrl('CLINICAL_MANUAL'), /^https:\/\/drive\.google\.com\/file\/d\/1LBCQ/);
   assert.throws(() => ref('NOPE', '1'), /Unknown onboarding source/);

@@ -29,6 +29,7 @@ const KINDS = Object.freeze({
   CARE_PLAN_CO_SIGN: 'care_plan_co_sign',
   VISIT_LOG_REVIEW: 'visit_log_review',
   ENCOUNTER_UNSIGNED: 'encounter_unsigned',
+  ORDERS_ONLY_UNSIGNED: 'orders_only_unsigned',
   ENCOUNTER_AWAITING_BILLING: 'encounter_awaiting_billing',
   INTERNAL_REFERRAL: 'internal_referral',
   PHONE_CALL: 'phone_call',
@@ -41,6 +42,7 @@ const KIND_LABELS = Object.freeze({
   [KINDS.CARE_PLAN_CO_SIGN]: 'Care plan awaiting provider signature',
   [KINDS.VISIT_LOG_REVIEW]: 'Caregiver note awaiting review',
   [KINDS.ENCOUNTER_UNSIGNED]: 'Encounter documented but not signed',
+  [KINDS.ORDERS_ONLY_UNSIGNED]: 'Orders to sign',
   [KINDS.ENCOUNTER_AWAITING_BILLING]: 'Signed note awaiting billing',
   [KINDS.INTERNAL_REFERRAL]: 'Referral from the team',
   [KINDS.PHONE_CALL]: 'Phone call to document',
@@ -68,6 +70,7 @@ const viewerAbilities = (viewer) => ({
   canCoSignCarePlan: clinicalRoles.canCoSignCarePlan(viewer),
   canReviewNotes: clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.NURSING_NOTE),
   canSignBillable: clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.SIGN_BILLABLE_ENCOUNTER),
+  canSignOrdersOnly: clinicalRoles.canSignOrdersOnly(viewer),
   canSubmitBilling: clinicalRoles.canSubmitBilling(viewer)
 });
 
@@ -198,11 +201,28 @@ const buildInbox = ({
     if (r.coSignStatus === 'pending') continue;          // already listed above
     if (attByUuid.has(String(r.encounterUuid))) continue; // signed
     if (r.noteStatus === 'voided') continue;              // a discarded draft waits on nobody
-    // An orders-only visit (2026-11-22) holds orders, not a note: there is
-    // nothing to sign. Once somebody writes a note on it, it is a visit again.
-    if (r.ordersOnly === true && !r.note) continue;
     const renderedById = r.renderingProvider && r.renderingProvider.id;
     const isMine = !!v.id && !!renderedById && String(v.id) === String(renderedById);
+    // An orders-only visit (2026-11-22) holds orders, not a note. Since
+    // 2026-11-30 its ORDERS are signed to close it ("like Epic"), so it waits on
+    // the clinician who opened it, but only while it holds a live order: an
+    // empty one is deleted, not signed, and waits on nobody. Once somebody
+    // writes a note on it, it is a visit again and listed below as one.
+    if (r.ordersOnly === true && !r.note) {
+      const live = (orders || []).filter(o => o && String(o.encounterUuid) === String(r.encounterUuid) && String(o.status || '') !== 'cancelled');
+      if (!live.length) continue;
+      const dx = (r.diagnoses || []).length;
+      items.push(item({
+        kind: KINDS.ORDERS_ONLY_UNSIGNED,
+        id: r.encounterUuid, clientId: r.clientId, patientName: nameOf(r.clientId),
+        encounterUuid: r.encounterUuid,
+        at: r.updatedAt || r.date,
+        actionable: isMine && v.canSignOrdersOnly,
+        waitingOn: isMine ? 'you' : 'the ordering clinician',
+        detail: `${live.length} order${live.length === 1 ? '' : 's'}, ${dx} diagnos${dx === 1 ? 'is' : 'es'}. Sign the orders to close this orders-only visit.`
+      }));
+      continue;
+    }
     items.push(item({
       kind: KINDS.ENCOUNTER_UNSIGNED,
       id: r.encounterUuid, clientId: r.clientId, patientName: nameOf(r.clientId),

@@ -128,7 +128,7 @@ const legacySync = require('../legacySync');
 
 test('the ROI patient confirmation is in the house style and names no client', () => {
   const html = legacySync.buildPatientEmailHtml('Ada Bell');
-  assert.match(html, /Godwins-llc-3\.png/, 'the header logo should be present');
+  assert.match(html, /\/brand\/logo-full-white-trimmed\.png/, 'the header logo should be present');
   assert.match(html, /The Godwins Family Care Team/, 'the signature block should be present');
   // It reaches the patient, so it says support@ like every other client email.
   assert.ok(!html.includes('info@'), 'the retired info@ address must not appear');
@@ -145,7 +145,7 @@ test('the ROI admin email keeps the reference and every filename', () => {
   assert.match(html, /tok_abc123/, 'the reference is what staff match the PDF against');
   assert.match(html, /ROI_Bell_Emory\.pdf/);
   assert.match(html, /ROI_Bell_Piedmont\.pdf/, 'every provider file must be listed, not just the first');
-  assert.match(html, /Godwins-llc-3\.png/);
+  assert.match(html, /\/brand\/logo-full-white-trimmed\.png/);
 });
 
 test('a single Drive link becomes the button; several are listed instead', () => {
@@ -348,7 +348,7 @@ const QUEUE_BUILDERS = (() => {
 
 const BASE = 'https://app.godwinsfamilycarellc.com';
 const houseMarkers = (html) => ({
-  logo: /Godwins-llc-3\.png/.test(html),
+  logo: /\/brand\/logo-full-white-trimmed\.png/.test(html),
   signature: /The Godwins Family Care Team/.test(html)
 });
 

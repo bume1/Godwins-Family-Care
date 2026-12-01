@@ -155,9 +155,8 @@ test('the app training and the office payroll SOP link the right Drive files (ow
   assert.strictEqual(p.url, 'https://drive.google.com/file/d/1Rm4Q9Qk0C6nRh_G4uvM8uWCGF3sB7FQD/view');
   assert.match(p.sections, /SOP-ACC-01.*SOP-ONB-01.*SOP-SIG-02/);
   assert.match(LC.entryFor('TRN-004').note, /SOP-SCH-01/, 'scheduling is still owed');
-  const set3 = LC.referenceRows().find(r => r.id === 'SOP Set 3');
-  assert.strictEqual(set3.policy.url, 'https://drive.google.com/file/d/15I0r9-OCLSQIdsLQwBFb4PuR1wTJ4QKY/view');
-  assert.match(set3.title, /admins and managers/);
+  // SOP Set 3 (Gusto records) is retired and no longer listed (owner, 2026-11-30).
+  assert.ok(!LC.referenceRows().some(r => r.id === 'SOP Set 3'));
 });
 
 test('the Staff Pay Guide sits on the pay setup step of every onboarding list (owner, 2026-11-11)', () => {

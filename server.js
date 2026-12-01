@@ -4552,6 +4552,49 @@ app.post('/api/website/contact', async (req, res) => {
   }
 });
 
+// ============== WEBSITE FEEDBACK FORM (owner, 2026-11-29) ==============
+// "Share your experience" on the public website: patients, families, partners
+// and veterans seen for a VA exam. Rules live in websiteFeedback.js. The row
+// is PHI (someone may type a health detail), so the office email is marked
+// PHI with a vague fallback, exactly as the contact form does. The Google
+// review link, once GOOGLE_REVIEW_URL is set, goes back to EVERY submitter:
+// Google bans offering it only to happy reviewers.
+const websiteFeedback = require('./websiteFeedback');
+const websiteFeedbackLimited = signups.makeLimiter({ max: 5, windowMs: 3600 * 1000 });
+const WEBSITE_FEEDBACK_DONE = 'Thank you. Your feedback reached our team, and we read every one.';
+app.post('/api/website/feedback', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const googleUrl = websiteFeedback.googleReviewUrl();
+    if (b.website) return res.json({ message: WEBSITE_FEEDBACK_DONE, googleReviewUrl: googleUrl }); // honeypot
+    const out = websiteFeedback.normalize(b);
+    if (!out.ok) return res.status(out.status).json({ error: out.error, code: out.code, missingFields: out.missingFields });
+    const ipKey = roiRepo.hashIp(clientIpFrom(req), JWT_SECRET);
+    if (websiteFeedbackLimited(ipKey)) return res.status(429).json({ error: 'Too many submissions from here. Please try again in an hour, or call the office.', code: 'FEEDBACK_RATE_LIMITED' });
+    const row = { id: uuidv4(), ...out.row, at: new Date().toISOString(), ipHash: ipKey, source: 'website_feedback' };
+    const rows = (await db.get('website_feedback')) || [];
+    rows.push(row);
+    await db.set('website_feedback', rows);
+    await logActivity('public', 'Website visitor', 'website_feedback_received', 'website_feedback', row.id, { who: row.who, rating: row.rating });
+    const headline = row.who === 'veteran' ? 'New veteran feedback from the website' : 'New feedback from the website';
+    const full = emailTemplates.renderGfcEmail({ headline, paragraphs: [row.comments || '(No comments, rating only.)'], fields: websiteFeedback.officeFields(row) });
+    sendEmail(config.ROI_ADMIN_EMAIL, headline, full.text, { htmlBody: full.html, phi: true })
+      .then(r => (r && r.success === false) ? Promise.reject(new Error(r.error || 'refused')) : r)
+      .catch(() => {
+        const vague = emailTemplates.renderGfcEmail({
+          headline,
+          paragraphs: ['Someone left feedback through the website. The comments could not be emailed; read them in the app.', `Reference: ${row.id}`],
+        });
+        return sendEmail(config.ROI_ADMIN_EMAIL, headline, vague.text, { htmlBody: vague.html });
+      })
+      .catch(err => console.error('Website feedback notice error (non-fatal):', err.message));
+    res.json({ message: WEBSITE_FEEDBACK_DONE, id: row.id, googleReviewUrl: googleUrl });
+  } catch (error) {
+    console.error('Website feedback error:', error);
+    res.status(500).json({ error: 'Something went wrong. Please try again or call the office.' });
+  }
+});
+
 // ============== VETERANS: IME ROSTER + CLINIC CHECK-IN (owner, 2026-10-30) ==============
 // The clinic iPad at /veterans, and the roster it matches against. The rules
 // live in veteranRoster.js. A veteran signs in with name, date of birth and
@@ -15521,6 +15564,10 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       notesError,
       record, state: encounterStateOf(record, ctx.attestation), closed: ctx.closed,
       prescriptions: ctx.prescriptions, orders: (ctx.orders || []).map(o => orderForViewer(o, req.user)), attestation: ctx.attestation, addenda: ctx.addenda,
+      // An orders-only visit is signed closed with its orders (2026-11-30).
+      // The server answers who may; the page only draws it.
+      ordersOnly: record.ordersOnly === true && !record.note,
+      canSignOrdersOnly: clinicalRoles.canSignOrdersOnly(req.user) && clinicalRoles.canClinicalWrite(req.user),
       // Readiness as it applies to THIS viewer: an RN's or LMSW's signature is
       // an author signature and is held to the note-only gate; everyone else,
       // and the clinician addendum, to the full one.
@@ -16409,6 +16456,73 @@ app.post('/api/clinical/patients/:clientId/encounters/orders-only', authenticate
   }
 });
 
+// ── Signing an orders-only visit closed (owner, 2026-11-30, "like Epic") ───
+// The signature is on the ORDERS: an orders-only visit has no note and bills
+// nothing, so this is NOT the note's Sign route. No note check, no billing
+// gate, no vitals, no portal publish, no signed-note PDF, no visit summary.
+// It writes an attestation into the same store a note's signature uses, so
+// everything that reads "signed" (closed, not deletable, out of the inbox and
+// the open coding queue) reads it the same way, and it is No Charge, so it
+// never waits in Awaiting Billing. The OpenEMR copy is the structured note's
+// attestation block, soft-fail: a failed EMR write never voids the signature.
+app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authenticateToken, requireClinicalWrite, async (req, res) => {
+  try {
+    if (!clinicalRoles.canSignOrdersOnly(req.user)) {
+      return res.status(403).json({ error: 'A licensed clinician signs orders. A care coordinator prepares them, and read-only staff cannot sign.', code: 'ORDERS_SIGN_NOT_PERMITTED' });
+    }
+    const ctx = await loadEncounterContext(req, res, { createRecord: false });
+    if (!ctx) return;
+    if (!ctx.record) return res.status(404).json({ error: 'Encounter not found', code: 'ENCOUNTER_NOT_FOUND' });
+    if (ctx.closed) return res.status(409).json({ error: `Already signed and closed ${ctx.attestation.signedAt} by ${(ctx.attestation.signedBy || {}).name || 'a clinician'}`, code: 'ENCOUNTER_CLOSED' });
+    if (ctx.record.noteStatus === clinicalNotes.NOTE_STATUS.VOIDED) {
+      return res.status(409).json({ error: 'This visit was deleted and cannot be signed.', code: 'NOTE_VOIDED' });
+    }
+    // Once a note is written on it, it is a visit like any other and is signed
+    // with its note, through Sign & Submit.
+    if (!(ctx.record.ordersOnly === true && !ctx.record.note)) {
+      return res.status(409).json({ error: 'This is not an orders-only visit. Sign it with its note, using Sign & Submit.', code: 'ORDERS_ONLY_NOT_APPLICABLE' });
+    }
+    const live = (ctx.orders || []).filter(o => o && String(o.status || '') !== 'cancelled');
+    if (!live.length) {
+      return res.status(409).json({ error: 'There are no orders on this visit to sign. Delete the visit instead.', code: 'ORDERS_ONLY_NOTHING_TO_SIGN' });
+    }
+    if (!(req.body || {}).attest) return res.status(400).json({ error: 'Confirm the statement to sign the orders.', code: 'SIGN_NO_ATTEST' });
+    const attestation = clinicalRepo.buildOrdersOnlyAttestation({ id: uuidv4(), record: ctx.record, orders: live, actor: ctx.actor });
+    attestation.signedByClinicalRole = clinicalRoles.resolveClinicalRole(req.user);
+    const atts = await loadRows('encounter_attestations');
+    atts.push(attestation);
+    await db.set('encounter_attestations', atts);
+    const record = {
+      ...ctx.record,
+      noteStatus: clinicalNotes.NOTE_STATUS.SIGNED,
+      closedAt: attestation.signedAt, updatedAt: attestation.signedAt,
+      coSignStatus: 'not_required',
+      billingStatus: clinicalRepo.BILLING_STATUS.NO_CHARGE,
+      noChargeReason: 'Orders only, nothing to bill.',
+      chargesPosted: false, chargeError: null
+    };
+    const warnings = [...attestation.warnings];
+    const syncWarning = await syncStructuredNote(ctx.emr, ctx.client, record);
+    if (syncWarning) warnings.push(syncWarning);
+    await saveBillingRecord(ctx.rows, record);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'orders_only_signed', 'client', ctx.client.id, {
+      encounterUuid: ctx.encounterUuid, attestationId: attestation.id,
+      orderIds: attestation.orderIds, orderReferences: attestation.orderReferences, diagnoses: attestation.diagnosisCodes
+    });
+    res.json({
+      message: `Orders signed. This orders-only visit is closed and bills nothing.`,
+      attestation, state: 'signed',
+      billingStatus: clinicalRepo.deriveBillingStatus(record, attestation),
+      warnings
+    });
+  } catch (error) {
+    console.error('Orders-only sign error:', error);
+    const f = clinicalRepo.emrFailureResponse(error) ||
+      { status: 500, body: { error: `The orders were not signed: ${error.message}`, code: 'ORDERS_SIGN_FAILED' } };
+    res.status(f.status).json(f.body);
+  }
+});
+
 app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authenticateToken, requireClinicalWrite, async (req, res) => {
   let inFlightKey = null;
   try {
@@ -16832,6 +16946,17 @@ app.get('/api/clinical/patients/:clientId/orders', authenticateToken, requireCli
             const [recs, atts] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
             const t = todaysOrdersOnlyVisit(recs, atts, client.id, practiceToday());
             return t ? t.encounterUuid : null;
+          })(),
+          // Signing an orders-only visit closed (2026-11-30): who may, and
+          // which ones already are, so an order row can say its orders were
+          // signed without the page deciding anything.
+          canSignOrdersOnly: clinicalRoles.canSignOrdersOnly(req.user) && clinicalRoles.canClinicalWrite(req.user),
+          ordersOnlySigned: await (async () => {
+            const [recs, atts] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
+            return recs.filter(r => r && r.clientId === client.id && r.ordersOnly === true && !r.note).map(r => {
+              const a = atts.find(x => x && x.encounterUuid === r.encounterUuid && x.signedAt);
+              return a ? { encounterUuid: r.encounterUuid, signedAt: a.signedAt, signedByName: (a.signedBy && a.signedBy.name) || null } : null;
+            }).filter(Boolean);
           })(),
           emptyReason: client.openEmrPatientId ? p.emptyReason : 'NOT_LINKED',
           orderTypes: clinicalRepo.ORDER_TYPES, orderPriorities: clinicalRepo.ORDER_PRIORITIES,
@@ -22883,6 +23008,50 @@ async function persistEnrollmentPacketToDrive(client) {
   }
 }
 
+// What still stands between a client and "intake complete". ONE answer, read
+// by the client's own Submit and by the office finishing the intake for them,
+// so the two can never disagree about what complete means. null = nothing.
+function intakeSubmitBlockers(client) {
+  const serviceLine = client.serviceLine || 'PHC';
+  const consents = client.consents || {};
+  // Required consents for the service line must all be satisfied
+  // (signed in-app OR signed_offline — Scope B1).
+  const missingConsents = requiredConsentTypes(serviceLine).filter(t => !isConsentSatisfied(consents[t]));
+  if (missingConsents.length) {
+    return { error: 'Required consents are not all signed yet.', code: 'CONSENTS_INCOMPLETE', missingConsents };
+  }
+  // Minimal required intake fields (DOB once + a primary contact).
+  const intake = client.intake || {};
+  const fieldErrors = validateClientCoreFields(intake);
+  if (Object.keys(fieldErrors).length) {
+    return { error: 'Some intake details need correcting.', code: 'INTAKE_INVALID', fieldErrors };
+  }
+  const missingFields = [];
+  if (!intake.dob) missingFields.push('dob');
+  if (!(intake.primaryContact && intake.primaryContact.name)) missingFields.push('primaryContact.name');
+  if (missingFields.length) {
+    return { error: 'Required intake details are missing.', code: 'INTAKE_INCOMPLETE', missingFields };
+  }
+  return null;
+}
+
+// The office finishing the intake WITH a family (owner, 2026-12-01: "our
+// coordinators can help them do it on the back end"). When a staff edit or a
+// paper signature leaves nothing outstanding, the client moves to Intake
+// complete (Ready for review) exactly as if they had pressed Submit, and the
+// record says who completed it. Approving stays its own deliberate act.
+// Mutates `client`; returns true when it moved. The caller saves.
+function completeIntakeIfReady(client, actor) {
+  if (client.enrollmentStatus && client.enrollmentStatus !== 'intake_pending') return false;
+  if (intakeSubmitBlockers(client)) return false;
+  const at = new Date().toISOString();
+  const intake = client.intake || {};
+  client.enrollmentStatus = 'intake_complete';
+  client.intake = { ...intake, submittedAt: at, age: deriveAge(intake.dob) };
+  client.intakeCompletedBy = { kind: 'staff', id: actor.id, name: actor.name || actor.email || null, at };
+  return true;
+}
+
 // POST /api/gfc/intake/submit — validate required consents + intake, then flip
 // intake_pending → intake_complete and unlock the portal.
 app.post('/api/gfc/intake/submit', authenticateToken, requireClientForIntake, async (req, res) => {
@@ -22892,32 +23061,9 @@ app.post('/api/gfc/intake/submit', authenticateToken, requireClientForIntake, as
 
     const client = users[idx];
     const serviceLine = client.serviceLine || 'PHC';
-    const consents = client.consents || {};
-
-    // Required consents for the service line must all be satisfied
-    // (signed in-app OR signed_offline — Scope B1).
-    const required = requiredConsentTypes(serviceLine);
-    const missingConsents = required.filter(t => !isConsentSatisfied(consents[t]));
-    if (missingConsents.length) {
-      return res.status(400).json({
-        error: 'Required consents are not all signed yet.',
-        code: 'CONSENTS_INCOMPLETE',
-        missingConsents
-      });
-    }
-
-    // Minimal required intake fields (DOB once + a primary contact).
+    const blocked = intakeSubmitBlockers(client);
+    if (blocked) return res.status(400).json(blocked);
     const intake = client.intake || {};
-    const fieldErrors = validateClientCoreFields(intake);
-    if (Object.keys(fieldErrors).length) {
-      return res.status(400).json({ error: 'Some intake details need correcting.', code: 'INTAKE_INVALID', fieldErrors });
-    }
-    const missingFields = [];
-    if (!intake.dob) missingFields.push('dob');
-    if (!(intake.primaryContact && intake.primaryContact.name)) missingFields.push('primaryContact.name');
-    if (missingFields.length) {
-      return res.status(400).json({ error: 'Required intake details are missing.', code: 'INTAKE_INCOMPLETE', missingFields });
-    }
 
     // Flip the gate. (Already-complete/enrolled stays as-is.)
     if (client.enrollmentStatus === 'intake_pending' || !client.enrollmentStatus) {
@@ -23562,6 +23708,99 @@ app.post('/api/gfc/admin/assessments/:id/convert', authenticateToken, requireEnr
     res.json({ assessment: assessments.staffRow(rows[idx]), clientId: cid });
   } catch (error) {
     console.error('Assessment convert error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── Giving a converted patient their own way in (owner, 2026-12-01) ───────
+// Converting a free assessment creates the client with a placeholder login,
+// and the user form hides the email box on a placeholder, so there was no
+// direct way to let the patient start their intake online. This is that way:
+// the office enters the patient's email OR mobile number, and the patient is
+// sent a link to choose their own password. No password is ever emailed or
+// texted, and nobody in the office ever knows it. Signing in opens the
+// enrollment intake, because the client is at Intake pending.
+// A patient whose POA will do the intake does not need this: the office links
+// the POA as a family account instead (SOP-ONB-02).
+function portalAccessEmail(user, url) {
+  const name = (user.preferredName || user.name || 'there').split(' ')[0];
+  const paragraphs = [
+    `Your ${config.BRAND.COMPANY_NAME} portal account is ready.`,
+    'Use the button below to choose your password. Once you sign in, the portal walks you through your enrollment forms and consents. You can stop and come back at any time.',
+    `The link works once and expires in 24 hours. If it runs out, or you would rather do your forms with us by phone, call us on ${consentText.ORG.phone}.`
+  ];
+  const htmlBody = emailTemplates.renderGfcEmail({ greeting: name, headline: 'Start your enrollment', paragraphs, ctaUrl: url, ctaLabel: 'Choose Your Password' }).html;
+  return { subject: `Your ${config.BRAND.COMPANY_NAME} portal account is ready`, text: `Hi ${name},\n\n${paragraphs.join('\n\n')}\n\n${url}`, htmlBody };
+}
+
+app.post('/api/gfc/admin/enrollment/:clientId/portal-access', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const email = String(body.email || '').trim();
+    const rawPhone = String(body.phone || '').trim();
+    if (!email === !rawPhone) {
+      return res.status(400).json({ error: 'Enter the email address or the mobile number they will sign in with (one, not both).', code: 'PORTAL_ACCESS_CHANNEL_REQUIRED' });
+    }
+    const users = await getUsers();
+    const idx = users.findIndex(u => u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found' });
+    const client = users[idx];
+    // Only a patient with no way in of their own. Anyone who already signs in
+    // is helped with Account Recovery (a reset link), not a second login.
+    if (!familyLinks.isPlaceholderEmail(client.email) || client.loginPhone) {
+      return res.status(409).json({ error: `${client.name || 'This patient'} can already sign in. Use Account Recovery to send them a reset link instead.`, code: 'PORTAL_ACCESS_EXISTS' });
+    }
+    let channel;
+    if (email) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address.', code: 'EMAIL_INVALID' });
+      // Case-blind, because sign-in is.
+      const holder = users.find((u, i) => i !== idx && u.email && u.email.toLowerCase() === email.toLowerCase());
+      if (holder) {
+        const msg = holder.role === config.ROLES.FAMILY
+          ? `${holder.name || 'A family member'} already signs in with that email. If they are doing the forms for the patient, link them as a family member instead.`
+          : 'Another account already uses that email address.';
+        return res.status(400).json({ error: msg, code: 'EMAIL_IN_USE' });
+      }
+      client.email = email;
+      channel = 'email';
+    } else {
+      const checked = phoneLogin.checkLoginPhone({ users, raw: rawPhone, role: client.role, userId: client.id });
+      if (checked.error) return res.status(checked.status).json({ error: checked.error, code: checked.code });
+      client.loginPhone = checked.value;
+      if (!client.phone) client.phone = quoSms.prettyPhone(checked.value);
+      channel = 'sms';
+    }
+    client.noLogin = false;
+    client.hasPortalLogin = true;
+    client.portalAccessGivenBy = { id: req.user.id, name: req.user.name || req.user.email || null, at: new Date().toISOString(), channel };
+    users[idx] = client;
+    await db.set('users', users);
+    invalidateUsersCache();
+    await sessions.revokeAllForUser(client.id, 'portal_access_given');
+
+    // A link to choose their own password, the same 24-hour office link a
+    // phone welcome uses.
+    let sent;
+    if (channel === 'sms') {
+      sent = await sendPhoneWelcome(client);
+    } else {
+      const { token, record } = passwordSetLinks.buildLink({ userId: client.id, purpose: 'admin' });
+      const links = (await db.get(PASSWORD_SET_LINKS)) || [];
+      await db.set(PASSWORD_SET_LINKS, passwordSetLinks.addLink(links, record));
+      const mail = portalAccessEmail(client, `${await getAppBaseUrl()}/password-reset-${token}`);
+      const r = await sendEmail(client.email, mail.subject, mail.text, { htmlBody: mail.htmlBody });
+      sent = { ok: !!(r && r.success), error: r && !r.success ? (r.error || r.reason || 'not sent') : null };
+    }
+    await logActivity(req.user.id, req.user.name || req.user.email, 'portal_access_given', 'user', client.id, { channel, delivered: !!sent.ok });
+    const where = channel === 'sms' ? `texted ${quoSms.prettyPhone(client.loginPhone)}` : `emailed ${client.email}`;
+    res.json({
+      channel, delivered: !!sent.ok,
+      message: sent.ok
+        ? `Done. We ${where} a link to choose their password. It expires in 24 hours. Signing in takes them straight to their enrollment forms.`
+        : `The login is set up, but the link did not go (${sent.error}). Use Account Recovery on their record to send it again, or call them.`
+    });
+  } catch (error) {
+    console.error('Portal access error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -27456,9 +27695,9 @@ app.put('/api/gfc/admin/enrollment/:clientId/details', authenticateToken, requir
 
     const { nowStale } = commitEnrollmentSubmission({ client, priorClient, next, changed, emailChanged });
 
-    // Correcting the submission is NOT the client submitting it, so the
-    // enrollment status is deliberately left where it is. Approving stays its
-    // own deliberate act, by an admin, on its own button.
+    // When the office's edit leaves nothing outstanding, the intake is complete
+    // (owner, 2026-12-01). Approving stays its own deliberate act.
+    const intakeCompleted = completeIntakeIfReady(client, req.user);
     users[idx] = client;
     await db.set('users', users);
     invalidateUsersCache();
@@ -27468,8 +27707,10 @@ app.put('/api/gfc/admin/enrollment/:clientId/details', authenticateToken, requir
     await logActivity(req.user.id, req.user.name || req.user.email, 'client_details_updated', 'enrollment', client.id, {
       fields: changed, role: req.user.role, consentsNeedingResignature: nowStale
     });
+    if (intakeCompleted) await logActivity(req.user.id, req.user.name || req.user.email, 'intake_completed_by_staff', 'enrollment', client.id, { serviceLine: client.serviceLine || 'PHC' });
     res.json({
-      message: 'Submission saved', changed, consentsNeedingResignature: nowStale,
+      message: intakeCompleted ? 'Submission saved. Nothing is outstanding, so the intake is now complete and ready for review.' : 'Submission saved',
+      changed, consentsNeedingResignature: nowStale, intakeCompleted,
       client: { ...enrollmentDetail(client), canEdit: true }
     });
   } catch (error) {
@@ -27726,14 +27967,18 @@ app.post('/api/gfc/admin/enrollment/:clientId/consent/:type/offline', authentica
         ? { ...flag, consents: left, titles: left.map(t => (GFC_CONSENT_DEFS.find(d => d.type === t) || {}).title || t) }
         : null;
     });
+    // The last paper signature can be what finishes the intake (owner, 2026-12-01).
+    const intakeCompleted = completeIntakeIfReady(client, req.user);
     users[idx] = client;
     await db.set('users', users);
     invalidateUsersCache();
     await logActivity(req.user.id, req.user.name || req.user.email, 'consent_recorded_offline', 'consent', type, {
       clientId: client.id, signedAt: signedDate.toISOString(), scanFiled: !!scanUrl
     });
+    if (intakeCompleted) await logActivity(req.user.id, req.user.name || req.user.email, 'intake_completed_by_staff', 'enrollment', client.id, { serviceLine: client.serviceLine || 'PHC' });
     res.json({
-      message: 'Paper signature recorded', type, status: 'signed_offline',
+      message: intakeCompleted ? 'Paper signature recorded. Nothing is outstanding, so the intake is now complete and ready for review.' : 'Paper signature recorded',
+      intakeCompleted, type, status: 'signed_offline',
       signedAt: signedDate.toISOString(), scanFiled: !!scanUrl, scanUrl
     });
   } catch (error) {

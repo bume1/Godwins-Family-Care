@@ -401,6 +401,41 @@
     );
   };
 
+  // ── Giving a patient their own way in (owner, 2026-12-01) ──────────────
+  // A client converted from a free assessment, or added without an email,
+  // has no login. The office enters the patient's email OR mobile number and
+  // the server sends a link to choose their own password. Signing in opens
+  // their enrollment forms. A family member doing the forms instead is linked
+  // under Family & Contacts.
+  const GivePortalAccess = ({ client, onChanged }) => {
+    const [mode, setMode] = useState('email');
+    const [val, setVal] = useState('');
+    const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('');
+    const send = async () => {
+      setBusy(true); setMsg('');
+      const r = await req(`/api/gfc/admin/enrollment/${encodeURIComponent(client.id)}/portal-access`, { method: 'POST', body: mode === 'email' ? { email: val.trim() } : { phone: val.trim() } });
+      setBusy(false);
+      if (r.error) { setMsg(`Error: ${r.error}`); return; }
+      setMsg(r.message || 'Sent.'); setVal(''); onChanged && onChanged();
+    };
+    const name = client.name || 'this patient';
+    return (
+      <Block title="Give Portal Access">
+        <p className="text-sm text-gray-600 mb-2">{name} has no login yet. Enter their email or mobile number and we send them a link to choose a password. Signing in takes them straight to their enrollment forms. If a family member or POA will do the forms instead, link them under Family &amp; Contacts.</p>
+        <div className="flex gap-2 flex-wrap items-center">
+          <select className="input" style={{ maxWidth: 140 }} value={mode} onChange={e => { setMode(e.target.value); setVal(''); }}>
+            <option value="email">Email</option>
+            <option value="phone">Mobile number</option>
+          </select>
+          <input className="input" style={{ maxWidth: 280 }} type={mode === 'email' ? 'email' : 'tel'} autoComplete="off"
+            placeholder={mode === 'email' ? 'name@example.com' : '(555) 123-4567'} value={val} onChange={e => setVal(e.target.value)} />
+          <button type="button" className="btn btn-primary" disabled={busy || !val.trim()} onClick={send}>Send Login Link</button>
+        </div>
+        <Msg msg={msg} />
+      </Block>
+    );
+  };
+
   // ── The client's account, on their record ──────────────────────────────
   // Account & Login for one client. Each block saves only its own keys.
   const ClientAccountSection = ({ token, client, users, projects, me, onChanged, onDeleted }) => {
@@ -425,12 +460,13 @@
     const active = client.accountStatus !== 'inactive';
     return (
       <div>
+        {client.noLogin && client.role !== 'family' && <GivePortalAccess client={client} onChanged={onChanged} />}
         <Block title="Name and Contact">
           <div className="grid md:grid-cols-3 gap-x-4">
             <Field label="Name"><input className="input" value={basic.name} onChange={e => setBasic({ ...basic, name: e.target.value })} /></Field>
             <Field label="Email">
               {client.noLogin
-                ? <p className="text-sm text-gray-500 py-2">No login (placeholder). Their POA signs in with their own account, or turn on Sign In by Phone below.</p>
+                ? <p className="text-sm text-gray-500 py-2">No login (placeholder) yet. Use Give Portal Access above, or their POA signs in with their own account.</p>
                 : <input className="input" type="email" autoComplete="off" placeholder={client.emailIsPlaceholder ? 'None. They sign in by phone.' : ''} value={basic.email} onChange={e => setBasic({ ...basic, email: e.target.value })} />}
             </Field>
             <Field label="Phone"><input className="input" type="tel" value={basic.phone} onChange={e => setBasic({ ...basic, phone: e.target.value })} /></Field>

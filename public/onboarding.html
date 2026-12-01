@@ -1651,6 +1651,48 @@ const LIB_STATUS = { ready: ['Ready', 'p-COMPLETE'], needs: ['Needs material', '
 const LIB_FILTERS = [['all', 'All'], ['needs', 'Needs material'], ['write', 'Needs writing'], ['attach', 'Attach today'], ['caregiver', 'Caregivers'], ['ready', 'Ready'], ['office', 'Office signs off']];
 const SIGNOFF_LABEL = { ATTEST: 'Attest', COUNTERSIGN: 'Countersign', OBSERVED: 'Observed', CERTIFICATE: 'Certificate', NONE: 'None' };
 
+// The living inventory (owner, 2026-11-30): a Google Sheet the office keeps
+// beside this library. Sync applies the office's edits from the sheet, then
+// rewrites the sheet's "Inventory" tab from the app.
+const InventorySheetCard = ({ state, onChanged }) => {
+  const [link, setLink] = useState(''); const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [editing, setEditing] = useState(false);
+  const st = state || {}; const ls = st.lastSync;
+  const connect = async (value) => {
+    setBusy(true); setErr('');
+    try { await call('/api/onboarding/admin/library/inventory-sheet', { method: 'PUT', body: { link: value } }); setEditing(false); setLink(''); await onChanged(); }
+    catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const sync = async () => {
+    setBusy(true); setErr('');
+    try { await call('/api/onboarding/admin/library/inventory-sheet/sync', { method: 'POST' }); await onChanged(); }
+    catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="note" style={{ margin: '4px 0 10px', display: 'grid', gap: 6 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <b>Inventory sheet</b>
+        {st.sheetId && !editing ? <>
+          <a href={st.url} target="_blank" rel="noopener">Open the sheet</a>
+          <button className="btn sm" disabled={busy} onClick={sync}><i className="ti ti-refresh" />{busy ? 'Syncing…' : 'Sync With Sheet'}</button>
+          <button className="btn sm ghost" disabled={busy} onClick={() => setEditing(true)}>Change</button>
+        </> : <>
+          <input value={link} onChange={e => setLink(e.target.value)} placeholder="Paste the Google Sheet link" style={{ maxWidth: 360 }} />
+          <button className="btn sm" disabled={busy || !link.trim()} onClick={() => connect(link)}>Connect</button>
+          {st.sheetId && <button className="btn sm ghost" disabled={busy} onClick={() => connect('')}>Disconnect</button>}
+          {editing && <button className="btn sm ghost" onClick={() => setEditing(false)}>Cancel</button>}
+        </>}
+      </div>
+      <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>Edit the columns marked "(edit here)" in the sheet, then sync. Everything else in the sheet is written by the app.</div>
+      {ls && <div style={{ fontSize: 13 }}>Last synced {new Date(ls.at).toLocaleString()} by {ls.byName}: {ls.rowsWritten} trainings written, {ls.applied.length} sheet {ls.applied.length === 1 ? 'edit' : 'edits'} applied.
+        {(ls.unknownIds || []).length > 0 && <div className="err" style={{ marginTop: 4 }}>Rows the app does not know (ignored): {ls.unknownIds.join(', ')}</div>}
+        {(ls.badNextSteps || []).length > 0 && <div className="err" style={{ marginTop: 4 }}>Next step not recognised, so not applied: {ls.badNextSteps.map(b => `${b.id} "${b.value}"`).join(', ')}</div>}
+        {(ls.refused || []).length > 0 && <div className="err" style={{ marginTop: 4 }}>Refused: {ls.refused.map(b => `${b.id} (${b.error})`).join(', ')}</div>}
+      </div>}
+      {err && <div className="err">{err}</div>}
+    </div>
+  );
+};
+
 const Library = () => {
   const [d, setD] = useState(null); const [err, setErr] = useState(''); const [refs, setRefs] = useState({}); const [ok, setOk] = useState('');
   // ?module=<id> opens straight to that training's details (a person's Training tab links here).
@@ -1689,6 +1731,7 @@ const Library = () => {
       <div className="card-h"><h2>Training Library</h2><span>{d.modules.length} trainings · Clinical manual {d.manual.version ? `v${d.manual.version}` : '(could not be read)'}</span></div>
       {err && <div className="err">{err}</div>}{ok && <div className="ok">{ok}</div>}
       <div className="lib-tiles">{tiles.map(([n, l]) => <div key={l} className="lib-tile"><b>{n}</b><span>{l}</span></div>)}</div>
+      <InventorySheetCard state={d.inventorySheet} onChanged={load} />
       <details className="note" style={{ margin: '4px 0 10px' }}>
         <summary style={{ cursor: 'pointer', fontWeight: 600 }}>How a training module is built</summary>
         <ol style={{ margin: '8px 0 4px 18px' }}>

@@ -93,14 +93,15 @@ const RAW_SOURCES = Object.freeze({
     transcribedFromVersion: '2.5'
   }),
   // Training material sources (owner, 2026-11-10, Training Material Tracker).
+  // The GFC Team Directory replaced Team Roles v2, which Drive marks
+  // superseded (owner, 2026-11-30). The key stays so stored links follow it.
   TEAM_ROLES: Object.freeze({
     key: 'TEAM_ROLES',
-    title: 'Team Roles and Responsibilities',
+    title: 'GFC Team Directory',
     docNumber: 'GFC-ROLES',
-    driveFileId: '1Z6v89NQvbcY7yBmixo8hw-LIPQ3YE5yc',
-    mimeType: 'application/pdf',
-    folder: 'Onboarding Library / 00 All Employees',
-    transcribedFromVersion: '2.0'
+    driveFileId: '1zsNL57BkvscuQx5HJDbRvEs8mPgWMGA8v_teF5AnAU0',
+    mimeType: 'application/vnd.google-apps.document',
+    folder: 'Onboarding Library / 00 All Employees'
   }),
   ADMIN_MANUAL: Object.freeze({
     key: 'ADMIN_MANUAL',
@@ -177,6 +178,16 @@ const RAW_SOURCES = Object.freeze({
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
     transcribedFromVersion: '1.0'
+  }),
+  // Client intake, inquiry to clinical handoff, for the office (owner, 2026-12-01).
+  ADMIN_SOPS_SET9: Object.freeze({
+    key: 'ADMIN_SOPS_SET9',
+    title: 'Administrative SOPs Set 9: Client Intake, First Inquiry to Enrollment',
+    docNumber: 'GFC-ADMIN-SOP-S9',
+    driveFileId: '1Ih1d1GL-WrPctaIO9PUo1sWhYUlVctKKualDIcj7wUM',
+    mimeType: 'application/vnd.google-apps.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '1.1'
   }),
   STAFF_PAY_GUIDE: Object.freeze({
     key: 'STAFF_PAY_GUIDE',
