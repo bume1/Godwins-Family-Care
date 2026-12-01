@@ -46,6 +46,8 @@ const DEA = 'AB1234563';
 const prescriber = (extra = {}) => ({
   id: 'p1', name: 'Bethel Godwins', clinicalRole: 'provider', licenseLevel: 'FNP-BC', npi: '1234567893',
   prescriberCredential: 'NP', deaNumber: DEA, deaSchedules: ['CII', 'CIII', 'CIV', 'CV'], deaExpiresAt: '2028-01-31',
+  // 2026-11-30: a Georgia NP or PA needs a protocol / delegation agreement on file.
+  protocolNumber: 'TEST-PROTOCOL-1',
   ...extra
 });
 const ev = (user, drug, schedule, pdmp) => cs.evaluatePrescription({ user, drug, schedule, pdmp, today: TODAY });
@@ -392,8 +394,13 @@ test('the route reads the prescriber FRESH, not from the token', () => {
   // request — the rule POA status and clinicalRole already follow. Reading it
   // from the JWT would mean a narrowed credential still prescribing until the
   // next sign-in.
-  assert.match(SERVER_CODE, /const rxUsers = await getUsers\(\);\s*const prescriber = rxUsers\.find\(u => u && u\.id === req\.user\.id\) \|\| req\.user;/);
-  assert.match(SERVER_CODE, /controlled\.evaluatePrescription\(\{\s*user: prescriber/);
+  //
+  // 2026-11-30: the check runs against the prescriber of RECORD (the iPrescribe
+  // licence holder, else the person entering it), and both are read fresh from
+  // the user list on this request.
+  assert.match(SERVER_CODE, /const \[rxUsers, settings\] = await Promise\.all\(\[getUsers\(\), getClinicalSettings\(\)\]\);\s*const me = rxUsers\.find\(u => u && u\.id === req\.user\.id\) \|\| req\.user;\s*const holder = rxTransmission\.resolveLicenseHolder\(rxUsers, settings\);/);
+  assert.match(SERVER_CODE, /decideEntry\(\{\s*actor: me, licenseHolder: holder/);
+  assert.match(SERVER_CODE, /controlled\.evaluatePrescription\(\{\s*user: entry\.prescriberOfRecord/);
 });
 
 test('the route answers 403 for a SCOPE refusal and 400 for a bad submission', () => {
@@ -401,7 +408,7 @@ test('the route answers 403 for a SCOPE refusal and 400 for a bad submission', (
   // like that" — they are different problems with different fixes.
   const m = SERVER_CODE.match(/const scopeCodes = \[[\s\S]{0,300}?\];/);
   assert.ok(m, 'the scope codes must be named');
-  for (const code of ['APRN_SCHEDULE_II_PROHIBITED', 'PRESCRIBER_CREDENTIAL_UNKNOWN', 'DEA_NOT_ON_FILE', 'DEA_EXPIRED', 'DEA_SCHEDULE_NOT_COVERED']) {
+  for (const code of ['APRN_SCHEDULE_II_PROHIBITED', 'PRESCRIBER_CREDENTIAL_UNKNOWN', 'PROTOCOL_NOT_ON_FILE', 'DEA_NOT_ON_FILE', 'DEA_EXPIRED', 'DEA_SCHEDULE_NOT_COVERED']) {
     assert.ok(m[0].includes(code), `${code} is a scope refusal`);
   }
   // SCHEDULE_MISMATCH is deliberately NOT a scope refusal: the credential is
@@ -420,7 +427,9 @@ test('the Rx form asks the SERVER what the prescriber is, and says so before the
   // Resolved on the SERVER per request and served, never derived in the page
   // from a stored login.
   assert.match(SERVER_CODE, /scheduleIIProhibited:\s*controlled\.SCHEDULE_II_PROHIBITED_CREDENTIALS\.includes/);
-  assert.match(SERVER_CODE, /deaOnFile:\s*!!controlled\.normalizeDea\(req\.user\.deaNumber\)/);
+  // The prescriber of record's registration (p: the licence holder, else the viewer).
+  assert.match(SERVER_CODE, /deaOnFile:\s*!!controlled\.normalizeDea\(p\.deaNumber\)/);
+  assert.match(SERVER_CODE, /const p = holder \|\| me;/);
   assert.ok(!/SCHEDULE_II_PROHIBITED|\['NP', 'PA'\]/.test(page), 'the page must not restate the prohibition');
 });
 

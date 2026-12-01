@@ -32,7 +32,8 @@ const KINDS = Object.freeze({
   ORDERS_ONLY_UNSIGNED: 'orders_only_unsigned',
   ENCOUNTER_AWAITING_BILLING: 'encounter_awaiting_billing',
   INTERNAL_REFERRAL: 'internal_referral',
-  PHONE_CALL: 'phone_call'
+  PHONE_CALL: 'phone_call',
+  RX_TO_SEND: 'rx_to_send'
 });
 
 const KIND_LABELS = Object.freeze({
@@ -44,7 +45,8 @@ const KIND_LABELS = Object.freeze({
   [KINDS.ORDERS_ONLY_UNSIGNED]: 'Orders to sign',
   [KINDS.ENCOUNTER_AWAITING_BILLING]: 'Signed note awaiting billing',
   [KINDS.INTERNAL_REFERRAL]: 'Referral from the team',
-  [KINDS.PHONE_CALL]: 'Phone call to document'
+  [KINDS.PHONE_CALL]: 'Phone call to document',
+  [KINDS.RX_TO_SEND]: 'Prescription to send in iPrescribe'
 });
 
 const iso = (v) => {
@@ -98,7 +100,7 @@ const item = (o) => ({
 
 const buildInbox = ({
   viewer, encounterRecords, attestations, orders, carePlanClients, visitLogs, patientNames, now,
-  calls, canDocumentCall, clinicianNamesFor
+  calls, canDocumentCall, clinicianNamesFor, prescriptions
 } = {}) => {
   const at = iso(now) || new Date().toISOString();
   const v = viewerAbilities(viewer);
@@ -295,6 +297,26 @@ const buildInbox = ({
       actionable: c.status === 'started' ? startedByMe : !!canDocumentCall,
       waitingOn,
       detail: (c.status === 'started' ? `Opened by ${c.started_by_name || 'a clinician'}, not saved yet. ` : '') + (c.detail || '')
+    }));
+  }
+
+  // 9. A prescription waiting to be sent in iPrescribe (owner, 2026-11-30).
+  //    It waits on the prescriber of record by name, and only they can mark
+  //    it: they are the one who sends it (rxTransmission.applyTransmission).
+  for (const r of (prescriptions || [])) {
+    if (!r || r.transmission !== 'pending') continue;
+    const holder = r.prescriber || {};
+    const mine = !!v.id && !!holder.id && String(v.id) === String(holder.id);
+    const by = r.enteredBy && r.enteredBy.id && String(r.enteredBy.id) !== String(holder.id) ? r.enteredBy.name : null;
+    const what = [r.drug, r.strength, r.dose].filter(Boolean).join(' ');
+    items.push(item({
+      kind: KINDS.RX_TO_SEND,
+      status: r.entryMode === 'request' ? 'request' : 'prescription',
+      id: r.id, clientId: r.clientId, patientName: nameOf(r.clientId),
+      at: r.createdAt,
+      actionable: mine,
+      waitingOn: mine ? 'you' : (holder.name || 'the prescriber'),
+      detail: `${r.kind === 'refill' ? 'Refill' : r.kind === 'change' ? 'Change' : 'New'}: ${what}${by ? ` · ${r.entryMode === 'request' ? 'requested' : 'entered'} by ${by}` : ''}`
     }));
   }
 

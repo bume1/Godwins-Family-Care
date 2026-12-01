@@ -113,6 +113,7 @@ const myDay = require('./myDay');                     // the day, the visit stam
 const orderReq = require('./orderRequisitions');      // referrals, DME, requisitions, sends, overdue (4.10 A)
 const referralDirectory = require('./referralDirectory'); // saved outside providers for referrals (2026-10-12)
 const controlled = require('./controlledSubstances'); // the Schedule II guard (4.10 B)
+const rxTransmission = require('./rxTransmission'); // entered here, sent in iPrescribe (2026-11-30)
 const clinicalResults = require('./clinicalResults'); // the RESULTS path — received documents and their
                                                       // acknowledgment. Distinct from 4.9's clinicalInbox,
                                                       // which is what is waiting on a clinician INSIDE the
@@ -3610,7 +3611,7 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       existingPortalSlug, phone, sendWelcomeEmail: shouldSendWelcome = true,
       licenseLevel, hasClinicalAccess, enrollmentStatus, careTeam, familyOfClientId,
       familyIsPoa, openEmrProviderId, npi, payRate, clientPayRates, rateAgreement,
-      prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment,
+      prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment, protocolNumber, protocolEffectiveDate,
       accountType, managerClinicalAccess, familyLinks: familyLinksInput, noEmail, employmentType, loginPhone
     } = req.body;
     let { email, password } = req.body;
@@ -3727,6 +3728,10 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       deaNumber: controlled.normalizeDea(deaNumber),
       deaSchedules: controlled.normalizeDeaSchedules(deaSchedules),
       deaExpiresAt: /^\d{4}-\d{2}-\d{2}$/.test(String(deaExpiresAt || '')) ? String(deaExpiresAt) : null,
+      // The nurse protocol / delegation agreement number (2026-11-30). A Georgia
+      // NP or PA cannot record a prescription without one.
+      protocolNumber: String(protocolNumber || '').trim().slice(0, 40) || null,
+      protocolEffectiveDate: /^\d{4}-\d{2}-\d{2}$/.test(String(protocolEffectiveDate || '')) ? String(protocolEffectiveDate) : null,
       // 42 CFR 424.507 — whether the LAB's, IMAGING CENTRE's or SUPPLIER's claim
       // for an order this person places will be denied.
       //
@@ -5567,6 +5572,9 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       deaNumber: u.deaNumber || null,
       deaSchedules: Array.isArray(u.deaSchedules) ? u.deaSchedules : [],
       deaExpiresAt: u.deaExpiresAt || null,
+      // 2026-11-30: the NP protocol / PA delegation agreement the Rx gate reads.
+      protocolNumber: u.protocolNumber || null,
+      protocolEffectiveDate: u.protocolEffectiveDate || null,
       medicareEnrollment: orderReq.normalizeMedicareEnrollment(u.medicareEnrollment),
       // Session 4.11 B2 — A BLANK CREDENTIAL IS A DATA GAP AND IT SHOULD BE
       // VISIBLE. A clinician mapped to an OpenEMR provider with nothing on file
@@ -5706,7 +5714,7 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
       assignedClients, phone, accountStatus, emailUnsubscribed,
       licenseLevel, hasClinicalAccess, enrollmentStatus, careTeam, familyOfClientId,
       familyIsPoa, openEmrProviderId, npi, payRate, clientPayRates,
-      prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment,
+      prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment, protocolNumber, protocolEffectiveDate,
       resetPassword, accountType, managerClinicalAccess, familyLinks: familyLinksInput, loginHeldByPoa, employmentType,
       loginPhone
     } = req.body;
@@ -5892,6 +5900,21 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
       }
     }
     if (deaSchedules !== undefined) users[idx].deaSchedules = controlled.normalizeDeaSchedules(deaSchedules);
+    if (protocolNumber !== undefined) {
+      const was = users[idx].protocolNumber || null;
+      users[idx].protocolNumber = String(protocolNumber || '').trim().slice(0, 40) || null;
+      if (was !== users[idx].protocolNumber) {
+        await logActivity(req.user.id, req.user.name || req.user.email, 'prescriber_protocol_set', 'user', users[idx].id, {
+          onFile: !!users[idx].protocolNumber, targetName: users[idx].name
+        });
+      }
+    }
+    if (protocolEffectiveDate !== undefined) {
+      if (String(protocolEffectiveDate || '').trim() === '') users[idx].protocolEffectiveDate = null;
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(String(protocolEffectiveDate))) {
+        return res.status(400).json({ error: 'The protocol effective date must be YYYY-MM-DD', code: 'PROTOCOL_DATE_INVALID' });
+      } else users[idx].protocolEffectiveDate = String(protocolEffectiveDate);
+    }
     if (deaExpiresAt !== undefined) {
       if (String(deaExpiresAt || '').trim() === '') users[idx].deaExpiresAt = null;
       else if (!/^\d{4}-\d{2}-\d{2}$/.test(String(deaExpiresAt))) {
@@ -13561,7 +13584,9 @@ const getClinicalSettings = async () => {
   const favorites = Array.isArray(stored.serviceCodeFavorites)
     ? clinicalRepo.sanitizeServiceFavorites(stored.serviceCodeFavorites)
     : [];
-  return { serviceCodeFavorites: favorites, favoritesSource: Array.isArray(stored.serviceCodeFavorites) ? 'record' : 'none' };
+  return { serviceCodeFavorites: favorites, favoritesSource: Array.isArray(stored.serviceCodeFavorites) ? 'record' : 'none',
+    // The iPrescribe licence holder (2026-11-30): a user id, admin-set, never a name in code.
+    iprescribeLicenseHolderId: stored.iprescribeLicenseHolderId || null };
 };
 
 // The NCCI/MUE sign-time gate's reference data. Read fresh on every sign
@@ -14232,6 +14257,17 @@ app.get('/api/clinical/settings', authenticateToken, requireClinicalRead, async 
       // 4.10: the "Return results to:" block. Admin-editable, stored, never a
       // literal in a source file.
       requisition,
+      // Who prescriptions are written under, and who could be. Names only.
+      iprescribe: await (async () => {
+        const users = await getUsers();
+        const holder = rxTransmission.resolveLicenseHolder(users, settings);
+        return {
+          licenseHolder: holder ? { id: holder.id, name: holder.name || holder.email, prescriberCredential: holder.prescriberCredential || null,
+            protocolRequired: controlled.PROTOCOL_REQUIRED_CREDENTIALS.includes(holder.prescriberCredential), protocolOnFile: controlled.protocolOnFile(holder) } : null,
+          candidates: users.filter(u => u && u.accountStatus !== 'inactive' && clinicalRoles.can(u, clinicalRoles.CAPABILITIES.PRESCRIBE))
+            .map(u => ({ id: u.id, name: u.name || u.email, prescriberCredential: u.prescriberCredential || null }))
+        };
+      })(),
       me: { name: req.user.name, npi: req.user.npi || null, licenseLevel: req.user.licenseLevel || null, openEmrProviderId: req.user.openEmrProviderId || null },
       isAdmin: req.user.role === config.ROLES.ADMIN,
     });
@@ -14269,6 +14305,23 @@ app.put('/api/clinical/settings', authenticateToken, requireAdmin, async (req, r
       stored.updatedAt = new Date().toISOString(); stored.updatedBy = req.user.name;
       await db.set('clinical_settings', stored);
       changed.serviceCodeFavorites = stored.serviceCodeFavorites.length;
+    }
+    if (body.iprescribeLicenseHolderId !== undefined) {
+      // Blank clears it: each prescriber is then the prescriber of record for
+      // what they enter, and RN requests are refused until one is set.
+      const id = body.iprescribeLicenseHolderId ? String(body.iprescribeLicenseHolderId) : null;
+      if (id) {
+        const u = (await getUsers()).find(x => x && String(x.id) === id);
+        if (!u || u.accountStatus === 'inactive') return res.status(400).json({ error: 'That user was not found or is inactive.', code: 'RX_HOLDER_UNKNOWN' });
+        if (!clinicalRoles.can(u, clinicalRoles.CAPABILITIES.PRESCRIBE) || !u.prescriberCredential) {
+          return res.status(400).json({ error: `${u.name || 'That user'} is not set up as a prescriber (a provider role and a prescriber credential).`, code: 'RX_HOLDER_NOT_PRESCRIBER' });
+        }
+      }
+      const stored = (await db.get('clinical_settings')) || {};
+      stored.iprescribeLicenseHolderId = id;
+      stored.updatedAt = new Date().toISOString(); stored.updatedBy = req.user.name;
+      await db.set('clinical_settings', stored);
+      changed.iprescribeLicenseHolderId = id ? 'set' : 'cleared';
     }
     if (body.requisition !== undefined) {
       const r = (body.requisition && typeof body.requisition === 'object') ? body.requisition : {};
@@ -14679,7 +14732,9 @@ const buildAvsSnapshot = async (emr, client, encounterUuid, visitDate) => {
 const assembleAfterVisitSummary = async ({ client, record, attestation, sections }) => {
   const euuid = String(record.encounterUuid);
   const [rx, orders, changes] = await Promise.all([loadRows('prescriptions'), loadRows('clinical_orders'), loadRows('medication_changes')]);
-  const encRx = rx.filter(p => p && String(p.encounterUuid) === euuid);
+  // Only a prescription that actually went out (patientPublish.sentPrescriptions):
+  // a pending or unsent one never reaches the summary the patient takes home.
+  const encRx = patientPublish.sentPrescriptions(rx.filter(p => p && String(p.encounterUuid) === euuid));
   const hp = client.clinicalInitialVisit || null;
   const visit = patientRead.buildVisitSummary({
     encounterUuid: euuid, encounter: null, record, attestation,
@@ -15621,6 +15676,7 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       avsGiven: (await loadRows('after_visit_summary_disclosures')).filter(g => g && String(g.encounterUuid) === String(encounterUuid)),
       avsRecipientTypes: AVS_RECIPIENT_TYPES, avsRecipientLabels: AVS_RECIPIENT_LABELS,
       rxKindLabels: clinicalRepo.RX_KIND_LABELS,
+      rxTransmissionLabels: rxTransmission.TRANSMISSION_LABELS,
       // ── Session 4.10 ── every vocabulary is SERVED, never restated in the
       // page. A form that names its own options drifts from the validator that
       // refuses one it did not offer, silently — the rule the competency catalog
@@ -15637,16 +15693,11 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       rxScheduleLabels: controlled.SCHEDULE_LABELS,
       resultInterpretations: clinicalResults.INTERPRETATIONS,
       resultInterpretationLabels: clinicalResults.INTERPRETATION_LABELS,
-      // What the VIEWER's own prescribing credential is, so the Rx form can say
-      // "a Georgia NP may not prescribe Schedule II" BEFORE the click rather
-      // than after a 403. The server is still the control.
-      prescriber: {
-        prescriberCredential: req.user.prescriberCredential || null,
-        scheduleIIProhibited: controlled.SCHEDULE_II_PROHIBITED_CREDENTIALS.includes(String(req.user.prescriberCredential || '')),
-        deaOnFile: !!controlled.normalizeDea(req.user.deaNumber),
-        deaSchedules: controlled.normalizeDeaSchedules(req.user.deaSchedules),
-        deaExpiresAt: req.user.deaExpiresAt || null
-      }
+      // The prescriber of RECORD's credential (the iPrescribe licence holder
+      // when one is set, else the viewer), so the Rx form can say "a Georgia NP
+      // may not prescribe Schedule II" BEFORE the click. The server is still
+      // the control.
+      ...(await rxFormContext(req, settings, client.id))
     });
   } catch (error) {
     console.error('Clinical encounter detail error:', error);
@@ -15802,79 +15853,261 @@ app.put('/api/clinical/patients/:clientId/encounters/:euuid/coding', authenticat
 });
 
 // ── Prescriptions (Scope C) — record only; transmission stays as today ───
-app.post('/api/clinical/patients/:clientId/encounters/:euuid/prescriptions', authenticateToken, requireClinicalWrite, requireCapability(clinicalRoles.CAPABILITIES.PRESCRIBE), async (req, res) => {
-  try {
-    // ── Session 4.10 Scope B: certification gates the SCHEDULE ────────────
-    // Georgia APRNs may not prescribe Schedule I or II substances. There is no
-    // eRx here, so the app is not the prescription — IT IS THE CHART SAYING A
-    // PRESCRIPTION WAS WRITTEN, which is the same exposure 4.8 closed for RNs.
-    //
-    // The user record is read FRESH rather than taken from the token: a
-    // credential an admin corrected this morning must take effect on the next
-    // request, which is the rule POA status and clinicalRole already follow.
-    const rxUsers = await getUsers();
-    const prescriber = rxUsers.find(u => u && u.id === req.user.id) || req.user;
-    const verdict = controlled.evaluatePrescription({
-      user: prescriber,
-      drug: (req.body || {}).drug,
-      schedule: (req.body || {}).schedule,
-      pdmp: (req.body || {}).pdmp,
-      // The date in GEORGIA. The server is pinned to Eastern, so this is the day
-      // an expiring DEA registration is judged against — UTC is a different date
-      // for four hours of every evening.
-      today: practiceToday()
-    });
-    if (!verdict.ok) {
-      // 403 where it is a SCOPE refusal (the credential may not do this at all),
-      // 400 where the submission is wrong or incomplete. A clinician reading the
-      // response has to be able to tell "not you" from "not like that".
-      const scopeCodes = ['APRN_SCHEDULE_II_PROHIBITED', 'PRESCRIBER_CREDENTIAL_UNKNOWN',
-        'DEA_NOT_ON_FILE', 'DEA_EXPIRED', 'DEA_SCHEDULE_NOT_COVERED'];
-      return res.status(scopeCodes.includes(verdict.code) ? 403 : 400).json({
-        error: verdict.error, code: verdict.code,
-        ...(verdict.matchedTerm ? { matchedTerm: verdict.matchedTerm } : {}),
-        ...(verdict.covers ? { covers: verdict.covers } : {}),
-        ...(verdict.prescriberCredential ? { prescriberCredential: verdict.prescriberCredential } : {})
-      });
+// What the Rx form needs to know before the click: who it is written under,
+// that person's scope, the served vocabularies, and the pharmacy used last.
+const rxFormContext = async (req, settings, clientId) => {
+  const users = await getUsers();
+  const holder = rxTransmission.resolveLicenseHolder(users, settings || await getClinicalSettings());
+  const me = users.find(u => u && u.id === req.user.id) || req.user;
+  const p = holder || me;
+  const last = (await loadRows('prescriptions'))
+    .filter(r => r && String(r.clientId) === String(clientId) && r.pharmacy && r.pharmacy.name)
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+  return {
+    prescriber: {
+      id: p.id || null, name: p.name || null,
+      isMe: String(p.id) === String(req.user.id),
+      viaLicenseHolder: !!holder,
+      prescriberCredential: p.prescriberCredential || null,
+      scheduleIIProhibited: controlled.SCHEDULE_II_PROHIBITED_CREDENTIALS.includes(String(p.prescriberCredential || '')),
+      protocolRequired: controlled.PROTOCOL_REQUIRED_CREDENTIALS.includes(String(p.prescriberCredential || '')),
+      protocolOnFile: controlled.protocolOnFile(p),
+      deaOnFile: !!controlled.normalizeDea(p.deaNumber),
+      deaSchedules: controlled.normalizeDeaSchedules(p.deaSchedules),
+      deaExpiresAt: p.deaExpiresAt || null
+    },
+    rxDosageForms: rxTransmission.DOSAGE_FORMS,
+    rxQuantityUnits: rxTransmission.QUANTITY_UNITS,
+    rxPharmacistNoteMax: rxTransmission.PHARMACIST_NOTE_MAX,
+    rxLastPharmacy: last ? last.pharmacy : null
+  };
+};
+
+// ── Prescriptions: entered once here, sent in iPrescribe (owner, 2026-11-30) ──
+// Who may enter one: a prescriber (PRESCRIBE) or an RN entering a REQUEST
+// (RX_REQUEST). rxTransmission.decideEntry answers under whose authority.
+const requireRxEntry = (req, res, next) => {
+  if (clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.PRESCRIBE) ||
+      clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.RX_REQUEST)) return next();
+  return res.status(403).json(clinicalRoles.refusalFor(req.user, clinicalRoles.CAPABILITIES.PRESCRIBE));
+};
+
+// The shared half of both entry routes: who it is written under, the scope
+// check against THAT person, and the build. Returns { rx } or { status, body }.
+// Nothing is written to OpenEMR here — that waits for "Sent in iPrescribe".
+const prepareRxEntry = async ({ req, client, encounterUuid, actor }) => {
+  const body = req.body || {};
+  const [rxUsers, settings] = await Promise.all([getUsers(), getClinicalSettings()]);
+  const me = rxUsers.find(u => u && u.id === req.user.id) || req.user;
+  const holder = rxTransmission.resolveLicenseHolder(rxUsers, settings);
+  const entry = rxTransmission.decideEntry({
+    actor: me, licenseHolder: holder, schedule: body.schedule,
+    canPrescribe: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.PRESCRIBE),
+    canRequest: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.RX_REQUEST)
+  });
+  if (entry.error) return { status: entry.status, body: { error: entry.error, code: entry.code } };
+  // ── Session 4.10 Scope B, unchanged in substance: certification gates the
+  // SCHEDULE. The user record is read FRESH. The difference since 2026-11-30 is
+  // WHOSE record: the prescriber of record, who signs and sends it, not
+  // whoever typed it. An RN's request is judged against the licence holder.
+  const verdict = controlled.evaluatePrescription({
+    user: entry.prescriberOfRecord, drug: body.drug, schedule: body.schedule, pdmp: body.pdmp,
+    // The date in GEORGIA — UTC is a different date for four hours every evening.
+    today: practiceToday()
+  });
+  if (!verdict.ok) {
+    // 403 where it is a SCOPE refusal, 400 where the submission is wrong.
+    const scopeCodes = ['APRN_SCHEDULE_II_PROHIBITED', 'PRESCRIBER_CREDENTIAL_UNKNOWN', 'PROTOCOL_NOT_ON_FILE',
+      'DEA_NOT_ON_FILE', 'DEA_EXPIRED', 'DEA_SCHEDULE_NOT_COVERED'];
+    return { status: scopeCodes.includes(verdict.code) ? 403 : 400, body: {
+      error: verdict.error, code: verdict.code,
+      ...(verdict.matchedTerm ? { matchedTerm: verdict.matchedTerm } : {}),
+      ...(verdict.covers ? { covers: verdict.covers } : {}),
+      ...(verdict.prescriberCredential ? { prescriberCredential: verdict.prescriberCredential } : {})
+    } };
+  }
+  const built = clinicalRepo.buildPrescription({
+    id: uuidv4(), clientId: client.id, puuid: client.openEmrPatientId, encounterUuid,
+    input: { ...body, authority: verdict }, actor, prescriberOfRecord: entry.prescriberOfRecord, mode: entry.mode
+  });
+  if (built.error) return { status: 400, body: { error: built.error, code: built.code } };
+  return { rx: built.prescription };
+};
+
+const saveNewPrescription = async (req, rx) => {
+  const rows = await loadRows('prescriptions');
+  rows.push(rx);
+  await db.set('prescriptions', rows);
+  await logActivity(req.user.id, req.user.name || req.user.email, rx.entryMode === 'request' ? 'prescription_requested' : 'prescription_entered', 'client', rx.clientId, {
+    encounterUuid: rx.encounterUuid, prescriptionId: rx.id, kind: rx.kind, drug: rx.drug,
+    prescriberOfRecordId: rx.prescriber && rx.prescriber.id, enteredById: rx.enteredBy && rx.enteredBy.id,
+    transmission: rx.transmission,
+    // 4.10: what schedule, under which credential, and whether the PDMP was attested.
+    schedule: rx.schedule, prescriberCredential: rx.prescriberCredential,
+    pdmpChecked: !!(rx.pdmpAttestation && rx.pdmpAttestation.checked)
+  });
+  // The prescriber of record hears that something is waiting, PHI-free.
+  const holderId = rx.prescriber && rx.prescriber.id;
+  if (holderId && String(holderId) !== String(req.user.id)) {
+    const holder = (await getUsers()).find(u => u && String(u.id) === String(holderId));
+    if (holder && holder.email && holder.accountStatus !== 'inactive') {
+      await queueNotification('rx_to_send', holder.id, holder.email, holder.name || holder.email, {
+        subject: 'A prescription is waiting for you to send',
+        heading: 'A prescription is waiting for you to send',
+        body: 'A colleague entered a prescription for you to review and send in iPrescribe. Open your clinical inbox to see it.',
+        ctaLabel: 'Open Inbox', ctaUrl: appLinks.PATHS.CLINICAL_INBOX
+      }, { relatedEntityId: rx.id });
     }
-    // THE SCOPE CHECK IS FIRST, AND DELIBERATELY SO. It depends on the
-    // prescriber and the drug, not on the patient — so running it before the
-    // encounter is resolved means an NP asking for a Schedule II is told that,
-    // rather than told the patient could not be found when both are true. A
-    // refusal that names the wrong problem sends the next person at the wrong
-    // layer, which is the lesson the swallowed `HTTP error 400` bought.
+  }
+};
+
+app.post('/api/clinical/patients/:clientId/encounters/:euuid/prescriptions', authenticateToken, requireClinicalWrite, requireRxEntry, async (req, res) => {
+  try {
+    // THE SCOPE CHECK RUNS BEFORE THE ENCOUNTER IS RESOLVED (4.10): it depends
+    // on the prescriber and the drug, not the patient, so a refusal names the
+    // right problem. The client is loaded first only to have an id to build on.
+    const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    const prep = await prepareRxEntry({ req, client, encounterUuid: req.params.euuid, actor: actorFromReq(req) });
+    if (!prep.rx) return res.status(prep.status).json(prep.body);
     const ctx = await loadEncounterContext(req, res);
     if (!ctx || refuseIfClosed(ctx, res)) return;
-    const built = clinicalRepo.buildPrescription({ id: uuidv4(), clientId: ctx.client.id, puuid: ctx.client.openEmrPatientId, encounterUuid: ctx.encounterUuid, input: { ...req.body, authority: verdict }, actor: ctx.actor });
-    if (built.error) return res.status(400).json({ error: built.error, code: built.code });
-    const rx = built.prescription;
+    const rx = { ...prep.rx, puuid: ctx.client.openEmrPatientId, encounterUuid: String(ctx.encounterUuid), prescriber: prep.rx.prescriber, enteredBy: clinicalRepo.actorRecord(ctx.actor) };
+    await saveNewPrescription(req, rx);
     const warnings = [];
-    // 4.5: the native 8.4 prescription write. The 7.0.4 workaround (a
-    // medication-list row with the sig packed into its title) is retired —
-    // this is a real prescription row and surfaces in FHIR MedicationRequest.
-    try {
-      const row = await ctx.emr.createPrescription(ctx.client.openEmrPatientId, clinicalRepo.prescriptionToEmrRow(rx), ctx.encounterUuid);
-      rx.emrPrescriptionId = row && (row.uuid || row.id) != null ? String(row.uuid || row.id) : null;
-    } catch (e) { warnings.push(`OpenEMR prescription write failed (${e.message.slice(0, 120)}) — the prescription is recorded in the app and in the structured note`); rx.emrWriteError = e.message.slice(0, 300); }
-    const rows = await loadRows('prescriptions');
-    rows.push(rx);
-    await db.set('prescriptions', rows);
     const syncWarning = await syncStructuredNote(ctx.emr, ctx.client, ctx.record);
     if (syncWarning) warnings.push(syncWarning);
     await saveBillingRecord(ctx.rows, ctx.record);
-    await logActivity(req.user.id, req.user.name || req.user.email, 'prescription_recorded', 'client', ctx.client.id, {
-      encounterUuid: ctx.encounterUuid, prescriptionId: rx.id, kind: rx.kind, drug: rx.drug,
-      prescriberNpi: ctx.actor.npi || null, transmission: 'none',
-      // 4.10: what schedule, under which credential, and whether the PDMP was
-      // attested. A controlled prescription with no trail of those three is the
-      // record this session exists to stop producing.
-      schedule: rx.schedule, prescriberCredential: rx.prescriberCredential,
-      pdmpChecked: !!(rx.pdmpAttestation && rx.pdmpAttestation.checked)
-    });
-    res.json({ message: 'Prescription recorded (not transmitted)', prescription: rx, warnings });
+    res.json({ message: `Saved. It goes to OpenEMR and the medication list once ${(rx.prescriber && rx.prescriber.name) || 'the prescriber'} marks it sent in iPrescribe.`, prescription: rx, warnings });
   } catch (error) {
     console.error('Clinical prescription error:', error);
     res.status(502).json({ error: `Prescription save failed: ${error.message}` });
+  }
+});
+
+// A refill or a change WITHOUT a visit (owner, 2026-11-30). An RN takes the
+// call, enters the request, and the licence holder sends it. Not a new
+// prescription: starting a medicine is a visit decision.
+app.post('/api/clinical/patients/:clientId/prescriptions', authenticateToken, requireClinicalWrite, requireRxEntry, async (req, res) => {
+  try {
+    const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    const kind = (req.body || {}).kind;
+    if (kind !== 'refill' && kind !== 'change') {
+      return res.status(400).json({ error: 'Without a visit, only a refill or a change can be entered. A new medicine is written at a visit.', code: 'RX_NEW_NEEDS_VISIT' });
+    }
+    const prep = await prepareRxEntry({ req, client, encounterUuid: null, actor: actorFromReq(req) });
+    if (!prep.rx) return res.status(prep.status).json(prep.body);
+    await saveNewPrescription(req, prep.rx);
+    res.json({ message: `Saved for ${(prep.rx.prescriber && prep.rx.prescriber.name) || 'the prescriber'} to send in iPrescribe.`, prescription: prep.rx });
+  } catch (error) {
+    console.error('Clinical refill entry error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// The prescriptions on a chart that are not tied to a visit, plus everything
+// still waiting to be sent, so the chart shows them.
+app.get('/api/clinical/patients/:clientId/prescriptions', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    const rows = (await loadRows('prescriptions')).filter(r => r && String(r.clientId) === String(client.id));
+    rows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    res.json({
+      prescriptions: rows.slice(0, 100).map(r => ({ ...r, canMark: rxTransmission.isPending(r) && r.prescriber && String(r.prescriber.id) === String(req.user.id) })),
+      transmissionLabels: rxTransmission.TRANSMISSION_LABELS,
+      rxRoutes: clinicalRepo.RX_ROUTES, rxKinds: clinicalRepo.RX_KINDS, rxKindLabels: clinicalRepo.RX_KIND_LABELS,
+      rxSchedules: controlled.SCHEDULES, rxScheduleLabels: controlled.SCHEDULE_LABELS,
+      ...(await rxFormContext(req, null, client.id))
+    });
+  } catch (error) {
+    console.error('Clinical prescriptions read error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// What the licence holder copies into iPrescribe, field by field, in iPrescribe's order.
+app.get('/api/clinical/prescriptions/:rxId/copy', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const rx = (await loadRows('prescriptions')).find(r => r && r.id === req.params.rxId);
+    if (!rx) return res.status(404).json({ error: 'Prescription not found', code: 'RX_NOT_FOUND' });
+    const { client } = await loadClinicalClient(rx.clientId);
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    const intake = client.intake || {};
+    const allergies = client.allergies || intake.allergies || null;
+    const allergyText = Array.isArray(allergies)
+      ? allergies.map(a => (a && (a.name || a.allergen || a.title)) || String(a || '')).filter(Boolean).join(', ')
+      : (allergies ? String(allergies) : null);
+    res.json({
+      prescription: rx,
+      patient: { name: client.name || null, dob: intake.dob || client.dob || null },
+      fields: rxTransmission.copyFields(rx, { allergies: allergyText }),
+      canMark: rxTransmission.isPending(rx) && rx.prescriber && String(rx.prescriber.id) === String(req.user.id),
+      notSentReasons: rxTransmission.NOT_SENT_REASONS, notSentReasonLabels: rxTransmission.NOT_SENT_REASON_LABELS
+    });
+  } catch (error) {
+    console.error('Rx copy read error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// "Sent in iPrescribe" / "Not sent". Sent is when the prescription reaches
+// OpenEMR and the medication list, and the patient's side. The OpenEMR write
+// runs as the person marking it, best-effort: a failure is reported and the
+// sent state stands, because it WAS sent.
+app.post('/api/clinical/prescriptions/:rxId/transmission', authenticateToken, requireClinicalWrite, async (req, res) => {
+  try {
+    const rows = await loadRows('prescriptions');
+    const idx = rows.findIndex(r => r && r.id === req.params.rxId);
+    if (idx === -1) return res.status(404).json({ error: 'Prescription not found', code: 'RX_NOT_FOUND' });
+    const body = req.body || {};
+    const applied = rxTransmission.applyTransmission({ rx: rows[idx], status: body.status, reason: body.reason, note: body.note, actor: req.user });
+    if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
+    const rx = applied.rx;
+    const warnings = [];
+    let medications = null;
+    if (rx.transmission === rxTransmission.SENT) {
+      const { users, idx: cIdx, client } = await loadClinicalClient(rx.clientId);
+      if (client && client.openEmrPatientId && openemr.isConfigured()) {
+        try {
+          const row = await openemr.forActor(req.user).createPrescription(client.openEmrPatientId, clinicalRepo.prescriptionToEmrRow(rx), rx.encounterUuid || null);
+          rx.emrPrescriptionId = row && (row.uuid || row.id) != null ? String(row.uuid || row.id) : null;
+        } catch (e) {
+          rx.emrWriteError = e.message.slice(0, 300);
+          warnings.push(`Marked sent, but the OpenEMR write failed (${e.message.slice(0, 120)}). Add it to OpenEMR by hand.`);
+        }
+      }
+      if (client && cIdx !== -1) {
+        const at = new Date().toISOString();
+        const next = rxTransmission.medsAfterSend({ medications: client.medications || [], rx, at });
+        users[cIdx].medications = next.medications;
+        await db.set('users', users);
+        invalidateUsersCache();
+        medications = next.medications;
+        if (next.change) {
+          const log = await loadRows('medication_changes');
+          log.push({ id: uuidv4(), action: next.change.action, clientId: client.id, encounterUuid: rx.encounterUuid || null,
+            day: practiceToday(), at, name: rx.drug, dose: rx.dose, route: rx.route, frequency: rx.frequency,
+            ...(next.change.previous ? { previous: next.change.previous } : {}),
+            by: { id: req.user.id, name: req.user.name || req.user.email }, prescriptionId: rx.id });
+          await db.set('medication_changes', log);
+        }
+      }
+    }
+    const fresh = await loadRows('prescriptions');
+    const fi = fresh.findIndex(r => r && r.id === rx.id);
+    if (fi === -1) return res.status(404).json({ error: 'Prescription not found', code: 'RX_NOT_FOUND' });
+    fresh[fi] = rx;
+    await db.set('prescriptions', fresh);
+    await logActivity(req.user.id, req.user.name || req.user.email, rx.transmission === rxTransmission.SENT ? 'prescription_sent' : 'prescription_not_sent', 'client', rx.clientId, {
+      prescriptionId: rx.id, encounterUuid: rx.encounterUuid, drug: rx.drug, reason: rx.notSentReason || null,
+      emrWritten: !!rx.emrPrescriptionId
+    });
+    res.json({ message: rx.transmission === rxTransmission.SENT ? 'Marked sent in iPrescribe' : 'Marked not sent', prescription: rx, medications, warnings });
+  } catch (error) {
+    console.error('Rx transmission error:', error);
+    res.status(500).json({ error: 'Server error' });
   }
 });
 
@@ -20611,7 +20844,8 @@ app.get('/api/clinical/digest', authenticateToken, requireTaskManager, async (re
       // Every client: a home care plan a coordinator or LMSW wrote waits on a
       // clinician too, and the inbox already counts it. The digest did not.
       carePlanClients: clients,
-      visitLogs, patientNames, now: new Date().toISOString()
+      visitLogs, patientNames, now: new Date().toISOString(),
+      prescriptions: await loadRows('prescriptions')
     });
 
     // Upcoming visits come from the viewer's OWN calendar. Somebody with no
@@ -21826,7 +22060,8 @@ app.get('/api/clinical/inbox', authenticateToken, requireClinicalRead, async (re
       viewer: actorFromReq(req),
       encounterRecords: records, attestations, orders,
       carePlanClients, visitLogs, patientNames, now: new Date().toISOString(),
-      calls, canDocumentCall: canDocumentCall(req.user), clinicianNamesFor
+      calls, canDocumentCall: canDocumentCall(req.user), clinicianNamesFor,
+      prescriptions: await loadRows('prescriptions')
     });
     res.json(built);
   } catch (error) {

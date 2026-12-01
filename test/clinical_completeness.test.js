@@ -178,7 +178,7 @@ test('addenda carry their own signer + timestamp and reject empty text', () => {
 });
 
 // ---- 5. Rx + orders ----
-test('prescriptions are validated, stamped with the prescriber, and marked not transmitted', () => {
+test('prescriptions are validated, stamped with the prescriber, and wait to be sent in iPrescribe', () => {
   // Session 4.10: `authority` is the verdict controlledSubstances gave the
   // ROUTE. It is required, so these fixtures carry a non-controlled one — the
   // field checks below are about the drug, the dose and the route, not about
@@ -200,8 +200,11 @@ test('prescriptions are validated, stamped with the prescriber, and marked not t
   assert.equal(rx.quantity, 60);
   assert.equal(rx.refills, 3);
   assert.equal(rx.kind, 'refill');
-  assert.equal(rx.transmission, 'none');
+  // 2026-11-30: nothing here transmits. It waits until the prescriber of
+  // record says they sent it in iPrescribe.
+  assert.equal(rx.transmission, 'pending');
   assert.equal(rx.prescriber.npi, FNP.npi);
+  assert.equal(rx.enteredBy.npi, FNP.npi, 'with no licence holder named, the person entering it is the prescriber of record');
   // 4.5: 8.4 takes a real prescription row. The 7.0.4 workaround — a
   // medication-list row with the sig packed into its title — is retired.
   const row = R.prescriptionToEmrRow(rx);

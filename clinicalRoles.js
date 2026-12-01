@@ -75,6 +75,7 @@ const CAPABILITIES = Object.freeze({
   SCHEDULING: 'scheduling',
   ORDER_STATUS_ADVANCE: 'orderStatusAdvance',  // sent / resulted
   PRESCRIBE: 'prescribe',
+  RX_REQUEST: 'rxRequest',                     // enter a non-controlled prescription REQUEST for the iPrescribe licence holder to send (owner, 2026-11-30: RNs only)
   ORDER_DIRECT: 'orderDirect',                 // place an order on own authority
   ORDER_STANDING: 'orderStanding',             // place an order under a standing order
   SELECT_SERVICE_CODES: 'selectServiceCodes',  // CPT / E/M selection
@@ -104,7 +105,8 @@ const ROLE_CAPABILITIES = Object.freeze({
   rn: Object.freeze([
     'chartRead', 'vitalsWrite', 'nursingNote', 'screeningInstrument',
     'carePlanAuthor', 'carePlanSign', 'medRec', 'problemListWrite', 'documentUpload',
-    'scheduling', 'orderStatusAdvance', 'orderStanding', 'referInternal', 'referralCoordination'
+    'scheduling', 'orderStatusAdvance', 'orderStanding', 'referInternal', 'referralCoordination',
+    'rxRequest'
   ]),
   // LCSW (owner, 2026-10-12): assesses, diagnoses and treats behavioural and
   // mental health conditions, practises independently, bills in their own

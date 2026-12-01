@@ -1609,7 +1609,7 @@ const RX_ROUTES = ['oral', 'sublingual', 'buccal', 'topical', 'transdermal', 'in
 const RX_KINDS = ['new', 'refill', 'change'];
 // What each kind is called on screen and on the patient's visit summary.
 const RX_KIND_LABELS = { new: 'New prescription', refill: 'Refill', change: 'Dose or instructions changed' };
-const buildPrescription = ({ id, clientId, puuid, encounterUuid, input, actor, at }) => {
+const buildPrescription = ({ id, clientId, puuid, encounterUuid, input, actor, at, prescriberOfRecord, mode }) => {
   const i = input || {};
   const drug = String(i.drug || '').trim();
   if (!drug) return { error: 'Drug name is required', code: 'RX_NO_DRUG' };
@@ -1635,9 +1635,20 @@ const buildPrescription = ({ id, clientId, puuid, encounterUuid, input, actor, a
   if (!auth || !auth.schedule || !auth.prescriberCredential) {
     return { error: 'A prescription requires a declared schedule and a prescriber credential', code: 'RX_NO_SCHEDULE' };
   }
+  // 2026-11-30: the iPrescribe fields (strength, form, unit, days supply,
+  // substitution, pharmacy, note to the pharmacist). rxTransmission owns them.
+  const det = require('./rxTransmission').normalizeRxDetails(i);
+  if (det.error) return { error: det.error, code: det.code };
+  // A refill or change requested WITHOUT a visit carries no encounter.
+  if (!encounterUuid && kind === 'new') {
+    return { error: 'A new prescription is written at a visit. A refill or a change can be entered without one.', code: 'RX_NEW_NEEDS_VISIT' };
+  }
+  // The prescriber of RECORD is the iPrescribe licence holder when one is set
+  // (they sign and send it); whoever typed it is `enteredBy`.
+  const ofRecord = prescriberOfRecord || actor;
   return {
     prescription: {
-      id, clientId, puuid, encounterUuid: String(encounterUuid),
+      id, clientId, puuid, encounterUuid: encounterUuid ? String(encounterUuid) : null,
       kind, drug: drug.slice(0, 150), dose: dose.slice(0, 60), route, frequency: frequency.slice(0, 100),
       quantity, refills, date,
       instructions: String(i.instructions || '').trim().slice(0, 1000),
@@ -1648,8 +1659,13 @@ const buildPrescription = ({ id, clientId, puuid, encounterUuid, input, actor, a
       // non-controlled drug, where it is not part of the record.
       deaNumber: (auth.dea && auth.dea.deaNumber) || null,
       pdmpAttestation: auth.pdmpAttestation || null,
-      prescriber: actorRecord(actor),
-      transmission: 'none', // e-prescribing is out of scope by owner decision
+      ...det.details,
+      prescriber: actorRecord(ofRecord),
+      enteredBy: actorRecord(actor),
+      entryMode: mode === 'request' ? 'request' : 'prescribe',
+      // Nothing here transmits. `pending` until the prescriber of record says
+      // they sent it in iPrescribe (rxTransmission.applyTransmission).
+      transmission: 'pending',
       emrMedicationId: null, // OpenEMR medication-list row id once written
       createdAt: at || new Date().toISOString()
     }

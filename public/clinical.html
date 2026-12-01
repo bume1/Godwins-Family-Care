@@ -379,6 +379,13 @@
       encounterDetail: (id, euuid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}`),
       saveCoding: (id, euuid, body) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/coding`, { method: 'PUT', body: JSON.stringify(body) }),
       addRx: (id, euuid, body) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/prescriptions`, { method: 'POST', body: JSON.stringify(body) }),
+      // 2026-11-30: entered here, sent in iPrescribe by the licence holder.
+      patientRx: (id) => authedFetch(`/api/clinical/patients/${id}/prescriptions`),
+      addRxNoVisit: (id, body) => authedFetch(`/api/clinical/patients/${id}/prescriptions`, { method: 'POST', body: JSON.stringify(body) }),
+      rxCopy: (rxId) => authedFetch(`/api/clinical/prescriptions/${encodeURIComponent(rxId)}/copy`),
+      markRx: (rxId, body) => authedFetch(`/api/clinical/prescriptions/${encodeURIComponent(rxId)}/transmission`, { method: 'POST', body: JSON.stringify(body) }),
+      rxSettings: () => authedFetch('/api/clinical/settings'),
+      setLicenseHolder: (id) => authedFetch('/api/clinical/settings', { method: 'PUT', body: JSON.stringify({ iprescribeLicenseHolderId: id || null }) }),
       addOrder: (id, euuid, body) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/orders`, { method: 'POST', body: JSON.stringify(body) }),
       createOrdersOnlyVisit: (id) => authedFetch(`/api/clinical/patients/${id}/encounters/orders-only`, { method: 'POST', body: '{}' }),
       signOrdersOnly: (id, euuid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/sign-orders`, { method: 'POST', body: JSON.stringify({ attest: true }) }),
@@ -1699,7 +1706,8 @@
       orders_only_unsigned: 'ti-signature',
       encounter_awaiting_billing: 'ti-receipt',
       internal_referral: 'ti-arrow-forward-up',
-      phone_call: 'ti-phone'
+      phone_call: 'ti-phone',
+      rx_to_send: 'ti-prescription'
     };
     // 2026-10-12 redesign (owner mockup 7): the same items, filed under
     // All · Co-sign · Orders · Other. The grouping is by KIND only; who may act
@@ -1707,7 +1715,7 @@
     const INBOX_GROUPS = [
       ['all', 'All', null],
       ['cosign', 'Co-Sign', ['encounter_co_sign', 'care_plan_co_sign']],
-      ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned']],
+      ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned', 'rx_to_send']],
       ['other', 'Other', 'rest']
     ];
     const inboxGroupOf = (kind) => {
@@ -1724,6 +1732,8 @@
       const [completing, setCompleting] = useState(null);
       const [doneNote, setDoneNote] = useState('');
       const [rowBusy, setRowBusy] = useState('');
+      // 2026-11-30: the iPrescribe copy panel open on a prescription row.
+      const [sendingRx, setSendingRx] = useState(null);
       const load = () => api.inbox().then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message));
       useEffect(() => { load(); }, []);
       if (err) return <div className="p-4 lg:p-7"><div className="card p-4 text-sm text-red-600">{err}</div></div>;
@@ -1757,7 +1767,7 @@
         if (i.encounterUuid) return onOpenEncounter(i.clientId, i.encounterUuid);
         // A home care client has no chart here, so their plan opens on its own page.
         if (i.kind === 'care_plan_co_sign' && i.noChart) { window.location.href = `/clinical?carePlan=${encodeURIComponent(i.clientId)}`; return; }
-        return onOpenChart(i.clientId, i.kind === 'care_plan_co_sign' ? { tab: 'careplan' } : i.kind === 'internal_referral' ? { tab: 'referrals' } : undefined);
+        return onOpenChart(i.clientId, i.kind === 'care_plan_co_sign' ? { tab: 'careplan' } : i.kind === 'internal_referral' ? { tab: 'referrals' } : i.kind === 'rx_to_send' ? { tab: 'medications' } : undefined);
       };
       const referralStep = (i, fn) => {
         setRowBusy(i.id); setRowErr({});
@@ -1833,6 +1843,10 @@
                         <button className="btn ghost !py-1 !px-2.5 text-[12px] whitespace-nowrap"
                           onClick={() => { setCompleting(i.id); setDoneNote(''); }}>Mark Complete</button>
                       )}
+                      {i.kind === 'rx_to_send' && sendingRx !== i.id && (
+                        <button className="btn !py-1 !px-2.5 text-[12px] whitespace-nowrap" onClick={() => setSendingRx(i.id)}>
+                          <i className="ti ti-prescription" />{i.actionable ? 'Send in iPrescribe' : 'View'}</button>
+                      )}
                       {i.kind === 'phone_call' && i.actionable && (
                         <button className="btn !py-1 !px-2.5 text-[12px] whitespace-nowrap" disabled={rowBusy === i.id} onClick={() => documentCall(i)}>
                           <i className="ti ti-file-pencil" />{i.status === 'started' ? 'Resume Note' : 'Document Call'}</button>
@@ -1847,6 +1861,12 @@
                       )}
                     </div>
                   </div>
+                  {i.kind === 'rx_to_send' && sendingRx === i.id && (
+                    <div className="w-full sm:pl-14">
+                      <RxSendPanel rxId={i.id} onDone={() => { setSendingRx(null); load(); }} />
+                      <div className="flex justify-end mt-1"><button className="btn ghost !py-1 !px-2.5 text-[12px]" onClick={() => setSendingRx(null)}>Close</button></div>
+                    </div>
+                  )}
                   {completing === i.id && (
                     <div className="w-full grid gap-2 pl-14">
                       <textarea className="inp" rows={2} placeholder="What did you do? The referring clinician reads this." value={doneNote} onChange={e => setDoneNote(e.target.value)} />
@@ -2267,7 +2287,56 @@
         <div>
           <ChartSection title="Medications" icon="ti-pill" data={emr.medications} linked={chart && chart.linked}
             render={(r, i) => chartRow(r.title, r.instructions || (r.authoredOn && fmtDate(r.authoredOn)), r.status, i)} />
+          <PrescriptionsPanel patient={patient} onChanged={onChartChanged} />
           <MedRecTab patient={patient} onSaved={onChartChanged} />
+        </div>
+      );
+    };
+
+    // ── 2026-11-30: every prescription on the chart, and a refill or change
+    // without a visit. A new medicine is written at a visit (the server says so).
+    const PrescriptionsPanel = ({ patient, onChanged }) => {
+      const [d, setD] = useState(null);
+      const [err, setErr] = useState('');
+      const [open, setOpen] = useState(null);
+      const [showForm, setShowForm] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const [msg, setMsg] = useState(null);
+      const canPrescribe = useCan('prescribe');
+      const canEnterRx = canPrescribe || useCan('rxRequest');
+      const load = () => api.patientRx(patient.id).then(r => { setD(r); setErr(''); }).catch(e => setErr(e.message));
+      useEffect(() => { load(); }, [patient.id]);
+      const save = (f) => {
+        setBusy(true); setMsg(null);
+        return api.addRxNoVisit(patient.id, f)
+          .then(r => { setMsg({ ok: true, text: r.message }); setShowForm(false); load(); onChanged && onChanged(); })
+          .catch(e => setMsg({ ok: false, text: e.message })).finally(() => setBusy(false));
+      };
+      if (err) return <div className="card p-4 mb-4 text-sm text-red-600">{err}</div>;
+      if (!d) return <div className="card p-4 mb-4 text-sm text-stone-500">Loading prescriptions…</div>;
+      const rows = d.prescriptions || [];
+      return (
+        <div className="card mb-4">
+          <div className="card-h"><h2>Prescriptions</h2>
+            {canEnterRx && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => setShowForm(v => !v)}>{showForm ? 'Close' : canPrescribe ? '+ Refill or Change' : '+ Refill Request'}</button>}
+          </div>
+          <div className="p-4 text-sm">
+            {msg && <p className={`text-[12px] mb-2 ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</p>}
+            {showForm && <RxForm routes={d.rxRoutes} kinds={['refill', 'change']} kindLabels={d.rxKindLabels} schedules={d.rxSchedules} scheduleLabels={d.rxScheduleLabels}
+              prescriber={d.prescriber} dosageForms={d.rxDosageForms} quantityUnits={d.rxQuantityUnits} noteMax={d.rxPharmacistNoteMax} lastPharmacy={d.rxLastPharmacy}
+              requestOnly={!canPrescribe} busy={busy} onSave={save} />}
+            {!rows.length && <p className="text-xs text-stone-400">No prescriptions entered in the app yet.</p>}
+            {rows.map(r => (
+              <div key={r.id} className="py-1.5 border-b border-stone-100 last:border-0">
+                <div className="font-semibold text-[13px]">{[r.drug, r.strength].filter(Boolean).join(' ')} {r.dose} · {r.frequency}
+                  <span className="chip bg-stone-100 text-stone-600 ml-1">{r.kind}</span><RxStatusChip rx={r} labels={d.transmissionLabels} /></div>
+                <div className="text-xs text-stone-500">{r.date}{r.encounterUuid ? '' : ' · no visit'} · {(r.prescriber && r.prescriber.name) || 'prescriber not recorded'}{r.enteredBy && r.prescriber && r.enteredBy.id !== r.prescriber.id ? ` · entered by ${r.enteredBy.name}` : ''}</div>
+                {r.transmission === 'pending' && (open === r.id
+                  ? <RxSendPanel rxId={r.id} onDone={() => { setOpen(null); load(); onChanged && onChanged(); }} />
+                  : <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px] mt-1" onClick={() => setOpen(r.id)}>{r.canMark ? 'Send in iPrescribe' : 'View for iPrescribe'}</button>)}
+              </div>
+            ))}
+          </div>
         </div>
       );
     };
@@ -7457,12 +7526,101 @@
     const FollowUpVital = ({ k, label, f, setV }) => (
       <Field label={label}><input className="inp" value={(f.vitals || {})[k] || ''} onChange={e => setV(k, e.target.value)} /></Field>
     );
-    const RxForm = ({ routes, onSave, busy, schedules, scheduleLabels, prescriber, kinds, kindLabels }) => {
+    // ── 2026-11-30: the iPrescribe hand-off ──────────────────────────────
+    // The licence holder copies each field into iPrescribe in its order, then
+    // says whether it went. Nothing here transmits; "Sent" is their word,
+    // stamped with who and when. Fields and labels are SERVED.
+    const RX_STATUS_STYLE = { pending: 'bg-amber-50 text-amber-800', sent: 'bg-emerald-50 text-emerald-700', not_sent: 'bg-stone-100 text-stone-500', none: 'bg-stone-100 text-stone-500' };
+    const RxStatusChip = ({ rx, labels }) => {
+      const t = rx.transmission || 'none';
+      return <span className={`chip ml-1 ${RX_STATUS_STYLE[t] || RX_STATUS_STYLE.none}`}>{(labels && labels[t]) || t}</span>;
+    };
+    const copyText = (text) => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+      } catch (e) { /* fall through */ }
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
+      return Promise.resolve();
+    };
+    const RxSendPanel = ({ rxId, onDone }) => {
+      const [d, setD] = useState(null);
+      const [err, setErr] = useState('');
+      const [copied, setCopied] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [notSent, setNotSent] = useState(false);
+      const [reason, setReason] = useState('');
+      const [note, setNote] = useState('');
+      const [warn, setWarn] = useState([]);
+      useEffect(() => {
+        let live = true;
+        api.rxCopy(rxId).then(r => { if (live) setD(r); }).catch(e => { if (live) setErr(e.message); });
+        return () => { live = false; };
+      }, [rxId]);
+      if (err) return <p className="text-[11.5px] text-red-600">{err}</p>;
+      if (!d) return <p className="text-[11.5px] text-stone-500">Loading…</p>;
+      const mark = (body) => {
+        setBusy(true); setErr('');
+        api.markRx(rxId, body).then(r => { setWarn(r.warnings || []); onDone && onDone(r); })
+          .catch(e => setErr(e.message)).finally(() => setBusy(false));
+      };
+      const copy = (f) => copyText(f.value).then(() => { setCopied(f.key); setTimeout(() => setCopied(''), 1500); });
+      return (
+        <div className="grid gap-1.5 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50 w-full">
+          <div className="text-[12px] text-stone-600">
+            Copy each line into iPrescribe for <b>{(d.patient && d.patient.name) || 'this patient'}</b>{d.patient && d.patient.dob ? ` (DOB ${d.patient.dob})` : ''}, top to bottom.
+          </div>
+          {d.fields.map(f => (
+            <div key={f.key} className="flex items-start gap-2 py-1 border-b border-stone-200 last:border-0">
+              <div className="min-w-0 flex-1">
+                <div className="text-[10.5px] uppercase tracking-wide text-stone-400">{f.label}</div>
+                <div className="text-[13px] text-stone-800 break-words">{f.value || '—'}</div>
+              </div>
+              {f.value && <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px] shrink-0" onClick={() => copy(f)}>
+                <i className={`ti ${copied === f.key ? 'ti-check' : 'ti-copy'}`} />{copied === f.key ? 'Copied' : 'Copy'}</button>}
+            </div>
+          ))}
+          {d.canMark && !notSent && (
+            <div className="flex flex-wrap justify-end gap-2 mt-1">
+              <button type="button" className="btn ghost !py-1.5 text-[12.5px]" disabled={busy} onClick={() => setNotSent(true)}>Not Sent</button>
+              <button type="button" className="btn !py-1.5 text-[12.5px]" disabled={busy}
+                onClick={() => { if (window.confirm('Confirm you sent this prescription in iPrescribe.')) mark({ status: 'sent' }); }}>
+                <i className="ti ti-send" />{busy ? 'Saving…' : 'Sent in iPrescribe'}</button>
+            </div>
+          )}
+          {d.canMark && notSent && (
+            <div className="grid gap-2 mt-1">
+              <Field label="Why was it not sent?">
+                <select className="inp" value={reason} onChange={e => setReason(e.target.value)}>
+                  <option value="">Choose…</option>
+                  {(d.notSentReasons || []).map(k => <option key={k} value={k}>{(d.notSentReasonLabels || {})[k] || k}</option>)}
+                </select>
+              </Field>
+              {reason && <Field label={reason === 'other' ? 'Say why (required)' : 'Note (optional)'}><input className="inp" value={note} onChange={e => setNote(e.target.value)} /></Field>}
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn ghost !py-1.5 text-[12.5px]" onClick={() => setNotSent(false)}>Back</button>
+                <button type="button" className="btn !py-1.5 text-[12.5px]" disabled={busy || !reason || (reason === 'other' && !note.trim())}
+                  onClick={() => mark({ status: 'not_sent', reason, note: note.trim() })}>Mark Not Sent</button>
+              </div>
+            </div>
+          )}
+          {!d.canMark && <p className="text-[11px] text-stone-500">Only {(d.prescription.prescriber && d.prescription.prescriber.name) || 'the prescriber of record'} can mark this sent, because they send it in iPrescribe.</p>}
+          {warn.map((w, i) => <p key={i} className="text-[11px] text-amber-800">{w}</p>)}
+        </div>
+      );
+    };
+
+    const RxForm = ({ routes, onSave, busy, schedules, scheduleLabels, prescriber, kinds, kindLabels, dosageForms, quantityUnits, noteMax, lastPharmacy, requestOnly }) => {
       // ── Session 4.10 ── THE SCHEDULE HAS NO DEFAULT. The clinician chooses,
       // because the whole control is that a person declared it — a pre-selected
       // "not a controlled substance" is a declaration nobody made.
-      const [f, setF] = useState({ kind: 'new', drug: '', dose: '', route: 'oral', frequency: '', quantity: '', refills: '0', date: todayYmd(), instructions: '', schedule: '', pdmp: { checked: false, checkedOn: todayYmd() } });
+      // 2026-11-30: plus every field iPrescribe asks for, so it is typed once.
+      const lp = lastPharmacy || {};
+      const [f, setF] = useState({ kind: (kinds && kinds[0]) || 'new', drug: '', strength: '', dosageForm: '', dose: '', route: 'oral', frequency: '', quantity: '', quantityUnit: '', daysSupply: '', refills: '0', date: todayYmd(), instructions: '', schedule: '', substitutionAllowed: true, pharmacistNote: '',
+        pharmacy: { name: lp.name || '', address: lp.address || '', phone: lp.phone || '', fax: lp.fax || '' }, pdmp: { checked: false, checkedOn: todayYmd() } });
       const p = prescriber || {};
+      const setPh = (k, v) => setF({ ...f, pharmacy: { ...f.pharmacy, [k]: v } });
       const controlled = f.schedule && f.schedule !== 'non_controlled';
       // A Georgia NP or PA may not prescribe Schedule II. The SERVER refuses it;
       // this says so before the click, so the answer is "route it to the
@@ -7470,24 +7628,50 @@
       const scheduleTwoBlocked = f.schedule === 'CII' && p.scheduleIIProhibited;
       const deaMissing = controlled && !p.deaOnFile;
       const deaUncovered = controlled && p.deaOnFile && (p.deaSchedules || []).length > 0 && !(p.deaSchedules || []).includes(f.schedule);
+      // The server refuses these too (RX_REQUEST_CONTROLLED / RX_CONTROLLED_HOLDER_ONLY).
+      const controlledByOther = controlled && (requestOnly || p.isMe === false);
       return (
         <div className="grid gap-2 border-t border-stone-100 pt-3">
+          {p.name && !p.isMe && (
+            <p className="text-[11.5px] text-stone-600 bg-stone-50 border border-stone-200 rounded p-2">
+              Written under <b>{p.name}</b>{p.viaLicenseHolder ? ', the iPrescribe licence holder' : ''}. {requestOnly ? 'Your request' : 'It'} goes to their inbox, and they send it in iPrescribe.
+            </p>
+          )}
           {!p.prescriberCredential && (
             <p className="text-[11px] text-amber-800">
-              Your prescriber credential (MD, DO, NP or PA) is not on file, so a prescription cannot be recorded.
-              Georgia's scope rules differ by credential, so nothing is inferred — an admin sets it on your user record.
+              {p.isMe === false ? `${p.name || 'The prescriber'}'s` : 'Your'} prescriber credential (MD, DO, NP or PA) is not on file, so a prescription cannot be recorded.
+              Georgia's scope rules differ by credential, so nothing is inferred — an admin sets it on the user record.
+            </p>
+          )}
+          {p.prescriberCredential && p.protocolRequired && !p.protocolOnFile && (
+            <p className="text-[11px] text-red-700">
+              No protocol agreement number is on file for {p.isMe === false ? (p.name || 'the prescriber') : 'you'}, so a prescription cannot be recorded. An admin adds it on the user record once the protocol is filed.
             </p>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
             <Field label="Type"><select className="inp" value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>{(kinds || ['new', 'refill']).map(k => <option key={k} value={k}>{(kindLabels && kindLabels[k]) || k}</option>)}</select></Field>
-            <Field label="Drug" className="sm:col-span-2"><input className="inp" value={f.drug} onChange={e => setF({ ...f, drug: e.target.value })} /></Field>
-            <Field label="Dose"><input className="inp" placeholder="500 mg" value={f.dose} onChange={e => setF({ ...f, dose: e.target.value })} /></Field>
+            <Field label="Drug" className="sm:col-span-2"><input className="inp" placeholder="Metformin" value={f.drug} onChange={e => setF({ ...f, drug: e.target.value })} /></Field>
+            <Field label="Strength"><input className="inp" placeholder="500 mg" value={f.strength} onChange={e => setF({ ...f, strength: e.target.value })} /></Field>
+            <Field label="Form"><select className="inp" value={f.dosageForm} onChange={e => setF({ ...f, dosageForm: e.target.value })}><option value="">Choose…</option>{(dosageForms || []).map(x => <option key={x} value={x}>{x}</option>)}</select></Field>
+            <Field label="Dose"><input className="inp" placeholder="1 tablet" value={f.dose} onChange={e => setF({ ...f, dose: e.target.value })} /></Field>
             <Field label="Route"><select className="inp" value={f.route} onChange={e => setF({ ...f, route: e.target.value })}>{(routes || ['oral']).map(r => <option key={r} value={r}>{r}</option>)}</select></Field>
-            <Field label="Frequency"><input className="inp" placeholder="BID" value={f.frequency} onChange={e => setF({ ...f, frequency: e.target.value })} /></Field>
+            <Field label="Frequency"><input className="inp" placeholder="twice daily" value={f.frequency} onChange={e => setF({ ...f, frequency: e.target.value })} /></Field>
             <Field label="Quantity"><input className="inp" inputMode="numeric" value={f.quantity} onChange={e => setF({ ...f, quantity: e.target.value.replace(/\D/g, '') })} /></Field>
+            <Field label="Unit"><select className="inp" value={f.quantityUnit} onChange={e => setF({ ...f, quantityUnit: e.target.value })}><option value="">Choose…</option>{(quantityUnits || []).map(x => <option key={x} value={x}>{x}</option>)}</select></Field>
+            <Field label="Days Supply"><input className="inp" inputMode="numeric" value={f.daysSupply} onChange={e => setF({ ...f, daysSupply: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Refills"><input className="inp" inputMode="numeric" value={f.refills} onChange={e => setF({ ...f, refills: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Date"><input className="inp" type="date" value={f.date} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
-            <Field label="Instructions" className="sm:col-span-2 md:col-span-3"><input className="inp" value={f.instructions} onChange={e => setF({ ...f, instructions: e.target.value })} /></Field>
+            <Field label="Directions" className="sm:col-span-2 md:col-span-3"><input className="inp" placeholder="Take with food" value={f.instructions} onChange={e => setF({ ...f, instructions: e.target.value })} /></Field>
+            <Field label="Substitution">
+              <select className="inp" value={f.substitutionAllowed ? 'yes' : 'no'} onChange={e => setF({ ...f, substitutionAllowed: e.target.value === 'yes' })}>
+                <option value="yes">Allowed</option><option value="no">Dispense as written</option>
+              </select>
+            </Field>
+            <Field label="Pharmacy" className="sm:col-span-2"><input className="inp" placeholder="Name and store number" value={f.pharmacy.name} onChange={e => setPh('name', e.target.value)} /></Field>
+            <Field label="Pharmacy Address" className="sm:col-span-2"><input className="inp" value={f.pharmacy.address} onChange={e => setPh('address', e.target.value)} /></Field>
+            <Field label="Pharmacy Phone"><input className="inp" inputMode="tel" value={f.pharmacy.phone} onChange={e => setPh('phone', e.target.value)} /></Field>
+            <Field label="Pharmacy Fax"><input className="inp" inputMode="tel" value={f.pharmacy.fax} onChange={e => setPh('fax', e.target.value)} /></Field>
+            <Field label={`Note to Pharmacist (${(noteMax || 210) - f.pharmacistNote.length} left)`} className="sm:col-span-2 md:col-span-4"><input className="inp" maxLength={noteMax || 210} value={f.pharmacistNote} onChange={e => setF({ ...f, pharmacistNote: e.target.value })} /></Field>
             <Field label="Schedule">
               <select className="inp" value={f.schedule} onChange={e => setF({ ...f, schedule: e.target.value })}>
                 <option value="">Choose…</option>
@@ -7503,7 +7687,8 @@
           )}
           {deaMissing && <p className="text-[11px] text-amber-800">A controlled prescription needs a DEA registration on file. An admin records it on your user record.</p>}
           {deaUncovered && <p className="text-[11px] text-amber-800">Your DEA registration covers {(p.deaSchedules || []).join(', ')} — it does not cover {f.schedule}.</p>}
-          {controlled && !scheduleTwoBlocked && (
+          {controlledByOther && <p className="text-[11px] text-red-700">A controlled substance is written by {p.name || 'the prescriber'} directly, who checks the PDMP under their own registration.</p>}
+          {controlled && !scheduleTwoBlocked && !controlledByOther && (
             <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
               <label className="flex items-start gap-2 text-xs">
                 <input type="checkbox" className="mt-0.5" checked={!!f.pdmp.checked} onChange={e => setF({ ...f, pdmp: { ...f.pdmp, checked: e.target.checked } })} />
@@ -7515,8 +7700,9 @@
           <div className="flex justify-end">
             <button className="btn !py-1.5"
               disabled={busy || !f.drug || !f.dose || !f.frequency || !f.quantity || !f.schedule || !p.prescriberCredential ||
+                (p.protocolRequired && !p.protocolOnFile) || controlledByOther ||
                 scheduleTwoBlocked || deaMissing || deaUncovered || (controlled && !f.pdmp.checked)}
-              onClick={() => onSave(f)}>{busy ? 'Recording…' : 'Record Prescription'}</button>
+              onClick={() => onSave(f)}>{busy ? 'Saving…' : requestOnly ? 'Send Request' : 'Save for iPrescribe'}</button>
           </div>
           <p className="text-[10.5px] text-stone-400">
             The schedule is yours to declare. The server checks it against the drug name as a backstop and refuses a
@@ -9566,6 +9752,7 @@
       const [attachOpen, setAttachOpen] = useState(false);
       const [attachAppts, setAttachAppts] = useState(null);
       const [showRx, setShowRx] = useState(false); const [showOrder, setShowOrder] = useState(false);
+      const [sendingRx, setSendingRx] = useState(null); // 2026-11-30: the iPrescribe copy panel that is open
       // F3: one step per screen on a phone. Presentation only — the panel is
       // the SAME mounted component on every step, so nothing typed on one is
       // lost by moving to another.
@@ -9581,6 +9768,8 @@
       // capability it actually needs, so an RN sees the chart and the note and
       // does not see a Record Rx button the server would refuse.
       const canPrescribe = useCan('prescribe');
+      // 2026-11-30: an RN enters a REQUEST the licence holder sends.
+      const canEnterRx = canPrescribe || useCan('rxRequest');
       const canOrderDirect = useCan('orderDirect');
       // A licence whose standing-order ceiling is screening only (an LCSW or
       // LMSW) has no ORDER to place: screenings go on the Screenings card.
@@ -9902,21 +10091,31 @@
           <div hidden={step !== 'actions'}>
           {<div className="grid md:grid-cols-2 gap-4 mb-4">
             <div className="card">
-              <div className="card-h"><h2>Prescriptions</h2>{!locked && canPrescribe && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => setShowRx(v => !v)}>{showRx ? 'Close' : '+ Record Rx'}</button>}</div>
+              <div className="card-h"><h2>Prescriptions</h2>{!locked && canEnterRx && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => setShowRx(v => !v)}>{showRx ? 'Close' : canPrescribe ? '+ New Rx' : '+ Rx Request'}</button>}</div>
               <div className="p-4 text-sm">
-                {d.prescriptions.length === 0 && <p className="text-xs text-stone-400">None recorded on this encounter.</p>}
+                {d.prescriptions.length === 0 && <p className="text-xs text-stone-400">None on this encounter.</p>}
                 {d.prescriptions.map(r => (
                   <div key={r.id} className="py-1.5 border-b border-stone-100 last:border-0">
-                    <div className="font-semibold text-[13px]">{r.drug} {r.dose} · {r.route} · {r.frequency} <span className="chip bg-stone-100 text-stone-600 ml-1">{r.kind}</span>
+                    <div className="font-semibold text-[13px]">{[r.drug, r.strength].filter(Boolean).join(' ')} {r.dose} · {r.route} · {r.frequency} <span className="chip bg-stone-100 text-stone-600 ml-1">{r.kind}</span>
                       {r.schedule && r.schedule !== 'non_controlled' && <span className="chip bg-amber-50 text-amber-800 ml-1">{r.schedule === 'unclassified' ? 'schedule not recorded' : r.schedule}</span>}
+                      <RxStatusChip rx={r} labels={d.rxTransmissionLabels} />
                     </div>
-                    <div className="text-xs text-stone-500">qty {r.quantity} · refills {r.refills} · {r.date} · {npiLabel(r.prescriber)}{r.emrMedicationId ? ' · on the OpenEMR med list' : (r.emrWriteError ? ' · OpenEMR med-list write failed' : '')} · <b>not transmitted</b></div>
+                    <div className="text-xs text-stone-500">qty {r.quantity}{r.quantityUnit ? ` ${r.quantityUnit}` : ''}{r.daysSupply ? ` · ${r.daysSupply} days` : ''} · refills {r.refills} · {r.date} · {npiLabel(r.prescriber)}{r.enteredBy && r.prescriber && r.enteredBy.id !== r.prescriber.id ? ` · entered by ${r.enteredBy.name}` : ''}{r.emrPrescriptionId ? ' · in OpenEMR' : (r.emrWriteError ? ' · OpenEMR write failed' : '')}</div>
                     {r.instructions && <div className="text-xs text-stone-500">{r.instructions}</div>}
+                    {r.transmission === 'pending' && (
+                      sendingRx === r.id
+                        ? <RxSendPanel rxId={r.id} onDone={() => { setSendingRx(null); load(); onChanged && onChanged(); }} />
+                        : <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px] mt-1" onClick={() => setSendingRx(r.id)}>
+                            {r.prescriber && d.me && r.prescriber.id === d.me.id ? 'Send in iPrescribe' : 'View for iPrescribe'}</button>
+                    )}
+                    {r.transmission === 'not_sent' && <div className="text-[11px] text-stone-500">Not sent: {r.notSentReason}{r.notSentNote ? ` (${r.notSentNote})` : ''}</div>}
                   </div>
                 ))}
-                {!locked && !canPrescribe && <p className="text-[11px] text-stone-400 mt-2">Prescribing is a provider's — your credential can read what was prescribed but not add to it.</p>}
-                {showRx && !locked && canPrescribe && <RxForm routes={d.rxRoutes} kinds={d.rxKinds} kindLabels={d.rxKindLabels} schedules={d.rxSchedules} scheduleLabels={d.rxScheduleLabels} prescriber={d.prescriber} busy={busy === 'rx'} onSave={(f) => run('rx', () => api.addRx(patient.id, euuid, f)).then(onOk(() => setShowRx(false)))} />}
-                <p className="text-[10.5px] text-stone-400 mt-2">Record only — e-prescribing is out of scope; transmission continues as today.</p>
+                {!locked && !canEnterRx && <p className="text-[11px] text-stone-400 mt-2">Prescribing is a provider's — your credential can read what was prescribed but not add to it.</p>}
+                {showRx && !locked && canEnterRx && <RxForm routes={d.rxRoutes} kinds={d.rxKinds} kindLabels={d.rxKindLabels} schedules={d.rxSchedules} scheduleLabels={d.rxScheduleLabels} prescriber={d.prescriber}
+                  dosageForms={d.rxDosageForms} quantityUnits={d.rxQuantityUnits} noteMax={d.rxPharmacistNoteMax} lastPharmacy={d.rxLastPharmacy} requestOnly={!canPrescribe}
+                  busy={busy === 'rx'} onSave={(f) => run('rx', () => api.addRx(patient.id, euuid, f)).then(onOk(() => setShowRx(false)))} />}
+                <p className="text-[10.5px] text-stone-400 mt-2">Entered once here. It reaches OpenEMR, the medication list and the patient's summary only after the prescriber marks it sent in iPrescribe.</p>
               </div>
             </div>
             <VisitDocumentsCard clientId={patient.id} euuid={euuid} />
@@ -10408,10 +10607,51 @@
       </>
     );
 
+    // Who every prescription is written under. Admin only; the server refuses
+    // anyone who is not a provider with a prescriber credential.
+    const IprescribeSettings = () => {
+      const [s, setS] = useState(null);
+      const [pick, setPick] = useState('');
+      const [msg, setMsg] = useState(null);
+      const [busy, setBusy] = useState(false);
+      const load = () => api.rxSettings().then(r => { setS(r.iprescribe || null); setPick((r.iprescribe && r.iprescribe.licenseHolder && r.iprescribe.licenseHolder.id) || ''); })
+        .catch(e => setMsg({ ok: false, text: e.message }));
+      useEffect(() => { load(); }, []);
+      if (!s) return msg ? <div className="card p-4 mb-4 text-sm text-red-600">{msg.text}</div> : null;
+      const h = s.licenseHolder;
+      const save = () => {
+        setBusy(true); setMsg(null);
+        api.setLicenseHolder(pick).then(r => { setMsg({ ok: true, text: r.message || 'Saved.' }); load(); })
+          .catch(e => setMsg({ ok: false, text: e.message })).finally(() => setBusy(false));
+      };
+      return (
+        <div className="card mb-4">
+          <div className="card-h"><h2>iPrescribe</h2>
+            {h ? <span className="chip bg-emerald-50 text-emerald-700">Set</span> : <span className="chip bg-red-50 text-red-700">Not set</span>}
+          </div>
+          <div className="p-5 text-[13.5px] text-stone-700 space-y-3">
+            <p>Prescriptions are entered here and sent in iPrescribe by the license holder. Nurse requests are refused until one is set.</p>
+            {h && h.protocolRequired && !h.protocolOnFile && (
+              <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 text-[12.5px]">{h.name} has no protocol number on file. Add it on their user record in the admin hub, or no prescription can be saved.</p>
+            )}
+            <div className="flex flex-wrap gap-2 items-center">
+              <select className="inp max-w-xs" value={pick} onChange={e => setPick(e.target.value)}>
+                <option value="">None (each prescriber writes under their own name)</option>
+                {(s.candidates || []).map(c => <option key={c.id} value={c.id}>{c.name}{c.prescriberCredential ? `, ${c.prescriberCredential}` : ' (no credential on file)'}</option>)}
+              </select>
+              <button className="btn" disabled={busy || pick === ((h && h.id) || '')} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+            </div>
+            {msg && <p className={`text-[12px] ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</p>}
+          </div>
+        </div>
+      );
+    };
+
     const SettingsView = ({ user, emrStatus, connectEmr, signOut, canWrite, access }) => (
       <div className="px-4 lg:px-8 py-5 lg:py-7 max-w-3xl">
         <h1 className="cw-title mb-5">Settings</h1>
         {access.role === 'admin' && <div className="rounded-xl overflow-hidden mb-4"><SetupChecks emrStatus={emrStatus} access={access} /></div>}
+        {access.role === 'admin' && <IprescribeSettings />}
         <div className="card mb-4">
           <div className="card-h"><h2>Your Account</h2></div>
           <div className="p-5 flex items-center gap-4">

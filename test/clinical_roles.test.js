@@ -128,8 +128,14 @@ test('an rn calling the prescriptions endpoint gets 403 with a credential reason
   assert.equal(refusal.clinicalRole, 'rn');
   // ...and the route carries the gate.
   const line = serverSrc.split('\n').find(l => l.includes("encounters/:euuid/prescriptions'") && l.startsWith('app.'));
-  assert.match(line, /requireCapability\(clinicalRoles\.CAPABILITIES\.PRESCRIBE\)/,
-    'the prescriptions route must gate on PRESCRIBE');
+  // 2026-11-30: the gate is PRESCRIBE or an RN's REQUEST, and a request is
+  // never a prescription — rxTransmission.decideEntry writes it under the
+  // licence holder, who sends it.
+  assert.match(line, /requireRxEntry/, 'the prescriptions route must carry the Rx entry gate');
+  const gate = serverSrc.slice(serverSrc.indexOf('const requireRxEntry'), serverSrc.indexOf('const requireRxEntry') + 500);
+  assert.match(gate, /CAPABILITIES\.PRESCRIBE/);
+  assert.match(gate, /CAPABILITIES\.RX_REQUEST/);
+  assert.match(gate, /refusalFor\(req\.user, clinicalRoles\.CAPABILITIES\.PRESCRIBE\)/);
 });
 
 test('an rn placing a DIRECT order is refused; the same order under a standing order is not', () => {
