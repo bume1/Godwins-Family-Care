@@ -53,6 +53,9 @@ const PATHS = Object.freeze({
   // A caregiver's My GFC is the caregiver app (2026-11-08).
   OFFER: '/offer',                          // a new hire's offer letter; nothing else opens until it is signed (2026-11-19)
   STAFF_WELCOME: '/my#welcome',            // a staff member's welcome packet; login opens it until signed
+  MY_GFC: '/my',                            // a staff member's own home (where a staff-filed incident's closing note is read)
+  INCIDENT_LOG: '/incidents',               // the office's Incident Log (the page reads #<incident id>)
+  INCIDENT_REPORT: '/incident-report',      // the staff incident / near-miss form (2026-11-30)
   MY_PAY: '/my#hours',
   MY_DOCUMENTS: '/my#documents',
   CAREGIVER_DOCUMENTS: '/caregiver#documents',

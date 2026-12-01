@@ -51,7 +51,8 @@
 <body>
   <div class="wrap">
     <h1>Incident Log</h1>
-    <p class="lead">Falls and abuse or neglect reported on a visit log. Close each one with what was done, and record a state report if one was made. A closed incident is final.</p>
+    <p class="lead">Falls and abuse or neglect reported on a visit log, and incidents or near misses filed by clinicians and office staff. Close each one with what was done, and record a state report if one was made. A closed incident is final.</p>
+    <p style="margin:-8px 0 16px"><a href="/incident-report">Report an Incident</a></p>
     <nav class="tabs" id="tabs">
       <button data-status="open" class="on">Open</button>
       <button data-status="closed">Closed</button>
@@ -122,21 +123,32 @@
   function card(inc) {
     var isOpen = (inc.status || 'open') === 'open';
     var focus = location.hash && decodeURIComponent(location.hash.slice(1)) === inc.id;
+    // A staff-filed report (2026-11-30) names its reporter rather than a
+    // caregiver, may carry a patient reference instead of a client, and has
+    // the SOP-INC-01 fields: when, where, who was present, what was done and
+    // who was told.
+    var staff = inc.source === 'staff';
+    var who = staff ? inc.client_name || (inc.patient_ref ? 'Ref ' + inc.patient_ref : 'No patient named') : (inc.client_name || 'Client');
+    var reporterId = staff ? inc.reporter_id : inc.caregiver_id;
+    var reporterName = staff ? (inc.reporter_name || 'a team member') : (inc.caregiver_name || 'a caregiver');
+    var meta = ['Reported ' + when(inc.reported_at) + ' by ',
+      reporterId ? h('a', { href: staffHref(reporterId) }, reporterName) : reporterName];
+    if (inc.client_id) { meta.push(' · '); meta.push(h('a', { href: clientHref(inc.client_id) }, 'Open Client Record')); }
     var kids = [
       h('div', { className: 'row' }, [
-        h('span', { className: 't' }, (inc.label || inc.kind || 'Incident') + ' · ' + (inc.client_name || 'Client')),
+        h('span', { className: 't' }, (inc.label || inc.kind || 'Incident') + ' · ' + who),
         h('span', { className: 'pill ' + (isOpen ? 'open' : 'closed') }, isOpen ? 'Open' : 'Closed')
       ]),
-      h('div', { className: 'mut' }, [
-        'Reported ' + when(inc.reported_at) + ' by ',
-        inc.caregiver_id ? h('a', { href: staffHref(inc.caregiver_id) }, inc.caregiver_name || 'the caregiver') : (inc.caregiver_name || 'a caregiver'),
-        ' · ',
-        h('a', { href: clientHref(inc.client_id) }, 'Open Client Record')
-      ]),
-      inc.detail ? h('div', { className: 'detail' }, inc.detail) : h('div', { className: 'detail mut' }, 'No detail was written on the visit log.')
+      h('div', { className: 'mut' }, meta),
+      staff ? h('div', { className: 'mut' }, 'Happened ' + when(inc.occurred_at) + (inc.place ? ' · ' + inc.place : '') + (inc.present ? ' · Present: ' + inc.present : '')) : null,
+      inc.detail ? h('div', { className: 'detail' }, inc.detail) : h('div', { className: 'detail mut' }, 'No detail was written on the visit log.'),
+      staff && inc.actions_taken ? h('div', { className: 'detail' }, [h('strong', {}, 'What they did: '), inc.actions_taken]) : null,
+      staff && inc.notified ? h('div', { className: 'detail' }, [h('strong', {}, 'Who they told: '), inc.notified]) : null
     ];
-    if ((inc.trail || []).length) {
-      kids.push(h('div', { className: 'trail' }, inc.trail.map(function (t) {
+    // The 'reported' event is already the line above; the trail shows what came after.
+    var trail = (inc.trail || []).filter(function (t) { return t.action !== 'reported'; });
+    if (trail.length) {
+      kids.push(h('div', { className: 'trail' }, trail.map(function (t) {
         var sr = t.stateReport;
         return h('div', { className: 'mut' }, [
           (t.action === 'closed' ? 'Closed' : t.action) + ' · ' + when(t.at) + (t.byName ? ' · ' + t.byName : ''),

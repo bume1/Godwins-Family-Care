@@ -313,6 +313,9 @@ const NOT_YET_EDITABLE = Object.freeze([
   'staff_onboarding_started', 'staff_onboarding_returned', 'staff_item_submitted',
   'staff_onboarding_digest', 'staff_credential_expiring', 'staff_onboarding_weekly',
   'incident_closed', 'client_document_removed',
+  // The office's notice of a staff-filed incident (2026-11-30), written out
+  // beside incident_closed until the incident notices migrate together.
+  'staff_incident_filed',
   'contractor_invoice_paid', 'contractor_invoice_rejected',
   'self_signup_verified', 'family_invite_requested',
   'shift_claim_declined', 'coverage_requested', 'time_log_changed',

@@ -931,7 +931,10 @@ function StaffTiles({ data, go, only, extra }) {
     { id: 'policies', el: <Tile key="policies" icon="ti-book" title="Policies" sub={policies && policies.some(p => p.signed && !p.signed.current) ? 'A policy was updated' : 'The current version of each policy'} onClick={() => go('policies')} /> },
     { id: 'folders', el: <Tile key="folders" icon="ti-folders" title="Shared Folders" sub={folders ? `${folders.length} assigned to you` : 'Drive folders for your role'} onClick={() => go('folders')} /> },
     { id: 'hours', el: <Tile key="hours" icon="ti-clock" title="Hours & Pay" sub={stubs && stubs.length ? `Last paid ${fmtDay(stubs[0].payDate)}` : 'Pay stubs'} onClick={() => go('hours')} /> },
-    { id: 'account', el: <Tile key="account" icon="ti-user-circle" title="My Profile" sub="Headshot, bio and sign-in" onClick={() => go('account')} /> }
+    { id: 'account', el: <Tile key="account" icon="ti-user-circle" title="My Profile" sub="Headshot, bio and sign-in" onClick={() => go('account')} /> },
+    // Clinicians and office staff file incidents and near misses here (owner,
+    // 2026-11-30; SOP-INC-01 3.2). Caregivers keep the visit log's safety section.
+    { id: 'incident', el: <Tile key="incident" icon="ti-alert-triangle" title="Report an Incident" sub="Incidents and near misses" onClick={() => { window.location.href = '/incident-report'; }} /> }
   ];
   return <div className="mg-tiles">{extra}{all.filter(t => !only || only.includes(t.id)).map(t => t.el)}</div>;
 }
