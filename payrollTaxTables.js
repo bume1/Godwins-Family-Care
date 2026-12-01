@@ -180,9 +180,54 @@ const SOURCE_PAGES = Object.freeze({
   GA: [
     { name: "Georgia Employer's Tax Guide", url: 'https://dor.georgia.gov/withholding-tax' },
     { name: 'Georgia Form G-4', url: 'https://dor.georgia.gov/document/form/tsdemployeeswithholdingallowancecertificateg-4pdf/download' },
-    { name: 'Georgia DOL employer tax', url: 'https://dol.georgia.gov/employers' }
+    // Was dol.georgia.gov/employers, the DOL's general employer landing page.
+    // Its news and notices change often, so it sent "a tax source changed"
+    // emails when no rate had moved (owner report, 2026-11-30). The UI FAQ is
+    // where GA DOL states the wage base and new-employer rate. The NAME is new
+    // too: the watcher keys its saved fingerprint on the name, so a new name
+    // starts fresh instead of alerting once on the switch.
+    { name: 'Georgia DOL unemployment tax FAQ', url: 'https://dol.georgia.gov/faqs-employers/employers-faqs-unemployment-insurance' }
   ]
 });
+
+// What each watched page decides, in plain words, for the change email.
+// Matched on the page's URL, so a state page served from payrollStateSources
+// gets a sensible line too.
+const SOURCE_COVERS = Object.freeze({
+  'https://www.irs.gov/pub/irs-pdf/p15t.pdf': 'federal income tax withholding',
+  'https://www.irs.gov/pub/irs-pdf/p15.pdf': 'Social Security, Medicare and federal unemployment (FUTA)',
+  'https://dor.georgia.gov/withholding-tax': 'Georgia state income tax withholding',
+  'https://dor.georgia.gov/document/form/tsdemployeeswithholdingallowancecertificateg-4pdf/download': 'the Georgia G-4 form employees fill out for state withholding',
+  'https://dol.georgia.gov/faqs-employers/employers-faqs-unemployment-insurance': 'Georgia unemployment tax (the wage base and the new-employer rate)'
+});
+
+// The email sent when a watched page changes. A page change is only a hint:
+// agencies edit wording, notices and links far more often than rates, so the
+// email says that plainly and says nothing in pay has moved.
+function sourceChangeNotice({ source, url, jurisdiction }) {
+  const name = String(source || 'A payroll tax page');
+  const u = String(url || '');
+  const j = String(jurisdiction || '');
+  let covers = SOURCE_COVERS[u];
+  if (!covers) {
+    const page = (((STATE_SOURCES[j] || {}).pages) || []).find(p => p.url === u);
+    const what = page && /withhold/i.test(page.name) ? 'income tax withholding' : 'unemployment tax';
+    covers = j && j !== 'federal' ? `${stateName(j)} ${what}` : 'payroll tax';
+  }
+  const unemployment = /unemployment/i.test(covers);
+  const subject = `Payroll check: ${name} page changed`;
+  const body = [
+    `A government page the app watches for payroll tax updates has changed: ${name}${u ? ` (${u})` : ''}.`,
+    `This page covers ${covers}.`,
+    'A change here does not always mean a rate changed. Agencies often just edit wording or post a notice. Nothing in payroll has changed, and nothing will unless you approve it.',
+    'What to do:',
+    '1. Open the page and look for new rates or limits, usually for next year.',
+    '2. In Payroll, open Tax Tables and press Show Figures on the current table to compare.',
+    '3. If the figures match, there is nothing to do. If they differ, stage a new table with the new figures, check it, then approve it.',
+    ...(unemployment ? ["GFC's own unemployment rate comes on the yearly notice the state mails to GFC. That one is entered under Payroll, Settings."] : [])
+  ].join('\n\n');
+  return { subject, body };
+}
 // Programs a state withholds from pay besides income tax (paid leave,
 // disability, local income tax). The app does not withhold these yet.
 const employeePrograms = (code) => ((STATE_SOURCES[code] || {}).otherPrograms || []).filter(p => p.who !== 'employer');
@@ -201,4 +246,4 @@ function sourcesFor(states) {
   return { sources, unwatched };
 }
 
-module.exports = { FED_2026, GA_2026, TX_2026, STATE_NAMES, STATE_SOURCES, stateName, employeePrograms, SEEDS, SOURCE_PAGES, validateTable, validateStateTable, seedRows, refreshStagedSeeds, sourcesFor };
+module.exports = { FED_2026, GA_2026, TX_2026, STATE_NAMES, STATE_SOURCES, stateName, employeePrograms, SEEDS, SOURCE_PAGES, validateTable, validateStateTable, seedRows, refreshStagedSeeds, sourcesFor, sourceChangeNotice };
