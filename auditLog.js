@@ -41,6 +41,9 @@ const PHI_PREFIXES = Object.freeze([
   // link somebody taps in a text message — and it opens a live door into a
   // patient's consultation, so it is as much a PHI access as any chart read.
   '/v',
+  // Staff incident and near-miss reports can name a client and what happened
+  // to them, so every read and write is a PHI access.
+  '/api/incidents',
   // The clinic iPad's veteran sign-in: a name and phone number tied to an exam.
   '/api/veterans',
   // The website's free assessment: a family describing someone's care needs.
