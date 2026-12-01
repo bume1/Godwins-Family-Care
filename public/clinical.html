@@ -381,6 +381,7 @@
       addRx: (id, euuid, body) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/prescriptions`, { method: 'POST', body: JSON.stringify(body) }),
       addOrder: (id, euuid, body) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/orders`, { method: 'POST', body: JSON.stringify(body) }),
       createOrdersOnlyVisit: (id) => authedFetch(`/api/clinical/patients/${id}/encounters/orders-only`, { method: 'POST', body: '{}' }),
+      signOrdersOnly: (id, euuid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/sign-orders`, { method: 'POST', body: JSON.stringify({ attest: true }) }),
       // Session 4.8 — "what may I actually act on". The server answers with the
       // protocol's permitted tests and the intersection with my credential
       // ceiling, so the form never computes either.
@@ -1695,6 +1696,7 @@
       care_plan_co_sign: 'ti-clipboard-heart',
       visit_log_review: 'ti-notes',
       encounter_unsigned: 'ti-file-pencil',
+      orders_only_unsigned: 'ti-signature',
       encounter_awaiting_billing: 'ti-receipt',
       internal_referral: 'ti-arrow-forward-up',
       phone_call: 'ti-phone'
@@ -1705,7 +1707,7 @@
     const INBOX_GROUPS = [
       ['all', 'All', null],
       ['cosign', 'Co-Sign', ['encounter_co_sign', 'care_plan_co_sign']],
-      ['orders', 'Orders', ['order_co_sign', 'internal_referral']],
+      ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned']],
       ['other', 'Other', 'rest']
     ];
     const inboxGroupOf = (kind) => {
@@ -2374,7 +2376,8 @@
         : ((o.tests && o.tests.join(', ')) || o.orderType);
     const TYPE_LABEL = { lab: 'Lab', imaging: 'Imaging', procedure: 'Procedure', referral: 'Referral', dme: 'DME' };
 
-    const OrderList = ({ rows, empty, err, onOpen }) => {
+    const OrderList = ({ rows, empty, err, onOpen, signedVisits }) => {
+      const signedOn = new Set((signedVisits || []).map(v => v.encounterUuid));
       if (err) return <div className="card p-4 text-sm text-red-600">{err}</div>;
       if (!rows) return <div className="card p-4 text-sm text-stone-500">Loading…</div>;
       if (!rows.length) return <EmptyPlace>{empty}</EmptyPlace>;
@@ -2390,6 +2393,7 @@
                   </span>
                   <span className="flex items-center gap-1.5">
                     {o.afterSigning && <span className="chip bg-amber-50 text-amber-800">Added After Signing</span>}
+                    {signedOn.has(o.encounterUuid) && <span className="chip bg-emerald-50 text-emerald-800">Orders Signed</span>}
                     {o.orderType === 'referral' && o.referral && o.referral.agencyPending && !o.referral.receivingFax && <span className="chip bg-amber-50 text-amber-800">NEEDS AGENCY</span>}
                     <span className="chip bg-primary-50 text-primary">{String(o.status || '').toUpperCase()}</span>
                   </span>
@@ -2572,6 +2576,55 @@
       );
     };
 
+    // ── Signing an orders-only visit closed (owner, 2026-11-30) ──────────
+    // "Like Epic": the clinician signs the orders and the visit closes. The
+    // signature is on the orders and bills nothing. Who may sign is the
+    // server's answer (canSignOrdersOnly); this only draws it. Module scope
+    // (react_input_focus).
+    const SignOrdersCard = ({ clientId, encounterUuid, date, orders, diagnoses, canSign, onSigned }) => {
+      const [attest, setAttest] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const [msg, setMsg] = useState(null);
+      const live = (orders || []).filter(o => o && o.status !== 'cancelled');
+      if (!live.length) return null;
+      const sign = () => {
+        setBusy(true); setMsg(null);
+        api.signOrdersOnly(clientId, encounterUuid)
+          .then(r => { setMsg({ ok: true, text: r.message, warnings: r.warnings || [] }); if (onSigned) onSigned(r); })
+          .catch(e => setMsg({ ok: false, text: (e && e.message) || 'The orders were not signed.' }))
+          .finally(() => setBusy(false));
+      };
+      return (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-[12.5px] grid gap-2">
+          <div className="font-semibold text-primary">Orders to sign{date ? ` · Orders-only visit, ${fmtDate(date)}` : ''}</div>
+          <ul className="list-disc pl-5 text-stone-700">
+            {live.map(o => <li key={o.id}>{TYPE_LABEL[o.orderType] || o.orderType}: {orderTitle(o)}{o.orderReference ? ` (${o.orderReference})` : ''}</li>)}
+          </ul>
+          {(diagnoses || []).length > 0 && (
+            <div className="text-stone-600">Diagnoses: {(diagnoses || []).map(d => d.code).join(', ')}</div>
+          )}
+          {msg && (
+            <div className={msg.ok ? 'text-emerald-800' : 'text-red-700'}>
+              {msg.text}
+              {(msg.warnings || []).map((w, i) => <div key={i} className="text-amber-800 mt-1">{w}</div>)}
+            </div>
+          )}
+          {canSign ? (
+            <>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={attest} onChange={e => setAttest(e.target.checked)} className="mt-0.5" />
+                <span>I have reviewed and signed the orders on this encounter.</span>
+              </label>
+              <div><button className="btn !py-1.5" disabled={!attest || busy} onClick={sign}>{busy ? 'Signing…' : 'Sign Orders'}</button></div>
+              <p className="text-[11.5px] text-stone-500">Signing closes this orders-only visit. It bills nothing. The orders keep moving as normal: send, results, notes.</p>
+            </>
+          ) : (
+            <p className="text-stone-600">A licensed clinician signs these orders to close the visit.</p>
+          )}
+        </div>
+      );
+    };
+
     // ── New Order from the chart (owner, 2026-11-09) ─────────────────────
     // "We need to be able to create orders like a standard practice": the
     // Orders tab places an order without opening a visit first. An order still
@@ -2581,7 +2634,7 @@
     // and says whether this viewer may place anything (placement), so the
     // page never offers a button the route refuses. Module scope
     // (react_input_focus).
-    const NewOrderPanel = ({ patient, placement, presetType, onPlaced }) => {
+    const NewOrderPanel = ({ patient, placement, orders, presetType, onPlaced }) => {
       const canOrderStandingCap = useCan('orderStanding');
       const ceiling = useContext(AccessContext).credentialCeiling || [];
       const canOrderStanding = canOrderStandingCap && ceiling.some(t => t !== 'screening');
@@ -2606,6 +2659,12 @@
       const pick = euuid || placement.defaultEncounterUuid || (canOpenOrdersOnly ? NEW_ORDERS_ONLY : '');
       const chosen = targets.find(t => t.encounterUuid === pick) || null;
       const label = presetType === 'referral' ? 'New Referral' : 'New Order';
+      // Orders-only visits still open with a live order on them: each waits for
+      // its orders to be signed (2026-11-30). Listed under the panel so the
+      // clinician who just placed one signs it on the spot.
+      const toSign = targets.filter(t => t.ordersOnly && !t.signed)
+        .map(t => ({ t, rows: (orders || []).filter(o => o && o.encounterUuid === t.encounterUuid && o.status !== 'cancelled') }))
+        .filter(x => x.rows.length);
       const openOrdersOnly = () => {
         setOpening(true); setMsg(null);
         api.createOrdersOnlyVisit(patient.id)
@@ -2662,7 +2721,7 @@
                     <select className="inp" value={chosen ? chosen.encounterUuid : (pick === NEW_ORDERS_ONLY ? NEW_ORDERS_ONLY : '')} onChange={e => { setEuuid(e.target.value); setEnrollmentWarning(null); }}>
                       {targets.map(t => (
                         <option key={t.encounterUuid} value={t.encounterUuid}>
-                          {[t.date ? fmtDate(t.date) : 'Undated', t.visitLabel || t.reason || 'Visit', t.signed ? 'Signed' : 'Draft'].join(' · ')}
+                          {[t.date ? fmtDate(t.date) : 'Undated', t.visitLabel || t.reason || 'Visit', t.signed ? 'Signed' : t.ordersOnly ? 'Orders to sign' : 'Draft'].join(' · ')}
                         </option>
                       ))}
                       {canOpenOrdersOnly && <option value={NEW_ORDERS_ONLY}>+ New Orders-Only Visit (Today)</option>}
@@ -2670,7 +2729,7 @@
                   </Field>
                   {pick === NEW_ORDERS_ONLY && !chosen && (
                     <div className="grid gap-2">
-                      <p className="text-[12px] text-stone-600">Opens a short visit for today that holds orders only. It has no note to write and nothing to sign unless you add one.</p>
+                      <p className="text-[12px] text-stone-600">Opens a short visit for today that holds orders only. There is no note to write. When the orders are in, sign them and the visit closes.</p>
                       <div><button className="btn !py-1.5" disabled={opening} onClick={openOrdersOnly}>{opening ? 'Opening…' : 'Open Orders-Only Visit'}</button></div>
                     </div>
                   )}
@@ -2689,6 +2748,14 @@
               )}
             </div>
           )}
+          {toSign.length > 0 && (
+            <div className="px-4 pb-4 grid gap-2">
+              {toSign.map(({ t, rows }) => (
+                <SignOrdersCard key={t.encounterUuid} clientId={patient.id} encounterUuid={t.encounterUuid} date={t.date}
+                  orders={rows} diagnoses={t.diagnoses} canSign={!!placement.canSignOrdersOnly} onSigned={() => { if (onPlaced) onPlaced(); }} />
+              ))}
+            </div>
+          )}
         </div>
       );
     };
@@ -2703,8 +2770,9 @@
       if (open) return <OrderDetail order={open} data={data} onBack={() => setOpenId(null)} onChanged={reload} />;
       return (
         <div>
-          <NewOrderPanel patient={patient} placement={data && data.placement} presetType={presetType} onPlaced={reload} />
-          <OrderList rows={rows} err={err} empty={empty} onOpen={setOpenId} />
+          <NewOrderPanel patient={patient} placement={data && data.placement} orders={data && data.orders} presetType={presetType} onPlaced={reload} />
+          <OrderList rows={rows} err={err} empty={empty} onOpen={setOpenId}
+            signedVisits={(data && data.placement && data.placement.ordersOnlySigned) || []} />
         </div>
       );
     };
@@ -2755,7 +2823,7 @@
       const rows = data ? (data.orders || []).filter(o => o.orderType === 'imaging') : null;
       if (err) return <div className="card p-4 text-sm text-red-600">{err}</div>;
       if (!rows) return <div className="card p-4 text-sm text-stone-500">Loading…</div>;
-      const placeNew = <NewOrderPanel patient={patient} placement={data && data.placement} presetType="imaging" onPlaced={reload} />;
+      const placeNew = <NewOrderPanel patient={patient} placement={data && data.placement} orders={data && data.orders} presetType="imaging" onPlaced={reload} />;
       if (!rows.length) return <div>{placeNew}<EmptyPlace>No imaging on this chart yet.</EmptyPlace></div>;
       return (
         <div>{placeNew}
@@ -9697,7 +9765,12 @@
                     .catch(e => setMsg({ ok: false, text: e.message }))
                     .finally(() => setBusy(''));
                 }} />
-              {closed && (
+              {closed && d.attestation && d.attestation.ordersOnly && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 text-xs text-emerald-900 mt-1">
+                  <b>Orders signed {fmtTs(d.attestation.signedAt)} by {npiLabel(d.attestation.signedBy)}.</b> This orders-only visit is closed and bills nothing. Its orders keep moving as normal from the chart's Orders tab.
+                </div>
+              )}
+              {closed && !(d.attestation && d.attestation.ordersOnly) && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 text-xs text-emerald-900 mt-1">
                   <b>Signed {fmtTs(d.attestation.signedAt)} by {npiLabel(d.attestation.signedBy)}{awaitingAddendum ? ' as the note\'s author' : ''}.</b> The note is locked for clinicians. Corrections go in as addenda below, each with its own signer and timestamp.
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -9724,6 +9797,17 @@
           {/* THE NOTE. A draft is edited here by anyone writing on this chart —
               the H&P in its own form, everything else in the SOAP editor. Once
               signed it is read-only, formatted, with the signature at the foot. */}
+          {/* An orders-only visit (2026-11-30) is closed by signing its orders,
+              not a note. Shown above the steps so the clinician who opens it
+              from the inbox sees it first. */}
+          {d.ordersOnly && !closed && ns.status !== 'voided' && (
+            <div className="card mb-4 p-4 grid gap-2">
+              {(d.orders || []).some(o => o.status !== 'cancelled')
+                ? <SignOrdersCard clientId={patient.id} encounterUuid={euuid} date={d.record.date} orders={d.orders}
+                    diagnoses={d.record.diagnoses || []} canSign={!!d.canSignOrdersOnly} onSigned={() => { load(); onChanged && onChanged(); }} />
+                : <p className="text-[12.5px] text-stone-600">This orders-only visit has no live orders. Place one from the chart's Orders tab, or delete this visit.</p>}
+            </div>
+          )}
           <div hidden={step !== 'visit'}>
           {ns.status === 'draft' && na.canEdit && (
             // The H&P screen for an H&P — and for a draft still holding H&P
@@ -9908,14 +9992,14 @@
           </div>
 
           <div hidden={step !== 'sign'}>
-          {!locked && ns.status === 'draft' && na.canEdit && na.canSign === false && (
+          {!locked && !d.ordersOnly && ns.status === 'draft' && na.canEdit && na.canSign === false && (
             <div className="card mb-4">
               <div className="card-h"><h2>Sign &amp; Submit</h2></div>
               <div className="p-4 text-sm text-stone-700">You prepare this note as a <b>care coordinator</b>. Save the draft and the clinician on the visit reviews it, edits anything they need and signs. Your name stays on the note as the person who prepared it.</div>
             </div>
           )}
 
-          {!locked && ns.status === 'draft' && !na.canEdit && (
+          {!locked && !d.ordersOnly && ns.status === 'draft' && !na.canEdit && (
             <div className="card mb-4">
               <div className="card-h"><h2>Sign &amp; Submit</h2></div>
               <div className="p-4 text-sm text-amber-800">Signing a note requires a clinical licence (RN, LCSW, LMSW or provider).</div>
@@ -9926,10 +10010,10 @@
               derived from them. Shown just above Sign, because they decide the
               level she attests to (owner, 2026-11-04). Not for an author signer
               (RN, LMSW), and gone once billing has submitted. */}
-          {canWrite && !na.signsAsAuthor && (!d.record.renderingProvider || d.record.renderingProvider.id === (d.me || {}).id) && (
+          {canWrite && !d.ordersOnly && !na.signsAsAuthor && (!d.record.renderingProvider || d.record.renderingProvider.id === (d.me || {}).id) && (
             <ModifierReasonsPanel patientId={patient.id} euuid={euuid} items={d.modifierJustifications} onChanged={load} />
           )}
-          {canWrite && !na.signsAsAuthor && !['billed', 'no_charge'].includes(d.billingStatus) && (
+          {canWrite && !d.ordersOnly && !na.signsAsAuthor && !['billed', 'no_charge'].includes(d.billingStatus) && (
             <VisitFactsPanel patientId={patient.id} euuid={euuid} derivation={d.emDerivation} onChanged={load} />
           )}
 
@@ -9937,7 +10021,7 @@
               behavioral-health set) is the billable one; an RN's or LMSW's is
               the AUTHOR's and waits for a clinician addendum. The server
               decides which, and the readiness shown is the one for THIS viewer. */}
-          {!locked && ns.status === 'draft' && na.canEdit && na.canSign !== false && (
+          {!locked && !d.ordersOnly && ns.status === 'draft' && na.canEdit && na.canSign !== false && (
             <div className="card mb-4">
               <div className="card-h"><h2>Sign &amp; Submit</h2>
                 {noteDirty

@@ -1,0 +1,47 @@
+# Signing an orders-only visit closes it (owner, 2026-11-30)
+
+PR #347 added orders-only visits, but each one stayed an open draft forever. Once its orders moved on, Delete Encounter refused it too, because it refuses any order that isn't cancelled. A new draft piled up on the chart every orders-only day and stayed in Add To Visit. The owner chose to have **the clinician sign it closed, like Epic's orders-only encounter**, over having it close itself.
+
+- **Signing has its own route, not the note's Sign route.**
+  - The route is `POST …/encounters/:euuid/sign-orders`.
+  - The note's Sign route does the note check, the billing gate, vitals, sending to billing, the narrative and PDF, the portal publish and the MDM start. None of that applies to a visit with no note.
+  - This route does none of it, and a build guard holds it to that.
+- **Who may sign: any licensed clinician.** That covers a provider, RN, LCSW or LMSW, through `clinicalRoles.canSignOrdersOnly`. A care coordinator and read-only staff may not.
+  - The signature attests the orders and bills nothing, so no clinician addendum follows.
+  - The page reads the server's `canSignOrdersOnly` and decides nothing itself.
+- **What signing writes:**
+  - An attestation in `encounter_attestations`, built by `clinicalRepo.buildOrdersOnlyAttestation`. It carries `ordersOnly: true` and `billable: false`, the live order ids and references, and its own wording: "I have reviewed and signed the orders on this encounter."
+  - Because it uses the same store as a note's signature, everything that already reads "signed" treats it the same way: closed, not deletable, out of the inbox, and out of the open coding queue.
+  - The visit record becomes `noteStatus: signed` and `billingStatus: no_charge` ("Orders only, nothing to bill."), so it never waits in Awaiting Billing.
+  - OpenEMR gets the structured note's attestation block, which now reads `signed_as: orders only (not a billing signature)` and lists the order references. A failed EMR write is a warning and never voids the signature.
+- **What signing refuses:**
+  - A visit that now has a note (`ORDERS_ONLY_NOT_APPLICABLE`). That visit is signed with its note.
+  - A visit with no live order (`ORDERS_ONLY_NOTHING_TO_SIGN`). Delete it instead.
+  - A visit that is already signed, or one that was deleted.
+  - A signature without the statement ticked.
+- **After signing:**
+  - Its orders keep moving as normal: send, results, notes.
+  - It takes no new orders.
+  - The same day, a new order opens a fresh orders-only visit, since only an unsigned one is reused.
+- **A signed orders-only visit never takes the "latest signed visit" slot** in Add To Visit. That slot stays with the last real visit, so the owner's rule for an order added after signing still uses that visit's signed diagnoses.
+- **The inbox now asks for the signature.**
+  - The new kind is `orders_only_unsigned`, labelled "Orders to sign", and it sits under the Orders group.
+  - It waits on the clinician who opened the visit, and only while a live order is on it. An empty one waits on nobody.
+  - Once a note is written on the visit, it is listed as an ordinary unsigned visit.
+- **Where the Sign Orders card shows:**
+  - Under the New Order panel on the Orders, Referrals and Imaging places, for each unsigned orders-only visit with a live order.
+  - On the encounter, above the steps, in place of Sign & Submit.
+  - A viewer who may not sign is told a licensed clinician signs these. Orders on a signed orders-only visit show an "Orders Signed" chip.
+- **Guards repointed, not dropped:**
+  - `clinical_roles`: the order-route shape check allows `sign-orders` by name. It is anchored to the encounter and places no order.
+  - `clinical_redesign`: the Sign & Submit card's anchor now carries `!d.ordersOnly`.
+  - `orders_after_signing`: `NewOrderPanel` is now handed the orders list.
+- **Verified:**
+  - `test/orders_only_visit.test.js`: 20 tests, 6 of them new.
+  - Mutations M11–M22 (12): each confirmed to fail a test or the probe.
+  - `scripts/verify_new_order.js`: 73/73. Section 8 signs as an RN, shows No Charge with no charge posted, checks that the inbox stops, that delete is refused, that a second visit opens the same day, and that the last real visit keeps the after-signing slot.
+  - `scripts/verify_referrals_render.js`: 64/64 in Chromium, section G new.
+  - Existing probes: referrals 40, orders 92, roles 57, note lifecycle 262.
+  - Full suite: 4127 passing. The 2 failing timesheet tests fail on `main` too; they depend on today's date.
+- **Not proven from the sandbox:** OpenEMR accepting the structured note on an encounter with no narrative note. This is the same write a note's signature makes.
+- **Open for the owner:** the inbox item waits on whoever opened the visit. If several clinicians place orders on the same day's orders-only visit, any licensed one of them can sign it. Say if you want each clinician to sign only their own orders instead.

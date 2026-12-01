@@ -95,6 +95,7 @@ const staff = (id, name, clinicalRole, extra = {}) => ({
 const FNP = staff('fnp_1', 'Bethel Godwins', 'provider', { prescriberCredential: 'NP' });
 const FNP2 = staff('fnp_2', 'Second Provider', 'provider');
 const RN = staff('rn_1', 'Ruth Nolan', 'rn');
+const COORD = staff('coord_1', 'Cora Dent', 'coordinator');
 const VIEW = { id: 'view_1', name: 'Vera Hill (TEST DATA)', email: 'view_1@example.test', role: 'user', isManager: true, hasClinicalAccess: false,
   clinicalRole: 'readOnly', accountType: 'manager', managerClinicalAccess: 'view', accountStatus: 'active' };
 const PATIENT = {
@@ -120,7 +121,7 @@ const attest = (euuid, signedAt, codes) => ({
 
 (async () => {
   const hash = await bcrypt.hash(PW, 4);
-  STORE.set('users', [PATIENT, BARE, LAPSED, FNP, FNP2, RN, VIEW].map(u => ({ ...u, password: hash })));
+  STORE.set('users', [PATIENT, BARE, LAPSED, FNP, FNP2, RN, VIEW, COORD].map(u => ({ ...u, password: hash })));
   STORE.set('gfc_payer_credentialing', { billing_npi_used: '1234567893', billing_provider_name: 'GFC' });
   STORE.set('encounter_billing', [
     billing('enc-draft', '2026-11-05', ['I10']),
@@ -138,7 +139,7 @@ const attest = (euuid, signedAt, codes) => ({
   require(path.join(__dirname, '..', 'server.js'));
   await new Promise(r => setTimeout(r, 3000));
   const tok = {};
-  for (const [k, u] of Object.entries({ fnp: FNP, fnp2: FNP2, rn: RN, view: VIEW })) tok[k] = await login(u.email);
+  for (const [k, u] of Object.entries({ fnp: FNP, fnp2: FNP2, rn: RN, view: VIEW, coord: COORD })) tok[k] = await login(u.email);
   if (!tok.fnp || !tok.rn || !tok.view || !tok.fnp2) { console.log('LOGIN FAILED', tok); process.exit(1); }
   const P = `/api/clinical/patients/${PATIENT.id}`;
   const lab = (key, extra = {}) => ({ orderType: 'lab', tests: ['CBC'], priority: 'routine', diagnosisCodes: ['I10'], notes: 'Secret clinical note', idempotencyKey: key, ...extra });
@@ -238,7 +239,8 @@ const attest = (euuid, signedAt, codes) => ({
   check('an order is placed on it with a diagnosis picked in the order form', r.status === 200 && r.body.order && JSON.stringify(r.body.order.diagnosisCodes) === '["R05.9"]', r.body);
   check('the picked diagnosis is now on the visit, as its primary', ooRec().diagnoses.length === 1 && ooRec().diagnoses[0].code === 'R05.9' && ooRec().diagnoses[0].primary === true, ooRec().diagnoses);
   r = await call('GET', '/api/clinical/inbox', tok.fnp);
-  check('it never asks to be signed', r.status === 200 && !(r.body.items || []).some(i => i.encounterUuid === oo && i.kind === 'encounter_unsigned'), (r.body.items || []).map(i => [i.kind, i.encounterUuid]));
+  check('it never asks to be signed as a note', r.status === 200 && !(r.body.items || []).some(i => i.encounterUuid === oo && i.kind === 'encounter_unsigned'), (r.body.items || []).map(i => [i.kind, i.encounterUuid]));
+  check('it asks for its orders to be signed, from the clinician who opened it', (r.body.items || []).some(i => i.encounterUuid === oo && i.kind === 'orders_only_unsigned' && i.actionable === true), (r.body.items || []).map(i => [i.kind, i.encounterUuid]));
   r = await call('GET', '/api/clinical/encounters/queue?state=open', tok.fnp);
   check('it is not in the open coding queue', r.status === 200 && !(r.body.encounters || r.body.rows || []).some(x => x.encounterUuid === oo) && (r.body.encounters || r.body.rows || []).some(x => x.encounterUuid === 'enc-draft'), r.body && Object.keys(r.body));
   r = await call('GET', '/api/clinical/encounters/queue?state=all', tok.fnp);
@@ -257,6 +259,53 @@ const attest = (euuid, signedAt, codes) => ({
   check('the rendering clinician is not rewritten', JSON.stringify(after2.renderingProvider) === JSON.stringify(draftBefore.renderingProvider));
   r = await call('POST', `${P}/encounters/enc-latest/orders`, tok.fnp, lab('key-signed-dx', { afterSigning: true, diagnosisCodes: ['I10'], addDiagnoses: [{ code: 'R05.9' }] }));
   check('a signed visit takes no new diagnosis', r.status === 400 && r.body.code === 'ORDER_DX_NOT_SIGNED' && !billingRow('enc-latest').diagnoses.some(d => d.code === 'R05.9'), r.body);
+
+  console.log('\n── 8. Signing an orders-only visit closes it (2026-11-30) ──');
+  r = await call('GET', `${B}/orders`, tok.fnp);
+  check('the Orders tab says who may sign orders', r.status === 200 && r.body.placement.canSignOrdersOnly === true && JSON.stringify(r.body.placement.ordersOnlySigned) === '[]', r.body && r.body.placement);
+  r = await call('POST', `${B}/encounters/${oo}/sign-orders`, tok.coord, { attest: true });
+  check('a care coordinator cannot sign orders', r.status === 403 && ['ORDERS_SIGN_NOT_PERMITTED', 'CLINICAL_ONLY'].includes(r.body.code), r.body);
+  r = await call('POST', `${B}/encounters/${oo}/sign-orders`, tok.rn, {});
+  check('signing needs the statement ticked', r.status === 400 && r.body.code === 'SIGN_NO_ATTEST', r.body);
+  r = await call('POST', `${P}/encounters/enc-draft/sign-orders`, tok.fnp, { attest: true });
+  check('a normal visit is not signed this way', r.status === 409 && r.body.code === 'ORDERS_ONLY_NOT_APPLICABLE', r.body);
+  const chargesBefore = EMR.charges.length;
+  r = await call('POST', `${B}/encounters/${oo}/sign-orders`, tok.rn, { attest: true });
+  check('an RN signs the orders', r.status === 200 && r.body.state === 'signed' && r.body.billingStatus === 'no_charge', r.body);
+  const att = rows('encounter_attestations').find(a => a.encounterUuid === oo);
+  check('the signature is stored as an orders-only, non-billable attestation', att && att.ordersOnly === true && att.billable === false && att.signedBy.id === RN.id && att.orderReferences.length === 1, att);
+  check('the visit is closed as No Charge and nothing was charged', ooRec().billingStatus === 'no_charge' && ooRec().noteStatus === 'signed' && EMR.charges.length === chargesBefore, ooRec());
+  check('OpenEMR carries the signature in the structured note', [...EMR.soap.values()].some(n => n.euuid === oo && /orders only \(not a billing signature\)/.test(JSON.stringify(n))));
+  check('nothing was published to the patient portal', !rows('patient_published_visits').some(v => v.encounterUuid === oo));
+  r = await call('POST', `${B}/encounters/${oo}/sign-orders`, tok.fnp, { attest: true });
+  check('signing twice is refused', r.status === 409 && r.body.code === 'ENCOUNTER_CLOSED', r.body);
+  r = await call('GET', '/api/clinical/inbox', tok.fnp);
+  check('the inbox stops asking', r.status === 200 && !(r.body.items || []).some(i => i.encounterUuid === oo), (r.body.items || []).map(i => [i.kind, i.encounterUuid]));
+  r = await call('GET', '/api/clinical/encounters/queue?state=awaiting_billing', tok.fnp);
+  check('it never waits in Awaiting Billing', r.status === 200 && !(r.body.encounters || []).some(x => x.encounterUuid === oo));
+  r = await call('POST', `${B}/encounters/${oo}/note/void`, tok.fnp, { reason: 'Mistake' });
+  check('a signed orders-only visit cannot be deleted', r.status === 409 && r.body.code === 'ENCOUNTER_CLOSED', r.body);
+  r = await call('POST', `${B}/encounters/${oo}/orders`, tok.fnp, lab('key-after-oo', { diagnosisCodes: ['R05.9'] }));
+  check('it takes no more orders', r.status === 409 && r.body.code === 'ENCOUNTER_CLOSED', r.body);
+  const ooOrder = rows('clinical_orders').find(o => o.encounterUuid === oo);
+  r = await call('POST', `/api/clinical/orders/${ooOrder.id}/notes`, tok.fnp, { text: 'Lab called, draw tomorrow.' });
+  check('its order still takes a note after signing', r.status === 200, r.body);
+  r = await call('GET', `${B}/orders`, tok.fnp);
+  check('the Orders tab lists it as signed and offers a fresh orders-only visit today', r.status === 200 && r.body.placement.ordersOnlySigned.some(v => v.encounterUuid === oo && v.signedByName === RN.name) && r.body.placement.todaysOrdersOnly === null && !r.body.placement.targets.some(t => t.encounterUuid === oo), r.body && r.body.placement);
+  r = await call('POST', `${B}/encounters/orders-only`, tok.fnp);
+  const oo2 = r.body && r.body.encounterUuid;
+  check('a second order today opens a second orders-only visit', r.status === 200 && r.body.reused === false && oo2 && oo2 !== oo, r.body);
+  r = await call('POST', `${B}/encounters/${oo2}/sign-orders`, tok.fnp, { attest: true });
+  check('an empty orders-only visit is not signed (delete it instead)', r.status === 409 && r.body.code === 'ORDERS_ONLY_NOTHING_TO_SIGN', r.body);
+  r = await call('GET', '/api/clinical/inbox', tok.fnp);
+  check('an empty one waits on nobody', !(r.body.items || []).some(i => i.encounterUuid === oo2));
+  // The last REAL signed visit keeps the after-signing slot on a chart that
+  // also has a signed orders-only visit.
+  STORE.set('encounter_billing', [...rows('encounter_billing'), { ...billing('enc-oo-signed', '2026-11-03', ['I10']), ordersOnly: true, services: [] }]);
+  STORE.set('encounter_attestations', [...rows('encounter_attestations'), { ...attest('enc-oo-signed', '2026-11-03T16:00:00Z', ['I10']), ordersOnly: true }]);
+  r = await call('GET', `${P}/orders`, tok.fnp);
+  const sl = r.body && r.body.placement.targets.filter(t => t.afterSigning);
+  check('the latest REAL signed visit keeps the after-signing slot', sl && sl.length === 1 && sl[0].encounterUuid === 'enc-latest', sl);
 
   console.log(`\n${pass}/${pass + fail} checks passed`);
   process.exit(fail ? 1 : 0);
