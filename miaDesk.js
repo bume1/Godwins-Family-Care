@@ -69,14 +69,16 @@ function validateNew(body) {
   if (subject.length < SUBJECT_MIN) return { ok: false, code: 'DESK_SUBJECT', error: 'Say in a few words what you need.' };
   if (subject.length > SUBJECT_MAX) return { ok: false, code: 'DESK_SUBJECT', error: `Keep the summary under ${SUBJECT_MAX} characters. Put the rest in the details.` };
   if (details.length > DETAILS_MAX) return { ok: false, code: 'DESK_DETAILS', error: `The details can be up to ${DETAILS_MAX} characters.` };
-  return { ok: true, value: { kind, forWhom, urgency, subject, details } };
+  // Where it came from: typed on the page, or taken by Mia on a video call.
+  const source = b.source === 'mia' ? 'mia' : 'typed';
+  return { ok: true, value: { kind, forWhom, urgency, subject, details, source } };
 }
 
 function newRow({ value, user, id, now }) {
   return {
     id, kind: value.kind, for_whom: value.forWhom, urgency: value.urgency,
     subject: value.subject, details: value.details || '',
-    status: 'open',
+    status: 'open', source: value.source || 'typed',
     requester_id: String(user.id), requester_name: user.name || user.email || 'Staff member',
     created_at: now, updated_at: now,
     replies: [],
@@ -117,7 +119,7 @@ const view = (r) => ({
   forWhom: r.for_whom, forLabel: FOR[r.for_whom] || r.for_whom,
   urgency: r.urgency, urgencyLabel: URGENCY[r.urgency] || r.urgency,
   subject: r.subject, details: r.details || '',
-  status: r.status, statusLabel: STATUS[r.status] || r.status,
+  status: r.status, statusLabel: STATUS[r.status] || r.status, source: r.source || 'typed',
   requesterId: r.requester_id, requesterName: r.requester_name,
   createdAt: r.created_at, updatedAt: r.updated_at, doneAt: r.done_at || null,
   replies: (r.replies || []).map(x => ({ byName: x.by_name, text: x.text, at: x.at, fromOffice: !!x.from_office })),
@@ -191,7 +193,77 @@ function digestSummary(rows, now = new Date().toISOString()) {
   };
 }
 
+// ---- Mia on video (Nuance Labs) --------------------------------------------
+// Mia takes a request by voice and hands it to the page, which posts it to the
+// desk exactly as a typed one. Nuance has NO BAA, so the persona is told to
+// keep patient details out, and the tool has no field for them. The prompt
+// and tool are fixed here so they can be reviewed in one place; Nuance reviews
+// them again the first time a token is minted with them.
+const MIA_PROMPT = [
+  'You are Mia, the staff desk assistant for Godwins Family Care, a home care and primary care practice in Georgia.',
+  'You are an AI assistant, and you say so plainly if anyone asks.',
+  'You talk only with Godwins Family Care staff who are signed in to the staff app.',
+  'Your job is to take what a staff member needs from Dr. Ume or from the office, help them say it clearly, and send it to the Mia Desk so it gets answered quickly.',
+  'Hand the request off to your backend whenever the staff member wants something sent to Dr. Ume or the office.',
+  'Before you hand it off, make sure you know four things: what kind it is (a question, an approval, a blocker, or an FYI), who it is for (Dr. Ume or the office), how soon they need an answer (urgent, today, or this week), and a one-sentence summary.',
+  'When you hand it off, say you are sending it now, not that it is done.',
+  'Keep patient information out of this call. Do not ask for or repeat patient names, birth dates, diagnoses, medications, or any health details.',
+  'If a staff member starts to share them, stop them kindly, ask them to type those details in the Mia Desk in the app instead, and send the request without them.',
+  'You do not give medical, legal, or financial advice, and you do not make decisions for Dr. Ume.',
+  'Keep your replies short, warm, and professional. When they have nothing else, say goodbye and end the call.'
+].join(' ');
+
+const MIA_BACKEND_INSTRUCTIONS = [
+  'Call send_to_desk once for each request the staff member confirmed.',
+  'Fill kind, for_whom, urgency and summary from what they said. Add details only if they gave more.',
+  'Never put patient names or health details in any field.',
+  'Then answer in one short sentence that says the request was sent and who it went to.'
+].join(' ');
+
+const MIA_TOOL = Object.freeze({
+  type: 'function',
+  name: 'send_to_desk',
+  description: 'Sends a staff request to the Godwins Family Care Mia Desk, where Dr. Ume or the office answers it in the staff app.',
+  parameters: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: Object.keys(KINDS), description: 'question, approval, blocker, or fyi' },
+      for_whom: { type: 'string', enum: Object.keys(FOR), description: 'owner means Dr. Ume; office means the office team' },
+      urgency: { type: 'string', enum: Object.keys(URGENCY), description: 'urgent, today, or week' },
+      summary: { type: 'string', description: 'One sentence saying what is needed. No patient names or health details.' },
+      details: { type: 'string', description: 'Anything else that helps answer it. No patient names or health details.' }
+    },
+    required: ['kind', 'for_whom', 'urgency', 'summary']
+  },
+  annotations: { destructiveHint: true },
+  policy: { confirm: true }
+});
+
+/** The body for Nuance's POST /session-tokens. */
+function miaTokenBody({ endUserId, personaId }) {
+  const personality = { system_prompt: MIA_PROMPT };
+  if (personaId) personality.persona_id = personaId;
+  return {
+    interface: 'nuance_live',
+    personality,
+    interface_setup: {
+      delegation: { type: 'responses', responses: { model: 'default', instructions: MIA_BACKEND_INSTRUCTIONS, tools: [MIA_TOOL] } },
+      // Mia never looks at or records the staff member's camera.
+      video: { input: { camera: false } },
+      runtime_tools: { end_call: true }
+    },
+    end_user_id: endUserId
+  };
+}
+
+/** A send_to_desk call's arguments, as a new-request body, or null. */
+function fromMiaCall(args) {
+  const a = args && typeof args === 'object' ? args : {};
+  return { kind: a.kind, forWhom: a.for_whom, urgency: a.urgency, subject: a.summary, details: a.details || '', source: 'mia' };
+}
+
 module.exports = {
   KINDS, FOR, URGENCY, STATUS, ANSWER_TYPES, SUBJECT_MAX, DETAILS_MAX, REPLY_MAX, DIGEST_SLOTS,
+  MIA_PROMPT, MIA_BACKEND_INSTRUCTIONS, MIA_TOOL, miaTokenBody, fromMiaCall,
   mayAnswer, validateNew, newRow, applyReply, view, mine, inbox, urgentText, digestDue, digestSummary, firstName
 };

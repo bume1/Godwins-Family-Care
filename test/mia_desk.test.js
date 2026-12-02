@@ -214,3 +214,89 @@ test('the page calls every desk route, and server.js mounts and sweeps it', () =
   assert.match(server, /app\.use\(miaDeskRouter\)/);
   assert.match(server, /miaDeskRouter\.sweepDigest\(\)/);
 });
+
+// ---- Mia on video (Nuance Labs) ------------------------------------------------
+test('Mia is told she is an AI, to keep patient details out, and never sees the camera', () => {
+  const body = desk.miaTokenBody({ endUserId: 'gfc_abc' });
+  const p = body.personality.system_prompt;
+  assert.match(p, /AI assistant/);
+  assert.match(p, /Keep patient information out of this call/);
+  assert.match(p, /do not give medical, legal, or financial advice/i);
+  assert.equal(body.interface_setup.video.input.camera, false);
+  assert.deepEqual(Object.keys(body.interface_setup).sort(), ['delegation', 'runtime_tools', 'video'], 'Nuance refuses any other interface_setup key');
+  assert.equal(body.interface_setup.delegation.type, 'responses');
+  assert.equal(body.interface_setup.delegation.responses.model, 'default', 'a responses delegation without a model is refused');
+  // Nuance ends a call on a phone number in a prompt, result or backend text.
+  const all = JSON.stringify(body);
+  assert.doesNotMatch(all, /\d{3}\D?\d{3}\D?\d{4}/, 'no phone numbers anywhere in what Mia is given');
+  // The tool has no field that invites patient data, and confirms before sending.
+  const tool = body.interface_setup.delegation.responses.tools[0];
+  assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ['details', 'for_whom', 'kind', 'summary', 'urgency']);
+  assert.equal(tool.policy.confirm, true);
+  assert.ok(tool.description.length <= 2000 && tool.name.length <= 64);
+  assert.ok(body.interface_setup.delegation.responses.instructions.length <= 65536);
+});
+
+test('a send_to_desk call becomes an ordinary request marked as from Mia', () => {
+  const v = desk.validateNew(desk.fromMiaCall({ kind: 'approval', for_whom: 'owner', urgency: 'today', summary: 'Approve overtime for Saturday' }));
+  assert.equal(v.ok, true);
+  assert.equal(v.value.source, 'mia');
+  assert.equal(desk.validateNew(desk.fromMiaCall({ kind: 'approval', for_whom: 'everyone', urgency: 'today', summary: 'x y z' })).ok, false, 'the same checks as a typed request');
+  assert.equal(desk.validateNew({ ...good, source: 'something-else' }).value.source, 'typed');
+});
+
+test('routes: Mia session token is minted on the server, hashed user id, key never returned', async () => {
+  const calls = [];
+  const fetchImpl = async (url, opts) => { calls.push({ url, opts }); return { ok: true, status: 200, json: async () => ({ token: 'st_test', warnings: [] }) }; };
+  const store = new Map();
+  const db = { get: async (k) => store.get(k) || null, set: async (k, v) => { store.set(k, v); } };
+  const mk = (env) => createMiaDeskRoutes({ db, env, fetchImpl, uuidv4: () => 'x', logActivity: async () => {}, getUsers: async () => USERS,
+    getAppBaseUrl: async () => '', authenticateToken: (req, res, next) => { req.user = USERS.find(u => u.id === req.headers['x-user']); next(); } });
+  const run = async (router, who) => {
+    const app = express(); app.use(express.json()); app.use(router);
+    const server = http.createServer(app);
+    await new Promise(r => server.listen(0, r));
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/my/desk/mia/session`, { method: 'POST', headers: { 'x-user': who } });
+      const desc = await fetch(`http://127.0.0.1:${server.address().port}/api/my/desk`, { headers: { 'x-user': who } }).then(r => r.json());
+      return { status: res.status, body: await res.json(), desk: desc };
+    } finally { server.close(); }
+  };
+  const off = await run(mk({}), 'rn');
+  assert.equal(off.status, 503);
+  assert.equal(off.body.code, 'MIA_NOT_CONFIGURED');
+  assert.equal(off.desk.mia.available, false);
+  assert.equal(calls.length, 0);
+
+  const on = await run(mk({ NUANCE_API_KEY: 'nk_secret', JWT_SECRET: 's' }), 'rn');
+  assert.equal(on.status, 200);
+  assert.deepEqual(on.body, { token: 'st_test' }, 'only the single-use token reaches the page');
+  assert.equal(on.desk.mia.available, true);
+  assert.equal(calls[0].url, 'https://api.nuancelabs.ai/session-tokens');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer nk_secret');
+  const sent = JSON.parse(calls[0].opts.body);
+  assert.match(sent.end_user_id, /^gfc_[0-9a-f]{40}$/);
+  assert.doesNotMatch(calls[0].opts.body, /Nina|n@x\.test/, 'no name or email goes to Nuance');
+
+  const fam = await run(mk({ NUANCE_API_KEY: 'nk_secret' }), 'fam');
+  assert.equal(fam.status, 403, 'staff only');
+});
+
+test('routes: Nuance busy or refusing gives the page a plain fallback, never Nuance internals', async () => {
+  for (const [status, code] of [[409, 'MIA_BUSY'], [429, 'MIA_BUSY'], [400, 'MIA_REFUSED']]) {
+    const fetchImpl = async () => ({ ok: false, status, json: async () => ({ detail: 'internal reason text' }) });
+    const router = createMiaDeskRoutes({ db: { get: async () => null, set: async () => {} }, env: { NUANCE_API_KEY: 'nk_x' }, fetchImpl,
+      uuidv4: () => 'x', logActivity: async () => {}, getUsers: async () => USERS, getAppBaseUrl: async () => '',
+      authenticateToken: (req, res, next) => { req.user = USERS[2]; next(); } });
+    const app = express(); app.use(router);
+    const server = http.createServer(app);
+    await new Promise(r => server.listen(0, r));
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/my/desk/mia/session`, { method: 'POST' });
+      const body = await res.json();
+      assert.equal(body.code, code);
+      assert.doesNotMatch(JSON.stringify(body), /internal reason/);
+      assert.match(body.error, /Type your request below/);
+    } finally { server.close(); }
+  }
+});

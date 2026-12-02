@@ -904,12 +904,91 @@ function DeskRow({ r, canAnswer, isMine, onChanged, showWho }) {
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
         <div className="mg-grow">
           <b>{r.subject}</b>
-          <small>{r.kindLabel} for {r.forLabel}{showWho ? ` · from ${r.requesterName}` : ''} · {fmtTime(r.createdAt)}{r.replies.length ? ` · ${r.replies.length} repl${r.replies.length === 1 ? 'y' : 'ies'}` : ''}</small>
+          <small>{r.source === 'mia' ? 'Via Mia · ' : ''}{r.kindLabel} for {r.forLabel}{showWho ? ` · from ${r.requesterName}` : ''} · {fmtTime(r.createdAt)}{r.replies.length ? ` · ${r.replies.length} repl${r.replies.length === 1 ? 'y' : 'ies'}` : ''}</small>
         </div>
         {r.urgency === 'urgent' && r.status !== 'done' && <span className="mg-pill mg-bad">Urgent</span>}
         <span className={`mg-pill ${DESK_PILL[r.status] || ''}`}>{r.statusLabel}</span>
       </div>
       {open && <DeskThread r={r} canAnswer={canAnswer} isMine={isMine} onChanged={onChanged} />}
+    </div>
+  );
+}
+
+// Mia on video (Nuance Labs). Shown only when the server has a Nuance key.
+// The SDK is vendored (public/vendor) and loaded on the first tap, so no one
+// else pays for it. Mia hands a request to this page through send_to_desk,
+// and the page posts it to the desk exactly as a typed request.
+const NUANCE_SDK = '/vendor/nuance-js-sdk-0.42.0.js';
+const loadNuance = () => new Promise((resolve, reject) => {
+  if (window.NuanceSDK) return resolve(window.NuanceSDK);
+  const el = document.createElement('script');
+  el.src = NUANCE_SDK; el.async = true;
+  el.onload = () => (window.NuanceSDK ? resolve(window.NuanceSDK) : reject(new Error('Mia could not load.')));
+  el.onerror = () => reject(new Error('Mia could not load.'));
+  document.head.appendChild(el);
+});
+const MIA_END = { end_call: 'Mia ended the call.', content: 'The call ended because something in it broke Nuance\'s use policy.', age_check: 'The call ended.', time_limit: 'The call reached its time limit.' };
+function MiaCall({ onSent }) {
+  const [state, setState] = useState('idle');
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState('');
+  const conv = React.useRef(null);
+  const videoRef = React.useRef(null);
+  const audioRef = React.useRef(null);
+  useEffect(() => () => { if (conv.current) conv.current.disconnect().catch(() => {}); }, []);
+  const start = async () => {
+    setErr(''); setNote(''); setState('connecting');
+    try {
+      const sdk = await loadNuance();
+      const c = sdk.createNuanceConversation({
+        token: async () => (await call('/api/my/desk/mia/session', { method: 'POST' })).token,
+        mediaDevices: { cameraEnabled: false },
+        maxSessionSeconds: 900
+      });
+      conv.current = c;
+      c.onChange((e) => {
+        if (e.type === 'tracks-changed') {
+          if (c.avatar.videoTrack && videoRef.current) c.avatar.videoTrack.attach(videoRef.current);
+          if (c.avatar.audioTrack && audioRef.current) c.avatar.audioTrack.attach(audioRef.current);
+        }
+        if (e.type === 'avatar-preparing') setNote('Mia is getting ready. This can take up to half a minute.');
+        if (e.type === 'avatar-presented') {
+          setState('live'); setNote('');
+          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant, and ask what they need from Dr. Ume or the office.' } }).catch(() => {});
+        }
+        if (e.type === 'session-ended') { setState('idle'); conv.current = null; setNote(MIA_END[e.reason] || 'The call ended.'); }
+      });
+      c.onToolCall(async (tc) => {
+        if (tc.name !== 'send_to_desk') return c.sendToolResult(tc.callId, { error: { message: 'That is not something this desk can do.' } });
+        const a = tc.arguments || {};
+        try {
+          const out = await call('/api/my/desk', { method: 'POST', body: { kind: a.kind, forWhom: a.for_whom, urgency: a.urgency, subject: a.summary, details: a.details || '', source: 'mia' } });
+          onSent && onSent();
+          // No numbers or ids go back: Nuance ends a call on a phone number in a result.
+          await c.sendToolResult(tc.callId, { ok: true, sent_to: out.request.forLabel, urgent_text_sent: !!out.alerted });
+        } catch (e) {
+          await c.sendToolResult(tc.callId, { error: { message: e.message || 'The desk did not take it.' } });
+        }
+      });
+      await c.connect();
+    } catch (e) {
+      setState('idle'); conv.current = null;
+      setErr(e && e.code === 'MIA_NOT_CONFIGURED' ? 'Mia is not switched on yet.' : (e && e.message) || 'Mia could not start. Type your request below instead.');
+    }
+  };
+  const stop = async () => { if (conv.current) { try { await conv.current.disconnect(); } catch (e) { /* already gone */ } } conv.current = null; setState('idle'); };
+  return (
+    <div>
+      <p className="mg-note">Mia is an AI assistant. Tell her what you need and she sends it to the desk for you. <b>Do not say patient names or health details on this call.</b> Type those in the form below, where they stay inside GFC's systems. Your camera stays off.</p>
+      <div style={{ display: state === 'idle' ? 'none' : 'block', background: '#0b2530', borderRadius: 14, overflow: 'hidden', maxWidth: 520, aspectRatio: '4 / 3', margin: '10px 0' }}>
+        <video ref={videoRef} autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <audio ref={audioRef} autoPlay />
+      </div>
+      {note && <p className="mg-note">{note}</p>}
+      {err && <div className="mg-err">{err}</div>}
+      {state === 'idle'
+        ? <button className="mg-btn" onClick={start}><i className="ti ti-video" />Talk to Mia</button>
+        : <button className="mg-btn mg-warn" onClick={stop} disabled={state === 'ending'}><i className="ti ti-phone-off" />{state === 'connecting' ? 'Cancel' : 'Hang Up'}</button>}
     </div>
   );
 }
@@ -958,6 +1037,7 @@ function MiaDesk({ profile }) {
             {d.inbox.done.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={false} onChanged={load} showWho />)}</details>}
         </Section>
       )}
+      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need. Mia sends it to the desk below, the same as typing it."><MiaCall onSent={load} /></Section>}
       <Section title="Send a Request" sub="A quick way to get an answer, an approval or help from Dr. Ume or the office, without waiting to catch someone.">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
           <label><span style={lab}>What is it</span>{sel('kind', o.kinds)}</label>

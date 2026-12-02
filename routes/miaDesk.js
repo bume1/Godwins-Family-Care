@@ -7,6 +7,8 @@
 //                                     team also gets the whole queue
 //   POST /api/my/desk                 send a request
 //   POST /api/my/desk/:id/reply       answer, reply, or change the status
+//   POST /api/my/desk/mia/session     a single-use Nuance session token, so
+//                                     the page can open a video call with Mia
 //
 // Under /api/my, so every read and write is in the PHI audit trail: a request
 // may name a patient.
@@ -19,6 +21,7 @@ const accountTypes = require('../accountTypes');
 const desk = require('../miaDesk');
 const quoSms = require('../quoSms');
 const practiceTime = require('../public/gfc-time');
+const crypto = require('crypto');
 
 const STORE = 'mia_desk_requests';
 const DIGESTS = 'mia_desk_digests';
@@ -30,6 +33,9 @@ module.exports = function createMiaDeskRoutes(deps) {
   const notify = () => (typeof deps.notify === 'function' ? deps.notify() : deps.notify) || null;
   const sms = () => (typeof deps.sms === 'function' ? deps.sms() : deps.sms) || null;
   const env = deps.env || process.env;
+  const doFetch = deps.fetchImpl || ((...a) => fetch(...a));
+  const miaKey = () => String(env.NUANCE_API_KEY || '').trim();
+  const miaHost = () => String(env.NUANCE_API_URL || 'https://api.nuancelabs.ai').replace(/\/+$/, '');
   const router = express.Router();
   const nowIso = () => new Date().toISOString();
   const typeOf = (u) => { const t = accountTypes.accountTypeOf(u); return STAFF_TYPES.includes(t) ? t : null; };
@@ -76,7 +82,9 @@ module.exports = function createMiaDeskRoutes(deps) {
     try {
       const all = await rows();
       const out = { mine: desk.mine(all, req.user.id), canAnswer: desk.mayAnswer(typeOf(req.user)),
-        options: { kinds: desk.KINDS, for: desk.FOR, urgency: desk.URGENCY } };
+        options: { kinds: desk.KINDS, for: desk.FOR, urgency: desk.URGENCY },
+        // Mia on video shows only once a Nuance key is on the server.
+        mia: { available: !!miaKey() } };
       if (out.canAnswer) out.inbox = desk.inbox(all);
       res.json(out);
     } catch (e) {
@@ -122,6 +130,41 @@ module.exports = function createMiaDeskRoutes(deps) {
       } catch (e) { console.error('[DESK] answer notice failed (non-fatal):', e.message); }
     }
     res.json({ request: desk.view(out.row) });
+  });
+
+  // A single-use Nuance session token for this staff member. The API key never
+  // leaves the server. end_user_id is a one-way hash of the user id, never a
+  // name or email (Nuance's rule), so one person's policy pause is theirs alone.
+  router.post('/api/my/desk/mia/session', authenticateToken, requireStaff, async (req, res) => {
+    const key = miaKey();
+    if (!key) return res.status(503).json({ error: 'Mia is not switched on yet.', code: 'MIA_NOT_CONFIGURED' });
+    const salt = String(env.JWT_SECRET || env.SESSION_SECRET || 'gfc-mia');
+    const endUserId = 'gfc_' + crypto.createHash('sha256').update(`${salt}:${req.user.id}`).digest('hex').slice(0, 40);
+    const body = desk.miaTokenBody({ endUserId, personaId: String(env.NUANCE_PERSONA_ID || '').trim() || null });
+    let r; let data = null;
+    try {
+      r = await doFetch(`${miaHost()}/session-tokens`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      try { data = await r.json(); } catch (_) { data = null; }
+    } catch (e) {
+      console.error('[DESK] Nuance unreachable:', e.message);
+      return res.status(502).json({ error: 'Mia could not be reached. Type your request below instead.', code: 'MIA_UNREACHABLE' });
+    }
+    if (!r.ok || !data || !data.token) {
+      const detail = data && (typeof data.detail === 'string' ? data.detail : data.message || (data.error && data.error.message)) || '';
+      console.error(`[DESK] Nuance refused a session token (${r.status}): ${String(detail).slice(0, 300)}`);
+      const busy = r.status === 409 || r.status === 429 || r.status === 503;
+      return res.status(busy ? 503 : 502).json({
+        error: busy ? 'Mia is busy right now. Type your request below, or try again in a few minutes.' : 'Mia could not start. Type your request below instead.',
+        code: busy ? 'MIA_BUSY' : 'MIA_REFUSED', status: r.status
+      });
+    }
+    if (Array.isArray(data.warnings) && data.warnings.length) console.warn('[DESK] Nuance token warnings:', JSON.stringify(data.warnings).slice(0, 500));
+    await logActivity(req.user.id, req.user.name, 'mia_call_started', 'mia_desk', null, {});
+    res.json({ token: data.token });
   });
 
   // The 7 AM and 5 PM digest to the Super Admins, judged on Georgia's clock.

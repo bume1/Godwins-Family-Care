@@ -47,8 +47,11 @@ const store = new Map();
 const db = { get: async (k) => (store.has(k) ? JSON.parse(JSON.stringify(store.get(k))) : null), set: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); } };
 let n = 0;
 const userFrom = (req) => USERS.find(u => `Bearer ${u.id}` === req.headers.authorization) || null;
+// A stand-in for Nuance's token route: the real one needs a live key.
+const nuanceCalls = [];
+const fetchImpl = async (url, opts) => { nuanceCalls.push({ url, body: JSON.parse(opts.body) }); return { ok: true, status: 200, json: async () => ({ token: 'st_probe', warnings: [] }) }; };
 const desk = createMiaDeskRoutes({
-  db, uuidv4: () => `req-${++n}`, logActivity: async () => {}, getUsers: async () => USERS,
+  db, env: { NUANCE_API_KEY: 'nk_probe' }, fetchImpl, uuidv4: () => `req-${++n}`, logActivity: async () => {}, getUsers: async () => USERS,
   getAppBaseUrl: async () => 'https://app.example.test',
   authenticateToken: (req, res, next) => { req.user = userFrom(req); return req.user ? next() : res.status(401).json({ error: 'no' }); },
   sms: () => ({ sendAccountText: async (a) => { texts.push(a); return { ok: true }; } }),
@@ -74,6 +77,14 @@ app.get('/api/my/folders', (req, res) => res.json({ folders: [] }));
 app.get('/api/my/announcements', (req, res) => res.json({ announcements: [] }));
 app.get('/api/my/document-sends', (req, res) => res.json({ waiting: [] }));
 app.use('/api', (req, res) => res.json({}));
+// A stand-in for the Nuance SDK: it asks the page for a token, presents the
+// persona, then makes the send_to_desk call Mia would make.
+const FAKE_SDK = `window.__sent=[];window.__results=[];window.NuanceSDK={createNuanceConversation(opts){const ch=[],tc=[];const c={avatar:{videoTrack:null,audioTrack:null},
+onChange(f){ch.push(f)},onToolCall(f){tc.push(f)},sendInterfaceEvent:async(e)=>{window.__sent.push(e)},sendToolResult:async(id,o)=>{window.__results.push({id,o})},
+disconnect:async()=>{ch.forEach(f=>f({type:'session-ended',reason:'close_requested'}))},
+connect:async()=>{window.__token=await opts.token();window.__opts=opts;ch.forEach(f=>f({type:'avatar-preparing'}));ch.forEach(f=>f({type:'avatar-presented'}));
+setTimeout(()=>tc.forEach(f=>f({name:'send_to_desk',callId:'c1',arguments:{kind:'fyi',for_whom:'office',urgency:'week',summary:'I will be out Friday afternoon'}})),300)}};return c;}};`;
+app.get('/vendor/nuance-js-sdk-0.42.0.js', (req, res) => res.type('application/javascript').send(FAKE_SDK));
 app.get('/my', (req, res) => {
   let html = fs.readFileSync(path.join(root, 'public', 'my.html'), 'utf8');
   for (const [file, , re] of CDN_FILES) if (re) html = html.replace(re, `/cdn/${file}`);
@@ -156,6 +167,31 @@ app.use((req, res) => {
     const stored = (store.get('mia_desk_requests') || [])[0];
     ok(`${label}: stored as done with the thread kept`, stored && stored.status === 'done' && stored.replies.length === 1);
     ok(`${label}: nurse page has no errors (2)`, errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
+
+  // 4. Mia on video: the page gets a token from the server, Mia's call lands
+  //    in the desk as a request marked "Via Mia", and the result has no ids.
+  {
+    store.clear(); texts.length = 0;
+    const { page, ctx, errors } = await open(NURSE, { width: 1440, height: 900 });
+    ok('mia: the Talk to Mia card shows when a key is set', !!(await page.$('text=Talk to Mia')));
+    ok('mia: the no-patient-details warning is on the card', !!(await page.$('text=Do not say patient names or health details on this call.')));
+    await page.click('button:has-text("Talk to Mia")');
+    await page.waitForSelector('.mg-row:has-text("I will be out Friday afternoon")', { timeout: 10000 });
+    const w = await page.evaluate(() => ({ token: window.__token, results: window.__results, sent: window.__sent, camera: window.__opts && window.__opts.mediaDevices }));
+    ok('mia: the page got the single-use token from the server', w.token === 'st_probe', JSON.stringify(w));
+    ok('mia: the camera starts off', w.camera && w.camera.cameraEnabled === false);
+    ok('mia: Mia was asked to open the call', w.sent.length === 1 && w.sent[0].type === 'response.create');
+    ok('mia: the tool result says sent, with no ids or numbers', w.results.length === 1 && w.results[0].o.ok === true && !/\d/.test(JSON.stringify(w.results[0].o)), JSON.stringify(w.results));
+    ok('mia: the request is marked Via Mia', !!(await page.$('.mg-row:has-text("Via Mia")')));
+    const stored = (store.get('mia_desk_requests') || [])[0];
+    ok('mia: stored with source mia', stored && stored.source === 'mia' && stored.for_whom === 'office');
+    ok('mia: Nuance was sent the prompt and a hashed user id', nuanceCalls.length === 1 && /^gfc_/.test(nuanceCalls[0].body.end_user_id) && !JSON.stringify(nuanceCalls[0].body).includes('Test Nurse'));
+    if (shot) await page.screenshot({ path: path.join(shot, 'desk-5-mia-request.png'), fullPage: true });
+    await page.click('button:has-text("Hang Up")');
+    ok('mia: hang up returns to the start button', !!(await page.waitForSelector('button:has-text("Talk to Mia")', { timeout: 5000 })));
+    ok('mia: no page errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 
