@@ -181,11 +181,23 @@ async function detectFields(pdfBytes, people = {}) {
           else if (isOfficeText(ownText) || /godwins family care|\bgfc\b|company|employer|supervisor/i.test(heading)) party = 'office';
           else if (/\b(clinician|employee|personnel|examiner|contractor|accepted and agreed)\b/i.test(heading)) party = 'hire';
           else if (hireName && mentions(ownText, hireName)) party = 'hire';
+          else {
+            // The block's own signature line says whose it is ("Employee
+            // signature ____" above "Printed name ____" and "Date ____"), so
+            // the lines under it belong to the same person (2026-12-02).
+            const sigLabel = block.lines[0].text.split(BLANK)[0];
+            if (/\b(clinician|employee|personnel|examiner|contractor|new hire|staff member)\b/i.test(sigLabel)) party = 'hire';
+            else if (/\b(gfc|company|employer|supervisor)\b/i.test(sigLabel)) party = 'office';
+          }
         } else if (kind === 'date') {
           // A date with no signature above it is the document's own date.
           party = 'send'; context = 'Date of the document';
         }
-        fields.push({ id: `p${pg.page}-${Math.round(g.y)}-${Math.round(g.x)}`, page: pg.page, kind, party, label: label || 'Signature line', context, x: g.x, y: g.y, w: g.w });
+        // Clear space above the line, so a signature can rise into it without
+        // running over the text above (a "Supervisor" heading, a clause).
+        const above = lines[i - 1];
+        const room = above ? Math.round((above.y - line.y - Math.max(...above.items.map(x => x.h || 10)) * 0.25) * 10) / 10 : 40;
+        fields.push({ id: `p${pg.page}-${Math.round(g.y)}-${Math.round(g.x)}`, page: pg.page, kind, party, label: label || 'Signature line', context, x: g.x, y: g.y, w: g.w, room });
         });
       }
     });
@@ -238,6 +250,33 @@ function summarize(fields) {
 
 const pngOf = (dataUrl) => Buffer.from(String(dataUrl || '').replace(/^data:image\/png;base64,/, ''), 'base64');
 
+// A drawn signature arrives as the whole signing pad: a wide canvas with the
+// ink in a small part of it. Scaled to a signature line as it is, the ink
+// shrinks to a few points high (2026-12-02). Cropping to the ink first lets
+// it fill the line. Anything unreadable is returned as it came.
+function trimSignature(buf) {
+  try {
+    const { PNG } = require('pngjs');
+    const png = PNG.sync.read(buf);
+    const { width: w, height: h, data } = png;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const ink = data[i + 3] > 24 && (data[i] < 200 || data[i + 1] < 200 || data[i + 2] < 200);
+        if (ink) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+    }
+    if (x1 < 0) return buf;
+    const pad = Math.max(2, Math.round(Math.min(w, h) * 0.02));
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+    if (x0 === 0 && y0 === 0 && x1 === w - 1 && y1 === h - 1) return buf;
+    const out = new PNG({ width: x1 - x0 + 1, height: y1 - y0 + 1 });
+    PNG.bitblt(png, out, x0, y0, out.width, out.height, 0, 0);
+    return PNG.sync.write(out);
+  } catch (e) { return buf; }
+}
+
 /**
  * Stamps the fields that belong to `party` onto the PDF.
  * values: { signaturePng, name, title, dateLabel, initials }
@@ -248,7 +287,7 @@ async function stampFields(docOrBytes, fields, party, values = {}) {
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const ink = rgb(0.05, 0.12, 0.35);
   let sigImg = null;
-  if (values.signaturePng && /^data:image\/png;base64,/.test(values.signaturePng)) sigImg = await doc.embedPng(pngOf(values.signaturePng));
+  if (values.signaturePng && /^data:image\/png;base64,/.test(values.signaturePng)) sigImg = await doc.embedPng(trimSignature(pngOf(values.signaturePng)));
   const pages = doc.getPages();
   const mine = (fields || []).filter(f => f.party === party);
   for (const f of mine) {
@@ -258,7 +297,7 @@ async function stampFields(docOrBytes, fields, party, values = {}) {
     const text = (t, size = 10) => page.drawText(String(t).replace(/[^\x20-\x7E\xA0-\xFF]/g, '?'), { x, y: baseY, size, font, color: ink });
     if (f.kind === 'signature' || f.kind === 'initials') {
       if (!sigImg) { if (values.name) text(`/s/ ${values.name}`); continue; }
-      const maxH = f.kind === 'initials' ? 12 : 18; const maxW = Math.max(40, Math.min(f.w - 8, f.kind === 'initials' ? 60 : 170));
+      const room = Number.isFinite(f.room) ? f.room - 3 : 18; const maxH = Math.max(10, Math.min(f.kind === 'initials' ? 14 : 22, room)); const maxW = Math.max(40, Math.min(f.w - 8, f.kind === 'initials' ? 60 : 170));
       const scale = Math.min(maxH / sigImg.height, maxW / sigImg.width);
       page.drawImage(sigImg, { x, y: f.y - 1, width: sigImg.width * scale, height: sigImg.height * scale });
     } else if (f.kind === 'date') { if (values.dateLabel) text(values.dateLabel); }
@@ -279,4 +318,4 @@ async function stampFields(docOrBytes, fields, party, values = {}) {
 // "December 2, 2026", in Georgia.
 const dateLabel = (iso) => new Date(iso || Date.now()).toLocaleDateString('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'long', day: 'numeric' });
 
-module.exports = { PARTIES, KINDS, nameTokens, mentions, readLines, detectFields, applyPlan, summarize, stampFields, dateLabel, signerOnlyPlan, signerInputs, cleanValues };
+module.exports = { PARTIES, KINDS, trimSignature, nameTokens, mentions, readLines, detectFields, applyPlan, summarize, stampFields, dateLabel, signerOnlyPlan, signerInputs, cleanValues };

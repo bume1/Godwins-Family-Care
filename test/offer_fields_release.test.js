@@ -98,12 +98,15 @@ test('the countersignature fills GFC\'s lines on the signed copy and adds its ow
   const fields = await AF.detectFields(pdf, PEOPLE);
   const signed = await SD.buildSignedCopy(pdf, { action: 'sign', title: 'Offer', printedName: 'Rae Example', signaturePng: PNG, signedAt: '2026-12-21T15:00:00.000Z', fields });
   const at = '2026-12-22T15:00:00.000Z';
-  const out = await SD.buildCountersignedCopy(signed.bytes, { fields, printedName: 'Bianca Ume', signaturePng: PNG, signedAt: at, signedAtLabel: 'December 22, 2026', title: 'Offer' });
+  const out = await SD.buildCountersignedCopy(signed.bytes, { fields, printedName: 'Bianca Ume', signaturePng: PNG, signedAt: at, signedAtLabel: 'December 22, 2026', title: 'CEO', documentTitle: 'Offer' });
   const dates = (await textOn(out.bytes, 3)).split('\n').filter(l => /^Date:/.test(l));
   assert.ok(dates[0].includes('December 22, 2026') && dates[1].includes('December 21, 2026'), 'GFC dated its line; theirs is untouched');
   const doc = await PDFDocument.load(out.bytes);
   assert.strictEqual(doc.getPageCount(), 7, 'one countersignature record page more');
-  assert.ok((await textOn(out.bytes, 7)).includes('Countersignature Record'));
+  const rec = await textOn(out.bytes, 7);
+  assert.ok(rec.includes('Countersignature Record'));
+  assert.ok(rec.includes('Document: Offer') && !rec.includes('Document: CEO'), 'the record names the document, not the countersigner\'s title');
+  assert.ok(rec.includes('Title: CEO'), 'the countersigner\'s title is its own line');
   assert.ok((await textOn(out.bytes, 4)).split('\n').filter(l => /Signature:|^Date:/.test(l)).every(l => !/December/.test(l)), 'the schedule acknowledgment waits for the schedule');
 });
 

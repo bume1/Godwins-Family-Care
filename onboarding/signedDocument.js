@@ -82,9 +82,9 @@ async function buildSignedCopy(originalPdf, record) {
     ? `${who} signed this document electronically in the Godwins Family Care app.`
     : `${who} confirmed in the Godwins Family Care app that they have read and understood this document.`, { gap: 12 });
   if (record.action === 'sign' && record.signaturePng) {
-    const png = Buffer.from(String(record.signaturePng).replace(/^data:image\/png;base64,/, ''), 'base64');
+    const png = AF.trimSignature(Buffer.from(String(record.signaturePng).replace(/^data:image\/png;base64,/, ''), 'base64'));
     const img = await doc.embedPng(png);
-    const w = Math.min(260, img.width); const h = img.height * (w / img.width);
+    const sc = Math.min(260 / img.width, 70 / img.height, 1); const w = img.width * sc; const h = img.height * sc;
     page.drawImage(img, { x: 50, y: y - h, width: w, height: h });
     y -= h + 6;
     page.drawLine({ start: { x: 50, y }, end: { x: 330, y }, thickness: 0.8, color: rgb(0.5, 0.5, 0.5) });
@@ -132,15 +132,17 @@ async function buildCountersignedCopy(signedPdf, record) {
   };
   line('Godwins Family Care', { bold: true, size: 13, color: navy });
   line('Countersignature Record', { bold: true, size: 18, color: navy, gap: 10 });
-  line(`Document: ${record.title || record.documentTitle || ''}`, { bold: true });
+  // record.title is the countersigner's job title, never the document's name.
+  line(`Document: ${record.documentTitle || ''}`, { bold: true });
   line(`${record.printedName} countersigned this document electronically for Godwins Family Care LLC in the Godwins Family Care app.`, { gap: 12 });
   if (record.signaturePng) {
-    const img = await doc.embedPng(Buffer.from(String(record.signaturePng).replace(/^data:image\/png;base64,/, ''), 'base64'));
-    const w = Math.min(260, img.width); const h = img.height * (w / img.width);
+    const img = await doc.embedPng(AF.trimSignature(Buffer.from(String(record.signaturePng).replace(/^data:image\/png;base64,/, ''), 'base64')));
+    const sc = Math.min(260 / img.width, 70 / img.height, 1); const w = img.width * sc; const h = img.height * sc;
     page.drawImage(img, { x: 50, y: y - h, width: w, height: h });
     y -= h + 22;
   }
   line(`Printed name: ${record.printedName}`);
+  if (record.title) line(`Title: ${record.title}`);
   line(`Account: ${record.email || 'not recorded'}`);
   line(`Date and time: ${record.signedAtLabel || record.signedAt}`);
   line(`Network (hashed): ${record.ipHash || 'not recorded'}`, { gap: 10 });
