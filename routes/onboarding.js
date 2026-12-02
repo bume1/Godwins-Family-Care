@@ -112,6 +112,17 @@ module.exports = function createOnboardingRoutes(deps) {
     : res.status(403).json({ error: 'This is the office\'s onboarding view.', code: 'ONBOARDING_OFFICE_ONLY' }));
   const requireStaff = (req, res, next) => (req.user && (req.user.hasClinicalAccess || isOffice(req.user) || ONBOARDED_TYPES.includes(accountTypes.accountTypeOf(req.user))) ? next()
     : res.status(403).json({ error: 'Onboarding is for GFC staff.', code: 'ONBOARDING_NOT_STAFF' }));
+  // Nobody signs off their own onboarding (owner, 2026-12-02). A manager or
+  // coordinator holds the office's view, and without this they could start
+  // their own record and tick the office's steps on it: their own interview,
+  // their own licence check. Only the Super Admin is exempt, because someone
+  // has to be able to act on the owner's record. Reading your own record
+  // through the office view is still allowed; only writes are refused.
+  const isSuperAdmin = (u) => !!u && u.role === 'admin';
+  const isOwnRecord = (req, userId) => !!req.user && String(userId) === String(req.user.id);
+  const SELF_SIGNOFF_ERROR = { error: 'You cannot act on your own onboarding. Someone else in the office has to do this.', code: 'ONBOARDING_SELF_SIGNOFF' };
+  const notOwnRecord = (req, res, next) => ((isOwnRecord(req, req.params.userId) && !isSuperAdmin(req.user))
+    ? res.status(403).json(SELF_SIGNOFF_ERROR) : next());
   const actorOf = (req) => ({ id: req.user.id, name: req.user.name || req.user.email, isOffice: false });
   const officeActorOf = (req) => ({ id: req.user.id, name: req.user.name || req.user.email, isOffice: true });
 
@@ -1024,6 +1035,7 @@ module.exports = function createOnboardingRoutes(deps) {
       if (!u || !(u.hasClinicalAccess || isOffice(u) || ONBOARDED_TYPES.includes(accountTypes.accountTypeOf(u)) || find(rows, u.id))) {
         return res.status(400).json({ error: 'That person is not on staff onboarding.', code: 'TASK_PERSON_UNKNOWN' });
       }
+      if (isOwnRecord(req, u.id) && !isSuperAdmin(req.user)) return res.status(403).json(SELF_SIGNOFF_ERROR);
       scope = { userId: String(u.id) };
     } else if (CHAPTER_CHOICES.some(c => c.id === sc.chapter)) {
       scope = { chapter: sc.chapter };
@@ -1056,6 +1068,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const rows = await customTasks();
     const t = rows.find(x => x.id === req.params.taskId && !x.removedAt);
     if (!t) return res.status(404).json({ error: 'No such task.', code: 'TASK_UNKNOWN' });
+    if (t.scope && t.scope.userId && isOwnRecord(req, t.scope.userId) && !isSuperAdmin(req.user)) return res.status(403).json(SELF_SIGNOFF_ERROR);
     t.removedAt = nowIso(); t.removedById = String(req.user.id); t.removedByName = req.user.name || req.user.email;
     await db.set(CUSTOM, rows);
     await event({ userId: t.scope.userId || null, type: 'custom_task_removed', taskId: t.id, byId: req.user.id, byName: req.user.name });
@@ -1082,7 +1095,7 @@ module.exports = function createOnboardingRoutes(deps) {
     return res.json({ track, events });
   });
   // Starts onboarding (creates the record) or changes what she will cover.
-  router.put('/api/onboarding/admin/people/:userId/inputs', authenticateToken, requireOffice, async (req, res) => {
+  router.put('/api/onboarding/admin/people/:userId/inputs', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res, { create: true }); if (!rec) return;
     // `save` stamps updatedAt, so its absence means this record is being
     // created right now — i.e. her onboarding is being opened for the first
@@ -1102,7 +1115,7 @@ module.exports = function createOnboardingRoutes(deps) {
   // Attach a document the office sent this person to one of her items
   // (owner, 2026-11-10). She signs it from the item; signing completes her
   // step and files the signed copy. documentSendId null detaches it.
-  router.put('/api/onboarding/admin/people/:userId/items/:itemId/document', authenticateToken, requireOffice, async (req, res) => {
+  router.put('/api/onboarding/admin/people/:userId/items/:itemId/document', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const item = await itemFor(rec, req.params.itemId);
     if (!item) return res.status(404).json({ error: 'Unknown item.', code: 'ITEM_UNKNOWN' });
@@ -1122,11 +1135,11 @@ module.exports = function createOnboardingRoutes(deps) {
     await event({ userId: rec.userId, type: 'document_attached', itemId: item.id, sendId: s.id, byId: req.user.id, byName: req.user.name });
     return res.json({ ok: true });
   });
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/steps/:index', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/steps/:index', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     return doStep(req, res, rec, officeActorOf(req));
   });
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/return', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/return', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const item = await itemFor(rec, req.params.itemId);
     if (!item) return res.status(404).json({ error: 'Unknown item.', code: 'ITEM_UNKNOWN' });
@@ -1139,21 +1152,21 @@ module.exports = function createOnboardingRoutes(deps) {
       return res.json({ ok: true });
     } catch (e) { return send(res, e); }
   });
-  router.put('/api/onboarding/admin/people/:userId/items/:itemId/expiry', authenticateToken, requireOffice, async (req, res) => {
+  router.put('/api/onboarding/admin/people/:userId/items/:itemId/expiry', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     return doExpiry(req, res, rec, officeActorOf(req));
   });
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/renew', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/renew', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     return doRenew(req, res, rec, officeActorOf(req));
   });
-  router.post('/api/onboarding/admin/people/:userId/modules/:moduleId/recheck', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/modules/:moduleId/recheck', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     return doRecheck(req, res, rec, officeActorOf(req));
   });
   // The C.9 recurring duties are the office's to record (credentialing owner,
   // delegating physician, Clinical Director).
-  router.post('/api/onboarding/admin/people/:userId/recurring/:recurringId', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/recurring/:recurringId', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     try {
       const next = RN.recordRecurring(req.params.recurringId, rec, String((req.body || {}).doneOn || ''), officeActorOf(req), nowIso());
@@ -1163,7 +1176,7 @@ module.exports = function createOnboardingRoutes(deps) {
       return res.json({ ok: true });
     } catch (e) { return send(res, e); }
   });
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/not-applicable', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/not-applicable', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const item = await itemFor(rec, req.params.itemId);
     if (!item) return res.status(404).json({ error: 'Unknown item.', code: 'ITEM_UNKNOWN' });
@@ -1177,7 +1190,7 @@ module.exports = function createOnboardingRoutes(deps) {
   // Reopen a finished task (owner, 2026-11-18: "these tasks should be able to
   // be reopened if closed too"). What was recorded moves to the item's
   // history, never deleted; files stay. A reason is required.
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/reopen', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/reopen', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const item = await itemFor(rec, req.params.itemId);
     if (!item) return res.status(404).json({ error: 'Unknown item.', code: 'ITEM_UNKNOWN' });
@@ -1197,20 +1210,20 @@ module.exports = function createOnboardingRoutes(deps) {
   });
   // Filed on her behalf: a copy she signed elsewhere (in Gusto, say) at the
   // version printed on it. An older version reads stale, never complete.
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/acknowledgments/:ackId', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/acknowledgments/:ackId', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const doc = T.ALL_ACKS.find(d => d.id === req.params.ackId);
     if (!doc) return res.status(404).json({ error: 'Unknown document.', code: 'ACK_UNKNOWN' });
     return doAck(req, res, rec, officeActorOf(req), trim((req.body || {}).version, 20) || doc.version);
   });
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/files', authenticateToken, requireOffice, upload.single('file'), async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/files', authenticateToken, requireOffice, notOwnRecord, upload.single('file'), async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     return doFile(req, res, rec, officeActorOf(req));
   });
   // The office edits the files on a task (owner, 2026-11-18: admins and
   // managers): rename one, or remove it from the task. The record keeps who
   // removed it, and her Staff Record Documents keep the copy.
-  router.put('/api/onboarding/admin/people/:userId/items/:itemId/files/:fileId', authenticateToken, requireOffice, async (req, res) => {
+  router.put('/api/onboarding/admin/people/:userId/items/:itemId/files/:fileId', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const st = (rec.items || {})[req.params.itemId] || {};
     const f = (st.files || []).find(x => x.id === req.params.fileId && !x.removedAt);
@@ -1227,7 +1240,7 @@ module.exports = function createOnboardingRoutes(deps) {
     await logActivity(req.user.id, req.user.name, 'onboarding_file_renamed', 'onboarding', rec.userId, { itemId: req.params.itemId, fileId: f.id });
     return res.json({ ok: true });
   });
-  router.delete('/api/onboarding/admin/people/:userId/items/:itemId/files/:fileId', authenticateToken, requireOffice, async (req, res) => {
+  router.delete('/api/onboarding/admin/people/:userId/items/:itemId/files/:fileId', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const st = (rec.items || {})[req.params.itemId] || {};
     const f = (st.files || []).find(x => x.id === req.params.fileId && !x.removedAt);
@@ -1244,7 +1257,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const rec = await personRecord(req, res); if (!rec) return;
     return doDownload(req, res, rec);
   });
-  router.post('/api/onboarding/admin/people/:userId/courses/:collectionId/:courseId/certificate', authenticateToken, requireOffice, upload.single('file'), async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/courses/:collectionId/:courseId/certificate', authenticateToken, requireOffice, notOwnRecord, upload.single('file'), async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     return doCourseCert(req, res, rec, officeActorOf(req));
   });
@@ -1253,7 +1266,7 @@ module.exports = function createOnboardingRoutes(deps) {
     return doCourseDownload(req, res, rec);
   });
   // Send a certificate back (wrong course, unreadable): the course reopens.
-  router.post('/api/onboarding/admin/people/:userId/courses/:collectionId/:courseId/return', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/courses/:collectionId/:courseId/return', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     const c = courseOf(req, res, rec); if (!c) return;
     const reason = trim((req.body || {}).reason, 500);
@@ -1269,13 +1282,13 @@ module.exports = function createOnboardingRoutes(deps) {
     await notifyReturned(rec, { title: `${c.course.title} certificate` }, reason, req.user.name || req.user.email);
     return res.json({ ok: true });
   });
-  router.post('/api/onboarding/admin/people/:userId/items/:itemId/notes', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/items/:itemId/notes', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     return doNote(req, res, rec);
   });
   // The office signs a module off (countersign, observed, certificate) or
   // records it for her.
-  router.post('/api/onboarding/admin/people/:userId/modules/:moduleId/complete', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/modules/:moduleId/complete', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     await libraryRows();
     const m = findModule(req.params.moduleId);
@@ -1289,7 +1302,7 @@ module.exports = function createOnboardingRoutes(deps) {
     await event({ userId: rec.userId, type: 'module_signoff', moduleId: m.id, byId: req.user.id, byName: req.user.name });
     return res.json({ ok: true });
   });
-  router.post('/api/onboarding/admin/people/:userId/determinations/:detId', authenticateToken, requireOffice, async (req, res) => {
+  router.post('/api/onboarding/admin/people/:userId/determinations/:detId', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     try {
       const m = await manual();
