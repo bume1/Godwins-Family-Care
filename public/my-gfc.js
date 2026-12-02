@@ -980,15 +980,22 @@ function MiaCall({ onSent }) {
   return (
     <div>
       <p className="mg-note">Mia is an AI assistant. Tell her what you need and she sends it to the desk for you. <b>Do not say patient names or health details on this call.</b> Type those in the form below, where they stay inside GFC's systems. Your camera stays off.</p>
-      <div style={{ display: state === 'idle' ? 'none' : 'block', background: '#0b2530', borderRadius: 14, overflow: 'hidden', maxWidth: 520, aspectRatio: '4 / 3', margin: '10px 0' }}>
-        <video ref={videoRef} autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+      {/* The video frame is always on screen (owner, 2026-12-02: staff should see
+          Mia when they open the link, not a form). Idle, it shows the button. */}
+      <div style={{ position: 'relative', background: '#0b2530', borderRadius: 14, overflow: 'hidden', maxWidth: 560, aspectRatio: '4 / 3', margin: '10px 0' }}>
+        <video ref={videoRef} autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover', display: state === 'live' ? 'block' : 'none' }} />
         <audio ref={audioRef} autoPlay />
+        {state !== 'live' && (
+          <div data-mia-idle style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#f3ead8', textAlign: 'center', padding: 20 }}>
+            <i className="ti ti-user-circle" style={{ fontSize: 72, opacity: .85 }} />
+            <div style={{ fontSize: 18, fontWeight: 600 }}>{state === 'connecting' ? 'Connecting to Mia…' : 'Mia is ready when you are'}</div>
+            {state === 'idle' && <button className="mg-btn" onClick={start} style={{ background: '#c9a24a', color: '#0b2530', fontSize: 16, padding: '12px 22px' }}><i className="ti ti-video" />Talk to Mia</button>}
+          </div>
+        )}
       </div>
       {note && <p className="mg-note">{note}</p>}
       {err && <div className="mg-err">{err}</div>}
-      {state === 'idle'
-        ? <button className="mg-btn" onClick={start}><i className="ti ti-video" />Talk to Mia</button>
-        : <button className="mg-btn mg-warn" onClick={stop} disabled={state === 'ending'}><i className="ti ti-phone-off" />{state === 'connecting' ? 'Cancel' : 'Hang Up'}</button>}
+      {state !== 'idle' && <button className="mg-btn mg-warn" onClick={stop} disabled={state === 'ending'}><i className="ti ti-phone-off" />{state === 'connecting' ? 'Cancel' : 'Hang Up'}</button>}
     </div>
   );
 }
@@ -1027,6 +1034,8 @@ function MiaDesk({ profile }) {
   return (
     <div>
       {err && <div className="mg-err">{err}</div>}
+      {/* Mia's face comes first (owner, 2026-12-02); typing stays as the backup. */}
+      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need from Dr. Ume or the office. Mia sends it to the desk, the same as typing it."><MiaCall onSent={load} /></Section>}
       {d.canAnswer && d.inbox && (
         <Section title={`Waiting on the Office (${d.inbox.open.length})`} sub="Every request still waiting on an answer, most urgent first, then the one waiting longest. Answer here and the person is emailed that an answer is waiting.">
           {d.inbox.open.length ? d.inbox.open.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={String(r.requesterId) === String(profile.id)} onChanged={load} showWho />)
@@ -1037,8 +1046,7 @@ function MiaDesk({ profile }) {
             {d.inbox.done.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={false} onChanged={load} showWho />)}</details>}
         </Section>
       )}
-      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need. Mia sends it to the desk below, the same as typing it."><MiaCall onSent={load} /></Section>}
-      <Section title="Send a Request" sub="A quick way to get an answer, an approval or help from Dr. Ume or the office, without waiting to catch someone.">
+      <Section title={d.mia && d.mia.available ? 'Or Type a Request' : 'Send a Request'} sub="A quick way to get an answer, an approval or help from Dr. Ume or the office, without waiting to catch someone.">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
           <label><span style={lab}>What is it</span>{sel('kind', o.kinds)}</label>
           <label><span style={lab}>For</span>{sel('forWhom', o.for)}</label>

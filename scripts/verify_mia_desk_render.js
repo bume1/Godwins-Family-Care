@@ -116,7 +116,7 @@ app.use((req, res) => {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(`${base}/my#desk`, { waitUntil: 'networkidle' });
-    await page.waitForSelector('text=Send a Request', { timeout: 20000 });
+    await page.waitForSelector('button:has-text("Send Request")', { timeout: 20000 });
     return { page, ctx, errors };
   }
 
@@ -176,6 +176,10 @@ app.use((req, res) => {
     store.clear(); texts.length = 0;
     const { page, ctx, errors } = await open(NURSE, { width: 1440, height: 900 });
     ok('mia: the Talk to Mia card shows when a key is set', !!(await page.$('text=Talk to Mia')));
+    ok('mia: the video frame shows before anyone taps', !!(await page.$('[data-mia-idle]:has-text("Mia is ready when you are")')));
+    const order = await page.evaluate(() => { const t = document.body.innerText; return [t.indexOf('Talk to Mia'), t.indexOf('Or Type a Request')]; });
+    ok('mia: Mia comes first, typing is the backup below it', order[0] > -1 && order[1] > order[0], JSON.stringify(order));
+    if (shot) await page.screenshot({ path: path.join(shot, 'desk-0-mia-first-desktop.png') });
     ok('mia: the no-patient-details warning is on the card', !!(await page.$('text=Do not say patient names or health details on this call.')));
     await page.click('button:has-text("Talk to Mia")');
     await page.waitForSelector('.mg-row:has-text("I will be out Friday afternoon")', { timeout: 10000 });
