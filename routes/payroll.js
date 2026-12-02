@@ -2136,7 +2136,7 @@ module.exports = function createPayrollRoutes(deps) {
     if (!tax.isYmd(b.from) || !tax.isYmd(b.to) || b.to < b.from) return res.status(400).json({ error: 'Give the period.', code: 'PAYOUT_PERIOD' });
     if (b.to > (localDate(nowIso()) || nowIso().slice(0, 10))) return res.status(400).json({ error: 'The period cannot end in the future. Hours are still being tracked.', code: 'APPLOYE_FUTURE' });
     const it = await readIntegrations();
-    if (!it.apployeKeyEnc) return res.status(409).json({ error: 'Apploye is not connected. Add the API key in Payroll → Connections.', code: 'APPLOYE_NO_KEY' });
+    if (!it.apployeKeyEnc) return res.status(409).json({ error: 'Apploye is not connected. Add the API key in Payroll → Settings → Connections.', code: 'APPLOYE_NO_KEY' });
     try {
       const client = await apployeClient(it);
       const people = await hourlyContractors();
@@ -2194,7 +2194,7 @@ module.exports = function createPayrollRoutes(deps) {
     if (i === -1) return res.status(404).json({ error: 'Invoice not found.' });
     const inv = all[i];
     const it = await readIntegrations();
-    if (!it.wiseTokenEnc || !it.wiseProfileId) return res.status(409).json({ error: 'Wise is not connected. Add the API token in Payroll → Connections.', code: 'WISE_NO_TOKEN' });
+    if (!it.wiseTokenEnc || !it.wiseProfileId) return res.status(409).json({ error: 'Wise is not connected. Add the API token in Payroll → Settings → Connections.', code: 'WISE_NO_TOKEN' });
     const save = async () => { all[i] = inv; await db.set(CONTRACTOR_INVOICES, all); };
     try {
       const w = await wiseClient(it);
