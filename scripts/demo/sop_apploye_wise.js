@@ -1,4 +1,4 @@
-// SOP screenshots for Apploye hours and Remitly payouts (Admin SOP Set 8 v2.0).
+// SOP screenshots for Apploye hours and Remitly payouts (Admin SOP Set 8 v2.1).
 // Wise is optional and not connected here (owner, 2026-12-02).
 // Boots the REAL app on an in-memory store with made-up people; Apploye and
 // Wise are answered by fakes at the fetch layer. TEST DATA ONLY.
@@ -47,9 +47,9 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
     u.employmentType = '1099';
     const [first, last] = u.name.split(' ');
     profiles[String(u.id)] = { userId: String(u.id), workerType: '1099', payType: 'hourly', hourlyRateCents: 3200, payScheduleKey: 'staff',
-      w9: { name: u.name, taxClass: 'individual', tinType: 'ssn', signedName: u.name, signedAt: '2026-11-17T15:00:00Z' }, tin: { enc: pc.seal('123456789', process.env), last4: '6789', type: 'ssn' },
+      w9: u.name === 'Casey Morgan' ? undefined : { name: u.name, taxClass: 'individual', tinType: 'ssn', signedName: u.name, signedAt: '2026-11-17T15:00:00Z' }, tin: { enc: pc.seal('123456789', process.env), last4: '6789', type: 'ssn' },
       taxAddress: { firstName: first, lastName: last, line1: '100 Test St', city: 'Atlanta', state: 'GA', zip: '30339' },
-      payMethod: { method: 'direct_deposit', bankName: 'Test Bank', accountType: 'checking', routingEnc: pc.seal('061000104', process.env), routingLast4: '0104', accountEnc: pc.seal('000123456789', process.env), accountLast4: '6789' }, history: [] };
+      payMethod: u.name === 'Casey Morgan' ? undefined : { method: 'direct_deposit', bankName: 'Test Bank', accountType: 'checking', routingEnc: pc.seal('061000104', process.env), routingLast4: '0104', accountEnc: pc.seal('000123456789', process.env), accountLast4: '6789' }, history: [] };
   }
   STORE.set('users', users); STORE.set('payroll_profiles', profiles);
 
@@ -74,12 +74,22 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
     await pg.goto(BASE + '/login'); await pg.fill('input[autocomplete=username]', email); await pg.fill('input[type=password]', pw); await pg.click('button[type=submit]'); await pg.waitForTimeout(2500);
   };
   await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
-  await pg.goto(BASE + '/payroll#connections'); await pg.waitForSelector('text=Apploye API key', { timeout: 20000 });
-  await shot('f01_connections_empty', '[data-tab-body]');
+  // Connections sits at the bottom of Payroll -> Settings (PR #380).
+  const connShot = async (name) => {
+    await pg.waitForTimeout(700);
+    const box = await pg.evaluate(() => { const h = document.getElementById('connections'); const body = document.querySelector('[data-tab-body]'); const a = h.getBoundingClientRect(), b = body.getBoundingClientRect(); return { x: b.left + window.scrollX, y: a.top + window.scrollY - 8, width: b.width, height: b.bottom - a.top + 8 }; });
+    await pg.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: true, clip: box }); console.log('SHOT', name);
+  };
+  await pg.goto(BASE + '/payroll#settings'); await pg.waitForSelector('text=Apploye API key', { timeout: 20000 });
+  const abroadBox = pg.locator('div.border:has(b:text-is("Contractors outside the U.S."))').first();
+  await abroadBox.locator('input[type=checkbox]').first().check();
+  await shot('f00_settings_abroad', 'div.border:has(b:text-is("Contractors outside the U.S."))');
+  await pg.click('button:has-text("Save Settings")'); await pg.waitForSelector('text=Saved.');
+  await connShot('f01_connections_empty');
   await pg.fill('input[placeholder="Paste the key from Apploye"]', 'apl-test-key-0000');
   await pg.click('button:has-text("Connect Apploye")'); await pg.waitForSelector('text=Apploye connected.');
   await pg.waitForTimeout(1200);
-  await shot('f02_connections_done', '[data-tab-body]');
+  await connShot('f02_connections_done');
   // Casey's Apploye email differs: link by hand.
   await pg.locator('[data-apploye-person]').nth(1).locator('select').selectOption('apl-2');
   await pg.waitForTimeout(1200);
@@ -101,6 +111,26 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
     await shot(name, '.mp-form:has-text("Paid to you this year")');
   };
   await asContractor('f05_contractor_review');
+  // A contractor abroad picks Remitly in Pay Setup.
+  await pg.evaluate(() => localStorage.clear());
+  await signIn('casey.morgan@example.com', 'DemoPass!2026');
+  await pg.goto(BASE + '/my'); await pg.waitForTimeout(2500);
+  await pg.locator('aside.mg-side button', { hasText: 'Hours & Pay' }).first().click(); await pg.waitForTimeout(3000);
+  const item = (label) => pg.locator('.mp-item', { has: pg.locator('b', { hasText: label }) }).first();
+  await item('Where you live for tax').locator('button', { hasText: /Start|Update/ }).click(); await pg.waitForSelector('.mp-open');
+  await pg.locator('.mp-open input[name=res]').nth(1).check(); await pg.waitForTimeout(400);
+  await shot('f10_residence', '.mp-open');
+  await pg.locator('.mp-open button', { hasText: /^Save/ }).first().click(); await pg.waitForTimeout(2000);
+  await item('How you are paid').locator('button', { hasText: /Start|Update/ }).click(); await pg.waitForSelector('.mp-open select[name=method]');
+  const dlg = pg.locator('.mp-open').first();
+  await dlg.locator('select[name=method]').selectOption('remitly');
+  await dlg.locator('input[name=remitlyCountry]').fill('Philippines');
+  await dlg.locator('select[name=remitlyDelivery]').selectOption('mobile_wallet');
+  await dlg.locator('input[name=remitlyProvider]').fill('GCash');
+  await dlg.locator('input[name=remitlyPhone]').fill('+63 917 555 0101');
+  await shot('f11_pay_remitly', '.mp-open');
+  await dlg.locator('button', { hasText: /^Save/ }).first().click(); await pg.waitForTimeout(2000);
+  await shot('f12_pay_setup_done', '.mp-item:has(b:text-is("How you are paid"))');
   await pg.evaluate(() => localStorage.clear());
   await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
   await pg.goto(BASE + '/payroll#contractors'); await pg.waitForTimeout(1500);
