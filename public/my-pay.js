@@ -19,7 +19,7 @@ const { useState, useEffect } = React;
   if (document.getElementById('mypay-styles')) return;
   const el = document.createElement('style');
   el.id = 'mypay-styles';
-  el.textContent = `.mp-form select,.mp-form input[type=date],.mp-form input[type=number],.mp-form input[type=password],.mp-form input[type=email]{width:100%;background:#fff;border:1px solid var(--edge2);border-radius:11px;padding:10px 12px;font:inherit;color:var(--ink)}
+  el.textContent = `.mp-form select,.mp-form input[type=date],.mp-form input[type=number],.mp-form input[type=password],.mp-form input[type=email],.mp-form input[type=tel]{width:100%;background:#fff;border:1px solid var(--edge2);border-radius:11px;padding:10px 12px;font:inherit;color:var(--ink)}
 .mp-form .mp-check{display:flex;gap:8px;align-items:flex-start;font-weight:500;color:var(--ink);margin:10px 0}
 .mp-form .mp-check input{margin-top:3px}
 .mp-grid{display:grid;gap:10px;grid-template-columns:1fr} @media(min-width:700px){.mp-grid{grid-template-columns:1fr 1fr}}
