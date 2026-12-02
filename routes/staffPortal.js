@@ -699,6 +699,32 @@ module.exports = function createStaffPortalRoutes(deps) {
   const sends = async () => (await db.get(SENDS)) || [];
   const signings = async () => (await db.get(SIGNINGS)) || [];
   const hashIp = (req) => crypto.createHash('sha256').update(`gfc-sign:${req.ip || ''}`).digest('hex').slice(0, 24);
+  // ---- EVERY LINE IN THE DOCUMENT HAS AN OWNER (owner, 2026-12-02) ----------
+  // "Some documents don't read all lines": the signature, name, date and
+  // free-text lines inside a document are found and filled, not only the
+  // record page added at the end. The offer flow started this; every document
+  // the office sends and every GFC policy now goes the same way.
+  const AF = require('../onboarding/agreementFields');
+  const officeNamesOf = (users) => users.filter(x => x && x.role === 'admin' && x.accountStatus !== 'inactive').map(x => x.name).filter(Boolean);
+  const PARTY_WORDS = { hire: 'them', office: 'GFC', send: 'filled when sent', later: 'later', skip: 'left blank', unknown: 'not placed' };
+  const publicField = (f) => ({ id: f.id, page: f.page, kind: f.kind, party: f.party, label: f.label, context: f.context || '', partyLabel: PARTY_WORDS[f.party] || f.party });
+  const fieldCache = new Map();
+  const cached = async (key, make) => {
+    if (fieldCache.has(key)) return fieldCache.get(key);
+    let out; try { out = await make(); } catch (e) { console.error('[DOCS] reading the lines failed:', e.message); out = []; }
+    if (fieldCache.size > 500) fieldCache.clear();
+    fieldCache.set(key, out); return out;
+  };
+  // A sent document's lines: placed when it was sent. One sent before that is
+  // read now, and only the lines plainly theirs are filled.
+  const sendFields = async (s, original, me) => (Array.isArray(s.fields) ? s.fields
+    : cached(`send:${s.id}:${me.userId}`, async () => (await AF.detectFields(original, { hireName: me.name, officeNames: officeNamesOf(await getUsers()) })).filter(f => f.party === 'hire')));
+  // A policy's lines: it has no send step, so the signer's block is theirs, a
+  // "version" line takes the policy's version, and an approval block is the
+  // policy owners', never the signer's.
+  const policyFields = (doc, built, me) => cached(`policy:${built.sourceSha256}:${me.userId}`, async () =>
+    AF.signerOnlyPlan(await AF.detectFields(built.bytes, { hireName: me.name, officeNames: officeNamesOf(await getUsers()) }), { version: doc.version }));
+  const valuesRefusal = (res, missing) => res.status(400).json({ error: `Fill in ${missing.map(m => `"${m}"`).join(' and ')} before you sign.`, code: 'FIELD_VALUES_REQUIRED', missing });
   const chapterOf = async (userId) => {
     const r = ((await db.get('onboarding_records')) || []).find(x => String(x.userId) === String(userId));
     return (r && r.inputs && r.inputs.chapter) || null;
@@ -749,18 +775,30 @@ module.exports = function createStaffPortalRoutes(deps) {
     const chapters = Object.keys(require('../onboarding/track').CHAPTERS);
     const scope = DS.scopeFrom(scopeRaw, { staffTypes: STAFF_TYPES, chapters, userExists: (id) => users.some(u => String(u.id) === id && audienceOf(u)) });
     if (!scope) return res.status(400).json({ error: 'Choose who receives it: one staff member, or everyone of a type.', code: 'DOC_SCOPE_REQUIRED' });
-    const prepared = staffDocs.prepareStaffDocument({ buffer: req.file.buffer, fileName: req.file.originalname, detectFileType, maxBytes: DOC_MAX, keyPrefix: 'sent' });
+    // Every line in it gets an owner before it goes (2026-12-02). One the
+    // office has not placed refuses the send and is shown to them.
+    let plan = b.fieldPlan; try { if (typeof plan === 'string') plan = JSON.parse(plan); } catch (_) { plan = null; }
+    const one = scope.userId ? users.find(u => String(u.id) === String(scope.userId)) : null;
+    let fields;
+    try { fields = AF.applyPlan(await AF.detectFields(req.file.buffer, { hireName: one ? one.name : '', officeNames: officeNamesOf(users) }), plan); }
+    catch (err) { return res.status(400).json({ error: 'That PDF could not be read. Save it as a PDF again and retry.', code: 'DOC_UNREADABLE' }); }
+    const open = fields.filter(f => f.party === 'unknown');
+    if (open.length) return res.status(400).json({ error: `This document has ${open.length} line${open.length === 1 ? '' : 's'} with no owner (page ${[...new Set(open.map(f => f.page))].join(', ')}). Say who fills ${open.length === 1 ? 'it' : 'each one'} before sending.`, code: 'DOC_FIELDS_UNASSIGNED', fields: fields.map(publicField) });
+    // A date "of the document" is filled now, so the copy they sign is dated.
+    let buffer = req.file.buffer;
+    if (fields.some(f => f.party === 'send')) buffer = await AF.stampFields(buffer, fields, 'send', { dateLabel: AF.dateLabel() });
+    const prepared = staffDocs.prepareStaffDocument({ buffer, fileName: req.file.originalname, detectFileType, maxBytes: DOC_MAX, keyPrefix: 'sent' });
     if (!prepared.ok) return res.status(prepared.status).json({ error: prepared.error, code: prepared.code });
     let stored;
     try {
-      stored = await drive.uploadStaffDocumentFile('GFC Documents to Sign', 'Sent', prepared.safeName, req.file.buffer, 'application/pdf');
+      stored = await drive.uploadStaffDocumentFile('GFC Documents to Sign', 'Sent', prepared.safeName, buffer, 'application/pdf');
     } catch (err) {
       return res.status(502).json({ error: 'We could not store that document. Please try again.', code: 'FILE_STORAGE_UNAVAILABLE',
         detail: drive.describeDriveError ? drive.describeDriveError(err).reason : null });
     }
     const row = { id: `send_${uuidv4().replace(/-/g, '').slice(0, 12)}`, title, note: String(b.note || '').trim().slice(0, 1000) || null,
       action: b.action, fileName: String(req.file.originalname || prepared.safeName).slice(0, 200), driveFileId: stored.fileId || stored.id || null,
-      sha256: signedDocument.sha256(req.file.buffer), scope, createdById: String(req.user.id), createdByName: req.user.name || req.user.email,
+      sha256: signedDocument.sha256(buffer), fields, scope, createdById: String(req.user.id), createdByName: req.user.name || req.user.email,
       createdAt: nowIso(), removedAt: null };
     const all = await sends(); all.push(row); await db.set(SENDS, all);
     await logActivity(req.user.id, req.user.name || req.user.email, 'document_sent', 'staff_document', row.id, { scope, action: row.action });
@@ -770,6 +808,19 @@ module.exports = function createStaffPortalRoutes(deps) {
     // added to a type later sees it on their Home.
     const emailed = await emailRecipients(row, view.recipients, users, req.user);
     return res.json({ ok: true, send: view, emailed });
+  });
+  // The office's look at a PDF before sending it: every line found and whose
+  // it would be. Writes nothing.
+  router.post('/api/my/admin/document-sends/fields', authenticateToken, requireAdmin, docUpload.single('file'), async (req, res) => {
+    if (!req.file || !String(req.file.buffer.slice(0, 5)).startsWith('%PDF')) return res.status(400).json({ error: 'Attach the PDF to check.', code: 'NO_FILE' });
+    const users = await getUsers();
+    const one = req.body && req.body.userId ? users.find(u => String(u.id) === String(req.body.userId)) : null;
+    try {
+      const fields = await AF.detectFields(req.file.buffer, { hireName: one ? one.name : '', officeNames: officeNamesOf(users) });
+      return res.json({ fields: fields.map(publicField), summary: AF.summarize(fields) });
+    } catch (err) {
+      return res.status(400).json({ error: 'That PDF could not be read. Save it as a PDF again and retry.', code: 'DOC_UNREADABLE' });
+    }
   });
   router.get('/api/my/admin/document-sends', authenticateToken, requireAdmin, async (req, res) => {
     const people = await staffPeople(); const rows = await signings();
@@ -813,6 +864,16 @@ module.exports = function createStaffPortalRoutes(deps) {
       return res.status(502).json({ error: 'That document could not be opened just now.', code: 'FILE_STORAGE_UNAVAILABLE' });
     }
   });
+  // The lines they type themselves ("Training completed on"), for the signing screen.
+  router.get('/api/my/document-sends/:id/fields', authenticateToken, requireStaff, async (req, res) => {
+    const s = (await sends()).find(x => x.id === req.params.id);
+    const me = await personOf(req.user);
+    if (!s || !DS.reaches(s, me)) return res.status(404).json({ error: 'No such document.', code: 'DOC_UNKNOWN' });
+    let original = null;
+    if (!Array.isArray(s.fields)) { try { original = await drive.downloadFileBuffer(s.driveFileId); } catch (err) { return res.json({ inputs: [] }); } }
+    const fields = await sendFields(s, original, me);
+    return res.json({ inputs: s.action === 'sign' ? AF.signerInputs(fields) : [], lines: fields.filter(f => f.party === 'hire').length });
+  });
   // The page their signing will add, drawn now and marked PREVIEW (owner,
   // 2026-11-15: sign the way the tax forms are signed, the document beside
   // the fields). Same gate and the same builder as the real signing, so the
@@ -833,7 +894,9 @@ module.exports = function createStaffPortalRoutes(deps) {
     }
     if (s.sha256 && signedDocument.sha256(original) !== s.sha256) return res.status(409).json({ error: 'This document changed after it was sent. Ask the office to send it again.', code: 'DOC_CHANGED' });
     try {
-      const built = await signedDocument.buildSignedCopy(original, { action: s.action, title: s.title, printedName, email: req.user.email, signaturePng: sig, preview: true, fields: s.fields || null });
+      const fields = await sendFields(s, original, me);
+      const built = await signedDocument.buildSignedCopy(original, { action: s.action, title: s.title, printedName, email: req.user.email, signaturePng: sig, preview: true,
+        fields, fieldValues: AF.cleanValues(fields, b.fieldValues).values });
       res.setHeader('Content-Type', 'application/pdf');
       // The pages the preview changes: their lines inside the document, then the record page.
       res.setHeader('X-Filled-Pages', (built.filledPages || []).concat([built.recordPage]).filter(Boolean).join(','));
@@ -864,14 +927,17 @@ module.exports = function createStaffPortalRoutes(deps) {
     }
     // The document they were shown must be the one the office sent.
     if (s.sha256 && signedDocument.sha256(original) !== s.sha256) return res.status(409).json({ error: 'This document changed after it was sent. Ask the office to send it again.', code: 'DOC_CHANGED' });
+    const fields = await sendFields(s, original, me);
+    const typed = AF.cleanValues(fields, b.fieldValues);
+    if (s.action === 'sign' && typed.missing.length) return valuesRefusal(res, typed.missing);
     const signedAt = nowIso();
     const ipHash = hashIp(req);
     const built = await signedDocument.buildSignedCopy(original, {
-      action: s.action, title: s.title, printedName, email: req.user.email, signedAt, ipHash,
+      action: s.action, title: s.title, printedName, email: req.user.email, signedAt, ipHash, fieldValues: typed.values,
       signedAtLabel: new Date(signedAt).toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'long', timeStyle: 'short' }) + ' Eastern',
       signaturePng: s.action === 'sign' ? sig : null,
       // Their own lines inside the document (owner, 2026-12-02).
-      fields: s.fields || null
+      fields
     });
     const fileName = `${s.title} - ${s.action === 'sign' ? 'signed' : 'acknowledged'} ${signedAt.slice(0, 10)}.pdf`.replace(/[\\/:*?"<>|]/g, '-');
     let stored;
@@ -891,7 +957,8 @@ module.exports = function createStaffPortalRoutes(deps) {
       mime: 'application/pdf', sizeBytes: built.bytes.length, driveFileId: stored.fileId || stored.id || null, driveUrl: null,
       note: `${s.action === 'sign' ? 'Signed' : 'Acknowledged'}: ${s.title}`, status: 'accepted',
       uploadedById: req.user.id, uploadedByName: printedName, uploadedByOffice: false,
-      extra: { document_send_id: s.id }
+      // The lines GFC still signs travel with the copy, for the countersignature.
+      extra: Object.assign({ document_send_id: s.id }, fields.some(f => f.party === 'office') && !s.offer ? { signing_fields: fields } : {})
     }));
     await db.set('caregiver_documents', docs);
     rows.push({ id: uuidv4(), sendId: s.id, userId: me.userId, action: s.action, printedName, signedAt, ipHash, documentId, originalSha256: built.originalSha256 });
@@ -957,6 +1024,77 @@ module.exports = function createStaffPortalRoutes(deps) {
   // The office: each policy, and where every person who owes it stands
   // (owner, 2026-11-16: who has re-signed the Code of Conduct). With
   // ?userId, one person's policies, for their Staff Record.
+  // ---- GFC'S COUNTERSIGNATURE ON ANY SIGNED DOCUMENT (owner, 2026-12-02) ----
+  // A document with lines for GFC (a supervisor's block on the Field
+  // Addendum, the company's block on an agreement the office sent) waits here
+  // after the person signs. The person named on GFC's lines signs them;
+  // where nobody is named, anyone on the admin team does. The fully executed
+  // copy files beside theirs. An offer's agreements are countersigned on the
+  // offer card instead, which also tracks the offer.
+  const countersignOwed = async (filterUserId) => {
+    const docsAll = (await db.get('caregiver_documents')) || [];
+    const sendsAll = await sends();
+    const users = await getUsers();
+    const out = [];
+    for (const row of docsAll) {
+      if (row.removed_at || row.countersigned_at || !Array.isArray(row.signing_fields)) continue;
+      if (filterUserId && String(row.caregiver_id) !== String(filterUserId)) continue;
+      const office = row.signing_fields.filter(f => f.party === 'office');
+      if (!office.length) continue;
+      const send = row.document_send_id ? sendsAll.find(x => x.id === row.document_send_id) : null;
+      if (send && send.offer) continue;
+      const owner = users.find(u => String(u.id) === String(row.caregiver_id));
+      const named = [...new Set(office.map(f => f.context).filter(Boolean))];
+      out.push({ documentId: row.id, userId: String(row.caregiver_id), name: (owner && owner.name) || row.caregiver_name || '',
+        title: send ? send.title : String(row.note || row.file_name || '').replace(/^(Signed|Acknowledged):\s*/, ''),
+        signedAt: row.uploaded_at, lines: office.length, signer: named[0] || null });
+    }
+    return out;
+  };
+  router.get('/api/my/admin/countersign', authenticateToken, requireAdmin, async (req, res) => {
+    return res.json({ documents: await countersignOwed(req.query.userId ? String(req.query.userId) : null) });
+  });
+  router.post('/api/my/admin/documents/:documentId/countersign', authenticateToken, requireAdmin, async (req, res) => {
+    const b = req.body || {};
+    const printedName = String(b.printedName || '').trim().slice(0, 160);
+    const sig = String(b.signaturePng || '');
+    if (!printedName) return res.status(400).json({ error: 'Type your full name.', code: 'NAME_REQUIRED' });
+    if (b.acknowledged !== true) return res.status(400).json({ error: 'Tick the box to confirm you reviewed it.', code: 'ACK_REQUIRED' });
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(sig)) return res.status(400).json({ error: 'Please sign in the box.', code: 'SIGNATURE_REQUIRED' });
+    if (sig.length > 400000) return res.status(413).json({ error: 'That signature is too large to store.', code: 'SIGNATURE_TOO_LARGE' });
+    const owed = (await countersignOwed(null)).find(x => x.documentId === req.params.documentId);
+    if (!owed) return res.status(404).json({ error: 'That document has nothing for GFC to sign, or it is already countersigned.', code: 'COUNTERSIGN_NONE' });
+    if (String(owed.userId) === String(req.user.id)) return res.status(403).json({ error: 'Someone else on the admin team countersigns your own documents.', code: 'COUNTERSIGN_SELF' });
+    if (owed.signer && !AF.mentions(owed.signer, req.user.name || '')) return res.status(403).json({ error: `GFC's lines on this document are for ${owed.signer}. Only they can countersign it.`, code: 'COUNTERSIGN_NOT_SIGNATORY' });
+    const docsAll = (await db.get('caregiver_documents')) || [];
+    const row = docsAll.find(r => r.id === owed.documentId);
+    const fileId = row && (row.drive_file_id || row.driveFileId);
+    if (!fileId) return res.status(409).json({ error: 'Their signed copy could not be found.', code: 'SIGNED_COPY_MISSING' });
+    let signedPdf;
+    try { signedPdf = await drive.downloadFileBuffer(fileId); } catch (err) { return res.status(502).json({ error: 'Their signed copy could not be opened just now. Please try again.', code: 'FILE_STORAGE_UNAVAILABLE' }); }
+    const signedAt = nowIso();
+    const built = await signedDocument.buildCountersignedCopy(signedPdf, { fields: row.signing_fields, printedName, signaturePng: sig, signedAt,
+      signedAtLabel: new Date(signedAt).toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'long', timeStyle: 'short' }) + ' Eastern',
+      email: req.user.email, ipHash: hashIp(req), title: String(b.title || '').trim().slice(0, 120), documentTitle: owed.title });
+    const fileName = `${owed.title} - fully executed ${signedAt.slice(0, 10)}.pdf`.replace(/[\\/:*?"<>|]/g, '-');
+    const chapter = (await chapterOf(owed.userId)) || 'C';
+    let stored;
+    try { stored = await drive.uploadStaffDocumentFile(staffFolders.folderForChapter(chapter), staffFolders.personFolderName(owed.name, owed.userId), fileName, built.bytes, 'application/pdf'); }
+    catch (err) { return res.status(502).json({ error: 'We could not file the executed copy. Please try again.', code: 'FILE_STORAGE_UNAVAILABLE' }); }
+    const documentId = `cgdoc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    docsAll.push(staffDocs.buildStaffDocumentRow({
+      id: documentId, ownerId: owed.userId, ownerName: owed.name, kind: 'signed_document', fileName, storedName: fileName,
+      mime: 'application/pdf', sizeBytes: built.bytes.length, driveFileId: stored.fileId || stored.id || null, driveUrl: null,
+      note: `Fully executed: ${owed.title}`, status: 'accepted',
+      uploadedById: req.user.id, uploadedByName: printedName, uploadedByOffice: true,
+      extra: { countersigned: true, countersigns_document_id: row.id }
+    }));
+    Object.assign(row, { countersigned_at: signedAt, countersigned_by_id: String(req.user.id), countersigned_by_name: printedName, executed_document_id: documentId });
+    await db.set('caregiver_documents', docsAll);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'document_countersigned', 'staff_document', row.id, { executedDocumentId: documentId });
+    return res.json({ ok: true, documentId });
+  });
+
   router.get('/api/my/admin/policy-signatures', authenticateToken, requireAdmin, async (req, res) => {
     const users = await getUsers();
     const pre = { users, recs: (await db.get('onboarding_records')) || [], signings: await policySignings() };
@@ -980,6 +1118,12 @@ module.exports = function createStaffPortalRoutes(deps) {
     res.setHeader('Content-Disposition', contentDisposition('inline', `${o.doc.title}.pdf`));
     return res.send(built.bytes);
   });
+  router.get('/api/my/policy-docs/:policyId/fields', authenticateToken, requireStaff, async (req, res) => {
+    const o = await owedPolicy(req, res); if (!o) return;
+    let built; try { built = await policyPdfFor(o.doc); } catch (err) { return res.json({ inputs: [] }); }
+    const fields = await policyFields(o.doc, built, await personOf(req.user));
+    return res.json({ inputs: o.p.action === 'sign' ? AF.signerInputs(fields) : [], lines: fields.filter(f => f.party === 'hire').length });
+  });
   // The page their signing adds, marked PREVIEW. Writes nothing.
   router.post('/api/my/policy-docs/:policyId/preview', authenticateToken, requireStaff, async (req, res) => {
     const o = await owedPolicy(req, res); if (!o) return;
@@ -989,9 +1133,12 @@ module.exports = function createStaffPortalRoutes(deps) {
     if (o.p.action !== 'sign' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(sig) || sig.length > 400000) sig = null;
     let built; try { built = await policyPdfFor(o.doc); } catch (err) { return policyUnavailable(res); }
     try {
+      const fields = await policyFields(o.doc, built, await personOf(req.user));
       const copy = await signedDocument.buildSignedCopy(built.bytes, { action: o.p.action, title: `${o.doc.title}, version ${o.doc.version}`,
-        printedName: String(b.printedName || '').trim().slice(0, 160), email: req.user.email, signaturePng: sig, preview: true });
+        printedName: String(b.printedName || '').trim().slice(0, 160), email: req.user.email, signaturePng: sig, preview: true,
+        fields, fieldValues: AF.cleanValues(fields, b.fieldValues).values });
       res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('X-Filled-Pages', (copy.filledPages || []).concat([copy.recordPage]).filter(Boolean).join(','));
       res.setHeader('Cache-Control', 'no-store');
       return res.send(copy.bytes);
     } catch (err) {
@@ -1012,10 +1159,14 @@ module.exports = function createStaffPortalRoutes(deps) {
       if (sig.length > 400000) return res.status(413).json({ error: 'That signature is too large to store.', code: 'SIGNATURE_TOO_LARGE' });
     }
     let built; try { built = await policyPdfFor(doc); } catch (err) { return policyUnavailable(res); }
+    const fields = await policyFields(doc, built, await personOf(req.user));
+    const typed = AF.cleanValues(fields, b.fieldValues);
+    if (p.action === 'sign' && typed.missing.length) return valuesRefusal(res, typed.missing);
     const signedAt = nowIso();
     const ipHash = hashIp(req);
     const copy = await signedDocument.buildSignedCopy(built.bytes, {
       action: p.action, title: `${doc.title}, version ${doc.version}`, printedName, email: req.user.email, signedAt, ipHash,
+      fields, fieldValues: typed.values,
       signedAtLabel: new Date(signedAt).toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'long', timeStyle: 'short' }) + ' Eastern',
       signaturePng: p.action === 'sign' ? sig : null
     });
@@ -1034,7 +1185,7 @@ module.exports = function createStaffPortalRoutes(deps) {
       mime: 'application/pdf', sizeBytes: copy.bytes.length, driveFileId: stored.fileId || stored.id || null, driveUrl: null,
       note: `${p.action === 'sign' ? 'Signed' : 'Acknowledged'}: ${doc.title}, version ${doc.version}`, status: 'accepted',
       uploadedById: req.user.id, uploadedByName: printedName, uploadedByOffice: false,
-      extra: { policy_id: doc.id, policy_version: doc.version }
+      extra: Object.assign({ policy_id: doc.id, policy_version: doc.version }, fields.some(f => f.party === 'office') ? { signing_fields: fields } : {})
     }));
     await db.set('caregiver_documents', docs);
     const method = p.action === 'sign' ? 'signed' : 'acknowledged';
