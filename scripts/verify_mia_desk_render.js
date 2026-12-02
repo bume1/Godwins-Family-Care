@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+// scripts/verify_mia_desk_render.js — the Mia Desk end to end in a real
+// browser (owner, 2026-12-02).
+//
+// The REAL My GFC page and the REAL desk routes (routes/miaDesk.js) over HTTP,
+// on an in-memory store. Only sign-in and the other My GFC reads are stubbed.
+// A nurse sends an urgent request, Dr. Ume answers it from the queue, the
+// nurse reads the answer and marks it done. Texts and emails are captured,
+// never sent.
+//   node scripts/verify_mia_desk_render.js     (GFC_PROBE_SHOT=/dir for pictures)
+const http = require('http'); const fs = require('fs'); const path = require('path');
+const os = require('os'); const { execFileSync } = require('child_process');
+const express = require('express');
+const root = path.join(__dirname, '..');
+const at = require('../accountTypes');
+const createMiaDeskRoutes = require('../routes/miaDesk');
+let chromium;
+try { ({ chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')); } catch (e) {
+  console.log('SKIP: Playwright is not installed.'); process.exit(0);
+}
+const CDN = process.env.GFC_CDN_DIR || path.join(os.tmpdir(), 'gfc-clinical-render-cdn');
+fs.mkdirSync(path.join(CDN, 'fonts'), { recursive: true });
+const CDN_FILES = [
+  ['react.js', 'https://unpkg.com/react@18/umd/react.production.min.js', /https:\/\/unpkg\.com\/react@18[^"]*/g],
+  ['react-dom.js', 'https://unpkg.com/react-dom@18/umd/react-dom.production.min.js', /https:\/\/unpkg\.com\/react-dom@18[^"]*/g],
+  ['babel.js', 'https://unpkg.com/@babel/standalone@7/babel.min.js', /https:\/\/unpkg\.com\/@babel[^"]*/g],
+  ['tabler.css', 'https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.1.0/dist/tabler-icons.min.css', /https:\/\/cdn\.jsdelivr\.net\/npm\/@tabler[^"]*/g],
+  ['fonts/tabler-icons.woff2', 'https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.1.0/dist/fonts/tabler-icons.woff2', null]
+];
+for (const [file, url] of CDN_FILES) {
+  const f = path.join(CDN, file);
+  if (!fs.existsSync(f) || fs.statSync(f).size < 1000) execFileSync('curl', ['-sSL', '-m', '90', '-o', f, url]);
+}
+
+let pass = 0; const fails = [];
+const ok = (name, cond, detail) => {
+  if (cond) { pass++; console.log(`  ok  ${name}`); }
+  else { fails.push(name); console.log(`FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
+};
+
+const OWNER = { id: 'u-owner', name: 'Bianca Ume', email: 'owner@example.test', loginPhone: '(404) 555-0101', ...at.fieldsFor('admin') };
+const NURSE = { id: 'u-rn', name: 'Test Nurse', email: 'rn@example.test', ...at.fieldsFor('rn') };
+const USERS = [OWNER, NURSE];
+const texts = []; const notices = [];
+
+const store = new Map();
+const db = { get: async (k) => (store.has(k) ? JSON.parse(JSON.stringify(store.get(k))) : null), set: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); } };
+let n = 0;
+const userFrom = (req) => USERS.find(u => `Bearer ${u.id}` === req.headers.authorization) || null;
+const desk = createMiaDeskRoutes({
+  db, uuidv4: () => `req-${++n}`, logActivity: async () => {}, getUsers: async () => USERS,
+  getAppBaseUrl: async () => 'https://app.example.test',
+  authenticateToken: (req, res, next) => { req.user = userFrom(req); return req.user ? next() : res.status(401).json({ error: 'no' }); },
+  sms: () => ({ sendAccountText: async (a) => { texts.push(a); return { ok: true }; } }),
+  notify: () => ({ miaDeskAnswered: async (a) => { notices.push(a); return { notified: 1 }; }, miaDeskDigest: async () => ({ notified: 1 }) })
+});
+
+const MIME = { '.js': 'application/javascript', '.jsx': 'application/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+
+const app = express();
+app.use(express.json());
+app.use(desk);
+app.get('/api/my/profile', (req, res) => {
+  const u = userFrom(req); if (!u) return res.status(401).json({});
+  const type = at.accountTypeOf(u);
+  res.json({ id: u.id, name: u.name, email: u.email, type, typeLabel: type === 'admin' ? 'Administrator' : 'Registered Nurse',
+    isAdmin: type === 'admin', canPostToClients: type === 'admin', isCaregiver: false, isLiaison: false, employmentType: 'W2', isClinician: type === 'rn', welcomeDone: true });
+});
+app.get('/api/onboarding/me', (req, res) => res.json({ items: [], chapters: [] }));
+app.get('/api/my/documents', (req, res) => res.json({ documents: [], signed: [] }));
+app.get('/api/my/policies', (req, res) => res.json({ policies: [] }));
+app.get('/api/my/paystubs', (req, res) => res.json({ paystubs: [] }));
+app.get('/api/my/folders', (req, res) => res.json({ folders: [] }));
+app.get('/api/my/announcements', (req, res) => res.json({ announcements: [] }));
+app.get('/api/my/document-sends', (req, res) => res.json({ waiting: [] }));
+app.use('/api', (req, res) => res.json({}));
+app.get('/my', (req, res) => {
+  let html = fs.readFileSync(path.join(root, 'public', 'my.html'), 'utf8');
+  for (const [file, , re] of CDN_FILES) if (re) html = html.replace(re, `/cdn/${file}`);
+  html = html.replace(/<link[^>]*fonts\.(googleapis|gstatic)[^>]*>/g, '');
+  res.type('html').send(html);
+});
+app.get('/cdn/*', (req, res) => {
+  const f = path.join(CDN, req.path.slice(5));
+  if (!fs.existsSync(f)) return res.status(404).end();
+  res.type(MIME[path.extname(f)] || 'application/octet-stream').send(fs.readFileSync(f));
+});
+app.use((req, res) => {
+  const f = path.join(root, 'public', req.path);
+  if (f.startsWith(path.join(root, 'public')) && fs.existsSync(f) && fs.statSync(f).isFile()) return res.type(MIME[path.extname(f)] || 'application/octet-stream').send(fs.readFileSync(f));
+  res.status(404).end();
+});
+
+(async () => {
+  const srv = http.createServer(app);
+  await new Promise(r => srv.listen(0, r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const browser = await chromium.launch();
+  const shot = process.env.GFC_PROBE_SHOT;
+
+  async function open(user, size) {
+    const ctx = await browser.newContext({ viewport: size, deviceScaleFactor: shot ? 2 : 1 });
+    await ctx.addInitScript(([id]) => { localStorage.setItem('unified_token', id); localStorage.setItem('admin_token', id); }, [user.id]);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`${base}/my#desk`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('text=Send a Request', { timeout: 20000 });
+    return { page, ctx, errors };
+  }
+
+  for (const [label, size] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+    store.clear(); texts.length = 0; notices.length = 0;
+    // 1. The nurse sends an urgent approval request.
+    let { page, ctx, errors } = await open(NURSE, size);
+    ok(`${label}: the nurse sees no office queue`, !(await page.$('text=Waiting on the Office')));
+    const selects = await page.$$('select');
+    await selects[0].selectOption('approval');
+    await selects[2].selectOption('urgent');
+    await page.fill('input[placeholder^="For example"]', 'Approve the glove order for Vinings');
+    await page.fill('textarea', 'Supplier needs a yes by 3 PM.');
+    ok(`${label}: urgent shows what it does`, !!(await page.$('text=Urgent texts Dr. Ume right away')));
+    if (shot && label === 'desktop') await page.screenshot({ path: path.join(shot, 'desk-1-nurse-form.png'), fullPage: true });
+    await page.click('button:has-text("Send Request")');
+    await page.waitForSelector('text=Dr. Ume was texted', { timeout: 10000 });
+    ok(`${label}: the request is in My Requests`, !!(await page.$('.mg-row:has-text("Approve the glove order")')));
+    ok(`${label}: one text went to Dr. Ume`, texts.length === 1 && texts[0].to === '+14045550101', JSON.stringify(texts));
+    ok(`${label}: the text carries no request words`, texts.length === 1 && !/glove|Vinings|Supplier/.test(texts[0].content), texts[0] && texts[0].content);
+    ok(`${label}: nurse page has no errors`, errors.length === 0, errors.join(' | '));
+    if (shot) await page.screenshot({ path: path.join(shot, `desk-2-nurse-sent-${label}.png`), fullPage: true });
+    await ctx.close();
+
+    // 2. Dr. Ume answers from the queue.
+    ({ page, ctx, errors } = await open(OWNER, size));
+    const head = await page.textContent('text=/Waiting on the Office/');
+    ok(`${label}: the owner sees the queue with one waiting`, /\(1\)/.test(head || ''), head);
+    await page.click('.mg-row:has-text("Approve the glove order") >> text=Approve the glove order');
+    ok(`${label}: the details show when opened`, !!(await page.$('text=Supplier needs a yes by 3 PM.')));
+    await page.fill('textarea[placeholder="Your answer"]', 'Approved. Use the Amex.');
+    if (shot && label === 'desktop') await page.screenshot({ path: path.join(shot, 'desk-3-owner-answering.png'), fullPage: true });
+    await page.click('button:has-text("Send Answer")');
+    await page.waitForSelector('text=Nothing is waiting', { timeout: 10000 });
+    ok(`${label}: the queue empties once answered`, true);
+    ok(`${label}: the nurse was emailed, with no answer text`, notices.length === 1 && notices[0].user.id === NURSE.id && !JSON.stringify(notices[0]).includes('Amex'), JSON.stringify(notices));
+    ok(`${label}: owner page has no errors`, errors.length === 0, errors.join(' | '));
+    await ctx.close();
+
+    // 3. The nurse reads the answer and marks it done.
+    ({ page, ctx, errors } = await open(NURSE, size));
+    ok(`${label}: the nurse sees Answered`, !!(await page.$('.mg-row:has-text("Approve the glove order") .mg-pill:has-text("Answered")')));
+    await page.click('.mg-row:has-text("Approve the glove order") >> text=Approve the glove order');
+    ok(`${label}: the answer is shown with who wrote it`, !!(await page.$('text=Approved. Use the Amex.')) && !!(await page.$('.mg-note b:has-text("Bianca Ume")')));
+    if (shot) await page.screenshot({ path: path.join(shot, `desk-4-nurse-answer-${label}.png`), fullPage: true });
+    await page.click('button:has-text("Mark Done")');
+    await page.waitForSelector('text=You have nothing waiting', { timeout: 10000 });
+    const stored = (store.get('mia_desk_requests') || [])[0];
+    ok(`${label}: stored as done with the thread kept`, stored && stored.status === 'done' && stored.replies.length === 1);
+    ok(`${label}: nurse page has no errors (2)`, errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
+
+  await browser.close();
+  srv.close();
+  console.log(`\n${pass} passed, ${fails.length} failed`);
+  process.exit(fails.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

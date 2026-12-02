@@ -140,6 +140,7 @@ const caregiverRoutes = require('./routes/caregiver'); // caregiver app: visit l
 const schedulingRoutes = require('./routes/scheduling');
 const welcomePacketRoutes = require('./routes/welcomePacket'); // caregiver onboarding packet + gate (2026-09)
 const staffPortalRoutes = require('./routes/staffPortal'); // My GFC, the staff portal (2026-11-08)
+const miaDeskRoutes = require('./routes/miaDesk'); // the Mia Desk: staff requests to Dr. Ume and the office (2026-12-02)
 // W-2 staff clock in through My GFC; 1099 staff come in from other platforms
 // later (owner, 2026-11-08).
 // HYBRID: employed (W-2) for clinical care and contracted (1099) for exams.
@@ -3317,6 +3318,13 @@ app.use(staffPortalRoutes({ db, logActivity, getUsers, authenticateToken, uuidv4
   // Wrapped: the payroll router is built further down this file. Draws a pay
   // stub from its run when the Drive copy cannot be read.
   regeneratePayStub: (row) => payrollRouter.stubPdfForRow(row), invalidateUsersCache }));
+// The Mia Desk (owner, 2026-12-02): staff send a question, approval, blocker
+// or FYI to Dr. Ume or the office and get the answer back here. Urgent ones
+// text the owner; a digest goes at 7 AM and 5 PM.
+const miaDeskRouter = miaDeskRoutes({ db, logActivity, getUsers, authenticateToken, uuidv4, getAppBaseUrl,
+  // Read lazily: both are built further down this file.
+  notify: () => notify, sms: () => (messagingRouter && messagingRouter.sms) || null });
+app.use(miaDeskRouter);
 // The offer letter, first (owner, 2026-11-19): the office sends it, the new
 // hire signs it before anything else opens.
 app.use(staffOfferRoutes({ db, config, logActivity, getUsers, invalidateUsersCache, authenticateToken, uuidv4,
@@ -35521,6 +35529,8 @@ app.listen(PORT, () => {
   // The to-do reminders tick every minute so a to-do with a time of its own is
   // emailed AT that time rather than up to a notification-scan away from it.
   setInterval(sendDueTaskReminders, TASK_SWEEP_INTERVAL_MS).unref?.();
+  // The Mia Desk digest: 7 AM and 5 PM Eastern, once per slot (miaDesk.js).
+  setInterval(() => { miaDeskRouter.sweepDigest(); }, 60 * 1000).unref?.();
   console.log(`🗒️  To-do reminder sweep started (every ${TASK_SWEEP_INTERVAL_MS / 1000}s; each to-do at its own time, ${clinicalTasks.TASK_EMAIL_SEND_HOUR_ET}:00 ET default)`);
   // Care Team texts held for quiet hours, and retries (Quo). Every minute.
   setInterval(() => { messagingRouter.sms.drainSmsOutbox().catch(err => console.error('SMS outbox sweep failed:', err.message)); }, 60 * 1000).unref?.();

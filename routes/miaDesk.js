@@ -1,0 +1,159 @@
+// ============================================================================
+// MIA DESK routes — staff requests to Dr. Ume and the office (2026-12-02)
+// ============================================================================
+// The rules are in miaDesk.js. This file stores, gates and tells people.
+//
+//   GET  /api/my/desk                 the asker's own requests; the admin
+//                                     team also gets the whole queue
+//   POST /api/my/desk                 send a request
+//   POST /api/my/desk/:id/reply       answer, reply, or change the status
+//
+// Under /api/my, so every read and write is in the PHI audit trail: a request
+// may name a patient.
+// ============================================================================
+
+'use strict';
+
+const express = require('express');
+const accountTypes = require('../accountTypes');
+const desk = require('../miaDesk');
+const quoSms = require('../quoSms');
+const practiceTime = require('../public/gfc-time');
+
+const STORE = 'mia_desk_requests';
+const DIGESTS = 'mia_desk_digests';
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+
+module.exports = function createMiaDeskRoutes(deps) {
+  const { db, authenticateToken, uuidv4, logActivity, getUsers, getAppBaseUrl } = deps;
+  // Read lazily: both are built further down server.js.
+  const notify = () => (typeof deps.notify === 'function' ? deps.notify() : deps.notify) || null;
+  const sms = () => (typeof deps.sms === 'function' ? deps.sms() : deps.sms) || null;
+  const env = deps.env || process.env;
+  const router = express.Router();
+  const nowIso = () => new Date().toISOString();
+  const typeOf = (u) => { const t = accountTypes.accountTypeOf(u); return STAFF_TYPES.includes(t) ? t : null; };
+  const rows = async () => ((await db.get(STORE)) || []).filter(Boolean);
+  const save = async (row) => {
+    const all = await rows();
+    const i = all.findIndex(r => r.id === row.id);
+    if (i === -1) all.push(row); else all[i] = row;
+    await db.set(STORE, all);
+  };
+
+  const requireStaff = (req, res, next) => (typeOf(req.user) ? next()
+    : res.status(403).json({ error: 'The Mia Desk is for GFC staff.', code: 'DESK_STAFF_ONLY' }));
+
+  const baseUrl = async () => { try { return (await getAppBaseUrl()) || ''; } catch (_) { return ''; } };
+
+  // Who gets the urgent text: MIA_DESK_ALERT_PHONE if set (comma list), else
+  // every active Super Admin with a phone on their account.
+  async function alertTargets() {
+    const fromEnv = String(env.MIA_DESK_ALERT_PHONE || '').split(',').map(s => quoSms.toE164(s)).filter(Boolean);
+    const users = await getUsers();
+    const admins = users.filter(u => u && u.role === 'admin' && u.accountStatus !== 'inactive');
+    if (fromEnv.length) return fromEnv.map(to => ({ to, user: admins.find(u => quoSms.toE164(u.loginPhone || u.phone) === to) || null }));
+    const seen = new Set();
+    return admins.map(u => ({ to: quoSms.toE164(u.loginPhone || u.phone || u.mobilePhone), user: u }))
+      .filter(t => t.to && !seen.has(t.to) && seen.add(t.to));
+  }
+
+  async function sendUrgentAlert(row) {
+    const s = sms();
+    if (!s || typeof s.sendAccountText !== 'function') return { ok: false, error: 'Texting is not available.' };
+    const targets = await alertTargets();
+    if (!targets.length) return { ok: false, error: 'No phone number on file for Dr. Ume. Set MIA_DESK_ALERT_PHONE.' };
+    const content = desk.urgentText({ requesterName: row.requester_name, kind: row.kind, forWhom: row.for_whom, url: `${await baseUrl()}/my#desk` });
+    let sent = 0; let lastErr = null;
+    for (const t of targets) {
+      const r = await s.sendAccountText({ user: t.user, to: t.to, content, kind: 'mia_desk_urgent' });
+      if (r && r.ok) sent += 1; else lastErr = (r && r.error) || 'The text did not send.';
+    }
+    return sent ? { ok: true } : { ok: false, error: lastErr };
+  }
+
+  router.get('/api/my/desk', authenticateToken, requireStaff, async (req, res) => {
+    try {
+      const all = await rows();
+      const out = { mine: desk.mine(all, req.user.id), canAnswer: desk.mayAnswer(typeOf(req.user)),
+        options: { kinds: desk.KINDS, for: desk.FOR, urgency: desk.URGENCY } };
+      if (out.canAnswer) out.inbox = desk.inbox(all);
+      res.json(out);
+    } catch (e) {
+      console.error('[DESK] read failed:', e.message);
+      res.status(500).json({ error: 'The Mia Desk could not be read. Try again.' });
+    }
+  });
+
+  router.post('/api/my/desk', authenticateToken, requireStaff, async (req, res) => {
+    const v = desk.validateNew(req.body);
+    if (!v.ok) return res.status(400).json({ error: v.error, code: v.code });
+    const row = desk.newRow({ value: v.value, user: req.user, id: uuidv4(), now: nowIso() });
+    await save(row);
+    await logActivity(req.user.id, req.user.name, 'mia_desk_request_sent', 'mia_desk_request', row.id, { kind: row.kind, forWhom: row.for_whom, urgency: row.urgency });
+    let alert = null;
+    if (row.urgency === 'urgent') {
+      try { alert = await sendUrgentAlert(row); } catch (e) { alert = { ok: false, error: e.message }; }
+      const fresh = (await rows()).find(r => r.id === row.id) || row;
+      if (alert.ok) fresh.alerted_at = nowIso(); else fresh.alert_error = String(alert.error || '').slice(0, 200);
+      await save(fresh);
+      if (!alert.ok) console.error('[DESK] urgent text not sent:', alert.error);
+      return res.status(201).json({ request: desk.view(fresh), alerted: !!alert.ok });
+    }
+    res.status(201).json({ request: desk.view(row), alerted: false });
+  });
+
+  router.post('/api/my/desk/:id/reply', authenticateToken, requireStaff, async (req, res) => {
+    const all = await rows();
+    const row = all.find(r => r.id === req.params.id);
+    const out = desk.applyReply(row, { user: req.user, type: typeOf(req.user), text: req.body && req.body.text, status: req.body && req.body.status, now: nowIso() });
+    if (!out.ok) return res.status(out.status).json({ error: out.error, code: out.code });
+    await save(out.row);
+    await logActivity(req.user.id, req.user.name, 'mia_desk_request_replied', 'mia_desk_request', row.id, { status: out.row.status });
+    // Tell the asker there is an answer. The email names nothing from the
+    // request: it says an answer is waiting and links to it.
+    if (out.answered) {
+      try {
+        const asker = (await getUsers()).find(u => u && String(u.id) === String(row.requester_id));
+        const n = notify();
+        if (asker && n && n.miaDeskAnswered) {
+          await n.miaDeskAnswered({ user: asker, requestId: row.id, answeredByName: req.user.name, ctaUrl: `${await baseUrl()}/my#desk`, actorId: req.user.id });
+        }
+      } catch (e) { console.error('[DESK] answer notice failed (non-fatal):', e.message); }
+    }
+    res.json({ request: desk.view(out.row) });
+  });
+
+  // The 7 AM and 5 PM digest to the Super Admins, judged on Georgia's clock.
+  // Called every minute from server.js; sends at most once per slot.
+  async function sweepDigest(now = new Date()) {
+    try {
+      const parts = practiceTime.zonedParts(now);
+      if (!parts) return null;
+      const sent = (await db.get(DIGESTS)) || [];
+      const due = desk.digestDue(parts, sent);
+      if (!due) return null;
+      // Claim the slot first, so two ticks can never both send it.
+      await db.set(DIGESTS, sent.concat(due.key).slice(-60));
+      const summary = desk.digestSummary(await rows(), now.toISOString());
+      if (!summary.count) return { key: due.key, sent: 0 };
+      const n = notify();
+      if (!n || !n.miaDeskDigest) return { key: due.key, sent: 0 };
+      const users = await getUsers();
+      const admins = users.filter(u => u && u.role === 'admin' && u.email && u.accountStatus !== 'inactive');
+      let count = 0;
+      for (const u of admins) {
+        const r = await n.miaDeskDigest({ user: u, summary, slot: due.slot, key: due.key, ctaUrl: `${await baseUrl()}/my#desk` });
+        count += (r && r.notified) || 0;
+      }
+      if (count) console.log(`[DESK] digest ${due.key} queued for ${count} recipient(s), ${summary.count} open.`);
+      return { key: due.key, sent: count };
+    } catch (e) {
+      console.error('[DESK] digest sweep failed (non-fatal):', e.message);
+      return null;
+    }
+  }
+
+  router.sweepDigest = sweepDigest;
+  return router;
+};

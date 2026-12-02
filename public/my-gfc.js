@@ -856,12 +856,143 @@ function ManageAnnouncements({ onChanged }) {
   );
 }
 
+
+// ---- The Mia Desk (owner, 2026-12-02) ------------------------------------------
+// Staff send a question, an approval, a blocker or an FYI to Dr. Ume or the
+// office, and the answer comes back here. The admin team works the queue on
+// the same screen. Urgent requests text Dr. Ume; nothing in that text or in
+// any email carries the words typed here.
+const DESK_PILL = { open: 'mg-wait', answered: 'mg-ok', done: '' };
+function DeskThread({ r, canAnswer, isMine, onChanged }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const go = async (status) => {
+    setBusy(true); setErr('');
+    try { await call(`/api/my/desk/${r.id}/reply`, { method: 'POST', body: { text, status } }); setText(''); onChanged(); }
+    catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ borderTop: '1px solid var(--edge)', paddingTop: 10, marginTop: 8 }}>
+      {r.details && <p style={{ whiteSpace: 'pre-wrap', margin: '0 0 8px' }}>{r.details}</p>}
+      {r.replies.map((x, i) => (
+        <div key={i} className="mg-note" style={{ background: x.fromOffice ? '#e7f4ee' : 'var(--wash)' }}>
+          <small><b>{x.byName}</b> · {fmtTime(x.at)}</small>
+          <p style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0' }}>{x.text}</p>
+        </div>
+      ))}
+      {err && <div className="mg-err">{err}</div>}
+      {r.status !== 'done' && (
+        <div>
+          <textarea rows={3} value={text} onChange={e => setText(e.target.value)} placeholder={canAnswer && !isMine ? 'Your answer' : 'Add a reply'}
+            style={{ width: '100%', fontFamily: 'inherit', fontSize: 15, padding: 10, borderRadius: 10, border: '1px solid var(--edge2)', margin: '6px 0' }} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="mg-btn mg-sm" disabled={busy || !text.trim()} onClick={() => go(null)}>{canAnswer && !isMine ? 'Send Answer' : 'Send Reply'}</button>
+            <button className="mg-btn mg-sm mg-ghost" disabled={busy} onClick={() => go('done')}>Mark Done</button>
+          </div>
+        </div>
+      )}
+      {r.status === 'done' && <button className="mg-btn mg-sm mg-ghost" disabled={busy} onClick={() => go('open')}>Reopen</button>}
+    </div>
+  );
+}
+function DeskRow({ r, canAnswer, isMine, onChanged, showWho }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mg-row" style={{ display: 'block' }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
+        <div className="mg-grow">
+          <b>{r.subject}</b>
+          <small>{r.kindLabel} for {r.forLabel}{showWho ? ` · from ${r.requesterName}` : ''} · {fmtTime(r.createdAt)}{r.replies.length ? ` · ${r.replies.length} repl${r.replies.length === 1 ? 'y' : 'ies'}` : ''}</small>
+        </div>
+        {r.urgency === 'urgent' && r.status !== 'done' && <span className="mg-pill mg-bad">Urgent</span>}
+        <span className={`mg-pill ${DESK_PILL[r.status] || ''}`}>{r.statusLabel}</span>
+      </div>
+      {open && <DeskThread r={r} canAnswer={canAnswer} isMine={isMine} onChanged={onChanged} />}
+    </div>
+  );
+}
+function MiaDesk({ profile }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
+  const [busy, setBusy] = useState(false);
+  const blank = { kind: 'question', forWhom: 'owner', urgency: 'today', subject: '', details: '' };
+  const [f, setF] = useState(blank);
+  const load = useCallback(() => call('/api/my/desk').then(setD).catch(e => setErr(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const send = async () => {
+    setBusy(true); setErr(''); setOk('');
+    try {
+      const out = await call('/api/my/desk', { method: 'POST', body: f });
+      setF(blank);
+      setOk(f.urgency === 'urgent'
+        ? (out.alerted ? 'Sent. Dr. Ume was texted that an urgent request is waiting.' : 'Sent, and marked urgent. The text alert did not go out, so it will be in the next digest.')
+        : 'Sent. You will get an email when there is an answer.');
+      load();
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  if (!d) return <Section>{err ? <div className="mg-err">{err}</div> : <p className="mg-note">Loading…</p>}</Section>;
+  const o = d.options;
+  const sel = (key, map) => (
+    <select value={f[key]} onChange={e => setF({ ...f, [key]: e.target.value })}
+      style={{ fontFamily: 'inherit', fontSize: 15, padding: '9px 10px', borderRadius: 10, border: '1px solid var(--edge2)', background: '#fff', width: '100%' }}>
+      {Object.entries(map).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+    </select>
+  );
+  const lab = { display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--mut)', margin: '8px 0 4px' };
+  const myOpen = d.mine.filter(r => r.status !== 'done');
+  const myDone = d.mine.filter(r => r.status === 'done');
+  return (
+    <div>
+      {err && <div className="mg-err">{err}</div>}
+      {d.canAnswer && d.inbox && (
+        <Section title={`Waiting on the Office (${d.inbox.open.length})`} sub="Every request still waiting on an answer, most urgent first, then the one waiting longest. Answer here and the person is emailed that an answer is waiting.">
+          {d.inbox.open.length ? d.inbox.open.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={String(r.requesterId) === String(profile.id)} onChanged={load} showWho />)
+            : <p className="mg-note">Nothing is waiting. Every request has been answered.</p>}
+          {d.inbox.answered.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--navy)' }}>Answered, waiting on the person who asked ({d.inbox.answered.length})</summary>
+            {d.inbox.answered.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={String(r.requesterId) === String(profile.id)} onChanged={load} showWho />)}</details>}
+          {d.inbox.done.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--navy)' }}>Recently done ({d.inbox.done.length})</summary>
+            {d.inbox.done.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={false} onChanged={load} showWho />)}</details>}
+        </Section>
+      )}
+      <Section title="Send a Request" sub="A quick way to get an answer, an approval or help from Dr. Ume or the office, without waiting to catch someone.">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
+          <label><span style={lab}>What is it</span>{sel('kind', o.kinds)}</label>
+          <label><span style={lab}>For</span>{sel('forWhom', o.for)}</label>
+          <label><span style={lab}>How soon</span>{sel('urgency', o.urgency)}</label>
+        </div>
+        <label><span style={lab}>In a few words</span>
+          <input value={f.subject} maxLength={140} onChange={e => setF({ ...f, subject: e.target.value })} placeholder="For example: Approve Friday's supply order"
+            style={{ width: '100%', fontFamily: 'inherit', fontSize: 15, padding: 10, borderRadius: 10, border: '1px solid var(--edge2)' }} /></label>
+        <label><span style={lab}>Details (optional)</span>
+          <textarea rows={4} value={f.details} onChange={e => setF({ ...f, details: e.target.value })}
+            style={{ width: '100%', fontFamily: 'inherit', fontSize: 15, padding: 10, borderRadius: 10, border: '1px solid var(--edge2)' }} /></label>
+        {f.urgency === 'urgent' && <p className="mg-note">Urgent texts Dr. Ume right away. Use it when work is stopped until you hear back.</p>}
+        {ok && <p className="mg-note" style={{ background: '#e7f4ee', color: 'var(--green)' }}>{ok}</p>}
+        <div style={{ marginTop: 10 }}><button className="mg-btn" disabled={busy || f.subject.trim().length < 3} onClick={send}><i className="ti ti-send" />Send Request</button></div>
+      </Section>
+      <Section title="My Requests" sub="What you sent and the answers. Open one to reply or mark it done.">
+        {myOpen.length ? myOpen.map(r => <DeskRow key={r.id} r={r} canAnswer={d.canAnswer} isMine onChanged={load} />)
+          : <p className="mg-note">You have nothing waiting.</p>}
+        {myDone.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--navy)' }}>Done ({myDone.length})</summary>
+          {myDone.map(r => <DeskRow key={r.id} r={r} canAnswer={d.canAnswer} isMine onChanged={load} />)}</details>}
+      </Section>
+    </div>
+  );
+}
+
 // ---- What every staff member has ---------------------------------------------------
 const STAFF_SECTIONS = [
   // The staff welcome packet (owner, 2026-11-09): not for caregivers, whose
   // welcome packet is in the caregiver app.
   { id: 'welcome', label: 'Welcome Packet', icon: 'ti-confetti', short: 'Welcome', notCaregiver: true, subtitle: 'How to reach you, your emergency contact, your availability, and how you like to learn.' },
   // Caregivers read announcements in their Feed, so the section is not theirs.
+  // The Mia Desk (owner, 2026-12-02). Not for caregivers yet: their app has its
+  // own tab list, and the desk joins it as its own step.
+  { id: 'desk', label: 'Mia Desk', icon: 'ti-message-chatbot', short: 'Mia', notCaregiver: true, subtitle: 'Get an answer, an approval or help from Dr. Ume or the office.' },
   { id: 'announcements', label: 'Announcements', icon: 'ti-speakerphone', short: 'News', notCaregiver: true, subtitle: 'News and app updates from the office.' },
   { id: 'onboarding', label: 'Onboarding', icon: 'ti-route', subtitle: 'Your checklist, uploads and training.' },
   { id: 'documents', label: 'My Documents', icon: 'ti-file-text', short: 'Documents', subtitle: 'What you signed, and every file on record for you.' },
@@ -926,6 +1057,7 @@ function useStaffData() {
 function StaffTiles({ data, go, only, extra }) {
   const { docs, signed, policies, folders, stubs } = data;
   const all = [
+    { id: 'desk', el: <Tile key="desk" icon="ti-message-chatbot" title="Mia Desk" sub="Ask Dr. Ume or the office" onClick={() => go('desk')} /> },
     { id: 'onboarding', el: <Tile key="onboarding" icon="ti-route" title="Onboarding" sub="Your checklist and training" onClick={() => go('onboarding')} /> },
     { id: 'documents', el: <Tile key="documents" icon="ti-file-text" title="My Documents" sub={docs && signed ? `${signed.length} signed · ${docs.length} on file` : 'What you signed and sent'} onClick={() => go('documents')} /> },
     { id: 'policies', el: <Tile key="policies" icon="ti-book" title="Policies" sub={policies && policies.some(p => p.signed && !p.signed.current) ? 'A policy was updated' : 'The current version of each policy'} onClick={() => go('policies')} /> },
@@ -943,6 +1075,7 @@ function StaffTiles({ data, go, only, extra }) {
 function StaffView({ view, data }) {
   const { profile, onboarding, docs, signed, policies, stubs, folders, hours, setErr, loadFolders } = data;
   if (view === 'onboarding') return <Section><OnboardingSummary onboarding={onboarding} /></Section>;
+  if (view === 'desk' && !profile.isCaregiver) return <MiaDesk profile={profile} />;
   if (view === 'welcome' && !profile.isCaregiver) {
     const UI = window.GFCWelcomePacketUI;
     return <Section>{UI ? <UI.StaffWelcomePacket onDone={() => { if (data.reloadProfile) data.reloadProfile(); }} /> : <p className="mg-note">Loading…</p>}</Section>;
