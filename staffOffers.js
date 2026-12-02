@@ -116,7 +116,7 @@ function pathAllowedWhilePending(path, user) {
   if (p === '/api/my/offer' || p.startsWith('/api/my/offer/')) return true;
   for (const sendId of sendIdsOf(user && user.offer)) {
     const base = `/api/my/document-sends/${encodeURIComponent(sendId)}/`;
-    if (['file', 'preview', 'sign'].some(x => p === base + x)) return true;
+    if (['file', 'fields', 'preview', 'sign'].some(x => p === base + x)) return true;
   }
   return false;
 }
