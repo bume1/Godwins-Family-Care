@@ -12,7 +12,7 @@ const T = require('../onboarding/track');
 const LINKS = {
   '/my#hours/pay': ['B.5.02', 'C.5.03', 'F.5.03', 'D.4.03', 'E.2.02'],
   '/my#hours/clock': ['F.6.03'],
-  '/my#hours/availability': ['G.3.01'],
+  '/my#availability': ['G.3.01'],   // its own section since 2026-12-02
   '/clinical#settings': ['C.7.01', 'D.6.01'],
   // Pay and tax forms are in Pay Setup (owner, 2026-11-18).
   '/caregiver#hours': ['A.5.02'],

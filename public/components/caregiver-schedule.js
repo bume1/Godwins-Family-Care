@@ -24,6 +24,13 @@
  *   My hours, for W-2 staff without shifts. My GFC mounts it that way.
  *   `onlyTabs: ['availability']` shows just the availability form; the
  *   clinical Schedule view mounts it that way for clinicians.
+ *   `onlyTabs: ['schedule', 'offers']` is My GFC's My Schedule (owner,
+ *   2026-12-02): the calendar on top, availability mounted separately below.
+ *   `loadVisits: (from, to) => Promise<appointments[]>` adds the person's own
+ *   clinical visits to the calendar. THE HOST reads them: this component is
+ *   PHCP scheduling and never names a clinical route itself (build-enforced),
+ *   so My GFC hands it a loader for the person's own OpenEMR calendar. A
+ *   rejection carrying `code: 'EMR_NOT_CONNECTED'` reads as "sign in".
  *
  * `caregiverId` is passed for display and for the host page's own bookkeeping.
  * It is NOT what authorizes anything: every route below resolves the caregiver
@@ -149,6 +156,10 @@
     '.gfcs .gshift.confirmed{background:#eef3f0;color:var(--green)}',
     '.gfcs .gshift.in_progress{background:var(--navy);color:var(--gold)}',
     '.gfcs .gshift.completed{background:#e7edf0;color:var(--navy)}',
+    '.gfcs .gshift.visit{background:#efe9f6;color:#4b3a6b}',
+    '.gfcs .gdot.visit{background:#efe9f6;border:1px solid #8f7cb3}',
+    '.gfcs .gchip.gk-visit{background:#efe9f6;color:#4b3a6b}',
+    '.gfcs .gwarn{background:#fdf3dd;color:#6b5418;border-radius:8px;padding:8px 10px;margin:0 0 8px;font-size:13px}',
     '.gfcs .glegend{display:flex;gap:6px 12px;flex-wrap:wrap;margin-top:10px}',
     '.gfcs .gkey{border:0;background:none;padding:2px 0;font-size:12.5px;color:var(--mut);cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:5px}',
     '.gfcs .gkey.off{opacity:.4;text-decoration:line-through}',
@@ -263,13 +274,13 @@
     // `onlyTabs` (2026-11-08): a host that needs only part of this screen,
     // such as the clinical Schedule view's Availability, names the tabs.
     var tabs = state.onlyTabs ? state.onlyTabs.map(function (id) {
-      return { id: id, label: ({ clock: 'Time clock', time: 'My hours', availability: 'Availability' })[id] || id };
+      return { id: id, label: ({ clock: 'Time clock', time: 'My hours', availability: 'Availability', schedule: 'My schedule',
+        offers: 'Offers' + (state.offers.length ? ' (' + state.offers.length + ')' : '') })[id] || id };
     }) : state.staffOnly ? [
-      // Staff shifts by role (owner, 2026-11-09): the shifts the office
-      // assigns them, to accept and clock in on, beside the plain clock.
+      // Staff shifts by role (owner, 2026-11-09) moved to My GFC → My
+      // Schedule (owner, 2026-12-02), where they sit on one calendar with any
+      // clinical visits. Hours & Pay keeps the plain clock and the hours.
       { id: 'clock', label: 'Time clock' },
-      { id: 'schedule', label: 'My shifts' },
-      { id: 'offers', label: 'Offers' + (state.offers.length ? ' (' + state.offers.length + ')' : '') },
       { id: 'time', label: 'My hours' }
     ] : [
       { id: 'schedule', label: 'My schedule' },
@@ -315,7 +326,7 @@
       var tooEarly = !running && !isNaN(opens.getTime()) && Date.now() < opens.getTime();
       return '<div class="grow" style="display:block">' +
         '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
-        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '')) + (s.careTier ? ' · ' + esc(s.careTier) : '') + '</div>' +
+        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '')) + (s.careTier ? ' · ' + esc(s.careTier) : '') + '</div>' +
         '<div class="gmu"><span class="gchip ' + (running ? 'on' : 'ok') + '">' + esc(titleize(s.status)) + '</span></div>' +
         (tooEarly
           ? '<div class="gmu">Clock in opens at ' + esc(T ? T.fmtTime(opens) : '') + '.</div>'
@@ -400,8 +411,14 @@
     { id: 'completed', label: 'Completed' },
     { id: 'offered', label: 'Offered to you' },
     { id: 'claimed', label: 'Claimed, awaiting approval' },
-    { id: 'open', label: 'Open, you can claim' }
+    { id: 'open', label: 'Open, you can claim' },
+    { id: 'visit', label: 'Clinical visit' }
   ];
+  // The kinds this person can actually have. A caregiver has no clinical
+  // visits, and a legend chip for one would read as a filter that does nothing.
+  function calKinds(state) {
+    return CAL_KINDS.filter(function (k) { return k.id !== 'visit' || state.withVisits; });
+  }
   function calKind(s, fromPool) {
     if (!s || s.status === 'cancelled') return null;
     if (fromPool) return s.status === 'open' && s.claimable !== false ? 'open' : null;
@@ -420,6 +437,7 @@
       var k = calKind(s, true);
       if (k && !seen[s.id]) out.push({ shift: s, kind: k });
     });
+    if (state.withVisits) (state.visits || []).forEach(function (v) { out.push({ shift: v, kind: 'visit' }); });
     return out;
   }
   // Bucketed by the day it is IN GEORGIA, never the phone's own date: an 8pm
@@ -490,8 +508,9 @@
         '<button class="gbtn ghost gsm" data-act="cal-today">Today</button>' +
       '</div>' +
       '<p class="gmu" style="margin:0 0 8px">' + (inMonth
-        ? inMonth + ' shift' + (inMonth > 1 ? 's' : '') + ' this month. Every time is Eastern. Tap a day to see its shifts.'
-        : 'No shifts this month.') + '</p>' +
+        ? inMonth + (state.withVisits ? ' item' : ' shift') + (inMonth > 1 ? 's' : '') + ' this month. Every time is Eastern. Tap a day to see ' + (state.withVisits ? 'what is on it.' : 'its shifts.')
+        : (state.withVisits ? 'Nothing scheduled this month.' : 'No shifts this month.')) + '</p>' +
+      (state.withVisits && state.visitsNote ? '<div class="gwarn">' + esc(state.visitsNote) + '</div>' : '') +
       '<div class="gcal ghead">' + DOW.map(function (d) { return '<div class="gdow">' + d + '</div>'; }).join('') + '</div>' +
       '<div class="gcal">';
     cells.forEach(function (d, i) {
@@ -511,7 +530,7 @@
       '</button>';
     });
     html += '</div>' +
-      '<div class="glegend">' + CAL_KINDS.map(function (k) {
+      '<div class="glegend">' + calKinds(state).map(function (k) {
         return '<button class="gkey' + (cal.hidden[k.id] ? ' off' : '') + '" data-act="cal-filter" data-kind="' + k.id + '" aria-pressed="' + (cal.hidden[k.id] ? 'false' : 'true') + '">' +
           '<i class="gdot ' + k.id + '"></i>' + esc(k.label) + '</button>';
       }).join('') + '</div>' +
@@ -536,6 +555,14 @@
     if (e.kind === 'confirmed' || e.kind === 'in_progress') return scheduleRow(state, s);
     if (e.kind === 'offered') return offerRow(state, s, tag);
     if (e.kind === 'open') return openRow(s, tag);
+    if (e.kind === 'visit') {
+      return '<div class="grow" style="display:block">' +
+        '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
+        '<div class="gmu">' + esc([s.title, s.clientName].filter(Boolean).join(' · ')) + '</div>' +
+        (s.location ? '<div class="gmu">' + esc(VISIT_PLACES[s.location] || s.location) + '</div>' : '') + tag +
+        '<div class="gmu"><a href="/clinical">Open in the Clinical Workspace</a></div>' +
+      '</div>';
+    }
     // Completed, or a claim waiting on the office: nothing to do but read it.
     return '<div class="grow" style="display:block">' +
       '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
@@ -545,7 +572,7 @@
   }
 
   function whoLine(s) {
-    return s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '');
+    return s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '');
   }
 
   // WHERE AN ANSWER IS READ. A declined request carries the office's reason,
@@ -635,7 +662,7 @@
       return '<div class="grow" style="display:block">' +
         '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
         (tag || '') +
-        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '')) + '</div>' +
+        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '')) + '</div>' +
         (s.notes ? '<div class="gmu">' + esc(s.notes) + '</div>' : '') +
         // An offer at the wrong time is where a change is cheapest to ask
         // about: the alternative is declining outright, and then the office
@@ -684,7 +711,7 @@
         return '<div class="grow' + (can ? '' : ' gblocked') + '" style="display:block">' +
           '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
           (tag || '') +
-          '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '')) +
+          '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '')) +
             (s.levelRequirementLabel ? ' · ' + esc(s.levelRequirementLabel) : '') + '</div>' +
           // Only a rate POSTED on the shift by an admin — identical for everyone
           // eligible, so it says nothing about any other caregiver's pay. A
@@ -720,15 +747,15 @@
         // Somebody updating what they already told us is telling us their life
         // changed. Leading with the 14-day rule here reads as a refusal of the
         // thing they came to do.
-        ? 'You can change this at short notice — the earliest it can start is ' + esc(earliest) + '. ' +
+        ? 'You can change this at short notice. The earliest it can start is ' + esc(fmtPlainDate(earliest)) + '. ' +
           'Your new answer replaces the one before it; the office works from your most recent one. ' +
           // A clinician (availability-only mount) has visits, not shifts.
           (state.onlyTabs
-            ? '<strong>Visits already booked do not change.</strong> Reschedule those from the calendar.'
+            ? '<strong>Visits and shifts already booked do not change.</strong> The office moves those with you.'
             : '<strong>Shifts you have already accepted do not change.</strong> To move or hand back one of those, ' +
               'use Request a change on the shift itself.')
         : 'Availability is submitted at least ' + lead +
-          ' days ahead, so the office can build the schedule around it. The earliest you can start is ' + esc(earliest) + '. ' +
+          ' days ahead, so the office can build the schedule around it. The earliest you can start is ' + esc(fmtPlainDate(earliest)) + '. ' +
           'Submitting again replaces what you have now — the office works from your most recent one.') +
       '</p>' +
       '<div class="gfield"><label>Starts from</label>' +
@@ -751,8 +778,38 @@
 
     html += '<div class="gfield" style="margin-top:12px"><label>Days you are not available (one date per line)</label>' +
       '<textarea id="gfcs-blackout" rows="3" placeholder="2026-11-26">' + esc((state.draft.blackoutDates || []).join('\n')) + '</textarea></div>';
+    html += '<div class="gfield"><label>Note for the office (optional)</label>' +
+      '<input type="text" id="gfcs-avail-note" maxlength="500" value="' + esc(state.draft.note || '') + '" placeholder="Anything the office should know"></div>';
     html += '<div class="gbtns"><button class="gbtn gold" data-act="submit-availability">Submit availability</button></div>';
     html += '</div>';
+
+    // Planned hours by week (owner, 2026-12-02): a contractor's estimate of
+    // the hours they plan to work, kept here beside availability so the
+    // office plans from one place. Shown only when the server says this
+    // person keeps one.
+    if (state.plannedHours && state.plannedHours.eligible && state.plannedHours.weeks) {
+      var ph = state.plannedHours;
+      var wkLabel = function (ymd) {
+        var t = new Date(ymd + 'T12:00:00Z');
+        return 'Week of ' + t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      };
+      html += '<div class="gcard" data-planned-hours><h3>Planned hours by week</h3>' +
+        '<p class="gmu" style="margin-bottom:10px">About how many hours you plan to work each week. The office uses this with your availability to plan coverage. To clear a week, empty both boxes and save.</p>';
+      ph.weeks.forEach(function (w, i) {
+        var e = (state.phEdit || {})[w.weekStart] || {};
+        html += '<div class="grow" style="display:block">' +
+          '<div class="gwhen">' + (i === 0 ? 'This week' : esc(wkLabel(w.weekStart))) +
+            (i === 0 ? ' <span class="gmu">(' + esc(wkLabel(w.weekStart)) + ')</span>' : '') + '</div>' +
+          '<div class="g3" style="grid-template-columns:90px 1fr auto">' +
+            '<input type="number" min="0" max="' + esc(ph.maxHours || 80) + '" step="0.25" placeholder="Hours" data-ph="' + esc(w.weekStart) + '" data-k="hours" value="' + esc(e.hours == null ? '' : e.hours) + '">' +
+            '<input type="text" maxlength="300" placeholder="Note (optional)" data-ph="' + esc(w.weekStart) + '" data-k="note" value="' + esc(e.note || '') + '">' +
+            '<button class="gbtn ghost" data-act="save-ph" data-w="' + esc(w.weekStart) + '">' + (state.phSaved === w.weekStart ? 'Saved' : 'Save') + '</button>' +
+          '</div>' +
+          (w.updatedAt ? '<div class="gmu">Last saved ' + esc(fmtWhen(w.updatedAt)) + '</div>' : '') +
+        '</div>';
+      });
+      html += '</div>';
+    }
 
     if (state.availability.length) {
       html += '<div class="gcard"><h3>Submitted</h3>' + state.availability.map(function (a) {
@@ -862,6 +919,18 @@
 
     var eff = root.querySelector('#gfcs-eff');
     if (eff) eff.addEventListener('change', function () { state.draft.effectiveFrom = eff.value; });
+    var anote = root.querySelector('#gfcs-avail-note');
+    if (anote) anote.addEventListener('input', function () { state.draft.note = anote.value; });
+
+    root.querySelectorAll('[data-ph]').forEach(function (input) {
+      input.addEventListener('input', function () {
+        var w = input.getAttribute('data-ph');
+        state.phEdit = state.phEdit || {};
+        state.phEdit[w] = state.phEdit[w] || {};
+        state.phEdit[w][input.getAttribute('data-k')] = input.value;
+        if (state.phSaved === w) state.phSaved = '';
+      });
+    });
 
     root.querySelectorAll('[data-act]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -876,6 +945,7 @@
           return render(state);
         }
         if (act === 'submit-availability') return submitAvailability(state, root);
+        if (act === 'save-ph') return savePlannedHours(state, btn.getAttribute('data-w'));
         if (act === 'download-hours') {
           // A file download, so the token rides as a query param — the same
           // pattern the app's other authenticated downloads use.
@@ -906,7 +976,9 @@
           }
           var mk = c.year + '-' + pad2(c.month + 1);
           c.day = t.key.slice(0, 7) === mk ? t.key : mk + '-01';
-          return render(state);
+          render(state);
+          if (state.withVisits) loadVisits(state).then(function () { render(state); });
+          return;
         }
         if (act === 'cal-day') { calCursor(state).day = btn.getAttribute('data-day'); state.asking = null; return render(state); }
         if (act === 'cal-filter') {
@@ -967,6 +1039,29 @@
   // `new Date()` uses the DEVICE's zone, so a caregiver travelling, or a phone
   // set wrong, would ask for a different hour than the one they typed. Every
   // time in this app is Eastern, so it is resolved through the shared clock.
+  function savePlannedHours(state, weekStart) {
+    var e = (state.phEdit || {})[weekStart] || {};
+    state.error = ''; state.notice = '';
+    api(state, '/api/scheduling/planned-hours', {
+      method: 'PUT',
+      body: { weekStart: weekStart, hours: e.hours == null ? '' : e.hours, note: e.note || '' }
+    }).then(function (r) {
+      state.phSaved = weekStart;
+      state.notice = r && r.cleared ? 'That week is cleared.' : 'Planned hours saved.';
+      return refresh(state);
+    }).catch(function (err) { state.error = err.message; render(state); });
+  }
+
+  function loadPlannedHours(state, eligible) {
+    if (!eligible) { state.plannedHours = null; return Promise.resolve(); }
+    return api(state, '/api/scheduling/planned-hours').then(function (p) {
+      state.plannedHours = p;
+      var ed = {};
+      (p.weeks || []).forEach(function (w) { ed[w.weekStart] = { hours: w.hours == null ? '' : String(w.hours), note: w.note || '' }; });
+      state.phEdit = ed;
+    }).catch(function (err) { state.plannedHours = null; state.error = err.message; });
+  }
+
   function localToIso(v) {
     var m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(String(v || ''));
     if (!m) return null;
@@ -986,9 +1081,11 @@
       body: {
         effectiveFrom: state.draft.effectiveFrom,
         windows: state.draft.windows,
-        blackoutDates: blackoutDates
+        blackoutDates: blackoutDates,
+        note: state.draft.note || ''
       }
     }).then(function () {
+      state.draft.note = '';
       state.notice = 'Availability submitted.';
       return refresh(state);
     }).catch(function (err) {
@@ -1048,12 +1145,57 @@
       .catch(function (err) { state.error = err.message; render(state); });
   }
 
+  // ---- Clinical visits (owner, 2026-12-02) -----------------------------------
+  // A clinician's schedule is their OpenEMR calendar, not the shift board, so
+  // My Schedule reads it beside their shifts. One month at a time, the month
+  // on screen. A read that fails SAYS SO above the calendar: an empty month and
+  // an unreadable one look the same and are opposite facts.
+  var VISIT_PLACES = { home: 'Home visit', telehealth: 'Video visit', office: 'Office visit', phone: 'Phone call' };
+  function loadVisits(state) {
+    var c = calCursor(state);
+    var mk = c.year + '-' + pad2(c.month + 1);
+    if (state.visitsMonth === mk) return Promise.resolve();
+    var last = new Date(Date.UTC(c.year, c.month + 1, 0)).getUTCDate();
+    return Promise.resolve().then(function () {
+      return state.visitLoader(mk + '-01', mk + '-' + pad2(last));
+    }).then(function (list) {
+      state.visitsMonth = mk;
+      state.visitsNote = '';
+      state.visits = (list || []).filter(function (a) {
+        return a && a.status !== 'x' && a.date && a.startTime;
+      }).map(function (a) {
+        var start = T && T.instantFromZoned ? T.instantFromZoned(a.date, a.startTime) : null;
+        var end = T && T.instantFromZoned && a.endTime ? T.instantFromZoned(a.date, a.endTime) : null;
+        return start ? { id: 'visit-' + a.eid, start: start, end: end || start, title: a.title || 'Clinical visit',
+          clientName: a.patientName || '', location: a.location || null } : null;
+      }).filter(Boolean);
+    }).catch(function (err) {
+      state.visits = [];
+      state.visitsNote = err && err.code === 'EMR_NOT_CONNECTED'
+        ? 'Your clinical visits show here once you sign in to OpenEMR from the Clinical Workspace, then come back to this page.'
+        : 'Your clinical visits could not be loaded just now' + (err && err.message ? ': ' + err.message : '.');
+    });
+  }
+
   // ---- Data ---------------------------------------------------------------
   function refresh(state) {
+    if (state.withVisits) {
+      state.visitsMonth = null;
+      return Promise.all([refreshShifts(state), loadVisits(state)]).then(function () { render(state); });
+    }
+    return refreshShifts(state);
+  }
+  function refreshShifts(state) {
     if (state.onlyTabs && state.onlyTabs.indexOf('availability') !== -1 && state.onlyTabs.length === 1) {
-      return api(state, '/api/scheduling/availability').catch(function () { return { availability: [] }; }).then(function (r) {
+      // A refused read is said out loud, never shown as an empty list: an
+      // empty "Submitted" under a form somebody just used reads as lost work.
+      return api(state, '/api/scheduling/availability').catch(function (err) {
+        state.error = err.message; return { availability: [] };
+      }).then(function (r) {
         state.availability = r.availability || [];
         state.availabilityRules = r.rules || null;
+        return loadPlannedHours(state, !!(r.plannedHours && r.plannedHours.eligible));
+      }).then(function () {
         state.loading = false;
         render(state);
       });
@@ -1086,6 +1228,7 @@
       state.open = r[1].shifts || [];
       state.availability = r[2].availability || [];
       state.availabilityRules = r[2].rules || null;
+      if (r[2].plannedHours && r[2].plannedHours.eligible) loadPlannedHours(state, true).then(function () { render(state); });
       state.timeLogs = r[3].timeLogs || [];
       state.totalHours = r[3].totalHours;
       state.changeRequests = (r[4] && r[4].requests) || [];
@@ -1120,6 +1263,9 @@
       // rather than this component trying to render a form it does not own.
       onVisitLogRequired: options.onVisitLogRequired || null,
       staffOnly: !!options.staffOnly,
+      withVisits: typeof options.loadVisits === 'function',
+      visitLoader: typeof options.loadVisits === 'function' ? options.loadVisits : null,
+      visits: [], visitsMonth: null, visitsNote: '',
       onlyTabs: Array.isArray(options.onlyTabs) && options.onlyTabs.length ? options.onlyTabs.slice() : null,
       tab: options.initialTab || (Array.isArray(options.onlyTabs) && options.onlyTabs.length ? options.onlyTabs[0] : options.staffOnly ? 'clock' : 'schedule'),
       loading: true,
@@ -1128,7 +1274,8 @@
       asking: null, changeRequests: [],
       // The Schedule tab opens on the calendar; List is the old view.
       schedView: 'calendar', cal: null,
-      draft: { effectiveFrom: earliest, windows: [{ day: 'Mon', start: '09:00', end: '17:00' }], blackoutDates: [] }
+      plannedHours: null, phEdit: {}, phSaved: '',
+      draft: { effectiveFrom: earliest, windows: [{ day: 'Mon', start: '09:00', end: '17:00' }], blackoutDates: [], note: '' }
     };
     instances[elementId] = state;
     render(state);

@@ -289,6 +289,10 @@ module.exports = function createStaffPortalRoutes(deps) {
       isLiaison: type === 'liaison',
       employmentType: req.user.employmentType || null,
       isClinician: ['provider', 'rn', 'lcsw', 'lmsw'].includes(type) || !!req.user.hasClinicalAccess,
+      // My Schedule reads this person's own OpenEMR calendar beside their
+      // shifts (owner, 2026-12-02). The provider id names WHOSE calendar, so an
+      // admin who is also a provider reads theirs rather than the practice's.
+      visitProviderId: req.user.openEmrProviderId ? String(req.user.openEmrProviderId) : null,
       // Caregivers have their welcome packet; everyone else this short form.
       welcomeDone: type === 'caregiver' ? true : ((await staffPacketFor(req.user.id)) || {}).status === 'submitted'
     });
