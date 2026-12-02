@@ -989,6 +989,7 @@ function StaffView({ view, data }) {
         {/* Payroll (2026-11-08): public/my-pay.js, loaded before this file. */}
         {window.MyPay && <Section id="mg-pay" title="Pay Setup" sub="Your tax forms and how you are paid. Payroll needs these before it can pay you."><window.MyPay.PaySetup /></Section>}
         {window.MyPay && <window.MyPay.ContractorInvoices Section={Section} />}
+        {window.MyPay && window.MyPay.PlannedHours && <window.MyPay.PlannedHours Section={Section} />}
         {window.MyPay && <Section title="Tax Forms" sub="Your W-2 or 1099."><window.MyPay.TaxForms /></Section>}
       </div>
     );

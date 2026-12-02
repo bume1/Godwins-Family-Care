@@ -7,6 +7,7 @@
 //                       mailing address, electronic tax forms (pay and tax
 //                       only; hiring paperwork is in onboarding)
 //   ContractorInvoices  submit an invoice; see its status and 1099 total
+//   PlannedHours        optional weekly hours a contractor notes for planning
 //   TaxForms            W-2 / 1099-NEC once the office releases them
 // Every value the server decides (which forms apply, what is missing) comes
 // from the server; this page restates no payroll rule. Nothing secret comes
@@ -481,6 +482,45 @@ function PaySetup() {
 
 
 const EMPTY_LINE = { serviceDate: '', description: '', unit: 'hour', qty: '', rate: '' };
+// Planned hours (owner, 2026-12-02): optional, set by the contractor. GFC
+// does not set a contractor's hours; the office reads this only to plan.
+function PlannedHours({ Section }) {
+  const [d, setD] = useState(null); const [edit, setEdit] = useState({}); const [err, setErr] = useState(''); const [saved, setSaved] = useState(''); const [busy, setBusy] = useState('');
+  const load = () => call('/api/my/planned-hours').then(r => { setD(r); const e = {}; (r.weeks || []).forEach(w => { e[w.weekStart] = { hours: w.hours == null ? '' : String(w.hours), note: w.note || '' }; }); setEdit(e); }).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  if (!d) return err ? <div className="mg-err">{err}</div> : null;
+  if (!d.contractor) return null;
+  const Wrap = Section || (({ children }) => <div>{children}</div>);
+  const label = (ymd) => { const t = new Date(`${ymd}T12:00:00Z`); return `Week of ${t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}`; };
+  const save = async (w) => {
+    setBusy(w); setErr(''); setSaved('');
+    try { await call('/api/my/planned-hours', { method: 'PUT', body: { weekStart: w, ...edit[w] } }); setSaved(w); await load(); } catch (e) { setErr(e.message); }
+    setBusy('');
+  };
+  const set = (w, k, v) => setEdit({ ...edit, [w]: { ...(edit[w] || {}), [k]: v } });
+  return (
+    <Wrap title="My Planned Hours" sub="Optional. You set your own hours. Noting a rough plan helps the office plan coverage.">
+    <div className="mp-form">
+      {err && <div className="mg-err">{err}</div>}
+      <p className="mg-note" style={{ marginTop: 0 }}>This is not a schedule or a requirement, and it does not change your pay. You are paid for the hours you track in Apploye.</p>
+      <div className="mp-items">
+        {d.weeks.map((w, i) => (
+          <div key={w.weekStart} className="mp-item" style={{ flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 140 }}><b>{i === 0 ? 'This week' : label(w.weekStart)}</b><small>{i === 0 ? label(w.weekStart) : (w.hours != null ? `${w.hours} hours noted` : 'Nothing noted')}</small></div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flex: 1, minWidth: 220 }}>
+              <input type="number" min="0" max={d.maxHours} step="0.25" placeholder="Hours" style={{ maxWidth: 90 }} value={(edit[w.weekStart] || {}).hours || ''} onChange={e => set(w.weekStart, 'hours', e.target.value)} />
+              <input type="text" placeholder="Note (optional)" value={(edit[w.weekStart] || {}).note || ''} onChange={e => set(w.weekStart, 'note', e.target.value)} style={{ flex: 1, minWidth: 0, background: '#fff', border: '1px solid var(--edge2)', borderRadius: 11, padding: '10px 12px', font: 'inherit' }} />
+              <button className="mg-btn mg-sm" disabled={busy === w.weekStart} onClick={() => save(w.weekStart)}>{saved === w.weekStart ? 'Saved' : 'Save'}</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <small style={{ color: 'var(--mut)' }}>To clear a week, empty both boxes and save.</small>
+    </div>
+    </Wrap>
+  );
+}
+
 function ContractorInvoices({ Section }) {
   const [d, setD] = useState(null); const [f, setF] = useState(null); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const load = () => call('/api/my/contractor-invoices').then(setD).catch(e => setErr(e.message));
@@ -685,5 +725,5 @@ function Timesheets() {
   return <div className="mp-items">{d.timesheets.map(t => <TimesheetCard key={t.period.start} t={t} onSaved={load} />)}</div>;
 }
 
-window.MyPay = { PaySetup, ContractorInvoices, TaxForms, Timesheets };
+window.MyPay = { PaySetup, ContractorInvoices, PlannedHours, TaxForms, Timesheets };
 })();

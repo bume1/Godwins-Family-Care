@@ -35,6 +35,9 @@ const SETTINGS = 'payroll_settings';
 const TAX_TABLES = 'payroll_tax_tables';
 const RUNS = 'payroll_runs';
 const CONTRACTOR_INVOICES = 'contractor_invoices';
+// Optional planned hours a contractor notes for the office (owner, 2026-12-02).
+const PLANNED_HOURS = 'contractor_planned_hours';
+const plannedHours = require('../plannedHours');
 const TIMESHEETS = 'payroll_timesheets';
 // A draft deleted by the Super Admin (owner, 2026-11-14): who, when and which
 // period, so the morning automation does not draft that period again.
@@ -529,6 +532,43 @@ module.exports = function createPayrollRoutes(deps) {
     const mine = (await rows(CONTRACTOR_INVOICES)).filter(x => String(x.userId) === String(req.user.id)).sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)));
     const year = nowIso().slice(0, 4);
     res.json({ contractor: pp.isContractor(p), abroad: p.taxResidence === 'foreign', invoices: mine, paidThisYearCents: mine.filter(x => x.status === 'paid' && String(x.paidAt).startsWith(year)).reduce((a, x) => a + x.totalCents, 0) });
+  });
+  // ---- planned hours (owner, 2026-12-02) ------------------------------------------
+  // Optional and set by the contractor. GFC does not set a contractor's hours;
+  // the office reads these only to plan coverage, and pay never reads them.
+  const todayGa = () => localDate(nowIso()) || nowIso().slice(0, 10);
+  router.get('/api/my/planned-hours', authenticateToken, requireStaff, async (req, res) => {
+    const p = await profileFor(req.user);
+    if (!pp.isContractor(p)) return res.json({ contractor: false, weeks: [] });
+    const mine = (await rows(PLANNED_HOURS)).filter(x => String(x.userId) === String(req.user.id));
+    const weeks = plannedHours.weeksFrom(todayGa()).map(w => {
+      const e = mine.find(x => x.weekStart === w);
+      return { weekStart: w, hours: e ? e.hours : null, note: e ? e.note : null, updatedAt: e ? e.updatedAt : null };
+    });
+    res.json({ contractor: true, weeks, maxHours: plannedHours.MAX_HOURS });
+  });
+  router.put('/api/my/planned-hours', authenticateToken, requireStaff, async (req, res) => {
+    const p = await profileFor(req.user);
+    if (!pp.isContractor(p)) return res.status(403).json({ error: 'Planned hours are for contractors.', code: 'PH_NOT_CONTRACTOR' });
+    const n = plannedHours.normalizeEntry(req.body, todayGa());
+    if (n.error) return res.status(400).json(n);
+    const all = await rows(PLANNED_HOURS);
+    const keep = all.filter(x => !(String(x.userId) === String(req.user.id) && x.weekStart === n.weekStart));
+    if (!n.clear) keep.push({ userId: String(req.user.id), weekStart: n.weekStart, hours: n.hours, note: n.note, updatedAt: nowIso() });
+    await db.set(PLANNED_HOURS, keep);
+    await logActivity(req.user.id, req.user.name, n.clear ? 'planned_hours_cleared' : 'planned_hours_set', 'contractor_planned_hours', n.weekStart, {});
+    res.json({ ok: true, weekStart: n.weekStart, cleared: !!n.clear });
+  });
+  // The office's read, for planning only. Every contractor with a plan for
+  // this week or the next three, by name.
+  router.get('/api/payroll/planned-hours', authenticateToken, requireTimesheetViewer, async (req, res) => {
+    const weeks = plannedHours.weeksFrom(todayGa());
+    const users = new Map(((await getUsers()) || []).filter(Boolean).map(u => [String(u.id), u]));
+    const entries = (await rows(PLANNED_HOURS)).filter(x => weeks.includes(x.weekStart)).map(x => {
+      const u = users.get(String(x.userId));
+      return { userId: x.userId, name: (u && (u.name || u.email)) || 'Former staff', weekStart: x.weekStart, hours: x.hours, note: x.note, updatedAt: x.updatedAt };
+    }).sort((a, b) => a.name.localeCompare(b.name) || a.weekStart.localeCompare(b.weekStart));
+    res.json({ weeks, entries });
   });
   router.post('/api/my/contractor-invoices', authenticateToken, requireStaff, async (req, res) => {
     const p = await profileFor(req.user);

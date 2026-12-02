@@ -114,6 +114,7 @@ const COLLECTION_REGISTRY = Object.freeze([
   { key: 'payroll_tax_tables', phi: false, owner: 'payroll 11/2026', note: 'staged until the owner approves' },
   { key: 'payroll_runs', phi: false, owner: 'payroll 11/2026', note: 'draft, approved (frozen), paid; liabilities and payment confirmations' },
   { key: 'contractor_invoices', phi: false, owner: 'payroll 11/2026' },
+  { key: 'contractor_planned_hours', phi: false, owner: 'payroll 12/2026' },
   { key: 'payroll_timesheets', phi: false, owner: 'payroll timesheets 11/2026' },
   { key: 'payroll_deleted_drafts', phi: false, owner: 'payroll 11/2026', note: 'deleted draft runs: who, when, which period; the morning automation skips them' },
   { key: 'payroll_payment_corrections', phi: false, owner: 'payroll 11/2026', note: 'how a Gusto-imported payment was actually sent (Zelle, Cash App), with receipt, reason, who and when; append-only' },

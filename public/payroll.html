@@ -811,6 +811,27 @@ const ExaminerPayouts = ({ reload }) => {
     </div>
   );
 };
+// Contractors' planned hours (owner, 2026-12-02): optional, each contractor
+// sets their own. Shown for planning only; GFC does not set their hours and
+// pay never reads this.
+const PlannedHoursView = () => {
+  const [d, setD] = useState(null); const [e, setE] = useState('');
+  useEffect(() => { call('/api/payroll/planned-hours').then(setD).catch(x => setE(x.message)); }, []);
+  if (e) return <div className="text-red-700 text-[12.5px] mb-3">{e}</div>;
+  if (!d) return null;
+  const wk = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const people = [...new Set(d.entries.map(x => x.name))];
+  return (
+    <div className="mb-4" data-planned-hours>
+      <div className="lblu mb-1">Contractors' planned hours (their own estimate, for planning only)</div>
+      {people.length === 0 ? <p className="text-stone-500 text-[13px]">No contractor has noted planned hours for the next four weeks.</p> : (
+        <div className="overflow-x-auto"><table className="text-[13px]"><thead><tr><th className="text-left pr-4">Contractor</th>{d.weeks.map(w => <th key={w} className="text-left pr-4">Week of {wk(w)}</th>)}</tr></thead>
+          <tbody>{people.map(n => <tr key={n}><td className="pr-4 font-semibold">{n}</td>{d.weeks.map(w => { const x = d.entries.find(y => y.name === n && y.weekStart === w); return <td key={w} className="pr-4" title={x && x.note ? x.note : ''}>{x ? `${x.hours} h${x.note ? ' *' : ''}` : '—'}</td>; })}</tr>)}</tbody></table>
+          <div className="text-[12px] text-stone-500 mt-1">* has a note; hover to read it.</div></div>
+      )}
+    </div>
+  );
+};
 // Hourly contractors' time comes from Apploye (owner, 2026-12-02): each linked
 // contractor's tracked days become one invoice, submitted for review like any
 // other. A day already billed is never billed again.
@@ -901,6 +922,7 @@ const Contractors = ({ data, reload }) => {
       <Err e={err} />
       {SUPER && !TIMESHEETS_ONLY && <ExaminerPayouts reload={reload} />}
       {!TIMESHEETS_ONLY && <ApployeInvoices reload={() => { load(); if (reload) reload(); }} />}
+      <PlannedHoursView />
       {d && list.length === 0 && <p className="text-stone-500">Nothing waiting.</p>}
       {list.map(i => (
         <div key={i.id} className="py-2 border-b border-stone-100">
