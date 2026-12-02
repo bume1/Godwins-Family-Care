@@ -811,6 +811,72 @@ const ExaminerPayouts = ({ reload }) => {
     </div>
   );
 };
+// Hourly contractors' time comes from Apploye (owner, 2026-12-02): each linked
+// contractor's tracked days become one invoice, submitted for review like any
+// other. A day already billed is never billed again.
+const ApployeInvoices = ({ reload }) => {
+  const [f, setF] = useState({ from: '', to: '' }); const [m, setM] = useState(''); const [e, setE] = useState(''); const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap gap-2 items-end mb-4" data-apploye-build>
+      <div><div className="lblu mb-1">Hours from Apploye for</div><input type="date" className="inp !w-40" value={f.from} onChange={x => setF({ ...f, from: x.target.value })} /></div>
+      <input type="date" className="inp !w-40" value={f.to} onChange={x => setF({ ...f, to: x.target.value })} />
+      <button className="btn ghost" disabled={!f.from || !f.to || busy} onClick={() => { setE(''); setM(''); setBusy(true); post('/api/payroll/admin/apploye-invoices', f).then(r => {
+        setM(`${r.created} invoice(s) built from Apploye hours${r.created ? `, ${usd(r.totalCents)} in all` : ''}.${r.skipped.length ? ' Skipped: ' + r.skipped.map(s => `${s.name} (${s.reason})`).join(', ') : ''}`); reload();
+      }).catch(x => setE(x.message)).finally(() => setBusy(false)); }}>{busy ? 'Reading Apploye…' : 'Build From Apploye'}</button>
+      {m && <span className="text-emerald-700 text-[12.5px]">{m}</span>}{e && <span className="text-red-700 text-[12.5px]">{e}</span>}
+    </div>
+  );
+};
+// Paying an approved invoice through Wise (owner, 2026-12-02): Prepare shows
+// what Wise will charge and what lands, and moves nothing. Send moves the money
+// from GFC's Wise balance, after a confirm that states the amount and the payee.
+const WisePay = ({ inv, reload, setErr }) => {
+  const w = inv.wise || null; const [busy, setBusy] = useState('');
+  const step = (s, body) => { setErr(''); setBusy(s); return post(`/api/payroll/admin/contractor-invoices/${enc(inv.id)}/wise/${s}`, body).then(reload).catch(e => setErr(e.message)).finally(() => setBusy('')); };
+  const prepared = w && w.transferId && !['cancelled', 'funds_refunded'].includes(w.state);
+  if (inv.status === 'paid') return w && w.transferId ? (
+    <div className="text-[12.5px] mt-1" data-wise-status><span className={w.problem ? 'text-red-700' : 'text-stone-500'}>Wise transfer {w.transferId}: {w.stateLabel || w.state}{w.problem ? ` · ${w.problem}` : ''}</span>
+      <button className="text-primary underline ml-2" disabled={!!busy} onClick={() => step('refresh')}>Check Wise Status</button></div>) : null;
+  if (inv.status !== 'approved') return null;
+  return (
+    <div className="mt-2" data-wise-pay>
+      {!prepared && <button className="btn ghost !py-1" disabled={!!busy} onClick={() => step('prepare')}>{busy === 'prepare' ? 'Asking Wise…' : 'Prepare Wise Payment'}</button>}
+      {prepared && (
+        <div className="rounded-lg border border-stone-200 p-2 text-[13px]">
+          <div>Wise will send <b>{w.targetCents != null ? usd(w.targetCents) : usd(inv.totalCents)}{w.currency && w.currency !== 'USD' ? ` ${w.currency}` : ''}</b> to {inv.name} {w.recipientType === 'aba' ? 'by U.S. bank transfer (ACH)' : w.recipientType === 'email' ? 'by Wise' : ''}. From the balance: {w.sourceCents != null ? usd(w.sourceCents) : '—'}{w.feeCents != null ? `, Wise fee ${usd(w.feeCents)}` : ''}. Nothing has moved yet.</div>
+          <div className="flex gap-2 mt-2">
+            <button className="btn !py-1" disabled={!!busy} onClick={() => { if (window.confirm(`Send ${usd(inv.totalCents)} to ${inv.name} from GFC's Wise balance now? This moves money.`)) step('send', { confirmTotalCents: inv.totalCents }); }}>{busy === 'send' ? 'Sending…' : `Send ${usd(inv.totalCents)} via Wise`}</button>
+            <button className="btn ghost !py-1" disabled={!!busy} onClick={() => step('cancel')}>Cancel Wise Payment</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+// Remitly (owner, 2026-12-02) is the standard way to pay a contractor. It has
+// no API: the office opens Remitly, sends the money there, then records the
+// Remitly receipt number here, which marks the invoice paid.
+const PAID_VIA = { remitly: 'Remitly', pnc: 'PNC', wire: 'Wire', check: 'Check', wise: 'Wise' };
+const RemitlyPay = ({ inv, url, reload, setErr }) => {
+  const [receipt, setReceipt] = useState(''); const [method, setMethod] = useState('remitly'); const [busy, setBusy] = useState(false);
+  const save = () => { const r = receipt.trim(); if (!r) { setErr(method === 'remitly' ? 'Paste the Remitly receipt number first.' : 'Paste the confirmation number first.'); return; }
+    setErr(''); setBusy(true); post(`/api/payroll/admin/contractor-invoices/${enc(inv.id)}/pay`, { method, confirmation: r }).then(() => { setReceipt(''); reload(); }).catch(e => setErr(e.message)).finally(() => setBusy(false)); };
+  return (
+    <div className="mt-2 rounded-lg border border-stone-200 p-2 text-[13px]" data-remitly-pay>
+      <div className="flex flex-wrap items-center gap-2">
+        <a className="btn !py-1" href={url || 'https://www.remitly.com/'} target="_blank" rel="noopener noreferrer">Open Remitly</a>
+        <span className="text-stone-500">Send {usd(inv.totalCents)} to {inv.name} on Remitly, then record the receipt number here.</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 mt-2">
+        <select className="inp !w-32 !py-1" value={method} onChange={e => setMethod(e.target.value)} aria-label="Paid with">
+          <option value="remitly">Remitly</option><option value="pnc">PNC</option><option value="wire">Wire</option><option value="check">Check</option>
+        </select>
+        <input className="inp !w-56 !py-1" placeholder={method === 'remitly' ? 'Remitly receipt #' : 'Confirmation #'} value={receipt} onChange={e => setReceipt(e.target.value)} aria-label="Receipt number" />
+        <button className="btn !py-1" disabled={busy} onClick={save}>{busy ? 'Saving…' : method === 'remitly' ? 'Record Remitly Payment' : 'Record Payment'}</button>
+      </div>
+    </div>
+  );
+};
 // Contractor invoices (owner, 2026-11-13): managers, care coordinators and the
 // Super Admin approve or send back; only the Super Admin pays. An invoice may
 // be an uploaded PDF or spreadsheet with its total instead of lines.
@@ -821,8 +887,8 @@ const Contractors = ({ data, reload }) => {
   const load = () => call('/api/payroll/admin/contractor-invoices').then(setD).catch(e => setErr(e.message));
   useEffect(() => { load(); }, []);
   const act = (inv, action) => {
-    const body = action === 'reject' ? { note: window.prompt('What should they fix?') || '' } : action === 'pay' ? { confirmation: window.prompt('PNC, Wise or wire confirmation number') || '' } : {};
-    if ((action === 'reject' && !body.note) || (action === 'pay' && !body.confirmation)) return;
+    const body = action === 'reject' ? { note: window.prompt('What should they fix?') || '' } : {};
+    if (action === 'reject' && !body.note) return;
     post(`/api/payroll/admin/contractor-invoices/${enc(inv.id)}/${action}`, body).then(() => { load(); if (reload) reload(); }).catch(e => setErr(e.message));
   };
   const list = d ? d.invoices : [];
@@ -830,17 +896,21 @@ const Contractors = ({ data, reload }) => {
     <Card title="Contractor Invoices">
       <Err e={err} />
       {SUPER && !TIMESHEETS_ONLY && <ExaminerPayouts reload={reload} />}
+      {!TIMESHEETS_ONLY && <ApployeInvoices reload={() => { load(); if (reload) reload(); }} />}
       {d && list.length === 0 && <p className="text-stone-500">Nothing waiting.</p>}
       {list.map(i => (
         <div key={i.id} className="py-2 border-b border-stone-100">
-          <div className="flex flex-wrap justify-between gap-2"><span><b className="text-primary">{i.name}</b> · invoice {i.invoiceNo} · {day(i.periodStart)} to {day(i.periodEnd)}{i.status === 'approved' ? <span className="chip bg-emerald-50 text-emerald-700 ml-2">APPROVED</span> : null}</span><b>{usd(i.totalCents)}</b></div>
+          <div className="flex flex-wrap justify-between gap-2"><span><b className="text-primary">{i.name}</b> · invoice {i.invoiceNo} · {day(i.periodStart)} to {day(i.periodEnd)}{i.source === 'apploye' ? <span className="chip bg-sky-50 text-sky-800 ml-2">FROM APPLOYE</span> : null}{i.status === 'approved' ? <span className="chip bg-emerald-50 text-emerald-700 ml-2">APPROVED</span> : null}{i.status === 'paid' ? <span className="chip bg-stone-100 text-stone-700 ml-2">PAID VIA {(PAID_VIA[i.paidVia] || (i.wise && i.wise.transferId ? 'Wise' : 'other')).toUpperCase()}</span> : null}</span><b>{usd(i.totalCents)}</b></div>
+          {(i.rateMismatchCents || []).length > 0 && <Warn>Apploye has a different pay rate for them ({i.rateMismatchCents.map(usd).join(', ')}/hour). This invoice uses the rate in their GFC pay setup. Fix whichever one is wrong before approving.</Warn>}
           {(i.lines || []).map((l, k) => <div key={k} className="text-[12.5px] text-stone-500">{day(l.serviceDate)} · {l.description} · {l.qty} {l.unit} × {usd(l.rateCents)} = {usd(l.amountCents)}</div>)}
           {i.attachment && <button className="text-[12.5px] underline text-primary" onClick={() => { setErr(''); download(`/api/payroll/contractor-invoices/${enc(i.id)}/file`, i.attachment.name, setErr); }}>Open their invoice: {i.attachment.name}</button>}
           {i.payTo && <div className="text-[12.5px] text-stone-500">{i.payTo.abroad ? 'Lives outside the U.S. (W-8BEN, no 1099) · ' : ''}{PAY_TO(i.payTo)}</div>}
           <div className="flex gap-2 mt-2">
             {d.canReview && i.status === 'submitted' && <><button className="btn !py-1" onClick={() => act(i, 'approve')}>Approve</button><button className="btn ghost !py-1" onClick={() => act(i, 'reject')}>Send Back</button></>}
-            {d.canPay && i.status === 'approved' && <button className="btn !py-1" onClick={() => act(i, 'pay')}>Mark Paid</button>}
           </div>
+          {i.status === 'paid' && i.paymentConfirmation && !(i.wise && i.wise.transferId) && <div className="text-[12.5px] text-stone-500 mt-1">{PAID_VIA[i.paidVia] || 'Paid'} receipt {i.paymentConfirmation} · {day(i.paidAt)} · {i.paidBy}</div>}
+          {d.canPay && i.status === 'approved' && !(i.wise && i.wise.transferId && !['cancelled', 'funds_refunded'].includes(i.wise.state)) && <RemitlyPay inv={i} url={d.remitlyUrl} reload={() => { load(); if (reload) reload(); }} setErr={setErr} />}
+          {d.canPay && (d.wiseConnected || (i.wise && i.wise.transferId)) && <WisePay inv={i} reload={load} setErr={setErr} />}
         </div>
       ))}
     </Card>
@@ -1155,7 +1225,52 @@ const Settings = ({ data, reload }) => {
   );
 };
 
-const TABS = [['runs', 'Runs'], ['timesheets', 'Timesheets'], ['people', 'People'], ['contractors', 'Contractors'], ['taxes', 'Taxes'], ['yearend', 'Year End'], ['tables', 'Tax Tables'], ['qbo', 'QuickBooks'], ['settings', 'Settings']];
+// ---- Connections: Apploye and Wise (owner, 2026-12-02) ------------------------------
+// Keys are pasted here by the Super Admin, checked against the service before
+// they are saved, and sealed; only the last four come back.
+const Connections = () => {
+  const [d, setD] = useState(null); const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
+  const [f, setF] = useState({ apployeKey: '', wiseToken: '', wiseSandbox: false });
+  const load = () => call('/api/payroll/admin/connections').then(r => { setD(r); setF(x => ({ ...x, wiseSandbox: !!r.wise.sandbox })); }).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  const save = (body, ok) => { setErr(''); setMsg(''); return put('/api/payroll/admin/connections', body).then(() => { setMsg(ok); setF(x => ({ ...x, apployeKey: '', wiseToken: '' })); load(); }).catch(e => setErr(e.message)); };
+  const link = (userId, memberId) => put('/api/payroll/admin/connections/apploye-links', { userId, memberId: memberId || null }).then(load).catch(e => setErr(e.message));
+  if (!d) return err ? <Err e={err} /> : <p>Loading…</p>;
+  return (
+    <>
+      <Card title="Apploye">
+        <Err e={err} /><Ok m={msg} />
+        <p className="text-stone-500 mb-3">Hourly contractors track their time in Apploye. Once connected, Contractors → Build From Apploye turns each person's tracked hours into an invoice for review, at the hourly rate in their GFC pay setup.</p>
+        {d.apploye.connected ? <p className="mb-2">Connected{d.apploye.organization ? ` to ${d.apploye.organization}` : ''} · key ending {d.apploye.keyLast4} · since {day(String(d.apploye.connectedAt).slice(0, 10))} <button className="text-primary underline ml-2" onClick={() => save({ disconnect: 'apploye' }, 'Apploye disconnected.')}>Disconnect</button></p> : <Warn>Not connected.</Warn>}
+        {d.apploye.error && <Warn>{d.apploye.error}</Warn>}
+        <div className="flex flex-wrap gap-2 items-end mb-3"><label>Apploye API key<input type="password" autoComplete="off" className="inp !w-80" value={f.apployeKey} onChange={e => setF({ ...f, apployeKey: e.target.value })} placeholder={d.apploye.connected ? 'Paste a new key to replace it' : 'Paste the key from Apploye'} /></label>
+          <button className="btn" disabled={!f.apployeKey} onClick={() => save({ apployeKey: f.apployeKey }, 'Apploye connected.')}>Connect Apploye</button></div>
+        {d.contractors.length === 0 && <p className="text-stone-500">No hourly contractors yet. Set a person to 1099 and hourly under People.</p>}
+        {d.contractors.map(c => (
+          <div key={c.userId} className="flex flex-wrap justify-between gap-2 py-2 border-b border-stone-100 text-[13px]" data-apploye-person>
+            <span><b className="text-primary">{c.name}</b> · {c.hourlyRateCents ? `${usd(c.hourlyRateCents)}/hour` : <span className="text-red-700">no hourly rate</span>} · {c.payMethod ? PAY_TO({ method: c.payMethod }) : 'no pay method'}</span>
+            {d.apploye.connected && <span>{c.apploye ? `Apploye: ${c.apploye.name || c.apploye.email}${c.apploye.how === 'email' ? ' (same email)' : ''}` : <span className="text-amber-800">Not found in Apploye</span>}
+              <select className="inp !w-56 ml-2" value={c.apploye && c.apploye.how === 'linked' ? c.apploye.memberId : ''} onChange={e => link(c.userId, e.target.value)}>
+                <option value="">{c.apploye && c.apploye.how === 'email' ? 'Matched by email' : 'Link to an Apploye member…'}</option>
+                {d.apployeMembers.map(m => <option key={m.memberId} value={m.memberId}>{m.name || m.email}{m.email ? ` · ${m.email}` : ''}</option>)}
+              </select></span>}
+          </div>
+        ))}
+      </Card>
+      <Card title="Wise (optional)">
+        <p className="text-stone-500 mb-3">Optional, and not in use: GFC pays contractors through Remitly, on the Contractors tab. Connect Wise only if you decide to use it. Once connected, it pays approved contractor invoices from GFC's Wise Business balance: U.S. bank accounts by ACH (their direct deposit details) and contractors abroad by Wise. Prepare shows the fee and moves nothing; Send moves the money. Keep enough dollars in the Wise balance to cover what you send.</p>
+        {d.wise.connected ? <p className="mb-2">Connected to {d.wise.profileName || 'the business profile'}{d.wise.sandbox ? ' (SANDBOX: test money only)' : ''} · token ending {d.wise.tokenLast4} <button className="text-primary underline ml-2" onClick={() => save({ disconnect: 'wise' }, 'Wise disconnected.')}>Disconnect</button></p> : <p className="text-stone-500 mb-2">Not connected. Contractor invoices are paid through Remitly.</p>}
+        {d.wise.error && <Warn>{d.wise.error}</Warn>}
+        {(d.wise.balances || []).length > 0 && <p className="mb-2">Balance: {d.wise.balances.map(b => `${b.currency === 'USD' ? usd(b.amountCents) : (b.amountCents / 100).toFixed(2)} ${b.currency}`).join(' · ')}</p>}
+        <div className="flex flex-wrap gap-2 items-end"><label>Wise API token<input type="password" autoComplete="off" className="inp !w-80" value={f.wiseToken} onChange={e => setF({ ...f, wiseToken: e.target.value })} placeholder={d.wise.connected ? 'Paste a new token to replace it' : 'Paste the token from Wise'} /></label>
+          <label className="flex gap-1 items-center text-[13px]"><input type="checkbox" checked={f.wiseSandbox} onChange={e => setF({ ...f, wiseSandbox: e.target.checked })} />Sandbox (testing)</label>
+          <button className="btn" disabled={!f.wiseToken} onClick={() => save({ wiseToken: f.wiseToken, wiseSandbox: f.wiseSandbox }, 'Wise connected.')}>Connect Wise</button></div>
+      </Card>
+    </>
+  );
+};
+
+const TABS = [['runs', 'Runs'], ['timesheets', 'Timesheets'], ['people', 'People'], ['contractors', 'Contractors'], ['taxes', 'Taxes'], ['yearend', 'Year End'], ['tables', 'Tax Tables'], ['qbo', 'QuickBooks'], ['connections', 'Connections'], ['settings', 'Settings']];
 // A payroll PREPARER (the Payroll module granted in the Modules grid, owner
 // 2026-11-13) drafts and reviews runs and records tax payments. These tabs and
 // the Super Admin's buttons are not drawn for them; the server refuses them
@@ -1182,7 +1297,7 @@ const App = () => {
         </div>
         <div className="max-w-[1300px] mx-auto px-4 lg:px-8 flex gap-1 overflow-x-auto">{TABS.filter(([k]) => (TIMESHEETS_ONLY ? ['timesheets', 'contractors'].includes(k) : SUPER || PREPARER_TABS.includes(k))).map(([k, l]) => <button key={k} className={`tabbtn ${tab === k ? 'on' : ''}`} onClick={() => pick(k)}>{l}</button>)}</div>
       </div>
-      <div className="max-w-[1300px] mx-auto px-4 lg:px-8 py-5">
+      <div className="max-w-[1300px] mx-auto px-4 lg:px-8 py-5" data-tab-body>
         <Err e={err} />
         {!data && !err && <p className="text-sm text-stone-500 py-8 text-center">Loading…</p>}
         {data && !SUPER && !TIMESHEETS_ONLY && <Warn>You prepare payroll here. Approving a run, paying it and full bank numbers are the Super Admin's.</Warn>}
@@ -1191,6 +1306,7 @@ const App = () => {
         {data && tab === 'timesheets' && <Timesheets data={data} />}
         {data && tab === 'people' && <People data={data} reload={load} />}
         {data && tab === 'contractors' && <Contractors data={data} reload={load} />}
+        {data && tab === 'connections' && SUPER && <Connections />}
         {data && tab === 'taxes' && <Taxes />}
         {data && tab === 'yearend' && <YearEnd />}
         {data && tab === 'tables' && <TaxTables data={data} reload={load} />}

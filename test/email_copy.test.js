@@ -316,7 +316,7 @@ const NOT_YET_EDITABLE = Object.freeze([
   // The office's notice of a staff-filed incident (2026-11-30), written out
   // beside incident_closed until the incident notices migrate together.
   'staff_incident_filed',
-  'contractor_invoice_paid', 'contractor_invoice_rejected',
+  'contractor_invoice_paid', 'contractor_invoice_rejected', 'contractor_invoice_built',
   'self_signup_verified', 'family_invite_requested',
   'shift_claim_declined', 'coverage_requested', 'time_log_changed',
   'care_plan_awaiting_cosign', 'care_plan_awaiting_provider', 'care_plan_provider_cosigned',

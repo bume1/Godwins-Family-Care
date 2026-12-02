@@ -483,16 +483,28 @@ module.exports = function createPayrollRoutes(deps) {
   // Admin: approve, or send back with what to fix (owner, 2026-11-13). Paying
   // stays the Super Admin's.
   const canReviewInvoices = (u) => !!u && (isRunner(u) || isHoursEditor(u));
+  // How a contractor invoice can be marked paid by hand. Wise has its own
+  // door (prepare and send) and is never chosen here.
+  const REMITLY_URL = 'https://www.remitly.com/us/en/users/login';
+  const CONTRACTOR_PAY_METHODS = { remitly: 'Remitly', pnc: 'PNC', wire: 'Wire', check: 'Check' };
   router.get('/api/payroll/admin/contractor-invoices', authenticateToken, requireTimesheetViewer, async (req, res) => {
     const profiles = await readProfiles();
     const isSuper = isRunner(req.user);
     // How each is paid, for the Super Admin who pays it: never a full number.
     const payTo = (uid) => { const p = profiles[String(uid)] || {}; const pm = p.payMethod || {};
       return { method: pm.method || null, bankName: pm.bankName || null, bankCountry: pm.bankCountry || null, swift: pm.swift || null, accountLast4: pm.accountLast4 || null, wiseEmail: pm.wiseEmail || null, abroad: p.taxResidence === 'foreign' }; };
-    const open = (await rows(CONTRACTOR_INVOICES)).filter(x => x.status === 'submitted' || x.status === 'approved')
+    // A paid invoice stays on the list for 30 days, with how it was paid and its
+    // receipt number, so the office can check it from the same screen. A Wise
+    // payment that bounced stays until someone deals with it.
+    const wiseCutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+    const open = (await rows(CONTRACTOR_INVOICES)).filter(x => x.status === 'submitted' || x.status === 'approved'
+      || (x.status === 'paid' && (String(x.paidAt || '') >= wiseCutoff || (x.wise && x.wise.transferId && x.wise.problem))))
       .sort((a, b) => String(a.submittedAt).localeCompare(String(b.submittedAt)))
       .map(x => ({ ...x, payTo: isSuper ? payTo(x.userId) : null }));
-    res.json({ invoices: open, canReview: canReviewInvoices(req.user), canPay: isSuper });
+    // Wise is optional (owner, 2026-12-02: its fees are too high for now), so
+    // its buttons show only once someone has connected it.
+    const wiseConnected = isSuper ? !!(await readIntegrations()).wiseTokenEnc : false;
+    res.json({ invoices: open, canReview: canReviewInvoices(req.user), canPay: isSuper, wiseConnected, remitlyUrl: REMITLY_URL });
   });
   // The invoice file: its contractor, anyone who reviews invoices, or a preparer.
   router.get('/api/payroll/contractor-invoices/:id/file', authenticateToken, async (req, res) => {
@@ -1941,13 +1953,28 @@ module.exports = function createPayrollRoutes(deps) {
       Object.assign(inv, { status: 'rejected', reviewedAt: nowIso(), reviewedBy: req.user.name, reviewNote: note });
     } else if (act === 'pay') {
       if (inv.status !== 'approved') return res.status(409).json({ error: 'Approve it first.', code: 'CI_STATE' });
+      // A Wise transfer already prepared for it: send that, or cancel it
+      // first, so the same invoice is never paid twice by two doors.
+      if (inv.wise && inv.wise.transferId && !['cancelled', 'funds_refunded'].includes(inv.wise.state)) return res.status(409).json({ error: 'A Wise payment is prepared for this invoice. Send it, or cancel it before marking it paid another way.', code: 'CI_WISE_PREPARED' });
+      // Remitly is the standard way contractors are paid (owner, 2026-12-02):
+      // Remitly has no API, so the office pays on Remitly's own site and
+      // records the receipt number here. PNC, wire and check stay possible.
+      const method = b.method == null || b.method === '' ? 'remitly' : String(b.method);
+      if (!CONTRACTOR_PAY_METHODS[method]) return res.status(400).json({ error: `Unknown payment method. Use one of: ${Object.keys(CONTRACTOR_PAY_METHODS).join(', ')}.`, code: 'CI_PAY_METHOD' });
       const conf = str(b.confirmation, 80);
-      if (!conf) return res.status(400).json({ error: 'Paste the PNC or Wise confirmation number.', code: 'CI_CONFIRMATION' });
-      Object.assign(inv, { status: 'paid', paidAt: nowIso(), paidBy: req.user.name, paymentConfirmation: conf });
+      if (!conf) return res.status(400).json({ error: method === 'remitly' ? 'Paste the Remitly receipt number.' : 'Paste the confirmation number.', code: 'CI_CONFIRMATION' });
+      Object.assign(inv, { status: 'paid', paidAt: nowIso(), paidBy: req.user.name, paymentConfirmation: conf, paidVia: method });
     } else return res.status(404).json({ error: 'Unknown action.' });
     inv.history = [...(inv.history || []), { at: nowIso(), action: act, by: req.user.name }];
     all[i] = inv;
     await db.set(CONTRACTOR_INVOICES, all);
+    await afterInvoiceDecision(inv, act, req);
+    res.json({ invoice: inv });
+  });
+  // What follows an invoice decision, whichever door it came through (the
+  // buttons above, or a Wise payment below): the activity row, QuickBooks on
+  // payment, and the contractor's email.
+  async function afterInvoiceDecision(inv, act, req) {
     await logActivity(req.user.id, req.user.name, `contractor_invoice_${act === 'pay' ? 'paid' : act + 'd'}`, 'contractor_invoice', inv.id, { totalCents: inv.totalCents });
     if (act === 'pay' && deps.onContractorPaid) await deps.onContractorPaid(inv).catch(e => console.error('QuickBooks contractor sync (non-fatal):', e.message));
     // Sent back or paid: the contractor is told, and where to look. The
@@ -1968,8 +1995,7 @@ module.exports = function createPayrollRoutes(deps) {
         });
       }
     }
-    res.json({ invoice: inv });
-  });
+  }
 
   // ---- examiner payouts (step 7) -----------------------------------------------------
   // A 1099 examiner, or one set up as both (contractor for exams), is paid from
@@ -2001,6 +2027,237 @@ module.exports = function createPayrollRoutes(deps) {
     await db.set(CONTRACTOR_INVOICES, all);
     await logActivity(req.user.id, req.user.name, 'examiner_payouts_built', 'contractor_invoice', null, { count: made.length, from: b.from, to: b.to });
     res.json({ created: made.length, skipped });
+  });
+
+  // ---- Apploye and Wise (owner, 2026-12-02) -----------------------------------------
+  // Contractors' hours come from Apploye; approved invoices can be paid from
+  // GFC's Wise Business balance, U.S. bank accounts by ACH and Wise accounts
+  // abroad. The two keys are SEALED like a bank number and only their last
+  // four ever reach a browser. See apploye.js and wisePayouts.js for the why.
+  const INTEGRATIONS = 'payroll_integrations';
+  const apploye = require('../apploye');
+  const wise = require('../wisePayouts');
+  const readIntegrations = async () => ({ apployeLinks: {}, ...((await db.get(INTEGRATIONS)) || {}) });
+  const apployeClient = async (it) => apploye.createApploye({ apiKey: it.apployeKeyEnc ? pc.open(it.apployeKeyEnc, env) : null, fetchImpl: deps.fetchImpl, sleep: deps.sleep });
+  const wiseClient = async (it) => wise.createWise({ token: it.wiseTokenEnc ? pc.open(it.wiseTokenEnc, env) : null, sandbox: !!it.wiseSandbox, fetchImpl: deps.fetchImpl });
+  const publicIntegrations = (it) => ({
+    apploye: { connected: !!it.apployeKeyEnc, keyLast4: it.apployeKeyLast4 || null, connectedAt: it.apployeConnectedAt || null, organization: it.apployeOrganization || null },
+    wise: { connected: !!it.wiseTokenEnc, tokenLast4: it.wiseTokenLast4 || null, connectedAt: it.wiseConnectedAt || null, sandbox: !!it.wiseSandbox, profileId: it.wiseProfileId || null, profileName: it.wiseProfileName || null }
+  });
+  // Hourly 1099 contractors: the people whose time Apploye holds.
+  const hourlyContractors = async () => {
+    const profiles = await readProfiles();
+    return ((await getUsers()) || []).filter(u => u && profiles[String(u.id)] && pp.isContractor(profiles[String(u.id)]) && profiles[String(u.id)].payType === 'hourly')
+      .map(u => ({ user: u, profile: profiles[String(u.id)] }));
+  };
+
+  router.get('/api/payroll/admin/connections', authenticateToken, requirePayrollRunner, async (req, res) => {
+    const it = await readIntegrations();
+    const out = publicIntegrations(it);
+    const people = await hourlyContractors();
+    let members = null;
+    if (it.apployeKeyEnc) {
+      try { members = await (await apployeClient(it)).members(); }
+      catch (e) { out.apploye.error = e.message; }
+    }
+    const matched = members ? apploye.matchMembers(members, people.map(x => x.user), it.apployeLinks) : {};
+    out.contractors = people.map(({ user, profile }) => ({
+      userId: String(user.id), name: user.name || user.email, email: user.email || null, hourlyRateCents: profile.hourlyRateCents || null,
+      payMethod: (profile.payMethod || {}).method || null, apploye: matched[String(user.id)] || null
+    }));
+    out.apployeMembers = (members || []).map(m => ({ memberId: String(m.user_id), name: [m.first_name, m.last_name].filter(Boolean).join(' '), email: m.email || null }));
+    if (it.wiseTokenEnc && it.wiseProfileId) {
+      try {
+        const bal = await (await wiseClient(it)).balances(it.wiseProfileId);
+        out.wise.balances = (bal || []).map(b => ({ currency: b.currency, amountCents: Math.round(Number((b.amount && b.amount.value) || 0) * 100) }));
+      } catch (e) { out.wise.error = e.message; }
+    }
+    res.json(out);
+  });
+
+  // Connect or disconnect. A key is checked against the service BEFORE it is
+  // saved, so "connected" always means the service accepted it.
+  router.put('/api/payroll/admin/connections', authenticateToken, requirePayrollRunner, async (req, res) => {
+    const b = req.body || {};
+    if (!pc.configured(env)) return res.status(409).json({ error: 'Set PAYROLL_ENCRYPTION_KEY first. Keys are never stored in the clear.', code: 'PAYROLL_KEY_MISSING' });
+    const it = await readIntegrations();
+    const changes = [];
+    try {
+      if (b.disconnect === 'apploye') { delete it.apployeKeyEnc; delete it.apployeKeyLast4; delete it.apployeConnectedAt; delete it.apployeOrganization; changes.push('Apploye disconnected'); }
+      if (b.disconnect === 'wise') { for (const k of ['wiseTokenEnc', 'wiseTokenLast4', 'wiseConnectedAt', 'wiseProfileId', 'wiseProfileName']) delete it[k]; changes.push('Wise disconnected'); }
+      const key = str(b.apployeKey, 400);
+      if (key) {
+        const org = await apploye.createApploye({ apiKey: key, fetchImpl: deps.fetchImpl, sleep: deps.sleep }).organization();
+        Object.assign(it, { apployeKeyEnc: pc.seal(key, env), apployeKeyLast4: key.slice(-4), apployeConnectedAt: nowIso(), apployeOrganization: (org && (org.name || org.organization_name)) || null });
+        changes.push('Apploye connected');
+      }
+      const token = str(b.wiseToken, 400);
+      if (token || b.wiseSandbox !== undefined) {
+        const sandbox = b.wiseSandbox !== undefined ? !!b.wiseSandbox : !!it.wiseSandbox;
+        const useToken = token || (it.wiseTokenEnc ? pc.open(it.wiseTokenEnc, env) : null);
+        if (useToken) {
+          const prof = await wise.createWise({ token: useToken, sandbox, fetchImpl: deps.fetchImpl }).businessProfile();
+          Object.assign(it, { wiseTokenEnc: pc.seal(useToken, env), wiseTokenLast4: useToken.slice(-4), wiseConnectedAt: nowIso(), wiseProfileId: prof.id, wiseProfileName: prof.name, wiseSandbox: sandbox });
+          changes.push(`Wise connected${sandbox ? ' (sandbox)' : ''}`);
+        } else it.wiseSandbox = sandbox;
+      }
+    } catch (e) {
+      return res.status(400).json({ error: e.message, code: e.code || 'CONNECTION_REFUSED' });
+    }
+    await db.set(INTEGRATIONS, it);
+    await logActivity(req.user.id, req.user.name, 'payroll_connections_updated', 'payroll_settings', null, { changes });
+    res.json(publicIntegrations(it));
+  });
+
+  // Link a contractor to their Apploye member when the emails differ (or
+  // unlink). Same email links on its own.
+  router.put('/api/payroll/admin/connections/apploye-links', authenticateToken, requirePayrollRunner, async (req, res) => {
+    const b = req.body || {};
+    const it = await readIntegrations();
+    const uid = str(b.userId, 80);
+    if (!(await hourlyContractors()).some(x => String(x.user.id) === uid)) return res.status(404).json({ error: 'That person is not an hourly contractor.', code: 'APPLOYE_NOT_CONTRACTOR' });
+    const links2 = { ...(it.apployeLinks || {}) };
+    if (b.memberId) links2[uid] = str(b.memberId, 80); else delete links2[uid];
+    it.apployeLinks = links2;
+    await db.set(INTEGRATIONS, it);
+    await logActivity(req.user.id, req.user.name, 'apploye_link_updated', 'payroll_profile', uid, { linked: !!b.memberId });
+    res.json({ ok: true });
+  });
+
+  // Build invoices from Apploye hours, like examiner payouts: each lands as
+  // SUBMITTED, for the same reviewers to approve or send back. A day already on
+  // an Apploye invoice is never billed twice, and a contractor who already sent
+  // their own invoice for overlapping dates is skipped and named, never doubled.
+  router.post('/api/payroll/admin/apploye-invoices', authenticateToken, requirePayrollPreparer, async (req, res) => {
+    const b = req.body || {};
+    if (!tax.isYmd(b.from) || !tax.isYmd(b.to) || b.to < b.from) return res.status(400).json({ error: 'Give the period.', code: 'PAYOUT_PERIOD' });
+    if (b.to > (localDate(nowIso()) || nowIso().slice(0, 10))) return res.status(400).json({ error: 'The period cannot end in the future. Hours are still being tracked.', code: 'APPLOYE_FUTURE' });
+    const it = await readIntegrations();
+    if (!it.apployeKeyEnc) return res.status(409).json({ error: 'Apploye is not connected. Add the API key in Payroll → Connections.', code: 'APPLOYE_NO_KEY' });
+    try {
+      const client = await apployeClient(it);
+      const people = await hourlyContractors();
+      const matched = apploye.matchMembers(await client.members(), people.map(x => x.user), it.apployeLinks);
+      const all = await rows(CONTRACTOR_INVOICES);
+      const made = [], skipped = [];
+      for (const { user, profile } of people) {
+        const uid = String(user.id), name = user.name || user.email;
+        const m = matched[uid];
+        if (!m) { skipped.push({ name, reason: 'Not linked to anyone in Apploye.' }); continue; }
+        if (!(profile.hourlyRateCents > 0)) { skipped.push({ name, reason: 'No hourly rate in their pay setup.' }); continue; }
+        const theirs = all.filter(x => String(x.userId) === uid && x.status !== 'rejected');
+        const overlap = theirs.find(x => x.source !== 'apploye' && x.periodStart <= b.to && x.periodEnd >= b.from);
+        if (overlap) { skipped.push({ name, reason: `They already sent invoice ${overlap.invoiceNo} for overlapping dates.` }); continue; }
+        const billed = new Set(theirs.filter(x => x.source === 'apploye').flatMap(x => (x.lines || []).map(l => l.serviceDate)));
+        const days = await client.days(m.memberId, b.from, b.to);
+        const settings = await client.paymentSettings(m.memberId).catch(() => []);
+        const built = apploye.linesFromDays({ days, rateCents: profile.hourlyRateCents, apployeSettings: settings, skipDates: billed, from: b.from, to: b.to });
+        if (!built.lines.length) { skipped.push({ name, reason: 'No new tracked time in this period.' }); continue; }
+        const used = new Set(theirs.map(x => String(x.invoiceNo).toLowerCase()));
+        let no = `APL-${b.to}`; for (let k = 2; used.has(no.toLowerCase()); k++) no = `APL-${b.to}-${k}`;
+        const inv = { id: uuidv4(), userId: uid, name, invoiceNo: no, periodStart: b.from, periodEnd: b.to, lines: built.lines,
+          totalCents: built.lines.reduce((s, l) => s + l.amountCents, 0), status: 'submitted', source: 'apploye', apployeMemberId: m.memberId,
+          rateMismatchCents: built.rateMismatchCents.length ? built.rateMismatchCents : undefined, submittedAt: nowIso(),
+          history: [{ at: nowIso(), action: 'built from Apploye hours', by: req.user.name }] };
+        all.push(inv); made.push(inv);
+      }
+      await db.set(CONTRACTOR_INVOICES, all);
+      await logActivity(req.user.id, req.user.name, 'apploye_invoices_built', 'contractor_invoice', null, { count: made.length, from: b.from, to: b.to });
+      // Each contractor is asked to check the days before the office approves.
+      const n = notifier();
+      if (n) {
+        const users = await getUsers(); const base = await getAppBaseUrl();
+        for (const inv of made) {
+          const who = users.find(u => u && String(u.id) === String(inv.userId));
+          if (who) await n.contractorInvoiceDecided({ user: who, decision: 'built', invoiceId: inv.id, periodLabel: `${inv.periodStart} to ${inv.periodEnd}`,
+            decidedByName: req.user.name, ctaUrl: `${base}${links.payFor(who)}`, actorId: req.user.id }).catch(e => console.error('Apploye invoice notice (non-fatal):', e.message));
+        }
+      }
+      res.json({ created: made.length, totalCents: made.reduce((s, x) => s + x.totalCents, 0), skipped });
+    } catch (e) {
+      console.error('Apploye build error:', e.message);
+      res.status(e instanceof apploye.ApployeError ? 502 : 500).json({ error: e instanceof apploye.ApployeError ? e.message : 'Server error', code: e.code || 'APPLOYE_ERROR' });
+    }
+  });
+
+  // Pay an approved invoice through Wise: prepare (quote, recipient, unfunded
+  // transfer: nothing moves), send (fund from the balance: money moves),
+  // refresh (read the transfer's state), cancel (only before it is funded).
+  router.post('/api/payroll/admin/contractor-invoices/:id/wise/:step', authenticateToken, requirePayrollRunner, async (req, res) => {
+    const step = req.params.step;
+    if (!['prepare', 'send', 'refresh', 'cancel'].includes(step)) return res.status(404).json({ error: 'Unknown step.' });
+    const all = await rows(CONTRACTOR_INVOICES);
+    const i = all.findIndex(x => x.id === req.params.id);
+    if (i === -1) return res.status(404).json({ error: 'Invoice not found.' });
+    const inv = all[i];
+    const it = await readIntegrations();
+    if (!it.wiseTokenEnc || !it.wiseProfileId) return res.status(409).json({ error: 'Wise is not connected. Add the API token in Payroll → Connections.', code: 'WISE_NO_TOKEN' });
+    const save = async () => { all[i] = inv; await db.set(CONTRACTOR_INVOICES, all); };
+    try {
+      const w = await wiseClient(it);
+      if (step === 'prepare') {
+        if (inv.status !== 'approved') return res.status(409).json({ error: 'Approve it first.', code: 'CI_STATE' });
+        if (inv.wise && inv.wise.transferId && !['cancelled', 'funds_refunded'].includes(inv.wise.state)) return res.json({ invoice: inv });
+        const p = (await readProfiles())[String(inv.userId)];
+        if (!p) return res.status(409).json({ error: 'They have no pay setup.', code: 'WISE_NO_METHOD' });
+        const pm = p.payMethod || {};
+        const ta = p.taxAddress || {};
+        const holder = [ta.firstName, ta.lastName].filter(Boolean).join(' ') || (p.w9 && p.w9.name) || inv.name;
+        const currency = pm.method === 'wise' ? str(req.body && req.body.currency, 3).toUpperCase() || 'USD' : 'USD';
+        const rcp = wise.recipientFor({ payMethod: pm, holderName: holder, currency, profileId: it.wiseProfileId,
+          routing: pm.routingEnc ? pc.open(pm.routingEnc, env) : null, account: pm.accountEnc ? pc.open(pm.accountEnc, env) : null, address: ta });
+        if (rcp.error) return res.status(409).json(rcp);
+        const quote = await w.quote(it.wiseProfileId, { targetCurrency: currency, targetAmount: inv.totalCents / 100 });
+        const fig = wise.quoteFigures(quote);
+        if (fig.disabledReason) return res.status(409).json({ error: `Wise cannot pay this from the balance: ${fig.disabledReason}`, code: 'WISE_QUOTE_UNAVAILABLE' });
+        const recipient = await w.recipient(rcp.value);
+        // Minted and stored BEFORE the transfer call, so a retry reuses it.
+        const txn = (inv.wise && inv.wise.state !== 'cancelled' && !inv.wise.transferId && inv.wise.customerTransactionId) || wise.newTxnId();
+        inv.wise = { customerTransactionId: txn, preparedAt: nowIso(), preparedBy: req.user.name, recipientId: recipient.id, recipientType: rcp.value.type, quoteId: quote.id, ...fig, currency };
+        await save();
+        const t = await w.transfer({ targetAccount: recipient.id, quoteUuid: quote.id, customerTransactionId: txn, reference: wise.referenceFor(inv) });
+        Object.assign(inv.wise, { transferId: t.id, state: t.status || 'incoming_payment_waiting', stateLabel: wise.stateLabel(t.status || 'incoming_payment_waiting') });
+        inv.history = [...(inv.history || []), { at: nowIso(), action: 'Wise transfer prepared (not funded)', by: req.user.name }];
+        await save();
+        await logActivity(req.user.id, req.user.name, 'contractor_wise_prepared', 'contractor_invoice', inv.id, { transferId: t.id, totalCents: inv.totalCents });
+        return res.json({ invoice: inv });
+      }
+      if (!inv.wise || !inv.wise.transferId) return res.status(409).json({ error: 'Prepare the Wise payment first.', code: 'WISE_NOT_PREPARED' });
+      if (step === 'send') {
+        if (inv.status !== 'approved') return res.status(409).json({ error: 'Only an approved, unpaid invoice can be sent.', code: 'CI_STATE' });
+        // The amount on the screen is the amount sent: a stale screen is refused.
+        if (Number((req.body || {}).confirmTotalCents) !== inv.totalCents) return res.status(409).json({ error: 'The amount changed. Reload and check it again.', code: 'WISE_CONFIRM_TOTAL' });
+        const pay = await w.fund(it.wiseProfileId, inv.wise.transferId);
+        if (!pay || String(pay.status).toUpperCase() !== 'COMPLETED') {
+          const why = pay && pay.errorCode === 'transfer.insufficient_funds' ? 'There is not enough in the Wise USD balance. Add money to Wise, then press Send again.' : `Wise did not fund it${pay && pay.errorCode ? ` (${pay.errorCode})` : ''}.`;
+          return res.status(409).json({ error: why, code: 'WISE_NOT_FUNDED' });
+        }
+        Object.assign(inv.wise, { fundedAt: nowIso(), fundedBy: req.user.name, state: 'processing', stateLabel: wise.stateLabel('processing') });
+        Object.assign(inv, { status: 'paid', paidAt: nowIso(), paidBy: req.user.name, paymentConfirmation: `Wise ${inv.wise.transferId}`, paidVia: 'wise' });
+        inv.history = [...(inv.history || []), { at: nowIso(), action: 'pay', by: req.user.name, via: 'wise' }];
+        await save();
+        await afterInvoiceDecision(inv, 'pay', req);
+        return res.json({ invoice: inv });
+      }
+      if (step === 'refresh') {
+        const t = await w.getTransfer(inv.wise.transferId);
+        const st = (t && t.status) || 'unknown';
+        if (st !== inv.wise.state) inv.history = [...(inv.history || []), { at: nowIso(), action: `Wise: ${wise.stateLabel(st)}`, by: req.user.name }];
+        Object.assign(inv.wise, { state: st, stateLabel: wise.stateLabel(st), checkedAt: nowIso(), problem: wise.isFailed(st) && inv.status === 'paid' ? `Wise reports: ${wise.stateLabel(st)}. They have not been paid; send again or pay another way.` : null });
+        await save();
+        return res.json({ invoice: inv });
+      }
+      // cancel: only an unfunded transfer, so nothing has left the balance.
+      if (inv.status === 'paid' || inv.wise.fundedAt) return res.status(409).json({ error: 'It is already funded. Cancel it in Wise if it has not gone out.', code: 'WISE_ALREADY_FUNDED' });
+      await w.cancel(inv.wise.transferId);
+      Object.assign(inv.wise, { state: 'cancelled', stateLabel: wise.stateLabel('cancelled') });
+      inv.history = [...(inv.history || []), { at: nowIso(), action: 'Wise transfer cancelled before funding', by: req.user.name }];
+      await save();
+      return res.json({ invoice: inv });
+    } catch (e) {
+      console.error('Wise payout error:', e.message);
+      res.status(e instanceof wise.WiseError ? 502 : 500).json({ error: e instanceof wise.WiseError ? e.message : 'Server error', code: e.code || 'WISE_ERROR' });
+    }
   });
 
   // ---- taxes: calendar, payments, filings, exports (step 10) -------------------------

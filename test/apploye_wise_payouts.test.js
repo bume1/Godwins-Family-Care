@@ -218,7 +218,7 @@ test('Wise: Prepare moves nothing; Send funds it once and marks it paid; the con
   assert.deepEqual([r.body.invoice.status, r.body.invoice.paymentConfirmation, r.body.invoice.paidVia], ['paid', 'Wise 9001', 'wise']);
   const fund = h.svc.sent.filter(x => /\/payments$/.test(x.path));
   assert.equal(fund.length, 1); assert.equal(fund[0].path, '/v3/profiles/77/transfers/9001/payments'); assert.deepEqual(fund[0].body, { type: 'BALANCE' });
-  assert.equal(h.notices.length, 1); assert.equal(h.notices[0].decision, 'paid');
+  assert.deepEqual(h.notices.map(n => n.decision), ['built', 'paid'], 'told the invoice was built, then that it was paid');
   assert.deepEqual(h.qbo, [id], 'QuickBooks hears about it once, as for Mark Paid');
   // A second Send is refused: it is paid.
   assert.equal((await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/wise/send`, { confirmTotalCents: 39000 })).body.code, 'CI_STATE');
@@ -240,11 +240,39 @@ test('Wise: not enough in the balance leaves it unpaid and says so; cancel works
   let r = await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/wise/send`, { confirmTotalCents: 39000 });
   assert.equal(r.body.code, 'WISE_NOT_FUNDED'); assert.match(r.body.error, /not enough/);
   assert.equal(h.store.get('contractor_invoices')[0].status, 'approved');
-  assert.equal(h.notices.length, 0, 'nobody is told they were paid');
+  assert.ok(!h.notices.some(n => n.decision === 'paid'), 'nobody is told they were paid');
   r = await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/wise/cancel`);
   assert.equal(r.body.invoice.wise.state, 'cancelled');
   // Cancelled: Mark Paid by hand is open again.
   assert.equal((await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/pay`, { confirmation: 'PNC1' })).status, 200);
+});
+
+test('Remitly is the standard way to pay: record the receipt number, the invoice is paid, Wise stays hidden until connected', async () => {
+  const h = harness();
+  const id = await approvedInvoice(h);
+  let list = await h.call('own', 'GET', '/api/payroll/admin/contractor-invoices');
+  assert.equal(list.body.wiseConnected, true);
+  await h.call('own', 'PUT', '/api/payroll/admin/connections', { disconnect: 'wise' });
+  list = await h.call('own', 'GET', '/api/payroll/admin/contractor-invoices');
+  assert.equal(list.body.wiseConnected, false, 'Wise is off until someone connects it');
+  assert.match(list.body.remitlyUrl, /^https:\/\/www\.remitly\.com\//);
+  assert.equal((await h.call('mgr', 'POST', `/api/payroll/admin/contractor-invoices/${id}/pay`, { method: 'remitly', confirmation: 'R1' })).status, 403, 'only the Super Admin pays');
+  let r = await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/pay`, { method: 'remitly' });
+  assert.equal(r.body.code, 'CI_CONFIRMATION'); assert.match(r.body.error, /Remitly receipt/);
+  assert.equal((await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/pay`, { method: 'venmo', confirmation: 'X' })).body.code, 'CI_PAY_METHOD');
+  assert.equal(h.store.get('contractor_invoices')[0].status, 'approved', 'a refusal pays nothing');
+  const before = h.svc.sent.length;
+  r = await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/pay`, { method: 'remitly', confirmation: 'RMT-48213' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.invoice.status, r.body.invoice.paidVia, r.body.invoice.paymentConfirmation], ['paid', 'remitly', 'RMT-48213']);
+  assert.deepEqual(h.notices.map(n => n.decision), ['built', 'paid']); assert.deepEqual(h.qbo, [id]);
+  assert.equal(h.svc.sent.length, before, 'recording a Remitly payment never calls Wise');
+  list = (await h.call('own', 'GET', '/api/payroll/admin/contractor-invoices')).body.invoices;
+  assert.ok(list.some(x => x.id === id && x.paidVia === 'remitly'), 'a recent Remitly payment stays listed with its receipt');
+  assert.equal((await h.call('own', 'POST', `/api/payroll/admin/contractor-invoices/${id}/pay`, { method: 'remitly', confirmation: 'R2' })).body.code, 'CI_STATE', 'never paid twice');
+  const page = read('public/payroll.html');
+  assert.match(page, /target="_blank" rel="noopener noreferrer">Open Remitly</);
+  assert.match(page, /d\.canPay && \(d\.wiseConnected \|\| \(i\.wise && i\.wise\.transferId\)\) && <WisePay/);
 });
 
 test('build-enforced: no automation prepares or sends a Wise payment, and the page asks before money moves', () => {

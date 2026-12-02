@@ -16,7 +16,7 @@ const config = require('./config');
 const FINANCE_TYPES = Object.freeze(new Set([
   // Payroll: employees and contractors
   'paystub_ready', 'timesheet_sent_back', 'tax_form_ready', 'tax_form_reminder', 'tax_form_consent_withdrawn',
-  'contractor_invoice_paid', 'contractor_invoice_rejected',
+  'contractor_invoice_paid', 'contractor_invoice_rejected', 'contractor_invoice_built',
   // Payroll: reminders to whoever runs payroll
   'timesheet_flagged', 'payroll_period_close', 'payroll_payment_reminder', 'payroll_tax_reminder',
   'payroll_tax_source_changed', 'tax_forms_not_released', 'tax_forms_unmailed', 'tax_forms_build_blocked',
