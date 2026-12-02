@@ -333,23 +333,42 @@ function previewValue(form, b, { at } = {}) {
   return null;
 }
 
+// A Remitly setup saved before the name, address and account number were
+// asked for (2026-12-02) is not enough for the office to add them in Remitly.
+const remitlyIncomplete = (pm) => !!pm && pm.method === 'remitly'
+  && (!pm.remitlyName || !(pm.remitlyAddress && pm.remitlyAddress.line) || (pm.remitlyDelivery === 'bank' && !pm.accountEnc));
+
 // The bank account, or a paper check, or Remitly / Wise for a contractor abroad.
 function normalizePayMethod(b) {
   b = b || {};
   const method = b.method;
   if (!PAY_METHODS.includes(method)) return { error: 'Choose how you are paid.', code: 'PAY_METHOD' };
   // Remitly (owner, 2026-12-02): who to send to and how it is delivered. The
-  // office adds them as a recipient in Remitly; no account number is kept here.
+  // office adds them as a recipient in Remitly from these details.
+  // Remitly asks for the full name as on their ID, their address and, for a
+  // bank deposit, the account number (owner, 2026-12-02, reversing the earlier
+  // "no account number"). Remitly never asks for a U.S. routing number, and
+  // the Philippines uses none, so none is asked. The account number is
+  // returned apart for the route to seal, like a wire's.
   if (method === 'remitly') {
     const delivery = b.remitlyDelivery;
     if (!REMITLY_DELIVERY[delivery]) return { error: 'Choose how Remitly delivers it: bank deposit, mobile wallet or cash pickup.', code: 'REMITLY_DELIVERY' };
     const country = str(b.remitlyCountry, 60);
     if (!country) return { error: 'Which country is the money sent to?', code: 'REMITLY_COUNTRY' };
+    const name = str(b.remitlyName, 120);
+    if (!name) return { error: 'Give your full name exactly as it is on your ID.', code: 'REMITLY_NAME' };
+    const address = { line: str(b.remitlyAddressLine, 160), city: str(b.remitlyCity, 120), region: str(b.remitlyRegion, 120), postal: str(b.remitlyPostal, 20) };
+    if (!address.line || !address.city) return { error: 'Give your home address and city. Remitly needs them to add you.', code: 'REMITLY_ADDRESS' };
     const provider = str(b.remitlyProvider, 120);
     if (delivery !== 'cash_pickup' && !provider) return { error: delivery === 'bank' ? 'Give the bank name.' : 'Give the wallet name, for example GCash.', code: 'REMITLY_PROVIDER' };
     const phone = str(b.remitlyPhone, 30);
     if (!/^\+?[0-9 ()-]{7,25}$/.test(phone)) return { error: 'Give the mobile number Remitly can reach you on, with the country code.', code: 'REMITLY_PHONE' };
-    return { value: { method, remitlyDelivery: delivery, remitlyCountry: country, remitlyProvider: provider || null, remitlyPhone: phone, remitlyName: str(b.remitlyName, 120) || null } };
+    let account = null;
+    if (delivery === 'bank') {
+      account = String(b.remitlyAccount || '').replace(/[\s-]/g, '').toUpperCase();
+      if (!/^[A-Z0-9]{6,34}$/.test(account)) return { error: 'Give your bank account number (6 to 34 letters or numbers).', code: 'REMITLY_ACCOUNT' };
+    }
+    return { value: { method, remitlyDelivery: delivery, remitlyCountry: country, remitlyProvider: provider || null, remitlyPhone: phone, remitlyName: name, remitlyAddress: address }, account };
   }
   // An international wire: the bank's SWIFT/BIC and the IBAN or account
   // number. The account is returned apart for the route to seal.
@@ -464,6 +483,7 @@ function missingForPay(p, { asContractor = false, p2p = false } = {}) {
   // Paid P2P on this run (the office's choice, owner 2026-11-13): GFC sends it
   // from its own Cash App, so their bank details are not needed for it.
   if (!p.payMethod && !p2p) out.push('How they are paid (bank details, check, Remitly or Wise)');
+  else if (!p2p && remitlyIncomplete(p.payMethod)) out.push('Remitly details (name on ID, address, and account number for a bank deposit)');
   if (asContractor) {
     // Living outside the U.S. (owner, 2026-11-13): a W-8BEN instead of a W-9.
     if (p.taxResidence === 'foreign') { if (!p.w8ben) out.push('W-8BEN'); }
@@ -529,7 +549,7 @@ function checklist(p, opts = {}) {
     if (p.w9 && p.w9.onFile) rows.push({ key: 'tin', label: 'Taxpayer ID for your 1099', done: !!p.tin,
       note: p.tin ? null : 'Your W-9 is on file. Enter your full Social Security number or EIN for your 1099.' });
   }
-  rows.push({ key: 'pay', label: 'How you are paid', done: !!p.payMethod });
+  rows.push({ key: 'pay', label: 'How you are paid', done: !!p.payMethod && !remitlyIncomplete(p.payMethod) });
   rows.push({ key: 'edelivery', label: 'Get tax forms electronically', done: !!(p.eDelivery && p.eDelivery.consented), optional: true, note: p.eDelivery && p.eDelivery.consented ? null : 'Otherwise they come by mail.' });
   const GROUP = { tin: 'tax', w4: 'tax', g4: 'tax', statecert: 'tax', i9: 'tax', ssn: 'tax', w9: 'tax', residence: 'tax', w8ben: 'tax', pay: 'paid', taxaddress: 'tax', edelivery: 'paid' };
   // A form signed on paper and put on file by the office (2026-11-15) is done,
@@ -559,7 +579,8 @@ function publicProfile(p, opts = {}) {
       method: payMethod.method, bankName: payMethod.bankName || null, accountType: payMethod.accountType || null,
       routingLast4: payMethod.routingLast4 || null, accountLast4: payMethod.accountLast4 || null, wiseEmail: payMethod.wiseEmail || null,
       swift: payMethod.swift || null, bankCountry: payMethod.bankCountry || null,
-      remitlyDelivery: payMethod.remitlyDelivery || null, remitlyCountry: payMethod.remitlyCountry || null, remitlyProvider: payMethod.remitlyProvider || null, remitlyPhone: payMethod.remitlyPhone || null, remitlyName: payMethod.remitlyName || null
+      remitlyDelivery: payMethod.remitlyDelivery || null, remitlyCountry: payMethod.remitlyCountry || null, remitlyProvider: payMethod.remitlyProvider || null, remitlyPhone: payMethod.remitlyPhone || null, remitlyName: payMethod.remitlyName || null, remitlyAddress: payMethod.remitlyAddress || null,
+      needsUpdate: remitlyIncomplete(payMethod)
     } : null,
     checklist: checklist(p, opts)
   };
@@ -568,6 +589,6 @@ function publicProfile(p, opts = {}) {
 module.exports = {
   WORKER_TYPES, PAY_TYPES, PAY_METHODS, WAGE_ACCOUNTS, W4_FILING, G4_FILING, I9_STATUS, W9_CLASS,
   checkSsn, checkEin, checkRouting, checkAccount, signature, normalizeCashtag,
-  normalizeW4, normalizeG4, normalizeW8BEN, previewValue, OVERSEAS_PAY_METHODS, REMITLY_DELIVERY, normalizeStateCert, normalizeI9Section1, normalizeI9Section2, normalizeI9OnFile, I9_ON_FILE_SOURCES, ON_FILE_FORMS, ON_FILE_KINDS, normalizeFormOnFile, onFileOf, i9Complete, normalizeW9, normalizeTin, normalizePayMethod, normalizePaySetup,
+  normalizeW4, normalizeG4, normalizeW8BEN, previewValue, OVERSEAS_PAY_METHODS, REMITLY_DELIVERY, normalizeStateCert, normalizeI9Section1, normalizeI9Section2, normalizeI9OnFile, I9_ON_FILE_SOURCES, ON_FILE_FORMS, ON_FILE_KINDS, normalizeFormOnFile, onFileOf, i9Complete, normalizeW9, normalizeTin, normalizePayMethod, remitlyIncomplete, normalizePaySetup,
   defaultProfile, withEmploymentType, PAY_SCHEDULE_KEYS, scheduleFor, isEmployee, isContractor, missingForPay, missingForPerson, checklist, publicProfile
 };
