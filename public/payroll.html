@@ -1240,6 +1240,7 @@ const Connections = () => {
   if (!d) return err ? <Err e={err} /> : <p>Loading…</p>;
   return (
     <>
+      <h2 className="text-lg font-semibold text-primary mt-6 mb-2" id="connections">Connections</h2>
       <Card title="Apploye">
         <Err e={err} /><Ok m={msg} />
         <p className="text-stone-500 mb-3">Hourly contractors track their time in Apploye. Once connected, Contractors → Build From Apploye turns each person's tracked hours into an invoice for review, at the hourly rate in their GFC pay setup.</p>
@@ -1272,7 +1273,7 @@ const Connections = () => {
   );
 };
 
-const TABS = [['runs', 'Runs'], ['timesheets', 'Timesheets'], ['people', 'People'], ['contractors', 'Contractors'], ['taxes', 'Taxes'], ['yearend', 'Year End'], ['tables', 'Tax Tables'], ['qbo', 'QuickBooks'], ['connections', 'Connections'], ['settings', 'Settings']];
+const TABS = [['runs', 'Runs'], ['timesheets', 'Timesheets'], ['people', 'People'], ['contractors', 'Contractors'], ['taxes', 'Taxes'], ['yearend', 'Year End'], ['tables', 'Tax Tables'], ['qbo', 'QuickBooks'], ['settings', 'Settings']];
 // A payroll PREPARER (the Payroll module granted in the Modules grid, owner
 // 2026-11-13) drafts and reviews runs and records tax payments. These tabs and
 // the Super Admin's buttons are not drawn for them; the server refuses them
@@ -1282,7 +1283,8 @@ let SUPER = true;
 // A manager or care coordinator without the Payroll module sees Timesheets only.
 let TIMESHEETS_ONLY = false;
 const App = () => {
-  const [tab, setTab] = useState(() => (TABS.some(([k]) => k === String(window.location.hash).slice(1)) ? String(window.location.hash).slice(1) : 'runs'));
+  // Connections lives inside Settings now (owner, 2026-12-02); an old #connections link lands there.
+  const [tab, setTab] = useState(() => { const h = String(window.location.hash).slice(1) === 'connections' ? 'settings' : String(window.location.hash).slice(1); return TABS.some(([k]) => k === h) ? h : 'runs'; });
   const [data, setData] = useState(null); const [err, setErr] = useState('');
   const load = useCallback(() => call('/api/payroll/admin/overview').then(d => { STATE_NAMES = d.stateNames || {}; SUPER = d.superAdmin !== false; TIMESHEETS_ONLY = !!d.timesheetsOnly; if (TIMESHEETS_ONLY && !['timesheets', 'contractors'].includes(tab)) setTab('timesheets'); else if (!SUPER && !PREPARER_TABS.includes(tab)) setTab('runs'); setData(d); }).catch(e => {
     if (e.status === 401) { window.location.replace('/login'); return; }
@@ -1308,12 +1310,12 @@ const App = () => {
         {data && tab === 'timesheets' && <Timesheets data={data} />}
         {data && tab === 'people' && <People data={data} reload={load} />}
         {data && tab === 'contractors' && <Contractors data={data} reload={load} />}
-        {data && tab === 'connections' && SUPER && <Connections />}
         {data && tab === 'taxes' && <Taxes />}
         {data && tab === 'yearend' && <YearEnd />}
         {data && tab === 'tables' && <TaxTables data={data} reload={load} />}
         {data && tab === 'qbo' && <QuickBooks />}
         {data && tab === 'settings' && <Settings data={data} reload={load} />}
+        {data && tab === 'settings' && SUPER && <Connections />}
       </div>
     </>
   );
