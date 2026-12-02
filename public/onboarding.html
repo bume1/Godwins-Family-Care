@@ -581,18 +581,25 @@ const ItemDrawer = ({ item, track, base, office, viewerIsSubject, onClose, onCha
             Documents and this task completes. */}
         {item.document && (
           <div style={{ margin: '6px 0 12px' }}>
-            <label className="f">{item.document.action === 'sign' ? 'Document to sign' : 'Document to acknowledge'}</label>
-            {viewerIsSubject && DocSign && <DocSign.WaitingOnYou only={item.document.sendId} onChanged={onChanged}
-              emptyText="This document has been withdrawn by the office." />}
-            {!viewerIsSubject && DocSign && (
-              <div className="line-card">
-                <b>{item.document.title}</b>
-                <div className="meta" style={{ fontSize: 12.5, color: 'var(--mut)', margin: '4px 0 8px' }}>
-                  {(item.steps.find(x => x.hers) || {}).done ? `${item.document.action === 'sign' ? 'Signed' : 'Acknowledged'} ${fmtDate((item.steps.find(x => x.hers) || {}).at)}. The copy is in their Documents.` : `Waiting on ${subject || 'them'} to ${item.document.action === 'sign' ? 'sign' : 'acknowledge'} it. Only they can.`}
-                </div>
-                <button className="btn sm ghost" onClick={() => DocSign.openPdf(`/api/my/document-sends/${encodeURIComponent(item.document.sendId)}/file`, `${item.document.title}.pdf`).catch(e => setErr(e.message))}>Open Document</button>
-              </div>
-            )}
+            <label className="f">{item.document.action === 'sign' ? (((item.documents || []).length > 1) ? 'Documents to sign' : 'Document to sign') : 'Document to acknowledge'}</label>
+            {/* An item can carry several documents (2026-12-02): the offer letter and the employment agreement. */}
+            {((item.documents && item.documents.length) ? item.documents : [item.document]).map(doc => (
+              <React.Fragment key={doc.sendId}>
+                {viewerIsSubject && DocSign && <DocSign.WaitingOnYou only={doc.sendId} onChanged={onChanged}
+                  emptyText={`${doc.title}: signed, or withdrawn by the office.`} />}
+                {!viewerIsSubject && DocSign && (
+                  <div className="line-card" style={{ marginBottom: 6 }}>
+                    <b>{doc.title}</b>
+                    <div className="meta" style={{ fontSize: 12.5, color: 'var(--mut)', margin: '4px 0 8px' }}>
+                      {(item.steps.find(x => x.hers) || {}).done ? `${doc.action === 'sign' ? 'Signed' : 'Acknowledged'} ${fmtDate((item.steps.find(x => x.hers) || {}).at)}. The copy is in their Documents.`
+                        : (item.files || []).some(f => f.name === `${doc.title} (${doc.action === 'sign' ? 'signed' : 'acknowledged'})`) ? `${doc.action === 'sign' ? 'Signed' : 'Acknowledged'}. The copy is in their Documents.`
+                        : `Waiting on ${subject || 'them'} to ${doc.action === 'sign' ? 'sign' : 'acknowledge'} it. Only they can.`}
+                    </div>
+                    <button className="btn sm ghost" onClick={() => DocSign.openPdf(`/api/my/document-sends/${encodeURIComponent(doc.sendId)}/file`, `${doc.title}.pdf`).catch(e => setErr(e.message))}>Open Document</button>
+                  </div>
+                )}
+              </React.Fragment>
+            ))}
           </div>
         )}
         {/* Attach a PDF for her to sign on this item (owner, 2026-11-10). */}
@@ -1176,15 +1183,58 @@ const CustomTaskList = () => {
 // password and signs it before anything else opens. The card shows where it
 // stands and carries the office's three moves: send, resend the link, and
 // send a new version.
+// EVERY AGREEMENT UP FRONT (owner, 2026-12-02). An offer carries one or more
+// PDFs (the offer letter, the employment agreement, the NDA, a hybrid
+// clinician's exam contract). Each is signed on its own before anything else
+// opens. Each row says which checklist item the signed copy completes: the
+// offer letter and employment agreement item, the NDA item, the exam
+// contract item (hybrid clinicians only), or none.
+const OFFER_ROLES = [['offer', 'Offer letter and employment agreement item'], ['nda', 'NDA item'], ['contract', 'Exam contract item (hybrid only)'], ['', 'No checklist item']];
+const OfferDocsPicker = ({ docs, setDocs }) => {
+  const add = (list) => {
+    const more = Array.from(list || []).map((file, n) => ({ file, title: file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' '),
+      role: (docs.length + n) === 0 || /employment/i.test(file.name) ? 'offer'
+        : /(^|[^a-z])(nda|confidentiality|non-?disclosure)([^a-z]|$)/i.test(file.name) ? 'nda'
+        : /(^|[^a-z])(ime|examination)([^a-z]|$)/i.test(file.name) ? 'contract' : '' }));
+    setDocs(docs.concat(more).slice(0, 8));
+  };
+  const set = (i, k, v) => setDocs(docs.map((d, n) => (n === i ? Object.assign({}, d, { [k]: v }) : d)));
+  // Drag a row by its handle to change the signing order (the house rule: drag, never arrows on every row).
+  const [drag, setDrag] = useState(null);
+  const moveTo = (from, to) => { if (from === null || from === to) return; const a = docs.slice(); const [x] = a.splice(from, 1); a.splice(to, 0, x); setDocs(a); };
+  return (
+    <div>
+      <label className="f">Offer and agreements (PDF, in the order they sign)</label>
+      <input type="file" multiple accept="application/pdf,.pdf" onChange={e => { add(e.target.files); e.target.value = ''; }} />
+      {docs.map((d, i) => (
+        <div key={i} className="line-card" onDragOver={e => e.preventDefault()} onDrop={() => { moveTo(drag, i); setDrag(null); }}
+          style={{ marginTop: 6, display: 'grid', gridTemplateColumns: 'auto minmax(0,1fr) 220px auto', gap: 6, alignItems: 'center', opacity: drag === i ? 0.5 : 1 }}>
+          <span draggable onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(null)} title="Drag to change the order" style={{ cursor: 'grab', color: 'var(--mut)' }}>
+            <i className="ti ti-grip-vertical" /> {i + 1}
+          </span>
+          <input type="text" value={d.title} maxLength={200} onChange={e => set(i, 'title', e.target.value)} aria-label="Title they see" />
+          <select value={d.role} onChange={e => set(i, 'role', e.target.value)} aria-label="Checklist item">{OFFER_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          <button className="btn sm ghost" onClick={() => setDocs(docs.filter((_, n) => n !== i))} aria-label="Remove"><i className="ti ti-x" /></button>
+        </div>
+      ))}
+    </div>
+  );
+};
+const offerDocsOk = (docs) => docs.length > 0 && docs.every(d => d.title.trim()) && docs.some(d => d.role === 'offer');
+const appendOfferDocs = (fd, docs) => {
+  docs.forEach(d => fd.append('files', d.file));
+  fd.append('titles', JSON.stringify(docs.map(d => d.title.trim())));
+  fd.append('roles', JSON.stringify(docs.map(d => d.role)));
+};
 const OFFER_STATUS = { sent: ['p-her', 'Sent, waiting on them'], signed: ['p-COMPLETE', 'Signed'], declined: ['p-RETURNED', 'Declined'] };
 const OfferSendForm = ({ userId, newVersion, onSent, onCancel }) => {
-  const [file, setFile] = useState(null); const [title, setTitle] = useState('Offer letter'); const [note, setNote] = useState('');
+  const [docs, setDocs] = useState([]); const [title, setTitle] = useState('Offer letter'); const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const go = async () => {
     setBusy(true); setErr('');
     try {
       const fd = new FormData();
-      fd.append('file', file); fd.append('title', title); fd.append('note', note);
+      appendOfferDocs(fd, docs); fd.append('title', title); fd.append('note', note);
       if (newVersion) fd.append('newVersion', 'true');
       const out = await call(`/api/onboarding/admin/people/${encodeURIComponent(userId)}/offer`, { method: 'POST', body: fd });
       await onSent(out);
@@ -1192,15 +1242,14 @@ const OfferSendForm = ({ userId, newVersion, onSent, onCancel }) => {
   };
   return (
     <div className="line-card" style={{ marginTop: 10 }}>
-      <label className="f">Offer letter (PDF)</label>
-      <input type="file" accept="application/pdf,.pdf" onChange={e => setFile(e.target.files[0] || null)} />
-      <label className="f">Title they see</label>
+      <OfferDocsPicker docs={docs} setDocs={setDocs} />
+      <label className="f">Title of the offer</label>
       <input type="text" value={title} maxLength={200} onChange={e => setTitle(e.target.value)} />
       <label className="f">A note for them (optional)</label>
       <textarea rows={2} maxLength={1000} value={note} onChange={e => setNote(e.target.value)} placeholder="For example, your start date and who to call with questions." />
       {err && <div className="err">{err}</div>}
       <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-        <button className="btn sm" disabled={busy || !file || !title.trim()} onClick={go}>{busy ? 'Sending…' : (newVersion ? 'Send New Version' : 'Send Offer')}</button>
+        <button className="btn sm" disabled={busy || !offerDocsOk(docs) || !title.trim()} onClick={go}>{busy ? 'Sending…' : (newVersion ? 'Send New Version' : 'Send Offer')}</button>
         {onCancel && <button className="btn sm ghost" disabled={busy} onClick={onCancel}>Cancel</button>}
       </div>
     </div>
@@ -1236,6 +1285,11 @@ const OfferCard = ({ userId, firstName, onChanged }) => {
       {o && (
         <div style={{ fontSize: 14 }}>
           <div><b>{o.title}</b> · sent {fmtDate(o.sentAt)}{o.sentByName ? ` by ${o.sentByName}` : ''}</div>
+          {o.docs && o.docs.length > 1 && (
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              {o.docs.map(x => <li key={x.sendId}>{x.title}{x.signedAt ? <span style={{ color: 'var(--green)' }}> · signed {fmtDate(x.signedAt)}</span> : <span style={{ color: 'var(--mut)' }}> · not signed yet</span>}</li>)}
+            </ul>
+          )}
           {o.status === 'signed' && <div style={{ color: 'var(--green)', marginTop: 4 }}>Signed {fmtDate(o.signedAt)}. The signed copy is on the offer task and in their Documents.</div>}
           {o.status === 'sent' && <div style={{ color: 'var(--mut)', marginTop: 4 }}>{o.gated ? 'Their account opens only the offer until they sign.' : 'Waiting in their My Documents.'}</div>}
           {o.status === 'declined' && (
@@ -1270,7 +1324,7 @@ const randomPassword = () => {
 };
 const NewHireForm = ({ onDone, onCancel }) => {
   const [f, setF] = useState({ name: '', email: '', accountType: 'caregiver', licenseLevel: 'pca', employmentType: 'W2', title: 'Offer letter', note: '' });
-  const [file, setFile] = useState(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const [docs, setDocs] = useState([]); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const set = (k) => (e) => setF(Object.assign({}, f, { [k]: e.target.value }));
   const go = async () => {
     setBusy(true); setErr('');
@@ -1284,17 +1338,17 @@ const NewHireForm = ({ onDone, onCancel }) => {
       const id = (created && (created.user ? created.user.id : created.id));
       if (!id) throw new Error('The account was made, but its id did not come back. Open it from People to send the offer.');
       const fd = new FormData();
-      fd.append('file', file); fd.append('title', f.title); fd.append('note', f.note);
+      appendOfferDocs(fd, docs); fd.append('title', f.title); fd.append('note', f.note);
       const out = await call(`/api/onboarding/admin/people/${encodeURIComponent(id)}/offer`, { method: 'POST', body: fd });
       await onDone(id, out);
     } catch (e) { setErr(created ? `${e.message} The account was created: open it below to send the offer.` : e.message); }
     finally { setBusy(false); }
   };
-  const ok = f.name.trim() && /\S+@\S+\.\S+/.test(f.email.trim()) && file && f.title.trim();
+  const ok = f.name.trim() && /\S+@\S+\.\S+/.test(f.email.trim()) && offerDocsOk(docs) && f.title.trim();
   return (
     <div className="card" style={{ marginTop: 12 }}>
       <div className="card-h"><h2><i className="ti ti-user-plus" style={{ color: 'var(--gold)' }} /> New Hire</h2></div>
-      <p style={{ color: 'var(--mut)', margin: '0 0 8px' }}>Makes their account and sends their offer letter. They get one email to choose a password; their offer opens in My GFC, and their welcome packet and onboarding follow once they sign.</p>
+      <p style={{ color: 'var(--mut)', margin: '0 0 8px' }}>Makes their account and sends their offer letter and every agreement they sign with it. They get one email to choose a password; their offer opens in My GFC, and their welcome packet and onboarding follow once they sign.</p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: '0 14px' }}>
         <div><label className="f">Full name</label><input type="text" value={f.name} onChange={set('name')} autoComplete="off" /></div>
         <div><label className="f">Email</label><input type="text" value={f.email} onChange={set('email')} autoComplete="off" /></div>
@@ -1302,9 +1356,8 @@ const NewHireForm = ({ onDone, onCancel }) => {
         {f.accountType === 'caregiver' && <div><label className="f">Licence level</label><select value={f.licenseLevel} onChange={set('licenseLevel')}>{LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>}
         {f.accountType === 'provider' && <div><label className="f">Employment</label><select value={f.employmentType} onChange={set('employmentType')}><option value="W2">Employed (W-2)</option><option value="1099">Contracted (1099)</option><option value="HYBRID">Both (W-2 and 1099)</option></select></div>}
       </div>
-      <label className="f">Offer letter (PDF)</label>
-      <input type="file" accept="application/pdf,.pdf" onChange={e => setFile(e.target.files[0] || null)} />
-      <label className="f">Title they see</label>
+      <OfferDocsPicker docs={docs} setDocs={setDocs} />
+      <label className="f">Title of the offer</label>
       <input type="text" value={f.title} maxLength={200} onChange={set('title')} />
       <label className="f">A note for them (optional)</label>
       <textarea rows={2} maxLength={1000} value={f.note} onChange={set('note')} placeholder="For example, your start date and who to call with questions." />
@@ -1450,7 +1503,7 @@ const Setup = ({ userId, inputs, onSaved }) => {
   const [f, setF] = useState(Object.assign({ serviceLines: [], credentials: [], startDate: '', chapter: 'C', workState: 'GA' }, inputs || {}));
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   const toggle = (k, v) => setF(Object.assign({}, f, { [k]: f[k].includes(v) ? f[k].filter(x => x !== v) : f[k].concat([v]) }));
-  const flag = (k) => <label style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={!!f[k]} onChange={e => setF(Object.assign({}, f, { [k]: e.target.checked }))} />{({ controlledSubstances: 'Prescribes controlled substances', prescribes: 'Prescribes', drives: 'Drives to patients', telehealth: 'Does telehealth visits', outsideEmployment: 'Holds another clinical job', residenceUnderPhc: 'Works in client homes under the private home care license', entersResidence: 'Role involves entering a client residence', federallyReimbursed: 'Role supports a Medicare or Medicaid service line', variableComp: 'Has a commission or bonus', supervisoryDelegation: 'Clinical Director delegates supervisory visits and caregiver competency checks', directsTraining: 'Directs the forty-hour PCA training program', baaRequired: 'Access or role requires a business associate agreement', fortyHourRoute: 'Qualifies as a PCA through the GFC forty-hour training program' })[k]}</label>;
+  const flag = (k) => <label style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={!!f[k]} onChange={e => setF(Object.assign({}, f, { [k]: e.target.checked }))} />{({ controlledSubstances: 'Prescribes controlled substances', prescribes: 'Prescribes', drives: 'Drives to patients', telehealth: 'Does telehealth visits', outsideEmployment: 'Holds another clinical job', residenceUnderPhc: 'Works in client homes under the private home care license', entersResidence: 'Role involves entering a client residence', federallyReimbursed: 'Role supports a Medicare or Medicaid service line', variableComp: 'Has a commission or bonus', supervisoryDelegation: 'Clinical Director delegates supervisory visits and caregiver competency checks', directsTraining: 'Directs the forty-hour PCA training program', baaRequired: 'Access or role requires a business associate agreement', legacyPatients: 'Brings legacy patients (Schedule 1)', fortyHourRoute: 'Qualifies as a PCA through the GFC forty-hour training program' })[k]}</label>;
   const save = async () => {
     setErr(''); setMsg('');
     try { await call(`/api/onboarding/admin/people/${userId}/inputs`, { method: 'PUT', body: f }); setMsg('Saved. Her checklist updates to match.'); await onSaved(); } catch (e) { setErr(e.message); }
@@ -1489,7 +1542,7 @@ const Setup = ({ userId, inputs, onSaved }) => {
         <label className="f">Certifications</label>
         {['FNP', 'PMHNP'].map(c => <label key={c} style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={f.credentials.includes(c)} onChange={() => toggle('credentials', c)} />{c}</label>)}
         <label className="f">Her situation</label>
-        {(f.chapter === 'D' ? ['prescribes', 'controlledSubstances', 'drives', 'telehealth', 'residenceUnderPhc', 'baaRequired'] : ['prescribes', 'controlledSubstances', 'drives', 'telehealth', 'outsideEmployment', 'residenceUnderPhc']).map(k => <div key={k}>{flag(k)}</div>)}
+        {(f.chapter === 'D' ? ['prescribes', 'controlledSubstances', 'drives', 'telehealth', 'residenceUnderPhc', 'baaRequired', 'legacyPatients'] : ['prescribes', 'controlledSubstances', 'drives', 'telehealth', 'outsideEmployment', 'residenceUnderPhc', 'legacyPatients']).map(k => <div key={k}>{flag(k)}</div>)}
       </> : <>
         <label className="f">State they physically work from</label>
         <input type="text" maxLength={2} value={f.workState || 'GA'} onChange={e => setF(Object.assign({}, f, { workState: e.target.value.toUpperCase() }))} style={{ maxWidth: 90 }} />

@@ -88,6 +88,12 @@ const ITEMS = Object.freeze([
   { id: 'B.5.01', phase: 'B.5', title: 'Offer letter and employment agreement', ref: P('B.5'),
     steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, STATED), step(A.NEW_HIRE, X.SIGN, INFERRED)],
     classifications: [], classificationNote: NO_B2_ROW },
+  // Every W-2 hire signs GFC's confidentiality, non-disclosure and
+  // non-solicitation agreement up front, with the offer (owner, 2026-12-02).
+  { id: 'B.5.04', phase: 'B.5', title: 'Confidentiality, non-disclosure and non-solicitation agreement', ref: null,
+    addedBy: 'Owner addition, 2026-12-02: every W-2 hire signs the NDA with their offer.',
+    steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, 'STATED'), step(A.NEW_HIRE, X.SIGN, 'STATED')],
+    classifications: [], classificationNote: 'Owner addition, 2026-12-02; not a Playbook row.' },
   { id: 'B.5.02', guide: PAY_GUIDE, link: { label: 'Open Pay Setup', url: '/my#hours/pay' }, phase: 'B.5', title: 'Employment and tax documentation', ref: P('B.5'),
     steps: [step(A.NEW_HIRE, X.SUBMIT, STATED), step(A.PAYROLL_FINANCE_OFFICER, X.VERIFY, STATED)],
     // Ticks from Pay Setup (owner, 2026-11-18).

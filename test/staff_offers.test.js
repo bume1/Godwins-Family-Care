@@ -148,3 +148,75 @@ test('the decline note goes to the office email, never the activity log', () => 
   assert.strictEqual((log.match(/declineNote/g) || []).length, 1, log);
   assert.ok(/accountStatus = 'inactive'/.test(route) && /revokeAllForUser/.test(route));
 });
+
+// ---- Every agreement up front (owner, 2026-12-02) ---------------------------
+test('an offer of several documents is signed only when the last one is', () => {
+  const docs = [{ sendId: 's1', itemId: 'C.5.01', title: 'Offer' }, { sendId: 's2', itemId: null, title: 'Employment' },
+    { sendId: 's3', itemId: null, title: 'NDA' }, { sendId: 's4', itemId: 'E.2.01', title: 'IME' }];
+  let o = SO.sentState(null, { docs, title: 'Offer and Agreements', actor: { id: 'adm', name: 'Admin' } });
+  assert.strictEqual(o.sendId, 's1'); assert.strictEqual(o.itemId, 'C.5.01'); assert.strictEqual(o.docs.length, 4);
+  for (const id of ['s1', 's2', 's3']) {
+    o = SO.signedState(o, { sendId: id });
+    assert.strictEqual(o.status, 'sent', id); assert.strictEqual(SO.offerPending({ offer: o }), true, id);
+  }
+  assert.strictEqual(SO.signedState(o, { sendId: 'other' }), null);
+  o = SO.signedState(o, { sendId: 's4' });
+  assert.strictEqual(o.status, 'signed'); assert.ok(o.everSigned && o.docs.every(d => d.signedAt));
+  assert.strictEqual(SO.offerPending({ offer: o }), false);
+});
+
+test('while pending, every document of the offer can be opened and signed, and nothing else', () => {
+  const o = SO.sentState(null, { docs: [{ sendId: 'a1' }, { sendId: 'a2' }], title: 'Offer' });
+  const u = { offer: o };
+  for (const id of ['a1', 'a2']) for (const x of ['file', 'preview', 'sign']) assert.strictEqual(SO.pathAllowedWhilePending(`/api/my/document-sends/${id}/${x}`, u), true, `${id}/${x}`);
+  assert.strictEqual(SO.pathAllowedWhilePending('/api/my/document-sends/zz/sign', u), false);
+});
+
+test('an offer sent before 2026-12-02 (no docs) reads as its one document', () => {
+  const old = { status: 'sent', sendId: 'old1', itemId: 'B.5.01', title: 'Offer letter' };
+  assert.deepStrictEqual(SO.sendIdsOf(old), ['old1']);
+  const s = SO.signedState(old, { sendId: 'old1' });
+  assert.strictEqual(s.status, 'signed');
+  assert.strictEqual(SO.publicOffer(old).docs.length, 1);
+});
+
+test('a document is filed on the offer item, the exam contract item (hybrid only), or none', () => {
+  assert.strictEqual(SO.itemForRole('offer', 'E'), 'C.5.01');
+  assert.strictEqual(SO.itemForRole('contract', 'E'), 'E.2.01');
+  assert.strictEqual(SO.itemForRole('contract', 'C'), null);
+  assert.strictEqual(SO.itemForRole('', 'E'), null);
+  const T = require('../onboarding/track');
+  assert.ok(T.findItem('E.2.01'), 'the exam contract item exists');
+});
+
+test('the office form sends every agreement, and the offer page signs each one', () => {
+  const office = read('public/onboarding.html');
+  assert.ok(/<input type="file" multiple/.test(office));
+  assert.ok((office.match(/appendOfferDocs\(fd, docs\)/g) || []).length === 2, 'both the New Hire form and Send New Version');
+  const page = read('public/offer.html');
+  assert.ok(/docs\.map\(\(x, n\) =>/.test(page) && /setOpen\(x\)/.test(page));
+});
+
+test('every W-2 checklist has a signed NDA item, and the offer can file the NDA on it', () => {
+  const T = require('../onboarding/track');
+  for (const [ch, id] of Object.entries(SO.NDA_ITEM_BY_CHAPTER)) {
+    const it = T.findItem(id);
+    assert.ok(it, `${ch}: ${id}`);
+    assert.ok(it.steps.some(s => s.actor === 'NEW_HIRE' && s.action === 'SIGN'), `${id} is signed by them`);
+    assert.strictEqual(SO.itemForRole('nda', ch), id);
+  }
+  assert.strictEqual(SO.itemForRole('nda', 'D'), null, 'a contractor\'s confidentiality is in the contractor agreement');
+});
+
+test('Schedule 1 shows only for a provider who brings legacy patients, with the spreadsheet', () => {
+  const T = require('../onboarding/track');
+  const ids = (inp) => { const c = T.composeChecklist(T.normalizeInputs(inp)); return (Array.isArray(c) ? c : c.items).map(i => i.id); };
+  for (const [ch, id] of [['C', 'C.5.09'], ['E', 'C.5.09'], ['D', 'D.4.05']]) {
+    assert.ok(!ids({ chapter: ch }).includes(id), `${ch}: hidden by default`);
+    assert.ok(ids({ chapter: ch, legacyPatients: true }).includes(id), `${ch}: shown when switched on`);
+  }
+  const it = T.findItem('C.5.09');
+  assert.strictEqual(it.link.url, '/templates/gfc-schedule-1-legacy-patients.xlsx');
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'templates', 'gfc-schedule-1-legacy-patients.xlsx')));
+  assert.ok(/legacyPatients: 'Brings legacy patients \(Schedule 1\)'/.test(read('public/onboarding.html')));
+});
