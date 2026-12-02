@@ -79,7 +79,7 @@ app.get('/api/my/document-sends', (req, res) => res.json({ waiting: [] }));
 app.use('/api', (req, res) => res.json({}));
 // A stand-in for the Nuance SDK: it asks the page for a token, presents the
 // persona, then makes the send_to_desk call Mia would make.
-const FAKE_SDK = `window.__sent=[];window.__results=[];window.NuanceSDK={createNuanceConversation(opts){const ch=[],tc=[];const c={avatar:{videoTrack:null,audioTrack:null},
+const FAKE_SDK = `window.__sent=[];window.__results=[];window.NuanceSDK={createNuanceConversation(opts){const ch=[],tc=[];const c={avatar:{videoTrack:null,audioTrack:null},user:{enableVideo:async()=>{window.__cam=true},disableVideo:async()=>{window.__cam=false}},
 onChange(f){ch.push(f)},onToolCall(f){tc.push(f)},sendInterfaceEvent:async(e)=>{window.__sent.push(e)},sendToolResult:async(id,o)=>{window.__results.push({id,o})},
 disconnect:async()=>{ch.forEach(f=>f({type:'session-ended',reason:'close_requested'}))},
 connect:async()=>{window.__token=await opts.token();window.__opts=opts;ch.forEach(f=>f({type:'avatar-preparing'}));ch.forEach(f=>f({type:'avatar-presented'}));
@@ -180,12 +180,20 @@ app.use((req, res) => {
     const order = await page.evaluate(() => { const t = document.body.innerText; return [t.indexOf('Talk to Mia'), t.indexOf('Or Type a Request')]; });
     ok('mia: Mia comes first, typing is the backup below it', order[0] > -1 && order[1] > order[0], JSON.stringify(order));
     if (shot) await page.screenshot({ path: path.join(shot, 'desk-0-mia-first-desktop.png') });
-    ok('mia: the no-patient-details warning is on the card', !!(await page.$('text=Do not say patient names or health details on this call.')));
+    ok('mia: the old warning banner is gone', !(await page.$('text=Do not say patient names or health details on this call.')));
+    ok('mia: one line says patient codes only', !!(await page.$('text=Refer to a patient by their code in the app only, never by name or health details.')));
     await page.click('button:has-text("Talk to Mia")');
     await page.waitForSelector('.mg-row:has-text("I will be out Friday afternoon")', { timeout: 10000 });
     const w = await page.evaluate(() => ({ token: window.__token, results: window.__results, sent: window.__sent, camera: window.__opts && window.__opts.mediaDevices }));
     ok('mia: the page got the single-use token from the server', w.token === 'st_probe', JSON.stringify(w));
     ok('mia: the camera starts off', w.camera && w.camera.cameraEnabled === false);
+    ok('mia: Mia asks for the camera in her greeting', w.sent.length === 1 && /Turn Camera On/.test(w.sent[0].response.instructions));
+    await page.click('button:has-text("Turn Camera On")');
+    await page.waitForSelector('button:has-text("Turn Camera Off")', { timeout: 5000 });
+    ok('mia: Turn Camera On turns the camera on', await page.evaluate(() => window.__cam === true));
+    await page.click('button:has-text("Turn Camera Off")');
+    await page.waitForSelector('button:has-text("Turn Camera On")', { timeout: 5000 });
+    ok('mia: Turn Camera Off turns it off again', await page.evaluate(() => window.__cam === false));
     ok('mia: Mia was asked to open the call', w.sent.length === 1 && w.sent[0].type === 'response.create');
     ok('mia: the tool result says sent, with no ids or numbers', w.results.length === 1 && w.results[0].o.ok === true && !/\d/.test(JSON.stringify(w.results[0].o)), JSON.stringify(w.results));
     ok('mia: the request is marked Via Mia', !!(await page.$('.mg-row:has-text("Via Mia")')));

@@ -932,6 +932,7 @@ function MiaCall({ onSent }) {
   const [state, setState] = useState('idle');
   const [note, setNote] = useState('');
   const [err, setErr] = useState('');
+  const [camOn, setCamOn] = useState(false);
   const conv = React.useRef(null);
   const videoRef = React.useRef(null);
   const audioRef = React.useRef(null);
@@ -954,9 +955,9 @@ function MiaCall({ onSent }) {
         if (e.type === 'avatar-preparing') setNote('Mia is getting ready. This can take up to half a minute.');
         if (e.type === 'avatar-presented') {
           setState('live'); setNote('');
-          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant, and ask what they need from Dr. Ume or the office.' } }).catch(() => {});
+          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant. Ask them to tap Turn Camera On so you can see them, as long as no patient or family member is in view. Then ask what they need from Dr. Ume or the office.' } }).catch(() => {});
         }
-        if (e.type === 'session-ended') { setState('idle'); conv.current = null; setNote(MIA_END[e.reason] || 'The call ended.'); }
+        if (e.type === 'session-ended') { setCamOn(false); setState('idle'); conv.current = null; setNote(MIA_END[e.reason] || 'The call ended.'); }
       });
       c.onToolCall(async (tc) => {
         if (tc.name !== 'send_to_desk') return c.sendToolResult(tc.callId, { error: { message: 'That is not something this desk can do.' } });
@@ -976,10 +977,16 @@ function MiaCall({ onSent }) {
       setErr(e && e.code === 'MIA_NOT_CONFIGURED' ? 'Mia is not switched on yet.' : (e && e.message) || 'Mia could not start. Type your request below instead.');
     }
   };
-  const stop = async () => { if (conv.current) { try { await conv.current.disconnect(); } catch (e) { /* already gone */ } } conv.current = null; setState('idle'); };
+  // The camera starts off and Mia asks for it (owner, 2026-12-02), so nobody is
+  // on camera by surprise, for example in a patient's home.
+  const toggleCamera = async () => {
+    const c = conv.current; if (!c) return;
+    try { if (camOn) await c.user.disableVideo(); else await c.user.enableVideo(); setCamOn(!camOn); }
+    catch (e) { setErr(camOn ? 'The camera did not turn off.' : 'The camera did not turn on. Check that the browser may use it.'); }
+  };
+  const stop = async () => { setCamOn(false); if (conv.current) { try { await conv.current.disconnect(); } catch (e) { /* already gone */ } } conv.current = null; setState('idle'); };
   return (
     <div>
-      <p className="mg-note">Mia is an AI assistant. Tell her what you need and she sends it to the desk for you. <b>Do not say patient names or health details on this call.</b> Type those in the form below, where they stay inside GFC's systems. Your camera stays off.</p>
       {/* The video frame is always on screen (owner, 2026-12-02: staff should see
           Mia when they open the link, not a form). Idle, it shows the button. */}
       <div style={{ position: 'relative', background: '#0b2530', borderRadius: 14, overflow: 'hidden', maxWidth: 560, aspectRatio: '4 / 3', margin: '10px 0' }}>
@@ -993,8 +1000,10 @@ function MiaCall({ onSent }) {
           </div>
         )}
       </div>
+      <p className="mg-note" style={{ maxWidth: 560 }}>Mia is an AI assistant. Refer to a patient by their code in the app only, never by name or health details.</p>
       {note && <p className="mg-note">{note}</p>}
       {err && <div className="mg-err">{err}</div>}
+      {state === 'live' && <button className="mg-btn mg-ghost" style={{ marginRight: 8 }} onClick={toggleCamera}><i className={'ti ' + (camOn ? 'ti-video-off' : 'ti-video')} />{camOn ? 'Turn Camera Off' : 'Turn Camera On'}</button>}
       {state !== 'idle' && <button className="mg-btn mg-warn" onClick={stop} disabled={state === 'ending'}><i className="ti ti-phone-off" />{state === 'connecting' ? 'Cancel' : 'Hang Up'}</button>}
     </div>
   );

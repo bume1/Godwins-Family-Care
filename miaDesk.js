@@ -195,8 +195,10 @@ function digestSummary(rows, now = new Date().toISOString()) {
 
 // ---- Mia on video (Nuance Labs) --------------------------------------------
 // Mia takes a request by voice and hands it to the page, which posts it to the
-// desk exactly as a typed one. Nuance has NO BAA, so the persona is told to
-// keep patient details out, and the tool has no field for them. The prompt
+// desk exactly as a typed one. Nuance has NO BAA and its audio and video run
+// on Nuance's servers, not in GFC's AWS, so the persona is told to keep
+// patient identifiers out (a random patient code from the app is the only
+// way to refer to someone), and the tool has no field for them. The prompt
 // and tool are fixed here so they can be reviewed in one place; Nuance reviews
 // them again the first time a token is minted with them.
 const MIA_PROMPT = [
@@ -207,8 +209,9 @@ const MIA_PROMPT = [
   'Hand the request off to your backend whenever the staff member wants something sent to Dr. Ume or the office.',
   'Before you hand it off, make sure you know four things: what kind it is (a question, an approval, a blocker, or an FYI), who it is for (Dr. Ume or the office), how soon they need an answer (urgent, today, or this week), and a one-sentence summary.',
   'When you hand it off, say you are sending it now, not that it is done.',
-  'Keep patient information out of this call. Do not ask for or repeat patient names, birth dates, diagnoses, medications, or any health details.',
-  'If a staff member starts to share them, stop them kindly, ask them to type those details in the Mia Desk in the app instead, and send the request without them.',
+  'At the start of the call, ask the staff member to turn on their camera so you can see them, as long as no patient or family member is in view. If they would rather not, carry on by voice.',
+  'If a staff member needs to refer to a patient, they use the patient code from the app only. Never ask for or repeat patient names, birth dates, addresses, phone numbers, record numbers, diagnoses, or medications.',
+  'If a staff member starts to share those, stop them kindly, ask them to type the details in the Mia Desk in the app instead, and send the request without them.',
   'You do not give medical, legal, or financial advice, and you do not make decisions for Dr. Ume.',
   'Keep your replies short, warm, and professional. When they have nothing else, say goodbye and end the call.'
 ].join(' ');
@@ -216,7 +219,7 @@ const MIA_PROMPT = [
 const MIA_BACKEND_INSTRUCTIONS = [
   'Call send_to_desk once for each request the staff member confirmed.',
   'Fill kind, for_whom, urgency and summary from what they said. Add details only if they gave more.',
-  'Never put patient names or health details in any field.',
+  'Never put patient names, birth dates, addresses, phone numbers, record numbers or health details in any field. A patient code from the app is fine.',
   'Then answer in one short sentence that says the request was sent and who it went to.'
 ].join(' ');
 
@@ -230,8 +233,8 @@ const MIA_TOOL = Object.freeze({
       kind: { type: 'string', enum: Object.keys(KINDS), description: 'question, approval, blocker, or fyi' },
       for_whom: { type: 'string', enum: Object.keys(FOR), description: 'owner means Dr. Ume; office means the office team' },
       urgency: { type: 'string', enum: Object.keys(URGENCY), description: 'urgent, today, or week' },
-      summary: { type: 'string', description: 'One sentence saying what is needed. No patient names or health details.' },
-      details: { type: 'string', description: 'Anything else that helps answer it. No patient names or health details.' }
+      summary: { type: 'string', description: 'One sentence saying what is needed. No patient names or health details; a patient code from the app is fine.' },
+      details: { type: 'string', description: 'Anything else that helps answer it. No patient names or health details; a patient code from the app is fine.' }
     },
     required: ['kind', 'for_whom', 'urgency', 'summary']
   },
@@ -248,8 +251,9 @@ function miaTokenBody({ endUserId, personaId }) {
     personality,
     interface_setup: {
       delegation: { type: 'responses', responses: { model: 'default', instructions: MIA_BACKEND_INSTRUCTIONS, tools: [MIA_TOOL] } },
-      // Mia never looks at or records the staff member's camera.
-      video: { input: { camera: false } },
+      // Mia may see the staff member once they turn their camera on (owner,
+      // 2026-12-02). The page starts with it off; Mia asks first.
+      video: { input: { camera: true } },
       runtime_tools: { end_call: true }
     },
     end_user_id: endUserId

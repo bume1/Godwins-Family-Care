@@ -216,13 +216,16 @@ test('the page calls every desk route, and server.js mounts and sweeps it', () =
 });
 
 // ---- Mia on video (Nuance Labs) ------------------------------------------------
-test('Mia is told she is an AI, to keep patient details out, and never sees the camera', () => {
+test('Mia is told she is an AI, to use patient codes only, and to ask before the camera goes on', () => {
   const body = desk.miaTokenBody({ endUserId: 'gfc_abc' });
   const p = body.personality.system_prompt;
   assert.match(p, /AI assistant/);
-  assert.match(p, /Keep patient information out of this call/);
+  assert.match(p, /patient code from the app only/);
+  assert.match(p, /Never ask for or repeat patient names, birth dates, addresses, phone numbers, record numbers/);
+  assert.match(p, /ask the staff member to turn on their camera/);
+  assert.match(p, /no patient or family member is in view/);
   assert.match(p, /do not give medical, legal, or financial advice/i);
-  assert.equal(body.interface_setup.video.input.camera, false);
+  assert.equal(body.interface_setup.video.input.camera, true);
   assert.deepEqual(Object.keys(body.interface_setup).sort(), ['delegation', 'runtime_tools', 'video'], 'Nuance refuses any other interface_setup key');
   assert.equal(body.interface_setup.delegation.type, 'responses');
   assert.equal(body.interface_setup.delegation.responses.model, 'default', 'a responses delegation without a model is refused');
