@@ -34,10 +34,16 @@ const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider'
 
 // Attaching a document to an item is the office issuing it: the office steps
 // before hers are recorded now, the same rule the attach route follows.
-function attachToItem(rec, item, send, officeActor, now) {
+// `also` (2026-12-02): a second document on the same item, e.g. the
+// employment agreement beside the offer letter on "Offer letter and
+// employment agreement". Her step is done only once every one is signed.
+function attachToItem(rec, item, send, officeActor, now, also) {
   rec.items = rec.items || {};
   const st = rec.items[item.id] = rec.items[item.id] || {};
-  st.document = { sendId: send.id, action: send.action, title: send.title };
+  const entry = { sendId: send.id, action: send.action, title: send.title };
+  if (also && st.document) { st.alsoDocuments = (st.alsoDocuments || []).concat([entry]); return st; }
+  st.document = entry;
+  delete st.alsoDocuments;
   const hersAt = item.steps.findIndex(x => x.actor === 'NEW_HIRE');
   for (let i = 0; i < hersAt; i++) {
     if ((st.steps || {})[i]) continue;
@@ -159,10 +165,10 @@ module.exports = function createStaffOfferRoutes(deps) {
       const plan = [];
       for (let n = 0; n < files.length; n++) {
         const role = roles[n] !== undefined ? String(roles[n]) : (n === 0 ? 'offer' : '');
-        if (!SO.DOC_ROLES.includes(role)) return res.status(400).json({ error: 'Each document is filed on the offer item, the exam contract item, or no item.', code: 'OFFER_DOC_ROLE_INVALID' });
+        if (!SO.DOC_ROLES.includes(role)) return res.status(400).json({ error: 'Each document is filed on the offer item, the NDA item, the exam contract item, or no item.', code: 'OFFER_DOC_ROLE_INVALID' });
         const docItemId = SO.itemForRole(role, chapter);
-        if (role && !docItemId) return res.status(400).json({ error: 'This checklist has no exam contract item. Only a hybrid clinician (employed and contracted) has one.', code: 'OFFER_NO_CONTRACT_ITEM' });
-        if (docItemId && plan.some(p => p.itemId === docItemId)) return res.status(400).json({ error: 'Two documents cannot be filed on the same checklist item.', code: 'OFFER_DOC_ITEM_TWICE' });
+        if (role === 'contract' && !docItemId) return res.status(400).json({ error: 'This checklist has no exam contract item. Only a hybrid clinician (employed and contracted) has one.', code: 'OFFER_NO_CONTRACT_ITEM' });
+        if (role === 'nda' && !docItemId) return res.status(400).json({ error: 'This checklist has no NDA item. A contractor\'s confidentiality terms are in their contractor agreement.', code: 'OFFER_NO_NDA_ITEM' });
         const docTitle = String(titles[n] || '').trim().slice(0, 200) || (files.length === 1 ? title : `${title} (${n + 1} of ${files.length})`);
         plan.push({ file: files[n], role, itemId: docItemId, title: docTitle });
       }
@@ -205,11 +211,15 @@ module.exports = function createStaffOfferRoutes(deps) {
 
       const officeActor = { id: req.user.id, name: req.user.name || req.user.email, isOffice: true };
       const reSending = !!(u.offer && u.offer.status !== 'signed');
+      const attached = new Set();
       for (const m of made) {
         if (!m.plan.itemId) continue;
         const def = T.findItem(m.plan.itemId);
         if (!def) continue;
-        attachToItem(rec, def, m.send, officeActor, now);
+        // Several documents may complete one item (the offer letter and the
+        // employment agreement): the first is its document, the rest ride along.
+        attachToItem(rec, def, m.send, officeActor, now, attached.has(def.id));
+        attached.add(def.id);
         // Re-sending clears her step on the item so the new version is what she signs.
         const st = rec.items[def.id];
         const hersAt = def.steps.findIndex(x => x.actor === 'NEW_HIRE');

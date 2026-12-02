@@ -13,5 +13,11 @@ The offer flow (2026-11-19) carried ONE PDF. A clinician with an offer letter, a
 - **The offer page** lists every document with its own Review and Sign, marks each as signed, and opens the welcome packet only after the last. Decline is offered only before any document is signed.
 - A new version withdraws every unsigned document of the old one; a decline withdraws every unsigned document.
 
+## Follow-ups the same day (owner)
+- **"Why do employment and NDA get none?"** Because the checklist had nowhere to put them. Now:
+  - **An item can carry more than one document.** The offer letter and the employment agreement both go on "Offer letter and employment agreement" (`st.document` plus `st.alsoDocuments`). Each signed copy files to the item, and her step is recorded only when the last one is signed (`completeOnboardingTasks`). The item panel lists every document.
+  - **Every W-2 checklist has a signed NDA item** (owner chose all W-2 staff): A.5.05, B.5.04, C.5.08 (E reuses it), F.5.08 (G reuses it), "Confidentiality, non-disclosure and non-solicitation agreement", Executive Director executes, then the new hire signs. Offer role `nda` (`NDA_ITEM_BY_CHAPTER`). Not on D (contractor: confidentiality is in the contractor agreement), R1 or H. **Staff already working now show this item open**; the office attaches their NDA to it with Attach Document.
+- The office form guesses each row's item from the file name (employment → offer item, NDA/confidentiality → NDA item, IME/examination → exam contract), and the office can change it.
+
 ## Proof
-`scripts/verify_offer_flow.js` (81/81): a hybrid clinician gets one email, opens all four while gated, is held at the gate after each of the first three, reads signed only after the fourth, with C.5.01 and E.2.01 both signed and four copies in her Documents, and the office told once. Unit tests in `test/staff_offers.test.js`.
+`scripts/verify_offer_flow.js` (82/82): a hybrid clinician gets one email, opens all four while gated, is held at the gate after each of the first three, reads signed only after the fourth, C.5.01 is not done on the offer alone and is done once the employment agreement is signed, with C.5.01, C.5.08 and E.2.01 all signed and four copies in her Documents, and the office told once. Unit tests in `test/staff_offers.test.js`.

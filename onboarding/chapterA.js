@@ -99,6 +99,12 @@ const ITEMS = Object.freeze([
     // backup.
     steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, STATED), step(A.NEW_HIRE, X.SIGN, INFERRED)],
     classifications: [], classificationNote: NO_A2_ROW },
+  // Every W-2 hire signs GFC's confidentiality, non-disclosure and
+  // non-solicitation agreement up front, with the offer (owner, 2026-12-02).
+  { id: 'A.5.05', phase: 'A.5', title: 'Confidentiality, non-disclosure and non-solicitation agreement', ref: null,
+    addedBy: 'Owner addition, 2026-12-02: every W-2 hire signs the NDA with their offer.',
+    steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, 'STATED'), step(A.NEW_HIRE, X.SIGN, 'STATED')],
+    classifications: [], classificationNote: 'Owner addition, 2026-12-02; not a Playbook row.' },
   { id: 'A.5.02', guide: PAY_GUIDE, link: { label: 'Open Pay Setup', url: '/caregiver#hours' }, phase: 'A.5', title: 'Employment and tax documentation', ref: P('A.5'),
     // W-4, I-9 and direct deposit are filled in Pay Setup, which payroll reads
     // (owner, 2026-11-18); the ID and SSN card come from the welcome packet.

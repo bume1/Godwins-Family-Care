@@ -1066,17 +1066,27 @@ module.exports = function createStaffPortalRoutes(deps) {
     rec.items = rec.items || {};
     // Any of her own items this document was attached to (2026-11-10): her
     // first step is done, and the signed copy sits on the item.
+    // An item can carry more than one document (2026-12-02: the offer letter
+    // and the employment agreement): each signed copy files to it, and her
+    // step is done when the last of them is signed.
+    let signedIds = null;
     for (const [itemId, st] of Object.entries(rec.items)) {
-      if (!st || !st.document || st.document.sendId !== send.id) continue;
+      if (!st || !st.document) continue;
+      const onItem = [st.document].concat(st.alsoDocuments || []);
+      if (!onItem.some(d => d.sendId === send.id)) continue;
       const def = T.findItem(itemId);
       if (!def) continue;
+      st.files = (st.files || []).concat([{ id: uuidv4(), name: `${send.title} (${send.action === 'sign' ? 'signed' : 'acknowledged'})`,
+        documentId, uploadedAt: at, uploadedById: user.id, uploadedByName: user.name || user.email, filedBy: 'SELF' }]);
       const idx = def.steps.findIndex(s => s.actor === 'NEW_HIRE');
       if (idx < 0 || (st.steps && st.steps[idx])) continue;
+      if (onItem.length > 1) {
+        if (!signedIds) signedIds = new Set(((await db.get(SIGNINGS)) || []).filter(r => String(r.userId) === String(me.userId)).map(r => r.sendId).concat([send.id]));
+        if (!onItem.every(d => signedIds.has(d.sendId))) continue;
+      }
       try {
         Object.assign(st, T.recordStep(def, st, idx, { id: user.id, name: user.name || user.email, isOffice: false }, {}, at, { viaDocument: true }));
       } catch (_) { /* the signing stands; the step can be recorded by hand */ }
-      st.files = (st.files || []).concat([{ id: uuidv4(), name: `${send.title} (${send.action === 'sign' ? 'signed' : 'acknowledged'})`,
-        documentId, uploadedAt: at, uploadedById: user.id, uploadedByName: user.name || user.email, filedBy: 'SELF' }]);
     }
     if (!tasks.length) { rec.updatedAt = nowIso(); await db.set('onboarding_records', recs); return; }
     const mine = T.customItemsFor(tasks, rec.inputs, rec.userId);

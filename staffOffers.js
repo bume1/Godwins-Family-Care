@@ -56,12 +56,20 @@ const offerItemFor = (chapter) => OFFER_ITEM_BY_CHAPTER[String(chapter || '')] |
 const CONTRACT_ITEM_BY_CHAPTER = Object.freeze({ E: 'E.2.01' });
 const contractItemFor = (chapter) => CONTRACT_ITEM_BY_CHAPTER[String(chapter || '')] || null;
 
+// The NDA item every W-2 checklist carries (owner, 2026-12-02). E reuses C's
+// items and G reuses F's. A contractor (D) has confidentiality in the
+// contractor agreement; the physician (R1) and a student (H) have none.
+const NDA_ITEM_BY_CHAPTER = Object.freeze({ A: 'A.5.05', B: 'B.5.04', C: 'C.5.08', E: 'C.5.08', F: 'F.5.08', G: 'F.5.08' });
+const ndaItemFor = (chapter) => NDA_ITEM_BY_CHAPTER[String(chapter || '')] || null;
+
 // Which checklist item a document of the offer is filed on: 'offer' (the
-// chapter's offer item), 'contract' (the exam contract item), or none (it is
-// signed with the offer and filed to their Documents only).
-const DOC_ROLES = Object.freeze(['offer', 'contract', '']);
+// chapter's offer letter and employment agreement item), 'nda' (the NDA
+// item), 'contract' (the exam contract item), or none (it is signed with the
+// offer and filed to their Documents only).
+const DOC_ROLES = Object.freeze(['offer', 'nda', 'contract', '']);
 function itemForRole(role, chapter) {
   if (role === 'offer') return offerItemFor(chapter);
+  if (role === 'nda') return ndaItemFor(chapter);
   if (role === 'contract') return contractItemFor(chapter);
   return null;
 }
@@ -152,6 +160,6 @@ const publicOffer = (o) => (o ? {
 
 module.exports = {
   STATUSES, DECLINE_NOTE_MAX, OFFER_ITEM_BY_CHAPTER, offerItemFor, offerPending, pathAllowedWhilePending,
-  CONTRACT_ITEM_BY_CHAPTER, contractItemFor, DOC_ROLES, itemForRole, docsOf, sendIdsOf, allSigned,
+  CONTRACT_ITEM_BY_CHAPTER, contractItemFor, NDA_ITEM_BY_CHAPTER, ndaItemFor, DOC_ROLES, itemForRole, docsOf, sendIdsOf, allSigned,
   sentState, signedState, declinedState, nextAfterSigning, publicOffer
 };

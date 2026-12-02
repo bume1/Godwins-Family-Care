@@ -150,6 +150,12 @@ const ITEMS = Object.freeze([
   { id: 'C.5.01', phase: 'C.5', title: 'Offer letter and employment agreement', ref: P('C.5'),
     steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, STATED), step(A.NEW_HIRE, X.SIGN, STATED)],
     classifications: [], classificationNote: NO_C2_ROW },
+  // Every W-2 hire signs GFC's confidentiality, non-disclosure and
+  // non-solicitation agreement up front, with the offer (owner, 2026-12-02).
+  { id: 'C.5.08', phase: 'C.5', title: 'Confidentiality, non-disclosure and non-solicitation agreement', ref: null,
+    addedBy: 'Owner addition, 2026-12-02: every W-2 hire signs the NDA with their offer.',
+    steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, 'STATED'), step(A.NEW_HIRE, X.SIGN, 'STATED')],
+    classifications: [], classificationNote: 'Owner addition, 2026-12-02; not a Playbook row.' },
   { id: 'C.5.02', phase: 'C.5', title: 'Classification determination', ref: P('C.5'),
     steps: [step(A.EXECUTIVE_DIRECTOR, X.RECORD, STATED)],
     classifications: [], classificationNote: NO_C2_ROW },

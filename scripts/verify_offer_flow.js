@@ -176,7 +176,7 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   r = await call('POST', '/api/users', { name: 'Kara Stone', email: 'kara@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'provider', sendWelcomeEmail: false, employmentType: 'HYBRID' }, adminTok);
   const kara = userBy('kara@example.test');
   const fdK = new FormData();
-  const parts = [['Offer of Engagement', 'offer'], ['Clinician Employment Agreement', ''], ['Confidentiality NDA', ''], ['IME Services Agreement', 'contract']];
+  const parts = [['Offer of Engagement', 'offer'], ['Clinician Employment Agreement', 'offer'], ['Confidentiality NDA', 'nda'], ['IME Services Agreement', 'contract']];
   for (const [t] of parts) fdK.append('files', new Blob([await offerPdf(`Kara Stone ${t}`)], { type: 'application/pdf' }), `${t}.pdf`);
   fdK.append('titles', JSON.stringify(parts.map(p => p[0])));
   fdK.append('roles', JSON.stringify(parts.map(p => p[1])));
@@ -184,9 +184,11 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer`, fdK, adminTok);
   const k1 = userBy('kara@example.test');
   check('one send carries four agreements, in order', r.status === 200 && k1.offer.docs.length === 4 && k1.offer.docs.map(d => d.title).join('|') === parts.map(p => p[0]).join('|'), r.body);
-  check('the offer item is C.5.01 and the IME agreement is on E.2.01', k1.offer.itemId === 'C.5.01' && k1.offer.docs[3].itemId === 'E.2.01' && !k1.offer.docs[1].itemId && !k1.offer.docs[2].itemId, k1.offer.docs);
+  check('the offer and employment agreement are on C.5.01, the IME agreement on E.2.01', k1.offer.itemId === 'C.5.01' && k1.offer.docs[1].itemId === 'C.5.01' && k1.offer.docs[2].itemId === 'C.5.08' && k1.offer.docs[3].itemId === 'E.2.01', k1.offer.docs);
   const recK = (STORE.get('onboarding_records') || []).find(x => x.userId === kara.id);
-  check('her checklist is the hybrid chapter, both items carry their document', recK.inputs.chapter === 'E' && recK.items['C.5.01'].document.sendId === k1.offer.docs[0].sendId && recK.items['E.2.01'].document.sendId === k1.offer.docs[3].sendId, recK.items);
+  check('her checklist is the hybrid chapter, both items carry their documents', recK.inputs.chapter === 'E' && recK.items['C.5.01'].document.sendId === k1.offer.docs[0].sendId
+    && (recK.items['C.5.01'].alsoDocuments || []).map(d => d.sendId).join() === k1.offer.docs[1].sendId && recK.items['E.2.01'].document.sendId === k1.offer.docs[3].sendId, recK.items);
+  const hersOn = (id) => { const T = require('../onboarding/track'); const r = (STORE.get('onboarding_records') || []).find(x => x.userId === kara.id); const def = T.findItem(id); const i = def.steps.findIndex(x => x.actor === 'NEW_HIRE'); return !!((r.items[id] || {}).steps || {})[i]; };
   check('Kara gets ONE email', SENT.filter(m => m.to === 'kara@example.test').length === 1);
   const kTok = (await call('POST', '/api/auth/reset-password', { token: linkFrom(SENT.filter(m => m.to === 'kara@example.test').pop()), newPassword: 'Kara1Passw0rd' })).body.signIn.token;
   r = await call('GET', '/api/my/offer', null, kTok);
@@ -200,6 +202,8 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
     r = await call('POST', `/api/my/document-sends/${kDocs[n].id}/sign`, { printedName: 'Kara Stone', acknowledged: true, signaturePng: SIG }, kTok);
     check(`agreement ${n + 1} signed: back to the offer page, not on yet`, r.status === 200 && r.body.next === '/offer', r.body);
     check(`after agreement ${n + 1} the gate still holds`, (await call('GET', '/api/onboarding/me', null, kTok)).body.code === 'OFFER_PENDING');
+    if (n === 0) check('C.5.01 is not done on the offer letter alone', !hersOn('C.5.01'));
+    if (n === 1) check('C.5.01 is done once the employment agreement is signed too', hersOn('C.5.01'));
   }
   check('the office has not been told yet', !queued('staff_offer_signed').some(n => JSON.stringify(n).includes('Kara Stone')));
   r = await call('POST', `/api/my/document-sends/${kDocs[3].id}/sign`, { printedName: 'Kara Stone', acknowledged: true, signaturePng: SIG }, kTok);
@@ -208,12 +212,12 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   check('her offer reads signed only now, every document dated', k2.offer.status === 'signed' && k2.offer.docs.every(d => d.signedAt), k2.offer);
   const recK2 = (STORE.get('onboarding_records') || []).find(x => x.userId === kara.id);
   const hersDone = (id) => { const T = require('../onboarding/track'); const def = T.findItem(id); const i = def.steps.findIndex(x => x.actor === 'NEW_HIRE'); return !!(recK2.items[id].steps || {})[i]; };
-  check('C.5.01 and E.2.01 both read signed by her', hersDone('C.5.01') && hersDone('E.2.01'), recK2.items);
+  check('C.5.01, the NDA item C.5.08 and E.2.01 all read signed by her', hersDone('C.5.01') && hersDone('C.5.08') && hersDone('E.2.01'), recK2.items);
   check('four signed copies are filed to her Documents', (STORE.get('caregiver_documents') || []).filter(d => JSON.stringify(d).includes(kara.id)).length === 4);
   check('the office is told once', queued('staff_offer_signed').filter(n => n.recipientEmail === ADMIN.email && JSON.stringify(n).includes('Kara Stone')).length === 1);
   check('her onboarding opens now', (await call('GET', '/api/onboarding/me', null, kTok)).status === 200);
 
-  console.log('\n── The office cannot file two documents on one item, or send without an offer letter ──');
+  console.log('\n── The office cannot send without an offer letter, or an exam contract to a W-2 clinician ──');
   r = await call('POST', '/api/users', { name: 'Lee Park', email: 'lee@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'provider', sendWelcomeEmail: false, employmentType: 'W2' }, adminTok);
   const lee = userBy('lee@example.test');
   const bad = async (roles) => {
@@ -222,7 +226,6 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
     fd.append('roles', JSON.stringify(roles));
     return call('POST', `/api/onboarding/admin/people/${lee.id}/offer`, fd, adminTok);
   };
-  check('two on the offer item is refused', (await bad(['offer', 'offer'])).body.code === 'OFFER_DOC_ITEM_TWICE');
   check('no offer letter is refused', (await bad(['', ''])).body.code === 'OFFER_NO_OFFER_DOC');
   check('an exam contract for a W-2 clinician is refused', (await bad(['offer', 'contract'])).body.code === 'OFFER_NO_CONTRACT_ITEM');
   check('nothing was sent to Lee', !userBy('lee@example.test').offer && !SENT.some(m => m.to === 'lee@example.test'));

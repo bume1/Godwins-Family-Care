@@ -366,7 +366,9 @@ test('the screens: My GFC waits on them, the staff record and Admin Hub send, on
   assert.match(hub, /<window\.GFCDocSign\.OfficeDocuments userId=/, 'one person, on their Staff Record');
   assert.match(hub, /case 'documents':[\s\S]{0,600}<window\.GFCDocSign\.OfficeDocuments \/>/, 'by type, on its own page');
   const ob = read('public/onboarding.html');
-  assert.match(ob, /<DocSign\.WaitingOnYou only=\{item\.document\.sendId\}/);
+  // Every document on the item (2026-12-02: the offer letter and the employment agreement can share one).
+  assert.match(ob, /\(\(item\.documents && item\.documents\.length\) \? item\.documents : \[item\.document\]\)\.map\(doc =>/);
+  assert.match(ob, /<DocSign\.WaitingOnYou only=\{doc\.sendId\}/);
   assert.match(ob, /!\(item\.document && s\.hers && s\.index === item\.steps\.findIndex\(x => x\.hers\)\)/, 'no Mark Done on a document step');
   for (const f of ['public/my.html', 'public/caregiver.html', 'public/admin-hub.html', 'public/onboarding.html']) {
     assert.match(read(f), /src="\/document-sign-ui\.js"/, f);

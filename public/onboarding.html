@@ -581,18 +581,25 @@ const ItemDrawer = ({ item, track, base, office, viewerIsSubject, onClose, onCha
             Documents and this task completes. */}
         {item.document && (
           <div style={{ margin: '6px 0 12px' }}>
-            <label className="f">{item.document.action === 'sign' ? 'Document to sign' : 'Document to acknowledge'}</label>
-            {viewerIsSubject && DocSign && <DocSign.WaitingOnYou only={item.document.sendId} onChanged={onChanged}
-              emptyText="This document has been withdrawn by the office." />}
-            {!viewerIsSubject && DocSign && (
-              <div className="line-card">
-                <b>{item.document.title}</b>
-                <div className="meta" style={{ fontSize: 12.5, color: 'var(--mut)', margin: '4px 0 8px' }}>
-                  {(item.steps.find(x => x.hers) || {}).done ? `${item.document.action === 'sign' ? 'Signed' : 'Acknowledged'} ${fmtDate((item.steps.find(x => x.hers) || {}).at)}. The copy is in their Documents.` : `Waiting on ${subject || 'them'} to ${item.document.action === 'sign' ? 'sign' : 'acknowledge'} it. Only they can.`}
-                </div>
-                <button className="btn sm ghost" onClick={() => DocSign.openPdf(`/api/my/document-sends/${encodeURIComponent(item.document.sendId)}/file`, `${item.document.title}.pdf`).catch(e => setErr(e.message))}>Open Document</button>
-              </div>
-            )}
+            <label className="f">{item.document.action === 'sign' ? (((item.documents || []).length > 1) ? 'Documents to sign' : 'Document to sign') : 'Document to acknowledge'}</label>
+            {/* An item can carry several documents (2026-12-02): the offer letter and the employment agreement. */}
+            {((item.documents && item.documents.length) ? item.documents : [item.document]).map(doc => (
+              <React.Fragment key={doc.sendId}>
+                {viewerIsSubject && DocSign && <DocSign.WaitingOnYou only={doc.sendId} onChanged={onChanged}
+                  emptyText={`${doc.title}: signed, or withdrawn by the office.`} />}
+                {!viewerIsSubject && DocSign && (
+                  <div className="line-card" style={{ marginBottom: 6 }}>
+                    <b>{doc.title}</b>
+                    <div className="meta" style={{ fontSize: 12.5, color: 'var(--mut)', margin: '4px 0 8px' }}>
+                      {(item.steps.find(x => x.hers) || {}).done ? `${doc.action === 'sign' ? 'Signed' : 'Acknowledged'} ${fmtDate((item.steps.find(x => x.hers) || {}).at)}. The copy is in their Documents.`
+                        : (item.files || []).some(f => f.name === `${doc.title} (${doc.action === 'sign' ? 'signed' : 'acknowledged'})`) ? `${doc.action === 'sign' ? 'Signed' : 'Acknowledged'}. The copy is in their Documents.`
+                        : `Waiting on ${subject || 'them'} to ${doc.action === 'sign' ? 'sign' : 'acknowledge'} it. Only they can.`}
+                    </div>
+                    <button className="btn sm ghost" onClick={() => DocSign.openPdf(`/api/my/document-sends/${encodeURIComponent(doc.sendId)}/file`, `${doc.title}.pdf`).catch(e => setErr(e.message))}>Open Document</button>
+                  </div>
+                )}
+              </React.Fragment>
+            ))}
           </div>
         )}
         {/* Attach a PDF for her to sign on this item (owner, 2026-11-10). */}
@@ -1180,12 +1187,15 @@ const CustomTaskList = () => {
 // PDFs (the offer letter, the employment agreement, the NDA, a hybrid
 // clinician's exam contract). Each is signed on its own before anything else
 // opens. Each row says which checklist item the signed copy completes: the
-// offer item, the exam contract item (hybrid clinicians only), or none.
-const OFFER_ROLES = [['offer', 'Offer letter item'], ['contract', 'Exam contract item (hybrid only)'], ['', 'No checklist item']];
+// offer letter and employment agreement item, the NDA item, the exam
+// contract item (hybrid clinicians only), or none.
+const OFFER_ROLES = [['offer', 'Offer letter and employment agreement item'], ['nda', 'NDA item'], ['contract', 'Exam contract item (hybrid only)'], ['', 'No checklist item']];
 const OfferDocsPicker = ({ docs, setDocs }) => {
   const add = (list) => {
     const more = Array.from(list || []).map((file, n) => ({ file, title: file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' '),
-      role: (docs.length + n) === 0 ? 'offer' : (/(^|[^a-z])(ime|examination)([^a-z]|$)/i.test(file.name) ? 'contract' : '') }));
+      role: (docs.length + n) === 0 || /employment/i.test(file.name) ? 'offer'
+        : /(^|[^a-z])(nda|confidentiality|non-?disclosure)([^a-z]|$)/i.test(file.name) ? 'nda'
+        : /(^|[^a-z])(ime|examination)([^a-z]|$)/i.test(file.name) ? 'contract' : '' }));
     setDocs(docs.concat(more).slice(0, 8));
   };
   const set = (i, k, v) => setDocs(docs.map((d, n) => (n === i ? Object.assign({}, d, { [k]: v }) : d)));
@@ -1210,8 +1220,7 @@ const OfferDocsPicker = ({ docs, setDocs }) => {
     </div>
   );
 };
-const offerDocsOk = (docs) => docs.length > 0 && docs.every(d => d.title.trim()) && docs.filter(d => d.role === 'offer').length === 1
-  && docs.filter(d => d.role === 'contract').length <= 1;
+const offerDocsOk = (docs) => docs.length > 0 && docs.every(d => d.title.trim()) && docs.some(d => d.role === 'offer');
 const appendOfferDocs = (fd, docs) => {
   docs.forEach(d => fd.append('files', d.file));
   fd.append('titles', JSON.stringify(docs.map(d => d.title.trim())));

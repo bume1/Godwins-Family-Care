@@ -196,3 +196,14 @@ test('the office form sends every agreement, and the offer page signs each one',
   const page = read('public/offer.html');
   assert.ok(/docs\.map\(\(x, n\) =>/.test(page) && /setOpen\(x\)/.test(page));
 });
+
+test('every W-2 checklist has a signed NDA item, and the offer can file the NDA on it', () => {
+  const T = require('../onboarding/track');
+  for (const [ch, id] of Object.entries(SO.NDA_ITEM_BY_CHAPTER)) {
+    const it = T.findItem(id);
+    assert.ok(it, `${ch}: ${id}`);
+    assert.ok(it.steps.some(s => s.actor === 'NEW_HIRE' && s.action === 'SIGN'), `${id} is signed by them`);
+    assert.strictEqual(SO.itemForRole('nda', ch), id);
+  }
+  assert.strictEqual(SO.itemForRole('nda', 'D'), null, 'a contractor\'s confidentiality is in the contractor agreement');
+});

@@ -740,6 +740,9 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
       // A document the office attached to this person's item (2026-11-10), or a
       // custom task's own.
       document: it.document || (st && st.document) || null,
+      // Every document on the item (2026-12-02): the offer letter and the
+      // employment agreement can share one.
+      documents: it.document ? [it.document] : (st && st.document ? [st.document].concat(st.alsoDocuments || []) : []),
       // What the item is, in words (owner, 2026-11-09). Where the words came
       // from is the office's to know, not the new hire's.
       description: (DESC.descriptionFor(it.id) || {}).text || null,
