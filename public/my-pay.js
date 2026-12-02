@@ -535,7 +535,9 @@ function ContractorInvoices({ Section }) {
       <div className="mp-items" style={{ marginTop: 10 }}>
         {d.invoices.map(x => (
           <div key={x.id} className="mp-item">
-            <div><b>Invoice {x.invoiceNo} · {usd(x.totalCents)}</b><small>{x.periodStart} to {x.periodEnd}{x.attachment ? ` · ${x.attachment.name}` : ''}{x.status === 'rejected' && x.reviewNote ? ` · To fix: ${x.reviewNote}` : x.reviewNote ? ` · ${x.reviewNote}` : ''}</small></div>
+            <div><b>Invoice {x.invoiceNo} · {usd(x.totalCents)}</b><small>{x.periodStart} to {x.periodEnd}{x.attachment ? ` · ${x.attachment.name}` : ''}{x.status === 'rejected' && x.reviewNote ? ` · To fix: ${x.reviewNote}` : x.reviewNote ? ` · ${x.reviewNote}` : ''}{x.status === 'paid' && x.paymentConfirmation ? ` · Paid${x.paidVia === 'remitly' ? ' through Remitly' : ''}, receipt ${x.paymentConfirmation}` : ''}</small>
+              {x.source === 'apploye' && (x.lines || []).map((l, k) => <small key={k} style={{ display: 'block' }}>{l.serviceDate} · {l.qty} hours × {usd(l.rateCents)} = {usd(l.amountCents)}</small>)}
+              {x.source === 'apploye' && x.status === 'submitted' && <small style={{ display: 'block', fontWeight: 600 }}>Built from the hours you tracked in Apploye. Check each day. If one is wrong, tell the office before it is approved.</small>}</div>
             <span className={`mg-pill ${(pill[x.status] || [])[0] || ''}`}>{(pill[x.status] || [])[1] || x.status}</span>
           </div>
         ))}

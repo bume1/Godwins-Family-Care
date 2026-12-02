@@ -1681,8 +1681,21 @@ function createNotifier(deps) {
       if (!user || !user.email) return { notified: 0, reason: 'no email address on file' };
       const paid = decision === 'paid';
       const rejected = decision === 'rejected';
-      if (!paid && !rejected) return { notified: 0, reason: `no notice for decision "${decision}"` };
+      const built = decision === 'built';
+      if (!paid && !rejected && !built) return { notified: 0, reason: `no notice for decision "${decision}"` };
       const forPeriod = periodLabel ? ` for ${periodLabel}` : '';
+      // Built from their Apploye hours (2026-12-02): the office made the
+      // invoice, so the contractor is asked to look it over before approval.
+      if (built) return { notified: await send({
+        type: 'contractor_invoice_built', user,
+        subject: `Please review your invoice${forPeriod}`,
+        headline: 'Your hours are on an invoice',
+        paragraphs: [`The office built an invoice${forPeriod} from the hours you tracked in Apploye.`,
+          'Open My GFC, then Contractor Invoices, and check each day. If anything is wrong, tell the office before it is approved.'],
+        ctaUrl, ctaLabel: 'Review my invoice',
+        relatedEntityId: `cinv:${invoiceId}:built`, relatedEntityType: 'contractor_invoice',
+        actorId, phi: false
+      }) ? 1 : 0 };
       return { notified: await send({
         type: paid ? 'contractor_invoice_paid' : 'contractor_invoice_rejected', user,
         subject: paid ? `Your invoice${forPeriod} has been paid` : `Your invoice${forPeriod} needs another look`,
