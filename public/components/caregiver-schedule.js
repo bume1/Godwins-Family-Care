@@ -724,7 +724,7 @@
           'Your new answer replaces the one before it; the office works from your most recent one. ' +
           // A clinician (availability-only mount) has visits, not shifts.
           (state.onlyTabs
-            ? '<strong>Visits already booked do not change.</strong> Reschedule those from the calendar.'
+            ? '<strong>Visits and shifts already booked do not change.</strong> The office moves those with you.'
             : '<strong>Shifts you have already accepted do not change.</strong> To move or hand back one of those, ' +
               'use Request a change on the shift itself.')
         : 'Availability is submitted at least ' + lead +
@@ -751,8 +751,38 @@
 
     html += '<div class="gfield" style="margin-top:12px"><label>Days you are not available (one date per line)</label>' +
       '<textarea id="gfcs-blackout" rows="3" placeholder="2026-11-26">' + esc((state.draft.blackoutDates || []).join('\n')) + '</textarea></div>';
+    html += '<div class="gfield"><label>Note for the office (optional)</label>' +
+      '<input type="text" id="gfcs-avail-note" maxlength="500" value="' + esc(state.draft.note || '') + '" placeholder="Anything the office should know"></div>';
     html += '<div class="gbtns"><button class="gbtn gold" data-act="submit-availability">Submit availability</button></div>';
     html += '</div>';
+
+    // Planned hours by week (owner, 2026-12-02): a contractor's estimate of
+    // the hours they plan to work, kept here beside availability so the
+    // office plans from one place. Shown only when the server says this
+    // person keeps one.
+    if (state.plannedHours && state.plannedHours.eligible && state.plannedHours.weeks) {
+      var ph = state.plannedHours;
+      var wkLabel = function (ymd) {
+        var t = new Date(ymd + 'T12:00:00Z');
+        return 'Week of ' + t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      };
+      html += '<div class="gcard" data-planned-hours><h3>Planned hours by week</h3>' +
+        '<p class="gmu" style="margin-bottom:10px">About how many hours you plan to work each week. The office uses this with your availability to plan coverage. To clear a week, empty both boxes and save.</p>';
+      ph.weeks.forEach(function (w, i) {
+        var e = (state.phEdit || {})[w.weekStart] || {};
+        html += '<div class="grow" style="display:block">' +
+          '<div class="gwhen">' + (i === 0 ? 'This week' : esc(wkLabel(w.weekStart))) +
+            (i === 0 ? ' <span class="gmu">(' + esc(wkLabel(w.weekStart)) + ')</span>' : '') + '</div>' +
+          '<div class="g3" style="grid-template-columns:90px 1fr auto">' +
+            '<input type="number" min="0" max="' + esc(ph.maxHours || 80) + '" step="0.25" placeholder="Hours" data-ph="' + esc(w.weekStart) + '" data-k="hours" value="' + esc(e.hours == null ? '' : e.hours) + '">' +
+            '<input type="text" maxlength="300" placeholder="Note (optional)" data-ph="' + esc(w.weekStart) + '" data-k="note" value="' + esc(e.note || '') + '">' +
+            '<button class="gbtn ghost" data-act="save-ph" data-w="' + esc(w.weekStart) + '">' + (state.phSaved === w.weekStart ? 'Saved' : 'Save') + '</button>' +
+          '</div>' +
+          (w.updatedAt ? '<div class="gmu">Last saved ' + esc(fmtWhen(w.updatedAt)) + '</div>' : '') +
+        '</div>';
+      });
+      html += '</div>';
+    }
 
     if (state.availability.length) {
       html += '<div class="gcard"><h3>Submitted</h3>' + state.availability.map(function (a) {
@@ -862,6 +892,18 @@
 
     var eff = root.querySelector('#gfcs-eff');
     if (eff) eff.addEventListener('change', function () { state.draft.effectiveFrom = eff.value; });
+    var anote = root.querySelector('#gfcs-avail-note');
+    if (anote) anote.addEventListener('input', function () { state.draft.note = anote.value; });
+
+    root.querySelectorAll('[data-ph]').forEach(function (input) {
+      input.addEventListener('input', function () {
+        var w = input.getAttribute('data-ph');
+        state.phEdit = state.phEdit || {};
+        state.phEdit[w] = state.phEdit[w] || {};
+        state.phEdit[w][input.getAttribute('data-k')] = input.value;
+        if (state.phSaved === w) state.phSaved = '';
+      });
+    });
 
     root.querySelectorAll('[data-act]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -876,6 +918,7 @@
           return render(state);
         }
         if (act === 'submit-availability') return submitAvailability(state, root);
+        if (act === 'save-ph') return savePlannedHours(state, btn.getAttribute('data-w'));
         if (act === 'download-hours') {
           // A file download, so the token rides as a query param — the same
           // pattern the app's other authenticated downloads use.
@@ -967,6 +1010,29 @@
   // `new Date()` uses the DEVICE's zone, so a caregiver travelling, or a phone
   // set wrong, would ask for a different hour than the one they typed. Every
   // time in this app is Eastern, so it is resolved through the shared clock.
+  function savePlannedHours(state, weekStart) {
+    var e = (state.phEdit || {})[weekStart] || {};
+    state.error = ''; state.notice = '';
+    api(state, '/api/scheduling/planned-hours', {
+      method: 'PUT',
+      body: { weekStart: weekStart, hours: e.hours == null ? '' : e.hours, note: e.note || '' }
+    }).then(function (r) {
+      state.phSaved = weekStart;
+      state.notice = r && r.cleared ? 'That week is cleared.' : 'Planned hours saved.';
+      return refresh(state);
+    }).catch(function (err) { state.error = err.message; render(state); });
+  }
+
+  function loadPlannedHours(state, eligible) {
+    if (!eligible) { state.plannedHours = null; return Promise.resolve(); }
+    return api(state, '/api/scheduling/planned-hours').then(function (p) {
+      state.plannedHours = p;
+      var ed = {};
+      (p.weeks || []).forEach(function (w) { ed[w.weekStart] = { hours: w.hours == null ? '' : String(w.hours), note: w.note || '' }; });
+      state.phEdit = ed;
+    }).catch(function (err) { state.plannedHours = null; state.error = err.message; });
+  }
+
   function localToIso(v) {
     var m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(String(v || ''));
     if (!m) return null;
@@ -986,9 +1052,11 @@
       body: {
         effectiveFrom: state.draft.effectiveFrom,
         windows: state.draft.windows,
-        blackoutDates: blackoutDates
+        blackoutDates: blackoutDates,
+        note: state.draft.note || ''
       }
     }).then(function () {
+      state.draft.note = '';
       state.notice = 'Availability submitted.';
       return refresh(state);
     }).catch(function (err) {
@@ -1051,9 +1119,15 @@
   // ---- Data ---------------------------------------------------------------
   function refresh(state) {
     if (state.onlyTabs && state.onlyTabs.indexOf('availability') !== -1 && state.onlyTabs.length === 1) {
-      return api(state, '/api/scheduling/availability').catch(function () { return { availability: [] }; }).then(function (r) {
+      // A refused read is said out loud, never shown as an empty list: an
+      // empty "Submitted" under a form somebody just used reads as lost work.
+      return api(state, '/api/scheduling/availability').catch(function (err) {
+        state.error = err.message; return { availability: [] };
+      }).then(function (r) {
         state.availability = r.availability || [];
         state.availabilityRules = r.rules || null;
+        return loadPlannedHours(state, !!(r.plannedHours && r.plannedHours.eligible));
+      }).then(function () {
         state.loading = false;
         render(state);
       });
@@ -1086,6 +1160,7 @@
       state.open = r[1].shifts || [];
       state.availability = r[2].availability || [];
       state.availabilityRules = r[2].rules || null;
+      if (r[2].plannedHours && r[2].plannedHours.eligible) loadPlannedHours(state, true).then(function () { render(state); });
       state.timeLogs = r[3].timeLogs || [];
       state.totalHours = r[3].totalHours;
       state.changeRequests = (r[4] && r[4].requests) || [];
@@ -1128,7 +1203,8 @@
       asking: null, changeRequests: [],
       // The Schedule tab opens on the calendar; List is the old view.
       schedView: 'calendar', cal: null,
-      draft: { effectiveFrom: earliest, windows: [{ day: 'Mon', start: '09:00', end: '17:00' }], blackoutDates: [] }
+      plannedHours: null, phEdit: {}, phSaved: '',
+      draft: { effectiveFrom: earliest, windows: [{ day: 'Mon', start: '09:00', end: '17:00' }], blackoutDates: [], note: '' }
     };
     instances[elementId] = state;
     render(state);

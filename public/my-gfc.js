@@ -867,6 +867,9 @@ const STAFF_SECTIONS = [
   { id: 'documents', label: 'My Documents', icon: 'ti-file-text', short: 'Documents', subtitle: 'What you signed, and every file on record for you.' },
   { id: 'policies', label: 'Policies', icon: 'ti-book', subtitle: 'The latest version of every policy you work under.' },
   { id: 'folders', label: 'Shared Folders', icon: 'ti-folders', short: 'Folders', subtitle: 'The Drive folders set up for your role.' },
+  // Availability is scheduling, not pay (owner, 2026-12-02): its own section,
+  // for every staff member but caregivers, who keep it in the caregiver app.
+  { id: 'availability', label: 'My Availability', icon: 'ti-calendar-time', short: 'Availability', notCaregiver: true, subtitle: 'The days and hours you can work, for the office to schedule from.' },
   { id: 'hours', label: 'Hours & Pay', icon: 'ti-clock', short: 'Pay', subtitle: 'Your time clock, pay stubs, pay setup and tax forms.' },
   // Headshots and bios are read by the admin team on each person's User
   // Management form, not on a page here (owner, 2026-11-09).
@@ -930,13 +933,15 @@ function StaffTiles({ data, go, only, extra }) {
     { id: 'documents', el: <Tile key="documents" icon="ti-file-text" title="My Documents" sub={docs && signed ? `${signed.length} signed · ${docs.length} on file` : 'What you signed and sent'} onClick={() => go('documents')} /> },
     { id: 'policies', el: <Tile key="policies" icon="ti-book" title="Policies" sub={policies && policies.some(p => p.signed && !p.signed.current) ? 'A policy was updated' : 'The current version of each policy'} onClick={() => go('policies')} /> },
     { id: 'folders', el: <Tile key="folders" icon="ti-folders" title="Shared Folders" sub={folders ? `${folders.length} assigned to you` : 'Drive folders for your role'} onClick={() => go('folders')} /> },
+    { id: 'availability', el: <Tile key="availability" icon="ti-calendar-time" title="My Availability" sub="Days and hours you can work" onClick={() => go('availability')} /> },
     { id: 'hours', el: <Tile key="hours" icon="ti-clock" title="Hours & Pay" sub={stubs && stubs.length ? `Last paid ${fmtDay(stubs[0].payDate)}` : 'Pay stubs'} onClick={() => go('hours')} /> },
     { id: 'account', el: <Tile key="account" icon="ti-user-circle" title="My Profile" sub="Headshot, bio and sign-in" onClick={() => go('account')} /> },
     // Clinicians and office staff file incidents and near misses here (owner,
     // 2026-11-30; SOP-INC-01 3.2). Caregivers keep the visit log's safety section.
     { id: 'incident', el: <Tile key="incident" icon="ti-alert-triangle" title="Report an Incident" sub="Incidents and near misses" onClick={() => { window.location.href = '/incident-report'; }} /> }
   ];
-  return <div className="mg-tiles">{extra}{all.filter(t => !only || only.includes(t.id)).map(t => t.el)}</div>;
+  const cg = data.profile && data.profile.isCaregiver;
+  return <div className="mg-tiles">{extra}{all.filter(t => (!only || only.includes(t.id)) && !(cg && t.id === 'availability')).map(t => t.el)}</div>;
 }
 
 // The body of one staff section. Returns null for a view it does not own.
@@ -975,13 +980,15 @@ function StaffView({ view, data }) {
       </div>
     );
   }
+  if (view === 'availability' && !profile.isCaregiver) {
+    return <Section id="mg-availability" title="My Availability" sub="The days and hours you are available. Update it any time; the office schedules from your most recent one."><StaffAvailabilityMount /></Section>;
+  }
   if (view === 'hours') {
     return (
       <div>
         {!profile.isCaregiver && (profile.employmentType === 'W2' || !profile.employmentType) && <Section id="mg-clock" title="Time Clock and Shifts" sub="Clock in when you start work and out when you stop. Shifts the office assigns you are here to accept and clock in on."><StaffClockMount /></Section>}
         {!profile.isCaregiver && profile.employmentType === 'HYBRID' && <Section id="mg-clock" title="Time Clock" sub="For your employed clinical work only. Exam cases are paid by case and are not clocked here."><StaffClockMount /></Section>}
         {!profile.isCaregiver && profile.employmentType === '1099' && <Section id="mg-clock" title="Time Clock"><p className="mg-note">As a contractor, your hours are recorded on your own platform.</p></Section>}
-        {!profile.isCaregiver && <Section id="mg-availability" title="My Availability" sub="The days and hours you are available. Update it any time."><StaffAvailabilityMount /></Section>}
         {window.MyPay && window.MyPay.Timesheets && profile.employmentType !== '1099' && <Section id="mg-timesheets" title="My Timesheets" sub="Check your hours after each pay period ends. Tell the office if something is wrong, before payroll runs."><window.MyPay.Timesheets /></Section>}
         <Section title="Pay Stubs" sub="Your pay stubs from payroll. Tax and pay questions go to the office."><PayStubs stubs={stubs} onError={setErr} /></Section>
         {profile.isCaregiver && <Section title="My Hours"><Hours hours={hours} /></Section>}
