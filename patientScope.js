@@ -1,0 +1,108 @@
+// ============================================================================
+// patientScope.js — WHICH PATIENTS A STAFF MEMBER MAY SEE (owner, 2026-12-02).
+//
+// "We need to put safeguards in the app for care teams to only see patient
+// information they are assigned to." HIPAA's minimum necessary standard
+// (45 CFR 164.502(b), 164.514(d)(2)) asks the practice to limit each
+// workforce member's access to the PHI their role needs. Before this, any
+// clinician or case manager could open any patient's chart, enrollment file
+// and documents.
+//
+// THE RULE, in one place:
+//   * Roster access (every patient): the Super Admin, and anyone holding the
+//     Clients or Billing module. By default that is the office: managers and
+//     care coordinators, who run enrollment, scheduling and billing for
+//     everyone. Taking the Clients and Billing modules away from someone puts
+//     them on the care-team rule like anyone else.
+//   * Everyone else on staff (providers, RNs, LCSWs, LMSW/case managers):
+//     only the patients whose care team names them, in any slot (assigned
+//     clinician, case manager, supporting case manager, care coordinator,
+//     primary or backup caregiver).
+//
+// Caregivers, liaisons, clients and family are NOT decided here: each has its
+// own scope already (caregiver shifts, the liaison's assigned clients, the
+// client's own record, the family link). isScoped() is false for them so this
+// module never widens or narrows them.
+//
+// Pure: no I/O. server.js and the tests call these.
+// ============================================================================
+
+const accountTypes = require('./accountTypes');
+
+// The account roles this rule governs: staff who reach patient records
+// through the clinical workspace and the enrollment file.
+const SCOPED_ROLES = Object.freeze(['user', 'caseManager']);
+
+// Every care team slot that names a person. One list, so a slot added later
+// is added here once and every check follows.
+const LIST_SLOTS = Object.freeze(['assignedFNPs', 'supportingCaseManagers', 'careCoordinators']);
+const SINGLE_SLOTS = Object.freeze(['assignedCaseManager', 'primaryCaregiver', 'backupCaregiver']);
+
+function careTeamIds(client) {
+  const ct = (client && client.careTeam && typeof client.careTeam === 'object') ? client.careTeam : {};
+  const ids = [];
+  for (const k of LIST_SLOTS) if (Array.isArray(ct[k])) ids.push(...ct[k]);
+  for (const k of SINGLE_SLOTS) if (ct[k]) ids.push(ct[k]);
+  return [...new Set(ids.filter(Boolean).map(String))];
+}
+
+function isOnCareTeam(user, client) {
+  if (!user || !user.id || !client) return false;
+  return careTeamIds(client).includes(String(user.id));
+}
+
+// The whole roster: the Super Admin, or whoever holds Clients or Billing.
+function hasRosterAccess(user) {
+  if (!user || user.accountStatus === 'inactive') return false;
+  if (user.role === 'admin') return true;
+  return accountTypes.hasModule(user, 'clients') || accountTypes.hasModule(user, 'billing');
+}
+
+// Is this viewer limited to their care team's patients?
+function isScoped(user) {
+  return !!user && SCOPED_ROLES.includes(user.role) && !hasRosterAccess(user);
+}
+
+// May this staff member see this patient? Only meaningful for staff; anyone
+// isScoped() does not cover answers true here and is held by their own rule.
+function canSeePatient(user, client) {
+  if (!user || !client) return false;
+  if (!isScoped(user)) return true;
+  return isOnCareTeam(user, client);
+}
+
+// Narrow a list of patients (client user records) to what the viewer may see.
+function filterPatients(user, clients) {
+  const list = Array.isArray(clients) ? clients : [];
+  if (!isScoped(user)) return list;
+  return list.filter(c => isOnCareTeam(user, c));
+}
+
+// The set of patient ids a scoped viewer may see, for narrowing rows that
+// carry only a clientId (orders, results, encounters). Null means "no limit".
+function visibleClientIds(user, users) {
+  if (!isScoped(user)) return null;
+  return new Set((Array.isArray(users) ? users : [])
+    .filter(u => u && u.role === 'client' && isOnCareTeam(user, u))
+    .map(u => String(u.id)));
+}
+
+// Keep a row when its patient is visible. A row with no patient id is kept
+// only for an unscoped viewer: a scoped one cannot be shown it is theirs.
+function rowVisible(ids, clientId) {
+  if (!ids) return true;
+  return clientId != null && ids.has(String(clientId));
+}
+
+// The refusal, worded for the person who hit it. 403, not 404: they are signed
+// in correctly and the patient's office can add them to the care team.
+const NOT_ASSIGNED = Object.freeze({
+  error: 'This patient is not assigned to you. Ask the office to add you to their care team if you are caring for them.',
+  code: 'PATIENT_NOT_ASSIGNED'
+});
+
+module.exports = {
+  SCOPED_ROLES, LIST_SLOTS, SINGLE_SLOTS, NOT_ASSIGNED,
+  careTeamIds, isOnCareTeam, hasRosterAccess, isScoped, canSeePatient,
+  filterPatients, visibleClientIds, rowVisible
+};
