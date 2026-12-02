@@ -132,7 +132,8 @@ async function buildCountersignedCopy(signedPdf, record) {
   };
   line('Godwins Family Care', { bold: true, size: 13, color: navy });
   line('Countersignature Record', { bold: true, size: 18, color: navy, gap: 10 });
-  line(`Document: ${record.title || record.documentTitle || ''}`, { bold: true });
+  // record.title is the countersigner's job title, never the document's name.
+  line(`Document: ${record.documentTitle || ''}`, { bold: true });
   line(`${record.printedName} countersigned this document electronically for Godwins Family Care LLC in the Godwins Family Care app.`, { gap: 12 });
   if (record.signaturePng) {
     const img = await doc.embedPng(Buffer.from(String(record.signaturePng).replace(/^data:image\/png;base64,/, ''), 'base64'));
@@ -141,6 +142,7 @@ async function buildCountersignedCopy(signedPdf, record) {
     y -= h + 22;
   }
   line(`Printed name: ${record.printedName}`);
+  if (record.title) line(`Title: ${record.title}`);
   line(`Account: ${record.email || 'not recorded'}`);
   line(`Date and time: ${record.signedAtLabel || record.signedAt}`);
   line(`Network (hashed): ${record.ipHash || 'not recorded'}`, { gap: 10 });
