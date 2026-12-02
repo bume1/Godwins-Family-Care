@@ -21,7 +21,16 @@
 //
 //   user.offer = { status: 'sent'|'signed'|'declined', sendId, itemId,
 //                  title, sentAt, sentById, sentByName, signedAt,
-//                  declinedAt, declineNote, everSigned, history[] }
+//                  declinedAt, declineNote, everSigned, history[],
+//                  docs: [{ sendId, itemId, title, signedAt }] }
+//
+// EVERY AGREEMENT UP FRONT (owner, 2026-12-02): "we need all agreements shown
+// for signatures upfront before they ever get into training area." An offer
+// is now one or more documents (the offer letter, the employment agreement,
+// the NDA, a hybrid clinician's exam contract), each signed on its own in
+// the same viewer. The gate holds until EVERY one is signed. `sendId` and
+// `itemId` stay the first document's, so an offer sent before this change
+// (no `docs`) reads exactly as it did: one document.
 //
 // NO `offer` FIELD MEANS NO GATE. Everyone already working is untouched.
 // ONCE AN OFFER HAS BEEN SIGNED (`everSigned`), a later new version (a
@@ -42,6 +51,32 @@ const OFFER_ITEM_BY_CHAPTER = Object.freeze({
 });
 const offerItemFor = (chapter) => OFFER_ITEM_BY_CHAPTER[String(chapter || '')] || null;
 
+// The second agreement a chapter signs on its own checklist item: a hybrid
+// clinician's (E) independent contractor agreement for examinations.
+const CONTRACT_ITEM_BY_CHAPTER = Object.freeze({ E: 'E.2.01' });
+const contractItemFor = (chapter) => CONTRACT_ITEM_BY_CHAPTER[String(chapter || '')] || null;
+
+// Which checklist item a document of the offer is filed on: 'offer' (the
+// chapter's offer item), 'contract' (the exam contract item), or none (it is
+// signed with the offer and filed to their Documents only).
+const DOC_ROLES = Object.freeze(['offer', 'contract', '']);
+function itemForRole(role, chapter) {
+  if (role === 'offer') return offerItemFor(chapter);
+  if (role === 'contract') return contractItemFor(chapter);
+  return null;
+}
+
+// The documents of an offer. An offer from before 2026-12-02 has no `docs`:
+// it is its one document.
+function docsOf(offer) {
+  if (!offer) return [];
+  if (Array.isArray(offer.docs) && offer.docs.length) return offer.docs;
+  if (!offer.sendId) return [];
+  return [{ sendId: String(offer.sendId), itemId: offer.itemId || null, title: offer.title || 'Offer letter',
+    signedAt: offer.status === 'signed' ? (offer.signedAt || null) : null }];
+}
+const sendIdsOf = (offer) => docsOf(offer).map(d => String(d.sendId));
+
 // The gate: an offer sent and not yet answered, to someone who has never
 // signed one.
 const offerPending = (user) => !!(user && user.offer && user.offer.status === 'sent' && !user.offer.everSigned);
@@ -54,8 +89,7 @@ function pathAllowedWhilePending(path, user) {
   if (!p.startsWith('/api/')) return true;
   if (p.startsWith('/api/auth/')) return true;
   if (p === '/api/my/offer' || p.startsWith('/api/my/offer/')) return true;
-  const sendId = user && user.offer && user.offer.sendId;
-  if (sendId) {
+  for (const sendId of sendIdsOf(user && user.offer)) {
     const base = `/api/my/document-sends/${encodeURIComponent(sendId)}/`;
     if (['file', 'preview', 'sign'].some(x => p === base + x)) return true;
   }
@@ -64,24 +98,37 @@ function pathAllowedWhilePending(path, user) {
 
 const historyOf = (prev) => (prev && Array.isArray(prev.history) ? prev.history.slice(-49) : []);
 
-// The office sent (or re-sent) an offer.
-function sentState(prev, { sendId, itemId, title, actor, now }) {
+// The office sent (or re-sent) an offer: one document (`sendId`, `itemId`)
+// or several (`docs`, in the order they are signed).
+function sentState(prev, { sendId, itemId, title, docs, actor, now }) {
   const at = new Date(now || Date.now()).toISOString();
+  const list = (Array.isArray(docs) && docs.length ? docs : [{ sendId, itemId, title }])
+    .map(d => ({ sendId: String(d.sendId), itemId: d.itemId || null, title: d.title || title || 'Offer letter', signedAt: null }));
   return {
-    status: 'sent', sendId: String(sendId), itemId: itemId || null, title: title || 'Offer letter',
+    status: 'sent', sendId: list[0].sendId, itemId: list[0].itemId, title: title || list[0].title || 'Offer letter',
+    docs: list,
     sentAt: at, sentById: actor ? String(actor.id) : null, sentByName: actor ? (actor.name || null) : null,
     signedAt: null, declinedAt: null, declineNote: null,
     everSigned: !!(prev && (prev.everSigned || prev.status === 'signed')),
-    history: historyOf(prev).concat([{ at, event: prev ? 'new_version' : 'sent', sendId: String(sendId), byName: actor ? actor.name || null : null }])
+    history: historyOf(prev).concat([{ at, event: prev ? 'new_version' : 'sent', sendId: list[0].sendId, sendIds: list.map(d => d.sendId), byName: actor ? actor.name || null : null }])
   };
 }
 
+// One document of the offer was signed. The offer is signed when the last
+// of them is; until then it stays 'sent' and the gate holds.
 function signedState(prev, { sendId, now }) {
-  if (!prev || String(prev.sendId) !== String(sendId)) return null; // not the offer
+  if (!prev) return null;
+  const list = docsOf(prev);
+  const i = list.findIndex(d => String(d.sendId) === String(sendId));
+  if (i === -1) return null; // not part of the offer
   const at = new Date(now || Date.now()).toISOString();
-  return Object.assign({}, prev, { status: 'signed', signedAt: at, everSigned: true,
-    history: historyOf(prev).concat([{ at, event: 'signed', sendId: String(sendId) }]) });
+  const docs = list.map((d, n) => (n === i ? Object.assign({}, d, { signedAt: d.signedAt || at }) : Object.assign({}, d)));
+  const all = docs.every(d => d.signedAt);
+  const history = historyOf(prev).concat([{ at, event: all ? 'signed' : 'document_signed', sendId: String(sendId) }]);
+  if (!all) return Object.assign({}, prev, { docs, history });
+  return Object.assign({}, prev, { docs, status: 'signed', signedAt: at, everSigned: true, history });
 }
+const allSigned = (offer) => !!offer && offer.status === 'signed';
 
 function declinedState(prev, { note, now }) {
   if (!prev || prev.status !== 'sent') return null;
@@ -99,10 +146,12 @@ const nextAfterSigning = (accountType) => (accountType === 'caregiver' ? '/careg
 const publicOffer = (o) => (o ? {
   status: o.status, sendId: o.sendId, itemId: o.itemId, title: o.title, sentAt: o.sentAt, sentByName: o.sentByName,
   signedAt: o.signedAt || null, declinedAt: o.declinedAt || null, declineNote: o.declineNote || null,
-  everSigned: !!o.everSigned, gated: offerPending({ offer: o })
+  everSigned: !!o.everSigned, gated: offerPending({ offer: o }),
+  docs: docsOf(o).map(d => ({ sendId: d.sendId, itemId: d.itemId || null, title: d.title, signedAt: d.signedAt || null }))
 } : null);
 
 module.exports = {
   STATUSES, DECLINE_NOTE_MAX, OFFER_ITEM_BY_CHAPTER, offerItemFor, offerPending, pathAllowedWhilePending,
+  CONTRACT_ITEM_BY_CHAPTER, contractItemFor, DOC_ROLES, itemForRole, docsOf, sendIdsOf, allSigned,
   sentState, signedState, declinedState, nextAfterSigning, publicOffer
 };

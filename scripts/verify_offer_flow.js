@@ -172,6 +172,61 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   r = await call('GET', '/api/caregiver/me', null, cTok);
   check('the caregiver app opens now', r.status === 200, r.body && r.body.code);
 
+  console.log('\n── Every agreement up front: a hybrid clinician signs four, one by one (2026-12-02) ──');
+  r = await call('POST', '/api/users', { name: 'Kara Stone', email: 'kara@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'provider', sendWelcomeEmail: false, employmentType: 'HYBRID' }, adminTok);
+  const kara = userBy('kara@example.test');
+  const fdK = new FormData();
+  const parts = [['Offer of Engagement', 'offer'], ['Clinician Employment Agreement', ''], ['Confidentiality NDA', ''], ['IME Services Agreement', 'contract']];
+  for (const [t] of parts) fdK.append('files', new Blob([await offerPdf(`Kara Stone ${t}`)], { type: 'application/pdf' }), `${t}.pdf`);
+  fdK.append('titles', JSON.stringify(parts.map(p => p[0])));
+  fdK.append('roles', JSON.stringify(parts.map(p => p[1])));
+  fdK.append('title', 'Offer and Agreements');
+  r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer`, fdK, adminTok);
+  const k1 = userBy('kara@example.test');
+  check('one send carries four agreements, in order', r.status === 200 && k1.offer.docs.length === 4 && k1.offer.docs.map(d => d.title).join('|') === parts.map(p => p[0]).join('|'), r.body);
+  check('the offer item is C.5.01 and the IME agreement is on E.2.01', k1.offer.itemId === 'C.5.01' && k1.offer.docs[3].itemId === 'E.2.01' && !k1.offer.docs[1].itemId && !k1.offer.docs[2].itemId, k1.offer.docs);
+  const recK = (STORE.get('onboarding_records') || []).find(x => x.userId === kara.id);
+  check('her checklist is the hybrid chapter, both items carry their document', recK.inputs.chapter === 'E' && recK.items['C.5.01'].document.sendId === k1.offer.docs[0].sendId && recK.items['E.2.01'].document.sendId === k1.offer.docs[3].sendId, recK.items);
+  check('Kara gets ONE email', SENT.filter(m => m.to === 'kara@example.test').length === 1);
+  const kTok = (await call('POST', '/api/auth/reset-password', { token: linkFrom(SENT.filter(m => m.to === 'kara@example.test').pop()), newPassword: 'Kara1Passw0rd' })).body.signIn.token;
+  r = await call('GET', '/api/my/offer', null, kTok);
+  check('her offer page lists all four, none signed', r.status === 200 && r.body.docs.length === 4 && r.body.docs.every(d => !d.signedAt) && r.body.doc.id === k1.offer.docs[0].sendId, r.body);
+  const kDocs = r.body.docs;
+  for (let n = 0; n < kDocs.length; n++) {
+    r = await call('GET', `/api/my/document-sends/${kDocs[n].id}/file`, null, kTok);
+    check(`agreement ${n + 1} opens while the gate holds`, r.status === 200 && Buffer.isBuffer(r.body));
+  }
+  for (let n = 0; n < 3; n++) {
+    r = await call('POST', `/api/my/document-sends/${kDocs[n].id}/sign`, { printedName: 'Kara Stone', acknowledged: true, signaturePng: SIG }, kTok);
+    check(`agreement ${n + 1} signed: back to the offer page, not on yet`, r.status === 200 && r.body.next === '/offer', r.body);
+    check(`after agreement ${n + 1} the gate still holds`, (await call('GET', '/api/onboarding/me', null, kTok)).body.code === 'OFFER_PENDING');
+  }
+  check('the office has not been told yet', !queued('staff_offer_signed').some(n => JSON.stringify(n).includes('Kara Stone')));
+  r = await call('POST', `/api/my/document-sends/${kDocs[3].id}/sign`, { printedName: 'Kara Stone', acknowledged: true, signaturePng: SIG }, kTok);
+  check('the last one signed: on to her welcome packet', r.status === 200 && r.body.next === '/my#welcome', r.body);
+  const k2 = userBy('kara@example.test');
+  check('her offer reads signed only now, every document dated', k2.offer.status === 'signed' && k2.offer.docs.every(d => d.signedAt), k2.offer);
+  const recK2 = (STORE.get('onboarding_records') || []).find(x => x.userId === kara.id);
+  const hersDone = (id) => { const T = require('../onboarding/track'); const def = T.findItem(id); const i = def.steps.findIndex(x => x.actor === 'NEW_HIRE'); return !!(recK2.items[id].steps || {})[i]; };
+  check('C.5.01 and E.2.01 both read signed by her', hersDone('C.5.01') && hersDone('E.2.01'), recK2.items);
+  check('four signed copies are filed to her Documents', (STORE.get('caregiver_documents') || []).filter(d => JSON.stringify(d).includes(kara.id)).length === 4);
+  check('the office is told once', queued('staff_offer_signed').filter(n => n.recipientEmail === ADMIN.email && JSON.stringify(n).includes('Kara Stone')).length === 1);
+  check('her onboarding opens now', (await call('GET', '/api/onboarding/me', null, kTok)).status === 200);
+
+  console.log('\n── The office cannot file two documents on one item, or send without an offer letter ──');
+  r = await call('POST', '/api/users', { name: 'Lee Park', email: 'lee@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'provider', sendWelcomeEmail: false, employmentType: 'W2' }, adminTok);
+  const lee = userBy('lee@example.test');
+  const bad = async (roles) => {
+    const fd = new FormData();
+    for (let n = 0; n < roles.length; n++) fd.append('files', new Blob([await offerPdf('Lee')], { type: 'application/pdf' }), `d${n}.pdf`);
+    fd.append('roles', JSON.stringify(roles));
+    return call('POST', `/api/onboarding/admin/people/${lee.id}/offer`, fd, adminTok);
+  };
+  check('two on the offer item is refused', (await bad(['offer', 'offer'])).body.code === 'OFFER_DOC_ITEM_TWICE');
+  check('no offer letter is refused', (await bad(['', ''])).body.code === 'OFFER_NO_OFFER_DOC');
+  check('an exam contract for a W-2 clinician is refused', (await bad(['offer', 'contract'])).body.code === 'OFFER_NO_CONTRACT_ITEM');
+  check('nothing was sent to Lee', !userBy('lee@example.test').offer && !SENT.some(m => m.to === 'lee@example.test'));
+
   console.log('\n── Declining, and a new version ──');
   r = await call('POST', '/api/users', { name: 'Dan Okafor', email: 'dan@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'coordinator', sendWelcomeEmail: false }, adminTok);
   const dan = userBy('dan@example.test');
