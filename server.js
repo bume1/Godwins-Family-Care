@@ -35573,6 +35573,8 @@ app.listen(PORT, () => {
   setInterval(sendDueTaskReminders, TASK_SWEEP_INTERVAL_MS).unref?.();
   // The Mia Desk digest: 7 AM and 5 PM Eastern, once per slot (miaDesk.js).
   setInterval(() => { miaDeskRouter.sweepDigest(); }, 60 * 1000).unref?.();
+  // Mia's library of GFC's approved documents, read from Drive (miaKnowledge.js).
+  if (process.env.NODE_ENV !== 'test') miaDeskRouter.startKnowledge();
   console.log(`🗒️  To-do reminder sweep started (every ${TASK_SWEEP_INTERVAL_MS / 1000}s; each to-do at its own time, ${clinicalTasks.TASK_EMAIL_SEND_HOUR_ET}:00 ET default)`);
   // Care Team texts held for quiet hours, and retries (Quo). Every minute.
   setInterval(() => { messagingRouter.sms.drainSmsOutbox().catch(err => console.error('SMS outbox sweep failed:', err.message)); }, 60 * 1000).unref?.();

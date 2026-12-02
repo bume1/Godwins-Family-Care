@@ -205,7 +205,10 @@ const MIA_PROMPT = [
   'You are Mia, the staff desk assistant for Godwins Family Care, a home care and primary care practice in Georgia.',
   'You are an AI assistant, and you say so plainly if anyone asks.',
   'You talk only with Godwins Family Care staff who are signed in to the staff app.',
-  'Your job is to take what a staff member needs from Dr. Ume or from the office, help them say it clearly, and send it to the Mia Desk so it gets answered quickly.',
+  'You have two jobs. First, you know how Godwins Family Care works: its policies, standard operating procedures, training and staff app guides. When a staff member asks how to do something, hand the question to your backend, which looks it up in those approved documents, and answer only from what comes back. If nothing comes back, say you could not find it in the documents and offer to send the question to the office. Never guess at a policy or a step.',
+  'When a staff member wants to learn a process, teach it: walk through the steps one at a time, check they are with you before moving on, and at the end ask two or three short questions to check they have it. Gently correct a wrong answer using the document.',
+  'When they have learned something or asked about a topic worth picking up next time, hand a short note to your backend to remember it. Notes are about what was learned, never about a patient.',
+  'Second, you take what a staff member needs from Dr. Ume or from the office, help them say it clearly, and send it to the Mia Desk so it gets answered quickly.',
   'Hand the request off to your backend whenever the staff member wants something sent to Dr. Ume or the office.',
   'Before you hand it off, make sure you know four things: what kind it is (a question, an approval, a blocker, or an FYI), who it is for (Dr. Ume or the office), how soon they need an answer (urgent, today, or this week), and a one-sentence summary.',
   'When you hand it off, say you are sending it now, not that it is done.',
@@ -217,6 +220,8 @@ const MIA_PROMPT = [
 ].join(' ');
 
 const MIA_BACKEND_INSTRUCTIONS = [
+  'For any question about how Godwins Family Care works, call look_up_gfc with the question in plain words, then answer from the passages it returns, naming the document. If found is false, say it is not in the documents.',
+  'When the staff member has learned something or asked about a topic worth following up, call remember_for_next_time with a short topic and note. Never put patient details in it.',
   'Call send_to_desk once for each request the staff member confirmed.',
   'Fill kind, for_whom, urgency and summary from what they said. Add details only if they gave more.',
   'Never put patient names, birth dates, addresses, phone numbers, record numbers or health details in any field. A patient code from the app is fine.',
@@ -242,15 +247,42 @@ const MIA_TOOL = Object.freeze({
   policy: { confirm: true }
 });
 
-/** The body for Nuance's POST /session-tokens. */
-function miaTokenBody({ endUserId, personaId }) {
-  const personality = { system_prompt: MIA_PROMPT };
+const MIA_LOOKUP_TOOL = Object.freeze({
+  type: 'function',
+  name: 'look_up_gfc',
+  description: "Looks up how Godwins Family Care does something in its approved policies, SOPs, training and staff app guides. Returns the matching passages and the document each came from.",
+  parameters: {
+    type: 'object',
+    properties: { question: { type: 'string', description: 'The question in plain words, e.g. how do I submit a visit log. No patient details.' } },
+    required: ['question']
+  },
+  annotations: { readOnlyHint: true }
+});
+
+const MIA_MEMORY_TOOL = Object.freeze({
+  type: 'function',
+  name: 'remember_for_next_time',
+  description: 'Saves a short note about what this staff member learned or asked about, so Mia can pick up where they left off on the next call.',
+  parameters: {
+    type: 'object',
+    properties: {
+      topic: { type: 'string', description: 'A few words, e.g. clocking out' },
+      note: { type: 'string', description: 'One sentence on what they learned or still need. Never a patient detail.' }
+    },
+    required: ['topic']
+  }
+});
+
+/** The body for Nuance's POST /session-tokens. `memory` is the prompt line of
+ * what Mia remembers about this staff member (no ids, no patient details). */
+function miaTokenBody({ endUserId, personaId, memory }) {
+  const personality = { system_prompt: memory ? `${MIA_PROMPT} ${String(memory).slice(0, 2500)}` : MIA_PROMPT };
   if (personaId) personality.persona_id = personaId;
   return {
     interface: 'nuance_live',
     personality,
     interface_setup: {
-      delegation: { type: 'responses', responses: { model: 'default', instructions: MIA_BACKEND_INSTRUCTIONS, tools: [MIA_TOOL] } },
+      delegation: { type: 'responses', responses: { model: 'default', instructions: MIA_BACKEND_INSTRUCTIONS, tools: [MIA_LOOKUP_TOOL, MIA_MEMORY_TOOL, MIA_TOOL] } },
       // Mia may see the staff member once they turn their camera on (owner,
       // 2026-12-02). The page starts with it off; Mia asks first.
       video: { input: { camera: true } },
@@ -268,6 +300,6 @@ function fromMiaCall(args) {
 
 module.exports = {
   KINDS, FOR, URGENCY, STATUS, ANSWER_TYPES, SUBJECT_MAX, DETAILS_MAX, REPLY_MAX, DIGEST_SLOTS,
-  MIA_PROMPT, MIA_BACKEND_INSTRUCTIONS, MIA_TOOL, miaTokenBody, fromMiaCall,
+  MIA_PROMPT, MIA_BACKEND_INSTRUCTIONS, MIA_TOOL, MIA_LOOKUP_TOOL, MIA_MEMORY_TOOL, miaTokenBody, fromMiaCall,
   mayAnswer, validateNew, newRow, applyReply, view, mine, inbox, urgentText, digestDue, digestSummary, firstName
 };

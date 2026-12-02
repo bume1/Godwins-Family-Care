@@ -233,7 +233,11 @@ test('Mia is told she is an AI, to use patient codes only, and to ask before the
   const all = JSON.stringify(body);
   assert.doesNotMatch(all, /\d{3}\D?\d{3}\D?\d{4}/, 'no phone numbers anywhere in what Mia is given');
   // The tool has no field that invites patient data, and confirms before sending.
-  const tool = body.interface_setup.delegation.responses.tools[0];
+  const tools = body.interface_setup.delegation.responses.tools;
+  assert.deepEqual(tools.map(t => t.name).sort(), ['look_up_gfc', 'remember_for_next_time', 'send_to_desk']);
+  assert.deepEqual(Object.keys(tools.find(t => t.name === 'look_up_gfc').parameters.properties), ['question']);
+  assert.deepEqual(Object.keys(tools.find(t => t.name === 'remember_for_next_time').parameters.properties).sort(), ['note', 'topic']);
+  const tool = tools.find(t => t.name === 'send_to_desk');
   assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ['details', 'for_whom', 'kind', 'summary', 'urgency']);
   assert.equal(tool.policy.confirm, true);
   assert.ok(tool.description.length <= 2000 && tool.name.length <= 64);

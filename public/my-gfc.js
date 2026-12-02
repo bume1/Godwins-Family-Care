@@ -979,13 +979,31 @@ function MiaCall({ onSent }) {
         if (e.type === 'avatar-preparing') setNote('Mia is getting ready. This can take up to half a minute.');
         if (e.type === 'avatar-presented') {
           setState('live'); setNote('');
-          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant. Ask them to tap Turn Camera On so you can see them, as long as no patient or family member is in view. Then ask what they need from Dr. Ume or the office.' } }).catch(() => {});
+          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant. Ask them to tap Turn Camera On so you can see them, as long as no patient or family member is in view. Then ask whether they want to learn how something works at GFC, or need something from Dr. Ume or the office. If you remember earlier calls with them, offer to pick up where you left off.' } }).catch(() => {});
         }
         if (e.type === 'session-ended') { setCamOn(false); setState('idle'); conv.current = null; setNote(MIA_END[e.reason] || 'The call ended.'); }
       });
       c.onToolCall(async (tc) => {
-        if (tc.name !== 'send_to_desk') return c.sendToolResult(tc.callId, { error: { message: 'That is not something this desk can do.' } });
         const a = tc.arguments || {};
+        // Her library of GFC's approved documents. The server already took the
+        // phone numbers and long digit runs out of the passages.
+        if (tc.name === 'look_up_gfc') {
+          try {
+            const out = await call(`/api/my/desk/mia/knowledge?q=${encodeURIComponent(String(a.question || '').slice(0, 300))}`);
+            return c.sendToolResult(tc.callId, { found: !!out.found, passages: out.passages || [] });
+          } catch (e) {
+            return c.sendToolResult(tc.callId, { error: { message: 'The documents could not be read right now.' } });
+          }
+        }
+        if (tc.name === 'remember_for_next_time') {
+          try {
+            await call('/api/my/desk/mia/memory', { method: 'POST', body: { topic: a.topic, note: a.note || '' } });
+            return c.sendToolResult(tc.callId, { ok: true });
+          } catch (e) {
+            return c.sendToolResult(tc.callId, { ok: false, reason: 'Not saved. Notes are about what was learned, never a patient.' });
+          }
+        }
+        if (tc.name !== 'send_to_desk') return c.sendToolResult(tc.callId, { error: { message: 'That is not something this desk can do.' } });
         try {
           const out = await call('/api/my/desk', { method: 'POST', body: { kind: a.kind, forWhom: a.for_whom, urgency: a.urgency, subject: a.summary, details: a.details || '', source: 'mia' } });
           onSent && onSent();

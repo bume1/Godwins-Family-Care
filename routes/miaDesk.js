@@ -9,6 +9,11 @@
 //   POST /api/my/desk/:id/reply       answer, reply, or change the status
 //   POST /api/my/desk/mia/session     a single-use Nuance session token, so
 //                                     the page can open a video call with Mia
+//   GET  /api/my/desk/mia/knowledge   Mia's look-up: passages from GFC's
+//                                     approved documents (?q=), and for a
+//                                     Super Admin which documents she reads
+//   GET/POST /api/my/desk/mia/memory  what Mia remembers about this staff
+//                                     member (kept in the app, never Nuance)
 //   PUT  /api/my/desk/mia/connection  Super Admin: save (or remove) the Nuance
 //                                     API key, checked with Nuance first and
 //                                     stored encrypted, like the Apploye key
@@ -26,6 +31,7 @@ const quoSms = require('../quoSms');
 const practiceTime = require('../public/gfc-time');
 const crypto = require('crypto');
 const pc = require('../payrollCrypto');
+const mk = require('../miaKnowledge');
 
 const STORE = 'mia_desk_requests';
 const DIGESTS = 'mia_desk_digests';
@@ -55,6 +61,17 @@ module.exports = function createMiaDeskRoutes(deps) {
   const miaKey = async () => (await miaKeySource()).key;
   const miaHost = () => String(env.NUANCE_API_URL || 'https://api.nuancelabs.ai').replace(/\/+$/, '');
   const router = express.Router();
+  // Mia's library, read live from Drive and held in memory (miaKnowledge.js).
+  let knowledge = deps.knowledge || null;
+  const lib = () => {
+    if (!knowledge) knowledge = mk.createKnowledge({ drive: deps.drive || require('../googledrive') });
+    return knowledge;
+  };
+  const memoryOf = async (userId) => (((await db.get(mk.MEMORY)) || {})[userId] || []);
+  async function remember(userId, entry) {
+    const all = (await db.get(mk.MEMORY)) || {};
+    await db.set(mk.MEMORY, mk.addMemory(all, userId, entry, new Date().toISOString()));
+  }
   const nowIso = () => new Date().toISOString();
   const typeOf = (u) => { const t = accountTypes.accountTypeOf(u); return STAFF_TYPES.includes(t) ? t : null; };
   const rows = async () => ((await db.get(STORE)) || []).filter(Boolean);
@@ -165,7 +182,9 @@ module.exports = function createMiaDeskRoutes(deps) {
     if (!key) return res.status(503).json({ error: 'Mia is not switched on yet.', code: 'MIA_NOT_CONFIGURED' });
     const salt = String(env.JWT_SECRET || env.SESSION_SECRET || 'gfc-mia');
     const endUserId = 'gfc_' + crypto.createHash('sha256').update(`${salt}:${req.user.id}`).digest('hex').slice(0, 40);
-    const body = desk.miaTokenBody({ endUserId, personaId: String(env.NUANCE_PERSONA_ID || '').trim() || null });
+    let memory = '';
+    try { memory = mk.memoryForPrompt(await memoryOf(req.user.id)); } catch (_) { memory = ''; }
+    const body = desk.miaTokenBody({ endUserId, personaId: String(env.NUANCE_PERSONA_ID || '').trim() || null, memory });
     let r; let data = null;
     try {
       r = await doFetch(`${miaHost()}/session-tokens`, {
@@ -191,6 +210,47 @@ module.exports = function createMiaDeskRoutes(deps) {
     await logActivity(req.user.id, req.user.name, 'mia_call_started', 'mia_desk', null, {});
     res.json({ token: data.token });
   });
+
+  // Mia's look-up. The passages are policy text with phone numbers and long
+  // digit runs taken out (Nuance ends a call on a phone number). The topic is
+  // remembered as "asked about", which is how Mia picks up next time.
+  router.get('/api/my/desk/mia/knowledge', authenticateToken, requireStaff, async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 300);
+    if (!q) {
+      if (req.user.role !== 'admin') return res.status(400).json({ error: 'Ask a question.', code: 'MIA_NO_QUESTION' });
+      try { if (req.query.refresh === '1') await lib().refresh(); } catch (e) { console.error('[MIA] library refresh failed:', e.message); }
+      return res.json({ status: lib().status() });
+    }
+    let out;
+    try { out = await lib().ask(q); }
+    catch (e) {
+      console.error('[MIA] look-up failed:', e.message);
+      return res.status(502).json({ error: 'The documents could not be read right now.', code: 'MIA_LIBRARY_UNAVAILABLE' });
+    }
+    const topic = mk.cleanNote({ topic: q, note: '' });
+    if (!topic.error) { try { await remember(req.user.id, { kind: 'asked', topic: topic.topic }); } catch (_) { /* memory is a nicety */ } }
+    res.json(out);
+  });
+
+  router.get('/api/my/desk/mia/memory', authenticateToken, requireStaff, async (req, res) => {
+    res.json({ memory: (await memoryOf(req.user.id)).map(e => ({ at: e.at, kind: e.kind, topic: e.topic, note: e.note })) });
+  });
+
+  router.post('/api/my/desk/mia/memory', authenticateToken, requireStaff, async (req, res) => {
+    const c = mk.cleanNote(req.body || {});
+    if (c.error) return res.status(400).json({ error: c.error, code: 'MIA_NOTE_REFUSED' });
+    await remember(req.user.id, { kind: 'note', topic: c.topic, note: c.note });
+    res.json({ ok: true });
+  });
+
+  // Warm the library in the background and keep it fresh, without holding up
+  // boot or a test run. A document that changes in Drive is re-read on the
+  // next pass (its checksum moved); the rest come from the cache.
+  router.startKnowledge = function startKnowledge() {
+    const warm = () => lib().refresh().catch(e => console.error('[MIA] library build failed (non-fatal):', e.message));
+    const t1 = setTimeout(warm, 30 * 1000); if (t1.unref) t1.unref();
+    const t2 = setInterval(warm, 60 * 60 * 1000); if (t2.unref) t2.unref();
+  };
 
   // Save or remove the Nuance key (Super Admin only). The key is tried with
   // Nuance first, using Mia's real setup, so a wrong key or a prompt Nuance

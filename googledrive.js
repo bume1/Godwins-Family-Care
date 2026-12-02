@@ -793,8 +793,18 @@ async function downloadFileBuffer(fileId) {
   return Buffer.from(res.data);
 }
 
+// A Google Doc has no bytes of its own (alt=media refuses it); it is exported
+// instead, e.g. as HTML so its headings survive.
+async function exportFileBuffer(fileId, mimeType) {
+  if (!fileId) throw new Error('No Drive file id is stored for that record');
+  const drive = await getDriveClient();
+  const res = await drive.files.export({ fileId, mimeType }, { responseType: 'arraybuffer' });
+  return Buffer.from(res.data);
+}
+
 module.exports = {
   downloadFileBuffer,
+  exportFileBuffer,
   testConnection,
   findOrCreateFolder,
   uploadHtmlFile,
