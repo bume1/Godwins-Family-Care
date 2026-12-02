@@ -207,3 +207,16 @@ test('every W-2 checklist has a signed NDA item, and the offer can file the NDA 
   }
   assert.strictEqual(SO.itemForRole('nda', 'D'), null, 'a contractor\'s confidentiality is in the contractor agreement');
 });
+
+test('Schedule 1 shows only for a provider who brings legacy patients, with the spreadsheet', () => {
+  const T = require('../onboarding/track');
+  const ids = (inp) => { const c = T.composeChecklist(T.normalizeInputs(inp)); return (Array.isArray(c) ? c : c.items).map(i => i.id); };
+  for (const [ch, id] of [['C', 'C.5.09'], ['E', 'C.5.09'], ['D', 'D.4.05']]) {
+    assert.ok(!ids({ chapter: ch }).includes(id), `${ch}: hidden by default`);
+    assert.ok(ids({ chapter: ch, legacyPatients: true }).includes(id), `${ch}: shown when switched on`);
+  }
+  const it = T.findItem('C.5.09');
+  assert.strictEqual(it.link.url, '/templates/gfc-schedule-1-legacy-patients.xlsx');
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'templates', 'gfc-schedule-1-legacy-patients.xlsx')));
+  assert.ok(/legacyPatients: 'Brings legacy patients \(Schedule 1\)'/.test(read('public/onboarding.html')));
+});

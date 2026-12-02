@@ -104,6 +104,9 @@ function normalizeInputs(raw) {
     directsTraining: r.directsTraining === true,
     // Chapter D (contracted clinician) inputs.
     baaRequired: r.baaRequired === true,
+    // A provider who brings an established panel lists it on Schedule 1
+    // (owner, 2026-12-02). Off for everyone else.
+    legacyPatients: r.legacyPatients === true,
     // Chapter A (caregiver) inputs. The classification the office set, else
     // the one her license level on the account implies (owner, 2026-11-09).
     caregiverClass: ['COMPANION', 'PCA', 'NURSING'].includes(r.caregiverClass) ? r.caregiverClass
@@ -153,6 +156,7 @@ function matchesWhen(when, inputs) {
   if (when.supervisoryDelegation === true && !inputs.supervisoryDelegation) return false;
   if (when.directsTraining === true && !inputs.directsTraining) return false;
   if (when.baaRequired === true && !inputs.baaRequired) return false;
+  if (when.legacyPatients === true && !inputs.legacyPatients) return false;
   if (when.fortyHourRoute === true && !inputs.fortyHourRoute) return false;
   if (when.careCoordinator === true && !inputs.careCoordinator) return false;
   // An element tied to a class shows when that class is set, or when none is

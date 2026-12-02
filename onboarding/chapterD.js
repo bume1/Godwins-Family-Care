@@ -107,6 +107,15 @@ const ITEMS = Object.freeze([
     when: { baaRequired: true },
     steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, INFERRED), step(A.NEW_HIRE, X.SIGN, INFERRED)],
     classifications: [], classificationNote: NO_CLASS },
+  // Schedule 1, the clinician's legacy patients (owner, 2026-12-02): only
+  // for a provider who brings an established panel. The office switches it
+  // on in Setup ("Brings legacy patients"); everyone else never sees it.
+  { id: 'D.4.05', phase: 'D.4', title: 'Legacy patient list', ref: null,
+    addedBy: 'Owner addition, 2026-12-02: legacy patients are listed on Schedule 1 within fourteen days of the start date.',
+    when: { legacyPatients: true },
+    link: { label: 'Download the Schedule 1 Spreadsheet', url: '/templates/gfc-schedule-1-legacy-patients.xlsx' },
+    steps: [step(A.NEW_HIRE, X.SUBMIT, 'STATED'), step(A.EXECUTIVE_DIRECTOR, X.VERIFY, 'STATED')],
+    classifications: [], classificationNote: 'Owner addition, 2026-12-02; not a Playbook row.' },
 
   // ---- D.5 · Credentialing and Compliance Activation -----------------------
   // C.2 applies without modification, so these are C.6's rows.
