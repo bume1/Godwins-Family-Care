@@ -15,13 +15,16 @@
 - **Work lists are narrowed:** Patients, Clinical Inbox, Results inbox, Overdue orders, Work queues, Coding queue, My Day, the digest, the unified calendar (case managers), and the enrollment Clients list.
 - **Booked onto a visit = on the care team.** Booking a visit with a clinician, or adding clinicians to a visit, adds them to the patient's care team (`addToCareTeamForVisit`), the same rule an internal referral follows. Nobody already on the team is moved.
 
+## Emergency access (owner, 2026-12-02: "A & C")
+
+Bianca chose to keep the whole roster for managers and care coordinators AND add emergency access. A clinician or case manager held to a care team can open another patient from the Patients page: search by name (3+ letters, names and DOB only, max 10), give a reason (15+ characters), and hold access for `EMERGENCY_ACCESS_HOURS` (4). Grants live in `emergency_access_grants` (PHI, registered). `authenticateToken` puts live grants on `req.user.emergencyClientIds` and `isOnCareTeam` reads them, so every route and list honours a grant the same way it honours the care team. Each search and grant is logged (the audit row names the grant, never the reason text), every Super Admin gets a PHI-free email, and the Audit Log page lists every grant with its reason. No revoke button: the Audit Log page is read-only by design and the window is short. The office gets 409 `EMERGENCY_NOT_NEEDED`.
+
 ## Verified
 
-`test/care_team_patient_scope.test.js` (10 tests; mutations removing the hook, the order check, the result check, the list filter, the roster rule each fail it). `scripts/verify_patient_scope.js` 19/19 over real HTTP on the in-memory store. `test/patient_publish.test.js` harness given a pass-through `refuseOutsideCareTeam`. Full suite: only the 4 `bulk_shift_edit` failures that also fail on main.
+`test/care_team_patient_scope.test.js` (13 tests; mutations removing the hook, the order check, the result check, the list filter, the roster rule each fail it; six emergency-access mutations each fail it: grant ignored, no expiry, someone else's grant, short reason, grants not attached, route skipping the reason). `scripts/verify_patient_scope.js` 32/32 (13 emergency-access checks) over real HTTP on the in-memory store. `test/patient_publish.test.js` harness given a pass-through `refuseOutsideCareTeam`. Full suite: only the 4 `bulk_shift_edit` failures that also fail on main.
 
 ## Open for the owner
 
-- Whether care coordinators and managers keep the whole roster (built that way) or are also held to their care team.
 - Sign-ups and free-assessment requests (pre-enrollment leads) are still visible to clinicians through the enrollment staff gate; not patients yet, left unchanged.
 - Appointment and visit routes keyed by an OpenEMR eid rely on the existing own-calendar rule for clinicians.
-- No break-glass (emergency access) path: an unassigned clinician is added to the care team by the office.
+- Emergency access cannot be ended early from a screen; it expires after 4 hours. Say if a revoke button is wanted (it would live outside the read-only Audit Log page).

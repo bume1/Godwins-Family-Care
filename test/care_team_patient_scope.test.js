@@ -136,3 +136,44 @@ test('being booked onto a visit puts the clinician on the care team', () => {
   assert.match(handlerOf('post', '/api/clinical/patients/:clientId/appointments'), /addToCareTeamForVisit\(/);
   assert.match(handlerOf('put', '/api/clinical/appointments/:eid/attendees'), /addToCareTeamForVisit\(/);
 });
+
+// ---- Emergency access (owner, 2026-12-02: "A & C") ------------------------
+test('a live emergency grant opens one patient, and only for its window', () => {
+  const now = Date.parse('2026-12-02T15:00:00Z');
+  const g = scope.buildEmergencyGrant({ id: 'g1', user: provider('fnpX'), client: other, reason: 'Covering a visit for a colleague out sick', now });
+  assert.equal(Date.parse(g.expiresAt) - now, scope.EMERGENCY_ACCESS_HOURS * 3600 * 1000);
+  const ids = scope.activeEmergencyClientIds('fnpX', [g], now + 60000);
+  assert.deepStrictEqual(ids, ['c2']);
+  const covering = { ...provider('fnpX'), emergencyClientIds: ids };
+  assert.equal(scope.canSeePatient(covering, other), true);
+  assert.equal(scope.canSeePatient(covering, mine), false, 'a grant for one patient opens no other');
+  assert.deepStrictEqual(scope.filterPatients(covering, [mine, other, bare]).map(c => c.id), ['c2']);
+  // Expired, revoked, or someone else's grant: nothing.
+  assert.deepStrictEqual(scope.activeEmergencyClientIds('fnpX', [g], Date.parse(g.expiresAt) + 1), []);
+  assert.deepStrictEqual(scope.activeEmergencyClientIds('fnpX', [{ ...g, revokedAt: '2026-12-02T15:30:00Z' }], now + 60000), []);
+  assert.deepStrictEqual(scope.activeEmergencyClientIds('someoneElse', [g], now + 60000), []);
+});
+
+test('emergency access needs a real reason', () => {
+  assert.ok(scope.emergencyReasonError(''));
+  assert.ok(scope.emergencyReasonError('   '));
+  assert.ok(scope.emergencyReasonError('covering'));
+  assert.ok(scope.emergencyReasonError('x'.repeat(501)));
+  assert.equal(scope.emergencyReasonError('Covering today\'s visit for Bethel'), null);
+});
+
+test('emergency access is wired: attached in auth, granted with a reason, logged, reviewed', () => {
+  const start = src.indexOf('const authenticateToken = async');
+  const auth = src.slice(start, src.indexOf('const canAccessProject', start));
+  assert.match(auth, /req\.user\.emergencyClientIds = patientScope\.activeEmergencyClientIds\(/);
+  assert.ok(auth.indexOf('emergencyClientIds =') < auth.indexOf('patientScope.NOT_ASSIGNED'), 'grants attach before the scope check');
+  const post = handlerOf('post', '/api/clinical/emergency-access');
+  assert.match(post, /requireEmergencyAccessRequester/);
+  assert.match(post, /patientScope\.emergencyReasonError\(body\.reason\)/);
+  assert.match(post, /'emergency_access_granted'/);
+  assert.doesNotMatch(post, /logActivity\([^;]*reason:/, 'the audit row names the grant, not the reason text');
+  assert.match(handlerOf('get', '/api/clinical/emergency-access/search'), /'emergency_access_search'/);
+  assert.match(handlerOf('get', '/api/admin/emergency-access'), /requireAuditReader/);
+  const reg = require('../dataMigration').COLLECTION_REGISTRY.find(c => c.key === 'emergency_access_grants');
+  assert.ok(reg && reg.phi === true, 'emergency_access_grants is registered as PHI');
+});

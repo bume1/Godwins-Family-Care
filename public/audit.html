@@ -171,6 +171,46 @@ const Row = ({ r }) => {
   );
 };
 
+// Emergency access (owner, 2026-12-02). A clinician covering for a colleague
+// can open a patient outside their care team for a few hours, with a reason.
+// Each grant is listed here for review. Read-only, like the rest of the page.
+const EmergencyGrants = () => {
+  const [grants, setGrants] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    api('/api/admin/emergency-access').then(d => setGrants(d.grants || [])).catch(e => setErr(e.message));
+  }, []);
+  return (
+    <div className="card">
+      <b>Emergency access</b>
+      <p className="mu" style={{ margin: '4px 0 10px' }}>
+        Clinicians who opened a patient outside their care team, and why. Each grant ends on its own.
+      </p>
+      {err && <div className="err">{err}</div>}
+      {!grants && !err && <div className="mu">Reading…</div>}
+      {grants && grants.length === 0 && <div className="mu">No one has used emergency access.</div>}
+      {grants && grants.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table>
+            <thead><tr><th>When ({TZ_LABEL})</th><th>Who</th><th>Patient</th><th>Reason</th><th>Ends</th></tr></thead>
+            <tbody>
+              {grants.map(g => (
+                <tr key={g.id}>
+                  <td className="mono">{fmtTs(g.grantedAt)}</td>
+                  <td>{g.userName || g.userId}</td>
+                  <td>{g.clientName || g.clientId}</td>
+                  <td>{g.reason}</td>
+                  <td className="mono">{g.live ? <span className="chip w">Open until {fmtTs(g.expiresAt)}</span> : fmtTs(g.expiresAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const App = () => {
   const [f, setF] = useState({ since: '', until: '', userId: '', patientId: '', limit: '200' });
   const [data, setData] = useState(null);
@@ -263,6 +303,8 @@ const App = () => {
         </div>
 
         {err && <div className="err">{err}</div>}
+
+        <EmergencyGrants />
 
         {data && (
           <p className="mu" style={{ marginBottom: 10 }}>

@@ -279,7 +279,9 @@ test('every /api/clinical route is registered with the matching guard (GET → r
       // licensed clinicians plus care coordinators, never a read-only case manager.
       // 2026-10-19: the clinical enrollment steps carry requireClinicalEnrollmentStep,
       // licensed clinicians plus managers and coordinators (office work).
-      assert.match(l, /requireClinicalWrite|requireClinicalDocumenter|requireAdmin|requireEnrollmentManager|requireBilling|requireOrderDestinationEditor|requireOrderAnnotator|requireAvsRecorder|requireProviderListEditor|requireTaskManager|requireClinicalEnrollmentStep/, `${method.toUpperCase()} route must use requireClinicalWrite (or requireAdmin / requireBilling / requireOrderDestinationEditor): ${l.slice(0, 90)}`);
+      // 2026-12-02: asking for emergency access carries requireEmergencyAccessRequester —
+      // a chart reader held to a care team (case managers included), never the office.
+      assert.match(l, /requireClinicalWrite|requireClinicalDocumenter|requireAdmin|requireEnrollmentManager|requireBilling|requireOrderDestinationEditor|requireOrderAnnotator|requireAvsRecorder|requireProviderListEditor|requireTaskManager|requireClinicalEnrollmentStep|requireEmergencyAccessRequester/, `${method.toUpperCase()} route must use requireClinicalWrite (or requireAdmin / requireBilling / requireOrderDestinationEditor): ${l.slice(0, 90)}`);
       assert.doesNotMatch(l, /requireClinicalRead/, l.slice(0, 90));
     }
   }

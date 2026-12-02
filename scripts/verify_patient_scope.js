@@ -30,6 +30,7 @@ const check = (label, ok, detail) => {
     { ...base, id: 'p-on', email: 'p-on@test.local', name: 'Provider On Team', role: 'user', accountType: 'provider', clinicalRole: 'provider', hasClinicalAccess: true },
     { ...base, id: 'p-off', email: 'p-off@test.local', name: 'Provider Off Team', role: 'user', accountType: 'provider', clinicalRole: 'provider', hasClinicalAccess: true },
     { ...base, id: 'cm-on', email: 'cm-on@test.local', name: 'Case Manager On Team', role: 'caseManager', accountType: 'lmsw', clinicalRole: 'lmsw', hasClinicalAccess: true },
+    { ...base, id: 'adm', email: 'adm@test.local', name: 'Super Admin', role: 'admin', accountType: 'admin' },
     { ...base, id: 'coord', email: 'coord@test.local', name: 'Care Coordinator', role: 'user', accountType: 'coordinator', isManager: true, clinicalRole: 'coordinator' },
     { ...base, id: 'p-clients', email: 'p-clients@test.local', name: 'Provider With Clients Grant', role: 'user', accountType: 'provider', clinicalRole: 'provider', hasClinicalAccess: true,
       moduleAccess: { granted: ['clients'], removed: [] } },
@@ -50,7 +51,7 @@ const check = (label, ok, detail) => {
   ]);
 
   const tok = {};
-  for (const id of ['p-on', 'p-off', 'cm-on', 'coord', 'p-clients']) {
+  for (const id of ['p-on', 'p-off', 'cm-on', 'coord', 'p-clients', 'adm']) {
     tok[id] = (await env.login(`${id}@test.local`, 'Scope-test-2026!')).token;
   }
   const ids = (r) => ((r.body && r.body.patients) || []).map(p => p.id).sort().join(',');
@@ -102,6 +103,38 @@ const check = (label, ok, detail) => {
     check('work queues leave out unassigned patients', r5.status === 200 && !JSON.stringify(r5.body).includes('c-other'), String(r5.status));
     const r6 = await env.call('GET', '/api/clinical/inbox', tok['p-off']);
     check('clinical inbox builds for a clinician with no patients', r6.status === 200 && !JSON.stringify(r6.body).includes('c-mine'), String(r6.status));
+  }
+
+  console.log('\nEmergency access (a covering clinician)');
+  {
+    const s1 = await env.call('GET', '/api/clinical/emergency-access/search?q=te', tok['p-on']);
+    check('a search under three letters is refused', s1.status === 400, String(s1.status));
+    const s2 = await env.call('GET', '/api/clinical/emergency-access/search?q=unassigned', tok['p-on']);
+    const found = ((s2.body && s2.body.patients) || []).map(p => p.id);
+    check('search finds the unassigned patient and not their own', found.includes('c-other') && !found.includes('c-mine'), String(found));
+    check('search returns names and dates of birth only', !JSON.stringify(s2.body).includes('careTeam'), '');
+    const r1 = await env.call('POST', '/api/clinical/emergency-access', tok['p-on'], { clientId: 'c-other', reason: 'cover' });
+    check('a grant without a real reason is refused', r1.status === 400 && r1.body.code === 'EMERGENCY_REASON_REQUIRED', `${r1.status}`);
+    const before = await env.call('GET', '/api/gfc/admin/enrollment/c-other', tok['p-on']);
+    check('still refused before the grant', before.status === 403, String(before.status));
+    const r2 = await env.call('POST', '/api/clinical/emergency-access', tok['p-on'], { clientId: 'c-other', reason: 'Covering today\'s visit for a colleague out sick' });
+    check('a grant with a reason is given', r2.status === 200 && r2.body.grant && r2.body.grant.live, `${r2.status}`);
+    const after = await env.call('GET', '/api/gfc/admin/enrollment/c-other', tok['p-on']);
+    check('the patient opens during the grant', after.status === 200, String(after.status));
+    const list = await env.call('GET', '/api/clinical/patients', tok['p-on']);
+    const row = ((list.body && list.body.patients) || []).find(p => p.id === 'c-other');
+    check('the patient list shows them, marked as emergency access', !!row && row.emergencyAccess === true, JSON.stringify(row || null).slice(0, 80));
+    const stillMine = ((list.body && list.body.patients) || []).find(p => p.id === 'c-mine');
+    check('their own patient is not marked emergency', !!stillMine && stillMine.emergencyAccess === false, '');
+    const other = await env.call('GET', '/api/gfc/admin/enrollment/c-other', tok['p-off']);
+    check('another clinician is still refused', other.status === 403, String(other.status));
+    const co = await env.call('POST', '/api/clinical/emergency-access', tok.coord, { clientId: 'c-other', reason: 'Covering today\'s visit for a colleague' });
+    check('the office is told it does not need emergency access', co.status === 409 && co.body.code === 'EMERGENCY_NOT_NEEDED', `${co.status}`);
+    const rev = await env.call('GET', '/api/admin/emergency-access', tok.adm);
+    const mineRow = ((rev.body && rev.body.grants) || []).find(g => g.clientId === 'c-other');
+    check('the Super Admin sees the grant with its reason', rev.status === 200 && !!mineRow && /colleague out sick/.test(mineRow.reason), String(rev.status));
+    const notAuditor = await env.call('GET', '/api/admin/emergency-access', tok['p-on']);
+    check('a clinician cannot read the review', notAuditor.status === 403, String(notAuditor.status));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

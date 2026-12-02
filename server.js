@@ -2730,6 +2730,12 @@ const authenticateToken = async (req, res, next) => {
       // some route forgets. A patient id that is not a client falls through to
       // the route's own 404. Refusals are logged: a pattern of them is worth
       // seeing in the audit log.
+      // Emergency access (owner, 2026-12-02): a scoped viewer's live grants
+      // ride on req.user, so every check below and every list downstream
+      // honours them exactly as they honour the care team.
+      if (patientScope.isScoped(req.user)) {
+        req.user.emergencyClientIds = patientScope.activeEmergencyClientIds(req.user.id, (await db.get('emergency_access_grants')) || []);
+      }
       const scopedClientId = req.params && req.params.clientId;
       if (scopedClientId && patientScope.isScoped(req.user)) {
         const target = users.find(u => u && String(u.id) === String(scopedClientId) && u.role === config.ROLES.CLIENT);
@@ -10903,7 +10909,11 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
       // Who may add the second signature an IHPC or LMSW-authored care plan
       // waits on (a provider or an LCSW). Served so the page offers the pad
       // only to someone the route will accept.
-      canCoSignCarePlan: clinicalRoles.canCoSignCarePlan(req.user)
+      canCoSignCarePlan: clinicalRoles.canCoSignCarePlan(req.user),
+      // Care team scope: this viewer sees only their own patients, and may ask
+      // for emergency access to another one. The office sees everyone.
+      careTeamScoped: patientScope.isScoped(req.user),
+      emergencyAccessHours: patientScope.EMERGENCY_ACCESS_HOURS
     },
     ...(await openemr.getStatus(req.user)), serverStartedAt: SERVER_STARTED_AT,
     // Session 4.4 deploy diagnostics: billing NPI (spec §2.5) + the caller's
@@ -10915,6 +10925,114 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
     // decides which keys actually reach a patient record.
     homeVisitFields: clinicalRepo.HOME_VISIT_FIELDS
   });
+});
+
+// ── EMERGENCY ACCESS (owner, 2026-12-02: "A & C") ──────────────────────────
+// A clinician or case manager covering for a colleague may open a patient who
+// is not on their care team. They find the patient by name (at least three
+// letters, a short list, nothing clinical), give a reason, and hold access for
+// patientScope.EMERGENCY_ACCESS_HOURS. Every search and grant is logged, the
+// Super Admin is emailed (no PHI) and sees each grant on the Audit Log page.
+// A grant ends on its own; the window is short so nothing needs revoking. The
+// office never needs this: they see everyone.
+const EMERGENCY_SEARCH_LIMIT = 10;
+// Asking for emergency access is a request for a READ, so the people who may
+// ask are the people who read charts (case managers included), and only those
+// held to a care team: the office already sees everyone.
+const requireEmergencyAccessRequester = (req, res, next) => {
+  if (!patientRead.canClinicalRead(req.user)) return res.status(403).json({ error: 'Clinical access required.', code: 'CLINICAL_ONLY' });
+  if (patientScope.isScoped(req.user)) return next();
+  return res.status(409).json({ error: 'You already see every patient, so emergency access is not needed.', code: 'EMERGENCY_NOT_NEEDED' });
+};
+const publicEmergencyGrant = (g, now = Date.now()) => g && ({
+  id: g.id, userId: g.userId, userName: g.userName, clientId: g.clientId, clientName: g.clientName,
+  reason: g.reason, grantedAt: g.grantedAt, expiresAt: g.expiresAt,
+  live: patientScope.grantIsLive(g, now)
+});
+
+// Find a patient outside your care team. Names and dates of birth only.
+app.get('/api/clinical/emergency-access/search', authenticateToken, requireClinicalRead, requireEmergencyAccessRequester, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').toLowerCase().trim();
+    if (q.length < 3) return res.status(400).json({ error: 'Type at least three letters of the patient\'s name.', code: 'EMERGENCY_SEARCH_SHORT' });
+    const users = await getUsers();
+    const matches = users
+      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine))
+      .filter(u => !patientScope.canSeePatient(req.user, u))
+      .filter(u => String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+      .slice(0, EMERGENCY_SEARCH_LIMIT)
+      .map(u => ({ id: u.id, name: u.name, dob: (u.intake && u.intake.dob) || u.dob || null }));
+    await logActivity(req.user.id, req.user.name || req.user.email, 'emergency_access_search', 'client', null, { matches: matches.length });
+    res.json({ patients: matches, hours: patientScope.EMERGENCY_ACCESS_HOURS });
+  } catch (error) {
+    console.error('Emergency access search error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Your own live grants, so the page can say whose chart you hold and until when.
+app.get('/api/clinical/emergency-access', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const now = Date.now();
+    const grants = ((await db.get('emergency_access_grants')) || [])
+      .filter(g => String(g.userId) === String(req.user.id) && patientScope.grantIsLive(g, now))
+      .map(g => publicEmergencyGrant(g, now));
+    res.json({ grants, hours: patientScope.EMERGENCY_ACCESS_HOURS });
+  } catch (error) {
+    console.error('Emergency access list error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+app.post('/api/clinical/emergency-access', authenticateToken, requireEmergencyAccessRequester, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const reasonErr = patientScope.emergencyReasonError(body.reason);
+    if (reasonErr) return res.status(400).json({ error: reasonErr, code: 'EMERGENCY_REASON_REQUIRED' });
+    const users = await getUsers();
+    const client = users.find(u => u && String(u.id) === String(body.clientId) && u.role === config.ROLES.CLIENT);
+    if (!client) return res.status(404).json({ error: 'Patient not found.', code: 'PATIENT_NOT_FOUND' });
+    if (patientScope.canSeePatient(req.user, client)) {
+      return res.status(409).json({ error: 'You can already open this patient.', code: 'EMERGENCY_NOT_NEEDED' });
+    }
+    const grant = patientScope.buildEmergencyGrant({ id: uuidv4(), user: req.user, client, reason: body.reason });
+    const grants = (await db.get('emergency_access_grants')) || [];
+    grants.push(grant);
+    await db.set('emergency_access_grants', grants);
+    // The audit row names the grant, never the reason text: the reason lives
+    // on the grant, where the review screen reads it.
+    await logActivity(req.user.id, req.user.name || req.user.email, 'emergency_access_granted', 'client', client.id,
+      { grantId: grant.id, expiresAt: grant.expiresAt });
+    try {
+      const admins = users.filter(u => u.role === config.ROLES.ADMIN && u.email && u.accountStatus !== 'inactive');
+      for (const admin of admins) {
+        await queueNotification('emergency_access_granted', admin.id, admin.email, admin.name, {
+          subject: 'Emergency access to a patient chart was used',
+          body: `${req.user.name || req.user.email} used emergency access to open a patient who is not on their care team. Review the reason on the Audit Log page.`,
+          ctaUrl: '/audit', ctaLabel: 'Open the Audit Log'
+        }, { relatedEntityId: `${grant.id}:emergency`, relatedEntityType: 'client', createdBy: req.user.id });
+      }
+    } catch (err) { console.error('Emergency access notice failed:', err.message); }
+    res.json({ grant: publicEmergencyGrant(grant) });
+  } catch (error) {
+    console.error('Emergency access grant error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// The review: every grant, newest first, for whoever reads the Audit Log.
+app.get('/api/admin/emergency-access', authenticateToken, requireAuditReader, async (req, res) => {
+  try {
+    const now = Date.now();
+    const grants = ((await db.get('emergency_access_grants')) || [])
+      .slice().sort((a, b) => String(b.grantedAt).localeCompare(String(a.grantedAt)))
+      .slice(0, 500).map(g => publicEmergencyGrant(g, now));
+    res.json({ grants });
+  } catch (error) {
+    console.error('Emergency access review error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
 // GET /api/clinical/patients — IHPC/both clients with link + activation state.
@@ -10951,7 +11069,11 @@ app.get('/api/clinical/patients', authenticateToken, requireClinicalRead, async 
         usualLocation: u.usualLocation || null,
         initialVisitAt: (u.clinicalInitialVisit && u.clinicalInitialVisit.at) || null,
         carePlanVersion: (u.carePlan && u.carePlan.version) || null,
-        activatedAt: (u.clinicalEnrollment && u.clinicalEnrollment.activatedAt) || null
+        activatedAt: (u.clinicalEnrollment && u.clinicalEnrollment.activatedAt) || null,
+        // Reached through emergency access, not the care team: the list says so.
+        emergencyAccess: patientScope.isScoped(req.user)
+          && !patientScope.careTeamIds(u).includes(String(req.user.id))
+          && patientScope.hasEmergencyAccess(req.user, u)
       }))
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
     res.json({ patients: rows, emrConfigured: openemr.isConfigured() });
