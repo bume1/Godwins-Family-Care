@@ -1314,6 +1314,12 @@ const App = () => {
   const [canRecordAvail, setCanRecordAvail] = useState(false);
   const [availRoster, setAvailRoster] = useState([]);
   const [rec, setRec] = useState({ caregiverId: '', effectiveFrom: '', day: 'Mon', start: '09:00', end: '17:00', note: '' });
+  // Availability comes from every staff member (owner, 2026-12-02), so the
+  // office filters the list by group and by W-2 or contractor.
+  const [availGroup, setAvailGroup] = useState('all');
+  const [availEmp, setAvailEmp] = useState('all');
+  const [availCurrentOnly, setAvailCurrentOnly] = useState(true);
+  const [plannedView, setPlannedView] = useState(null);
   const [changeRequests, setChangeRequests] = useState([]);
   const [timeLogs, setTimeLogs] = useState([]);
   const [totals, setTotals] = useState({ hours: null });
@@ -1357,7 +1363,7 @@ const App = () => {
   const [denied, setDenied] = useState(false);
 
   const refresh = useCallback(async () => {
-    const [r, s, q, a, t, c, ar, adj] = await Promise.all([
+    const [r, s, q, a, t, c, ar, adj, ph] = await Promise.all([
       // A CARE COORDINATOR IS REFUSED THIS ONE, on purpose: it carries the
       // client roster with geofence coordinates. They still need a screen to
       // record availability on, so a 403 here is not the end of the page — it
@@ -1370,7 +1376,8 @@ const App = () => {
       api(`/api/scheduling/time-logs?from=${from}&to=${to}${flaggedOnly ? '&flagged=true' : ''}`).catch(() => ({ timeLogs: [] })),
       api('/api/scheduling/change-requests').catch(() => ({ requests: [] })),
       api('/api/scheduling/availability/caregivers').catch(() => ({ caregivers: [] })),
-      api('/api/scheduling/adjustment-requests').catch(() => ({ requests: [], canDecide: false }))
+      api('/api/scheduling/adjustment-requests').catch(() => ({ requests: [], canDecide: false })),
+      api('/api/scheduling/planned-hours/office').catch(() => null)
     ]);
     const roster0 = r || { caregivers: [], clients: [], access: null };
     setRoster(roster0);
@@ -1379,6 +1386,7 @@ const App = () => {
     if (r && r.access) setAccess(r.access);
     else setAccess({ manageSchedule: false, managePay: false, manageLocations: false, availabilityOnly: true });
     setAvailRoster((ar && ar.caregivers) || []);
+    setPlannedView(ph);
     setShifts(s.shifts || []);
     setRequests(q.shiftRequests || []);
     setAvailability(a.availability || []);
@@ -1852,16 +1860,16 @@ const App = () => {
 
         {shownTab === 'availability' && canRecordAvail && (
           <div className="card">
-            <h2>Record a change for a caregiver</h2>
+            <h2>Record a change for a staff member</h2>
             <p className="sub">
-              For a change phoned in to the office. It is filed as <b>the caregiver's own availability</b> with
-              your name beside it as the person who recorded it, so they can see it and correct it if you
-              misheard. Nothing you enter here touches a shift they already hold — to move or release one of
-              those, use the shift itself.
+              For a change phoned in to the office, from a caregiver, provider, office staff member or contractor.
+              It is filed as <b>their own availability</b> with your name beside it as the person who recorded it,
+              so they can see it and correct it if you misheard. Nothing you enter here touches a shift or visit
+              already booked; move those on the shift or visit itself.
             </p>
             <div className="btns" style={{ flexWrap: 'wrap' }}>
               <select value={rec.caregiverId} onChange={e => setRec({ ...rec, caregiverId: e.target.value })} style={{ minWidth: 220 }}>
-                <option value="">Which caregiver…</option>
+                <option value="">Which staff member…</option>
                 {availRoster.map(c => (
                   <option key={c.id} value={c.id}>{c.name}{c.licenseLabel ? ` — ${c.licenseLabel}` : ''}</option>
                 ))}
@@ -1893,7 +1901,7 @@ const App = () => {
                   });
                   if (r) {
                     setRec({ ...rec, effectiveFrom: '', note: '' });
-                    setOk('Recorded. The caregiver sees it as recorded by you.');
+                    setOk('Recorded. They see it as recorded by you.');
                     await refresh();
                   }
                 }}>Record Availability</button>
@@ -1910,13 +1918,37 @@ const App = () => {
                 : 'Availability is submitted ahead of time.'}
               {' '}Post schedules from the one in force.
             </p>
-            {availability.length === 0
-              ? <Empty icon="calendar-plus">Nothing submitted yet.</Empty>
-              : availability.map(a => (
+            <div className="btns" style={{ flexWrap: 'wrap' }} data-avail-filters>
+              <select value={availGroup} onChange={e => setAvailGroup(e.target.value)} aria-label="Group">
+                <option value="all">Everyone</option>
+                <option value="caregiver">Caregivers</option>
+                <option value="clinician">Providers and clinicians</option>
+                <option value="office">Office team and liaisons</option>
+              </select>
+              <select value={availEmp} onChange={e => setAvailEmp(e.target.value)} aria-label="Employment">
+                <option value="all">W-2 and contractors</option>
+                <option value="w2">W-2 only</option>
+                <option value="contractor">Contractors only (1099 and hybrid)</option>
+              </select>
+              <select value={availCurrentOnly ? 'current' : 'all'} onChange={e => setAvailCurrentOnly(e.target.value === 'current')} aria-label="Which submissions">
+                <option value="current">In force only</option>
+                <option value="all">Every submission, superseded included</option>
+              </select>
+            </div>
+            {(() => {
+              const shown = availability.filter(a =>
+                (availGroup === 'all' || a.staffGroup === availGroup) &&
+                (availEmp === 'all' || (availEmp === 'w2' ? a.employment === 'w2' : a.employment === 'contractor' || a.employment === 'hybrid')) &&
+                (!availCurrentOnly || a.current));
+              return shown.length === 0
+              ? <Empty icon="calendar-plus">{availability.length === 0 ? 'Nothing submitted yet.' : 'Nothing matches these filters.'}</Empty>
+              : shown.map(a => (
                 <div className="row" style={{ display: 'block' }} key={a.id}>
                   <div>
                     <b>{a.caregiverName || 'Unknown staff member'}</b>
-                    {a.licenseLevel && <span className="mu"> · {a.licenseLevel}</span>}
+                    {a.staffType && <span className="mu"> · {a.staffType}</span>}
+                    {a.licenseLevel && a.staffGroup === 'caregiver' && !String(a.staffType || '').includes(String(a.licenseLevel).toUpperCase()) && <span className="mu"> · {a.licenseLevel}</span>}
+                    {(a.employment === 'contractor' || a.employment === 'hybrid') && <span className="chip"> {a.employment === 'hybrid' ? 'Hybrid' : 'Contractor'}</span>}
                     <span className="mu"> · starts {fmtPlainDate(a.effectiveFrom)}</span>
                     {' '}<span className={`chip ${a.status === 'reviewed' ? 'confirmed' : 'open'}`}>{titleize(a.status)}</span>
                     {/* Which row to schedule from. Availability is append-only,
@@ -1951,7 +1983,44 @@ const App = () => {
                     </div>
                   )}
                 </div>
-              ))}
+              )); })()}
+          </div>
+        )}
+
+        {/* Contractors' planned hours by week (owner, 2026-12-02). Moved here
+            from Payroll: it is planning information and belongs beside
+            availability. Pay never reads it. */}
+        {shownTab === 'availability' && plannedView && (
+          <div className="card" data-planned-hours>
+            <h2>Planned hours by week</h2>
+            <p className="sub">Contractors' estimates for this week and the next three, beside their availability above.</p>
+            {(() => {
+              const wk = (ymd) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+              const people = [...new Map(plannedView.entries.map(x => [x.userId, x])).values()];
+              if (people.length === 0) return <Empty icon="calendar-plus">No contractor has entered planned hours for the next four weeks.</Empty>;
+              return (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+                    <thead><tr>
+                      <th style={{ textAlign: 'left', padding: '6px 10px 6px 0' }}>Contractor</th>
+                      {plannedView.weeks.map(w => <th key={w} style={{ textAlign: 'left', padding: '6px 10px 6px 0' }}>Week of {wk(w)}</th>)}
+                    </tr></thead>
+                    <tbody>{people.map(p => (
+                      <tr key={p.userId} style={{ borderTop: '1px solid #eee' }}>
+                        <td style={{ padding: '6px 10px 6px 0' }}><b>{p.name}</b>{p.staffType ? <div className="mu">{p.staffType}</div> : null}</td>
+                        {plannedView.weeks.map(w => {
+                          const x = plannedView.entries.find(y => y.userId === p.userId && y.weekStart === w);
+                          return <td key={w} style={{ padding: '6px 10px 6px 0', verticalAlign: 'top' }}>
+                            {x ? <span>{x.hours} h</span> : <span className="mu">—</span>}
+                            {x && x.note ? <div className="mu">{x.note}</div> : null}
+                          </td>;
+                        })}
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </div>
         )}
 

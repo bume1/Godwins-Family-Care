@@ -1,0 +1,161 @@
+'use strict';
+// Availability from every staff member, in one place (owner, 2026-12-02):
+// "availability to come from not just caregivers, but also providers and
+// contractors ... W-2 employees and contractors ... in the same availability
+// area". And the contractors' planned hours by week moved out of Payroll into
+// that same Scheduling area.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const bodyParser = require('body-parser');
+const http = require('node:http');
+
+const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const plus = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+
+const USERS = [
+  { id: 'adm', email: 'a@g.test', name: 'GFC Admin', role: 'admin', accountType: 'admin' },
+  { id: 'cg', email: 'c@g.test', name: 'Tasha Green', role: 'vendor', accountType: 'caregiver', licenseLevel: 'cna', employmentType: 'W2' },
+  { id: 'np', email: 'n@g.test', name: 'Dr Contract', role: 'user', accountType: 'provider', clinicalRole: 'provider', hasClinicalAccess: true, employmentType: '1099' },
+  { id: 'li', email: 'l@g.test', name: 'Lia Liaison', role: 'liaison', accountType: 'liaison', employmentType: 'W2' },
+  { id: 'lc', email: 'k@g.test', name: 'Lee Contractor', role: 'liaison', accountType: 'liaison', employmentType: '1099' },
+  { id: 'cl', email: 'p@g.test', name: 'A Client', role: 'client', accountType: 'client' }
+];
+
+function harness(users = USERS) {
+  const store = new Map();
+  const db = {
+    get: async k => (store.has(k) ? JSON.parse(JSON.stringify(store.get(k))) : null),
+    set: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); }
+  };
+  const app = express();
+  app.use(bodyParser.json());
+  app.use(require('../routes/scheduling')({
+    db, config: require('../config'),
+    logActivity: async () => {}, queueNotification: async () => ({ id: 'n' }),
+    getUsers: async () => JSON.parse(JSON.stringify(users)),
+    invalidateUsersCache: () => {},
+    authenticateToken: (req, res, next) => {
+      const u = users.find(x => x.id === req.headers['x-as']);
+      if (!u) return res.status(401).json({ error: 'no' });
+      req.user = JSON.parse(JSON.stringify(u));
+      next();
+    },
+    uuidv4: () => `id-${Math.random().toString(36).slice(2, 10)}`
+  }));
+  return { app, db };
+}
+
+const call = (app, method, url, as, body) => new Promise((resolve, reject) => {
+  const srv = http.createServer(app).listen(0, () => {
+    const data = body ? JSON.stringify(body) : null;
+    const req = http.request({ port: srv.address().port, path: url, method,
+      headers: Object.assign({ 'x-as': as }, data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) }, (res) => {
+      let b = ''; res.on('data', c => b += c);
+      res.on('end', () => { srv.close(); resolve({ status: res.statusCode, body: b ? JSON.parse(b) : null }); });
+    });
+    req.on('error', e => { srv.close(); reject(e); });
+    if (data) req.write(data);
+    req.end();
+  });
+});
+
+const AVAIL = { effectiveFrom: plus(20), windows: [{ day: 'Tue', start: '08:00', end: '12:00' }], note: 'Mornings only' };
+
+test('a W-2 liaison submits availability AND reads it back (the read used to refuse non-clinicians)', async () => {
+  const h = harness();
+  const post = await call(h.app, 'POST', '/api/scheduling/availability', 'li', AVAIL);
+  assert.equal(post.status, 200);
+  const get = await call(h.app, 'GET', '/api/scheduling/availability', 'li');
+  assert.equal(get.status, 200, 'their own submission must be readable');
+  assert.equal(get.body.availability.length, 1);
+  assert.equal(get.body.availability[0].note, 'Mornings only');
+  assert.equal(get.body.plannedHours.eligible, false, 'W-2 staff do not keep planned hours');
+});
+
+test('a client still has no availability', async () => {
+  const h = harness();
+  assert.equal((await call(h.app, 'GET', '/api/scheduling/availability', 'cl')).status, 403);
+  assert.equal((await call(h.app, 'POST', '/api/scheduling/availability', 'cl', AVAIL)).status, 403);
+  assert.equal((await call(h.app, 'GET', '/api/scheduling/planned-hours', 'cl')).status, 403);
+});
+
+test('the office list carries each person\'s group and W-2 or contractor, so it can be filtered', async () => {
+  const h = harness();
+  for (const who of ['cg', 'np', 'li', 'lc']) {
+    assert.equal((await call(h.app, 'POST', '/api/scheduling/availability', who, AVAIL)).status, 200, who);
+  }
+  const r = await call(h.app, 'GET', '/api/scheduling/availability?scope=all', 'adm');
+  const by = Object.fromEntries(r.body.availability.map(a => [a.caregiverId || a.caregiverName, a]));
+  const find = (name) => r.body.availability.find(a => a.caregiverName === name);
+  assert.equal(find('Tasha Green').staffGroup, 'caregiver');
+  assert.equal(find('Tasha Green').employment, 'w2');
+  assert.equal(find('Dr Contract').staffGroup, 'clinician');
+  assert.equal(find('Dr Contract').employment, 'contractor');
+  assert.equal(find('Lia Liaison').staffGroup, 'office');
+  assert.equal(find('Lee Contractor').employment, 'contractor');
+  assert.ok(by);
+});
+
+test('the office can record a change for anyone who keeps availability, not only caregivers', async () => {
+  const h = harness();
+  const roster = await call(h.app, 'GET', '/api/scheduling/availability/caregivers', 'adm');
+  const ids = roster.body.caregivers.map(c => c.id);
+  for (const id of ['cg', 'np', 'li', 'lc', 'adm']) assert.ok(ids.includes(id), `${id} should be listed`);
+  assert.ok(!ids.includes('cl'), 'never a client');
+  const lc = roster.body.caregivers.find(c => c.id === 'lc');
+  assert.equal(lc.employment, 'contractor');
+  assert.deepEqual(Object.keys(lc).sort(), ['employment', 'id', 'licenseLabel', 'name', 'staffGroup'], 'still an allow-list of fields');
+  const rec = await call(h.app, 'POST', '/api/scheduling/availability', 'adm', Object.assign({ caregiverId: 'lc' }, AVAIL));
+  assert.equal(rec.status, 200);
+  assert.equal(rec.body.availability.enteredOnBehalf, true);
+});
+
+test('planned hours: a contractor keeps them in Scheduling; W-2 staff are refused', async () => {
+  const h = harness();
+  const g = await call(h.app, 'GET', '/api/scheduling/planned-hours', 'lc');
+  assert.equal(g.status, 200);
+  assert.equal(g.body.eligible, true);
+  assert.equal(g.body.weeks.length, 4);
+  const wk = g.body.weeks[1].weekStart;
+  const put = await call(h.app, 'PUT', '/api/scheduling/planned-hours', 'lc', { weekStart: wk, hours: '12.5', note: 'Tue and Thu' });
+  assert.equal(put.status, 200);
+  const back = await call(h.app, 'GET', '/api/scheduling/planned-hours', 'lc');
+  assert.equal(back.body.weeks[1].hours, 12.5);
+  assert.equal(back.body.weeks[1].note, 'Tue and Thu');
+  // The office reads it on the Availability tab.
+  const office = await call(h.app, 'GET', '/api/scheduling/planned-hours/office', 'adm');
+  assert.equal(office.status, 200);
+  assert.equal(office.body.entries.length, 1);
+  assert.equal(office.body.entries[0].name, 'Lee Contractor');
+  // Only the office reads everyone's.
+  assert.equal((await call(h.app, 'GET', '/api/scheduling/planned-hours/office', 'lc')).status, 403);
+  // W-2 staff are refused the write.
+  assert.equal((await call(h.app, 'PUT', '/api/scheduling/planned-hours', 'li', { weekStart: wk, hours: 5 })).status, 403);
+  // Emptying both clears the week.
+  await call(h.app, 'PUT', '/api/scheduling/planned-hours', 'lc', { weekStart: wk, hours: '', note: '' });
+  assert.equal((await call(h.app, 'GET', '/api/scheduling/planned-hours', 'lc')).body.weeks[1].hours, null);
+  // A week outside the four is refused.
+  assert.equal((await call(h.app, 'PUT', '/api/scheduling/planned-hours', 'lc', { weekStart: '2020-01-06', hours: 4 })).status, 400);
+});
+
+test('planned hours live in Scheduling, never Payroll, and pay never reads them', () => {
+  for (const f of ['routes/payroll.js', 'payrollEngine.js', 'public/payroll.html', 'public/my-pay.js']) {
+    const src = read(f);
+    assert.ok(!/planned[_-]hours|PlannedHours/i.test(src), `${f} must not carry planned hours`);
+  }
+  assert.match(read('routes/scheduling.js'), /router\.put\('\/api\/scheduling\/planned-hours', authenticateToken, requireAvailabilityStaff/);
+  assert.match(read('dataMigration.js'), /key: 'planned_hours'/);
+});
+
+test('the shared availability form shows planned hours, with no disclaimer wording', () => {
+  const src = read('public/components/caregiver-schedule.js');
+  assert.match(src, /Planned hours by week/);
+  assert.match(src, /\/api\/scheduling\/planned-hours/);
+  assert.ok(!/set your own hours|not a schedule|does not change your pay/i.test(src), 'no disclaimer the owner did not ask for');
+  const page = read('public/scheduling.html');
+  assert.match(page, /\/api\/scheduling\/planned-hours\/office/);
+  assert.match(page, /Contractors only/);
+});

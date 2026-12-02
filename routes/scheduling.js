@@ -179,6 +179,26 @@ module.exports = function createSchedulingRoutes(deps) {
   // A non-caregiver row never makes anyone eligible for a shift.
   const AVAILABILITY_STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'liaison']);
   const mayHaveAvailability = (u) => isSchedulable(u) || AVAILABILITY_STAFF_TYPES.includes(accountTypes.accountTypeOf(u));
+  // Anyone who keeps availability may read their own and keep planned hours
+  // (owner, 2026-12-02: availability comes from every W-2 employee, provider
+  // and contractor, in one place). Middleware so the route sweep sees it.
+  const requireAvailabilityStaff = (req, res, next) => (mayHaveAvailability(req.user) ? next()
+    : res.status(403).json({ error: 'Availability is for GFC staff.', code: 'SCHEDULING_STAFF_ONLY' }));
+  // A contractor (1099, or the contractor side of a hybrid). Read from the
+  // user record's employmentType, the one source payroll also reads.
+  const isContractorUser = (u) => !!u && ['1099', 'HYBRID'].includes(u.employmentType);
+  // Which group a person sits in on the office's availability list, so the
+  // office can filter it. A caregiver, a clinician or the office team; the
+  // contractor/W-2 split is its own field because a 1099 provider is both.
+  const CLINICAL_GROUP_TYPES = ['provider', 'rn', 'lcsw', 'lmsw'];
+  const staffGroupOf = (u) => {
+    if (!u) return 'office';
+    if (cg.isCaregiver(u)) return 'caregiver';
+    if (CLINICAL_GROUP_TYPES.includes(accountTypes.accountTypeOf(u)) || u.hasClinicalAccess) return 'clinician';
+    return 'office';
+  };
+  const employmentOf = (u) => (u && u.employmentType === '1099' ? 'contractor'
+    : u && u.employmentType === 'HYBRID' ? 'hybrid' : 'w2');
   async function tickLiaisonAvailability(subject, actor) {
     const T = require('../onboarding/track');
     const recs = (await db.get('onboarding_records')) || [];
@@ -428,7 +448,7 @@ module.exports = function createSchedulingRoutes(deps) {
   router.get('/api/scheduling/availability', authenticateToken, async (req, res) => {
     try {
       const officeWide = isScheduleManager(req.user) || isAvailabilityRecorder(req.user);
-      if (!officeWide && !isSchedulable(req.user)) {
+      if (!officeWide && !mayHaveAvailability(req.user)) {
         return res.status(403).json({ error: 'Caregiver or clinical access required.', code: 'SCHEDULING_STAFF_ONLY' });
       }
       // OWN ROWS BY DEFAULT, FOR EVERYONE (owner report, 2026-11-09). The same
@@ -473,6 +493,9 @@ module.exports = function createSchedulingRoutes(deps) {
         out.caregiverName = (u && u.name) || r.caregiver_name || (u && u.email) || 'Unknown staff member';
         out.licenseLevel = (u && u.licenseLevel) || r.license_level || null;
         out.role = (u && u.role) || null;
+        out.staffType = u ? accountTypes.accountTypeLabel(u) : null;
+        out.staffGroup = staffGroupOf(u);
+        out.employment = employmentOf(u);
         return out;
       };
       res.json({
@@ -489,7 +512,9 @@ module.exports = function createSchedulingRoutes(deps) {
           leadDays: sched.AVAILABILITY_LEAD_DAYS,
           changeLeadDays: sched.AVAILABILITY_CHANGE_LEAD_DAYS
         },
-        access: { recordForOthers: isAvailabilityRecorder(req.user) }
+        access: { recordForOthers: isAvailabilityRecorder(req.user) },
+        // Whether this person keeps weekly planned hours beside it (contractors).
+        plannedHours: { eligible: isContractorUser(req.user) }
       });
     } catch (error) {
       console.error('Availability list error:', error);
@@ -509,10 +534,17 @@ module.exports = function createSchedulingRoutes(deps) {
     try {
       const users = await getUsers();
       res.json({
-        caregivers: users.filter(isSchedulable).map(u => ({
+        // Every staff member who keeps availability (owner, 2026-12-02), not
+        // only caregivers and clinicians: the office team, liaisons and
+        // contractors call in changes too. Still an allow-list of fields.
+        caregivers: users.filter(u => u && u.accountStatus !== 'inactive' && mayHaveAvailability(u)).map(u => ({
           id: u.id,
           name: u.name || u.email,
-          licenseLabel: cg.LICENSE_LABELS[cg.normalizeLevel(u.licenseLevel)] || null
+          licenseLabel: cg.isCaregiver(u)
+            ? (cg.LICENSE_LABELS[cg.normalizeLevel(u.licenseLevel)] || 'Caregiver')
+            : (accountTypes.accountTypeLabel(u) || null),
+          staffGroup: staffGroupOf(u),
+          employment: employmentOf(u)
         })).sort((a, b) => String(a.name).localeCompare(String(b.name)))
       });
     } catch (error) {
@@ -535,6 +567,71 @@ module.exports = function createSchedulingRoutes(deps) {
       res.json({ availability: publicAvailability(rows[idx]) });
     } catch (error) {
       console.error('Availability review error:', error);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  // ==========================================================================
+  // PLANNED HOURS BY WEEK (owner, 2026-12-02)
+  // A contractor's estimate of the hours they plan to work this week and the
+  // next three. It sits beside availability, in Scheduling, because it is
+  // planning information; it was first built under Payroll and moved here on
+  // the owner's instruction. Pay never reads it (pay comes from Apploye and
+  // the approved invoice), and a test fails if a payroll file reads it.
+  // ==========================================================================
+  const plannedHours = require('../plannedHours');
+  const PLANNED_HOURS = 'planned_hours';
+  const todayGa = () => sched.csvLocalDate(nowIso()) || nowIso().slice(0, 10);   // Georgia's date
+
+  router.get('/api/scheduling/planned-hours', authenticateToken, requireAvailabilityStaff, async (req, res) => {
+    try {
+      if (!isContractorUser(req.user)) return res.json({ eligible: false, weeks: [] });
+      const mine = (await readRows(PLANNED_HOURS)).filter(x => String(x.userId) === String(req.user.id));
+      const weeks = plannedHours.weeksFrom(todayGa()).map(w => {
+        const e = mine.find(x => x.weekStart === w);
+        return { weekStart: w, hours: e ? e.hours : null, note: e ? e.note : null, updatedAt: e ? e.updatedAt : null };
+      });
+      res.json({ eligible: true, weeks, maxHours: plannedHours.MAX_HOURS });
+    } catch (error) {
+      console.error('Planned hours read error:', error);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  router.put('/api/scheduling/planned-hours', authenticateToken, requireAvailabilityStaff, async (req, res) => {
+    try {
+      if (!isContractorUser(req.user)) {
+        return res.status(403).json({ error: 'Planned hours by week are for contractors.', code: 'PH_NOT_CONTRACTOR' });
+      }
+      const n = plannedHours.normalizeEntry(req.body, todayGa());
+      if (n.error) return res.status(400).json(n);
+      const all = await readRows(PLANNED_HOURS);
+      const keep = all.filter(x => !(String(x.userId) === String(req.user.id) && x.weekStart === n.weekStart));
+      if (!n.clear) keep.push({ userId: String(req.user.id), weekStart: n.weekStart, hours: n.hours, note: n.note, updatedAt: nowIso() });
+      await db.set(PLANNED_HOURS, keep);
+      // Records that a week was set or cleared, never the hours or the note.
+      await logActivity(req.user.id, req.user.name || req.user.email, n.clear ? 'planned_hours_cleared' : 'planned_hours_set', 'planned_hours', n.weekStart, {});
+      res.json({ ok: true, weekStart: n.weekStart, cleared: !!n.clear });
+    } catch (error) {
+      console.error('Planned hours save error:', error);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  // The office's read, on the Availability tab: every contractor with a plan
+  // for this week or the next three.
+  router.get('/api/scheduling/planned-hours/office', authenticateToken, requireAvailabilityOffice, async (req, res) => {
+    try {
+      const weeks = plannedHours.weeksFrom(todayGa());
+      const users = new Map(((await getUsers()) || []).filter(Boolean).map(u => [String(u.id), u]));
+      const entries = (await readRows(PLANNED_HOURS)).filter(x => weeks.includes(x.weekStart)).map(x => {
+        const u = users.get(String(x.userId));
+        return { userId: x.userId, name: (u && (u.name || u.email)) || 'Former staff', staffType: u ? accountTypes.accountTypeLabel(u) : null,
+          weekStart: x.weekStart, hours: x.hours, note: x.note, updatedAt: x.updatedAt };
+      }).sort((a, b) => a.name.localeCompare(b.name) || a.weekStart.localeCompare(b.weekStart));
+      res.json({ weeks, entries });
+    } catch (error) {
+      console.error('Planned hours office read error:', error);
       res.status(500).json({ error: 'Server error' });
     }
   });
