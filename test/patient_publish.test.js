@@ -136,7 +136,11 @@ const build = (opts = {}) => {
     // T1: the two video-room pointer readers. Thin store readers in server.js,
     // injected here the same way `loadRows` is, so the lifted publish and join
     // code runs against the harness store rather than a stub of itself.
-    'loadVideoLinks', 'videoLinkFor'];
+    'loadVideoLinks', 'videoLinkFor',
+    // Care team scope (2026-12-02): the acknowledge route asks it first. The
+    // harness viewer is on the team; the rule itself is tested in
+    // test/care_team_patient_scope.test.js and scripts/verify_patient_scope.js.
+    'refuseOutsideCareTeam'];
   // eslint-disable-next-line no-new-func
   const mk = new Function(...names, `
     ${actorSrc}
@@ -159,7 +163,8 @@ const build = (opts = {}) => {
     async (rows) => rows.map(r => clinicalRepo.summarizeAppointmentRow(r, r.__linked || null, opts.now || new Date())),
     { ROLES: { CLIENT: 'client' } },
     async () => (await db.get('appointment_video_links')) || [],
-    (rows, eid) => (rows || []).find(r => r && String(r.eid) === String(eid)) || null);
+    (rows, eid) => (rows || []).find(r => r && String(r.eid) === String(eid)) || null,
+    async () => false);
   const clinician = (fn) => async (...args) => { mode.clinician = true; try { return await fn(...args); } finally { mode.clinician = false; } };
   return { store, db, arm, loadRows, notices, patientNotices, activity, openemr, openemrTouched, handlers, drive, ...fns,
     receiveClinicalResult: clinician(fns.receiveClinicalResult) };

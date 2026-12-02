@@ -91,6 +91,7 @@ const addOnRules = require('./addOnRules');       // Phase 4.2: add-on codes and
 const dxSuggestion = require('./dxSuggestion');   // Phase 4.1: diagnosis wording from the note; OpenEMR supplies the codes
 const billableCodes = require('./billableCodes');         // gfc_billable_codes, the NCCI loader's code universe (2026-11-04)           // OpenEMR-owned CPT/HCPCS catalog cache (2026-10-28)
 const accountTypes = require('./accountTypes');   // one account type sets role, manager flag and clinical role (owner, 2026-10-15)
+const patientScope = require('./patientScope');   // care team scope: staff see only their assigned patients (owner, 2026-12-02)
 const salesPortal = require('./salesPortal');   // the Sales Portal's content, moved off the website (owner, 2026-11-23)
 const userFinancial = require('./userFinancialFields');   // the user fields that move money (owner, 2026-11-03)
 const impersonation = require('./impersonation');      // "View as" for the Super Admin (2026-10-12)
@@ -2719,6 +2720,30 @@ const authenticateToken = async (req, res, next) => {
         const blocked = impersonation.blockedAction(req.method, req.path);
         if (blocked) {
           return res.status(403).json({ error: `You are viewing as ${req.user.name || req.user.email}. ${blocked.what.charAt(0).toUpperCase() + blocked.what.slice(1)} is turned off in "View as", because it would sign or change something in their name.`, code: 'ACTING_AS_BLOCKED', action: blocked.what });
+        }
+      }
+      // CARE TEAM SCOPE (owner, 2026-12-02; patientScope.js). Every route that
+      // names a patient as :clientId runs through here, so a clinician or case
+      // manager reaches only the patients whose care team names them, on every
+      // route that exists now and every one added later. Enforced HERE rather
+      // than in each route because a check each route must remember is a check
+      // some route forgets. A patient id that is not a client falls through to
+      // the route's own 404. Refusals are logged: a pattern of them is worth
+      // seeing in the audit log.
+      // Emergency access (owner, 2026-12-02): a scoped viewer's live grants
+      // ride on req.user, so every check below and every list downstream
+      // honours them exactly as they honour the care team.
+      if (patientScope.isScoped(req.user)) {
+        req.user.emergencyClientIds = patientScope.activeEmergencyClientIds(req.user.id, (await db.get('emergency_access_grants')) || []);
+      }
+      const scopedClientId = req.params && req.params.clientId;
+      if (scopedClientId && patientScope.isScoped(req.user)) {
+        const target = users.find(u => u && String(u.id) === String(scopedClientId) && u.role === config.ROLES.CLIENT);
+        if (target && !patientScope.canSeePatient(req.user, target)) {
+          Promise.resolve(logActivity(req.user.id, req.user.name || req.user.email, 'patient_access_refused', 'client', target.id,
+            { reason: 'not_on_care_team', resource: req.path, method: req.method }))
+            .catch(err => console.error('Patient scope audit failed:', err.message));
+          return res.status(403).json(patientScope.NOT_ASSIGNED);
         }
       }
       next();
@@ -10710,6 +10735,24 @@ const loadClinicalClient = async (clientId) => {
   return { users, idx, client };
 };
 
+// CARE TEAM SCOPE for a route that reaches a patient through another record
+// (an order, a result, a prescription, a call). Routes that name the patient
+// as :clientId are covered in authenticateToken; these name something else,
+// so each one asks here once it knows whose record it holds. Answers true when
+// it has sent the refusal. A record whose patient cannot be found is refused
+// for a scoped viewer: nothing shows it is theirs (fail closed).
+const refuseOutsideCareTeam = async (req, res, clientId) => {
+  if (!req || !patientScope.isScoped(req.user)) return false;
+  const users = await getUsers();
+  const client = users.find(u => u && String(u.id) === String(clientId) && u.role === config.ROLES.CLIENT);
+  if (client && patientScope.canSeePatient(req.user, client)) return false;
+  Promise.resolve(logActivity(req.user.id, req.user.name || req.user.email, 'patient_access_refused', 'client', client ? client.id : null,
+    { reason: client ? 'not_on_care_team' : 'patient_unknown', resource: req.path, method: req.method }))
+    .catch(err => console.error('Patient scope audit failed:', err.message));
+  res.status(403).json(patientScope.NOT_ASSIGNED);
+  return true;
+};
+
 // The care plan is written for EVERY client, home care included
 // (owner, 2026-10-14). Only the chart routes are clinical-line-only.
 const loadCarePlanClient = async (clientId) => {
@@ -10866,7 +10909,12 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
       // Who may add the second signature an IHPC or LMSW-authored care plan
       // waits on (a provider or an LCSW). Served so the page offers the pad
       // only to someone the route will accept.
-      canCoSignCarePlan: clinicalRoles.canCoSignCarePlan(req.user)
+      canCoSignCarePlan: clinicalRoles.canCoSignCarePlan(req.user),
+      // Care team scope: this viewer sees only their own patients, and may ask
+      // for emergency access to another one. The office sees everyone.
+      careTeamScoped: patientScope.isScoped(req.user),
+      canEndEmergencyAccess: patientScope.canEndEmergencyAccess(req.user),
+      emergencyAccessHours: patientScope.EMERGENCY_ACCESS_HOURS
     },
     ...(await openemr.getStatus(req.user)), serverStartedAt: SERVER_STARTED_AT,
     // Session 4.4 deploy diagnostics: billing NPI (spec §2.5) + the caller's
@@ -10880,13 +10928,167 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
   });
 });
 
+// ── EMERGENCY ACCESS (owner, 2026-12-02: "A & C") ──────────────────────────
+// A clinician or case manager covering for a colleague may open a patient who
+// is not on their care team. They find the patient by name (at least three
+// letters, a short list, nothing clinical), give a reason, and hold access for
+// patientScope.EMERGENCY_ACCESS_HOURS. Every search and grant is logged, the
+// Super Admin is emailed (no PHI) and sees each grant on the Audit Log page.
+// A grant ends on its own after the window, and a manager or the Super Admin
+// can end one early (owner, 2026-12-02). The office never needs this: they
+// see everyone.
+const EMERGENCY_SEARCH_LIMIT = 10;
+// Asking for emergency access is a request for a READ, so the people who may
+// ask are the people who read charts (case managers included), and only those
+// held to a care team: the office already sees everyone.
+const requireEmergencyAccessRequester = (req, res, next) => {
+  if (!patientRead.canClinicalRead(req.user)) return res.status(403).json({ error: 'Clinical access required.', code: 'CLINICAL_ONLY' });
+  if (patientScope.isScoped(req.user)) return next();
+  return res.status(409).json({ error: 'You already see every patient, so emergency access is not needed.', code: 'EMERGENCY_NOT_NEEDED' });
+};
+const publicEmergencyGrant = (g, now = Date.now()) => g && ({
+  id: g.id, userId: g.userId, userName: g.userName, clientId: g.clientId, clientName: g.clientName,
+  reason: g.reason, grantedAt: g.grantedAt, expiresAt: g.expiresAt,
+  revokedAt: g.revokedAt || null, revokedByName: g.revokedByName || null,
+  live: patientScope.grantIsLive(g, now)
+});
+// Ending a grant early: the Super Admin and managers only.
+const requireEmergencyAccessEnder = (req, res, next) => {
+  if (patientScope.canEndEmergencyAccess(req.user)) return next();
+  return res.status(403).json({ error: 'Only a manager or the Super Admin can end emergency access.', code: 'EMERGENCY_END_NOT_PERMITTED' });
+};
+
+// Find a patient outside your care team. Names and dates of birth only.
+app.get('/api/clinical/emergency-access/search', authenticateToken, requireClinicalRead, requireEmergencyAccessRequester, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').toLowerCase().trim();
+    if (q.length < 3) return res.status(400).json({ error: 'Type at least three letters of the patient\'s name.', code: 'EMERGENCY_SEARCH_SHORT' });
+    const users = await getUsers();
+    const matches = users
+      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine))
+      .filter(u => !patientScope.canSeePatient(req.user, u))
+      .filter(u => String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+      .slice(0, EMERGENCY_SEARCH_LIMIT)
+      .map(u => ({ id: u.id, name: u.name, dob: (u.intake && u.intake.dob) || u.dob || null }));
+    await logActivity(req.user.id, req.user.name || req.user.email, 'emergency_access_search', 'client', null, { matches: matches.length });
+    res.json({ patients: matches, hours: patientScope.EMERGENCY_ACCESS_HOURS });
+  } catch (error) {
+    console.error('Emergency access search error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Your own live grants, so the page can say whose chart you hold and until when.
+app.get('/api/clinical/emergency-access', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const now = Date.now();
+    const grants = ((await db.get('emergency_access_grants')) || [])
+      .filter(g => String(g.userId) === String(req.user.id) && patientScope.grantIsLive(g, now))
+      .map(g => publicEmergencyGrant(g, now));
+    res.json({ grants, hours: patientScope.EMERGENCY_ACCESS_HOURS });
+  } catch (error) {
+    console.error('Emergency access list error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+app.post('/api/clinical/emergency-access', authenticateToken, requireEmergencyAccessRequester, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const reasonErr = patientScope.emergencyReasonError(body.reason);
+    if (reasonErr) return res.status(400).json({ error: reasonErr, code: 'EMERGENCY_REASON_REQUIRED' });
+    const users = await getUsers();
+    const client = users.find(u => u && String(u.id) === String(body.clientId) && u.role === config.ROLES.CLIENT);
+    if (!client) return res.status(404).json({ error: 'Patient not found.', code: 'PATIENT_NOT_FOUND' });
+    if (patientScope.canSeePatient(req.user, client)) {
+      return res.status(409).json({ error: 'You can already open this patient.', code: 'EMERGENCY_NOT_NEEDED' });
+    }
+    const grant = patientScope.buildEmergencyGrant({ id: uuidv4(), user: req.user, client, reason: body.reason });
+    const grants = (await db.get('emergency_access_grants')) || [];
+    grants.push(grant);
+    await db.set('emergency_access_grants', grants);
+    // The audit row names the grant, never the reason text: the reason lives
+    // on the grant, where the review screen reads it.
+    await logActivity(req.user.id, req.user.name || req.user.email, 'emergency_access_granted', 'client', client.id,
+      { grantId: grant.id, expiresAt: grant.expiresAt });
+    try {
+      const admins = users.filter(u => u.role === config.ROLES.ADMIN && u.email && u.accountStatus !== 'inactive');
+      for (const admin of admins) {
+        await queueNotification('emergency_access_granted', admin.id, admin.email, admin.name, {
+          subject: 'Emergency access to a patient chart was used',
+          body: `${req.user.name || req.user.email} used emergency access to open a patient who is not on their care team. Review the reason on the Audit Log page.`,
+          ctaUrl: '/audit', ctaLabel: 'Open the Audit Log'
+        }, { relatedEntityId: `${grant.id}:emergency`, relatedEntityType: 'client', createdBy: req.user.id });
+      }
+    } catch (err) { console.error('Emergency access notice failed:', err.message); }
+    res.json({ grant: publicEmergencyGrant(grant) });
+  } catch (error) {
+    console.error('Emergency access grant error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Every live grant across the practice, for the people who may end one.
+app.get('/api/clinical/emergency-access/active', authenticateToken, requireEmergencyAccessEnder, async (req, res) => {
+  try {
+    const now = Date.now();
+    const grants = ((await db.get('emergency_access_grants')) || [])
+      .filter(g => patientScope.grantIsLive(g, now))
+      .sort((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt)))
+      .map(g => publicEmergencyGrant(g, now));
+    res.json({ grants });
+  } catch (error) {
+    console.error('Emergency access active list error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// End a grant now. The grant is stamped, never deleted, and the next request
+// from that clinician no longer carries it (authenticateToken reads live
+// grants on every request).
+app.post('/api/clinical/emergency-access/:grantId/end', authenticateToken, requireEmergencyAccessEnder, async (req, res) => {
+  try {
+    const grants = (await db.get('emergency_access_grants')) || [];
+    const idx = grants.findIndex(g => String(g.id) === String(req.params.grantId));
+    if (idx === -1) return res.status(404).json({ error: 'That emergency access was not found.', code: 'EMERGENCY_GRANT_NOT_FOUND' });
+    if (!patientScope.grantIsLive(grants[idx], Date.now())) {
+      return res.status(409).json({ error: 'That emergency access has already ended.', code: 'EMERGENCY_GRANT_ENDED' });
+    }
+    grants[idx] = patientScope.endEmergencyGrant(grants[idx], { by: req.user, reason: (req.body || {}).reason });
+    await db.set('emergency_access_grants', grants);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'emergency_access_ended', 'client', grants[idx].clientId,
+      { grantId: grants[idx].id, grantedTo: grants[idx].userId });
+    res.json({ grant: publicEmergencyGrant(grants[idx]) });
+  } catch (error) {
+    console.error('Emergency access end error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// The review: every grant, newest first, for whoever reads the Audit Log.
+app.get('/api/admin/emergency-access', authenticateToken, requireAuditReader, async (req, res) => {
+  try {
+    const now = Date.now();
+    const grants = ((await db.get('emergency_access_grants')) || [])
+      .slice().sort((a, b) => String(b.grantedAt).localeCompare(String(a.grantedAt)))
+      .slice(0, 500).map(g => publicEmergencyGrant(g, now));
+    res.json({ grants });
+  } catch (error) {
+    console.error('Emergency access review error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // GET /api/clinical/patients — IHPC/both clients with link + activation state.
 app.get('/api/clinical/patients', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
     const q = String(req.query.q || '').toLowerCase().trim();
     const users = await getUsers();
-    const rows = users
-      .filter(u => u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine))
+    // Care team scope (owner, 2026-12-02): a clinician or case manager lists
+    // only the patients whose care team names them; the office lists everyone.
+    const rows = patientScope.filterPatients(req.user, users
+      .filter(u => u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine)))
       .filter(u => !q || String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q) || String(u.openEmrRecordNumber || '').toLowerCase() === q)
       .map(u => ({
         id: u.id,
@@ -10912,7 +11114,11 @@ app.get('/api/clinical/patients', authenticateToken, requireClinicalRead, async 
         usualLocation: u.usualLocation || null,
         initialVisitAt: (u.clinicalInitialVisit && u.clinicalInitialVisit.at) || null,
         carePlanVersion: (u.carePlan && u.carePlan.version) || null,
-        activatedAt: (u.clinicalEnrollment && u.clinicalEnrollment.activatedAt) || null
+        activatedAt: (u.clinicalEnrollment && u.clinicalEnrollment.activatedAt) || null,
+        // Reached through emergency access, not the care team: the list says so.
+        emergencyAccess: patientScope.isScoped(req.user)
+          && !patientScope.careTeamIds(u).includes(String(req.user.id))
+          && patientScope.hasEmergencyAccess(req.user, u)
       }))
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
     res.json({ patients: rows, emrConfigured: openemr.isConfigured() });
@@ -12562,6 +12768,35 @@ const voidVisitReminders = async ({ eid, reason, clientId, actorId, kind }) => {
   }
 };
 
+// BOOKED ONTO A VISIT MEANS ON THE CARE TEAM (owner, 2026-12-02). Care team
+// scope limits a clinician to the patients whose care team names them, so
+// whoever is booked to see a patient (the calendar's provider, or a clinician
+// added to the visit) is put on that team. Otherwise the office could book a
+// clinician onto a visit whose chart they then could not open. Nobody already
+// on the team is moved, the same rule an internal referral follows.
+const addToCareTeamForVisit = async ({ clientId, userIds, actor }) => {
+  const ids = [...new Set((userIds || []).filter(Boolean).map(String))];
+  if (!clientId || !ids.length) return [];
+  const users = await getUsers();
+  const idx = users.findIndex(u => u && String(u.id) === String(clientId) && u.role === config.ROLES.CLIENT);
+  if (idx === -1) return [];
+  let careTeam = users[idx].careTeam;
+  const added = [];
+  for (const id of ids) {
+    const member = users.find(u => u && String(u.id) === id && u.accountStatus !== 'inactive');
+    if (!member || !clinicalRoles.resolveClinicalRole(member)) continue;
+    const next = orderReq.careTeamWithAssignee(careTeam, member);
+    if (next.added) { careTeam = next.careTeam; added.push({ id, slot: next.slot }); }
+  }
+  if (!added.length) return [];
+  users[idx] = { ...users[idx], careTeam };
+  await db.set('users', users);
+  invalidateUsersCache();
+  await logActivity(actor && actor.id, actor && (actor.name || actor.email), 'care_team_added_for_visit', 'client', users[idx].id,
+    { added: added.map(a => ({ userId: a.id, slot: a.slot })) });
+  return added;
+};
+
 const clinicalClientsByPuuid = async () => {
   const users = await getUsers();
   const map = new Map();
@@ -12695,10 +12930,14 @@ app.get('/api/clinical/appointments', authenticateToken, requireClinicalRead, as
     if (scope.error) return res.status(409).json({ error: scope.error, code: scope.code });
     const { from, to } = req.query;
     const rows = await openemr.forActor(req.user).listAppointmentRows();
-    const appointments = await summarizeCalendarRows(rows, r =>
+    const visibleIds = scope.locked ? null : patientScope.visibleClientIds(req.user, await getUsers());
+    const appointments = (await summarizeCalendarRows(rows, r =>
       (!scope.providerId || String(r.pc_aid) === scope.providerId) &&
       (!from || String(r.pc_eventDate) >= String(from)) &&
-      (!to || String(r.pc_eventDate) <= String(to)));
+      (!to || String(r.pc_eventDate) <= String(to))))
+      // Care team scope: a case manager reads the unified calendar, narrowed
+      // to their own patients. A clinician's own calendar is theirs already.
+      .filter(a => patientScope.rowVisible(visibleIds, a.clientId));
     // Owner, 2026-11-05: anything put on the clinical calendar BY HAND shows
     // here too. Only events the app did not write come back (everything it
     // writes is stamped), or each visit would appear twice.
@@ -12759,6 +12998,12 @@ app.get('/api/clinical/appointments/:eid', authenticateToken, requireClinicalRea
     if (!listRow) return res.status(404).json({ error: 'No OpenEMR appointment with that id', code: 'APPT_NOT_FOUND' });
     if (![config.ROLES.ADMIN, config.ROLES.CASE_MANAGER].includes(req.user.role) && !clinicalRoles.isCoordinator(req.user) && String(listRow.pc_aid) !== String(req.user.openEmrProviderId || '')) {
       return res.status(403).json({ error: 'Clinicians can only view appointments on their own calendar.', code: 'PROVIDER_SCOPE' });
+    }
+    // Care team scope: a case manager (who is not held to one calendar) opens
+    // only their own patients' visits.
+    if (patientScope.isScoped(req.user) && String(listRow.pc_aid) !== String(req.user.openEmrProviderId || '')) {
+      const app = listRow.puuid ? (await clinicalClientsByPuuid()).get(String(listRow.puuid)) : null;
+      if (await refuseOutsideCareTeam(req, res, app ? app.clientId : null)) return;
     }
     const full = await emr.getAppointmentRow(listRow.puuid, listRow.pc_eid).catch(() => null);
     const [appointment] = await summarizeCalendarRows([{ ...listRow, ...(full || {}) }]);
@@ -12878,6 +13123,13 @@ app.post('/api/clinical/patients/:clientId/appointments', authenticateToken, req
     if (clinicalRepo.locationNeedsVideoRoom(built.location)) {
       apptVideo = await createVideoRoomFor({ eid: String(eid), client, providerId, actor: actorFromReq(req) });
       if (!apptVideo.created) apptWarnings.push(`Video room not created: ${apptVideo.reason}`);
+    }
+    // The clinician the visit is booked with joins the patient's care team.
+    {
+      const users = await getUsers();
+      const clinician = users.find(u => u && String(u.openEmrProviderId || '') === String(providerId || ''));
+      if (clinician) await addToCareTeamForVisit({ clientId: client.id, userIds: [clinician.id], actor: req.user })
+        .catch(e => console.error('Care team add on booking failed:', e.message));
     }
     await logActivity(req.user.id, req.user.name || req.user.email, 'appointment_created', 'client', client.id, {
       role: req.user.role, appointmentEid: eid, providerId,
@@ -13290,6 +13542,9 @@ app.put('/api/clinical/appointments/:eid/attendees', authenticateToken, requireC
       durationMinutes: Math.round(Number(row.pc_duration || 0) / 60) || undefined,
       location: dec && dec.location, providerId: row.pc_aid
     });
+    // Clinicians added to the visit join the patient's care team.
+    if (appClient) await addToCareTeamForVisit({ clientId: appClient.clientId, userIds: resolved.userIds, actor: req.user })
+      .catch(e => console.error('Care team add for attendees failed:', e.message));
     await logActivity(req.user.id, req.user.name || req.user.email, 'appointment_attendees_set', 'appointment', String(row.pc_eid), { count: resolved.userIds.length });
     res.json({
       eid: String(row.pc_eid),
@@ -14406,6 +14661,7 @@ app.get('/api/clinical/codes/search', authenticateToken, requireClinicalRead, as
     const sources = {};
     if (set === 'ICD10') {
       if (req.query.clientId) {
+        if (await refuseOutsideCareTeam(req, res, String(req.query.clientId))) return;
         const { client } = await loadClinicalClient(String(req.query.clientId));
         if (client && client.openEmrPatientId && openemr.isConfigured()) {
           const { candidates, error } = await loadDxCandidates(openemr.forActor(req.user), client, null);
@@ -16032,6 +16288,7 @@ app.get('/api/clinical/prescriptions/:rxId/copy', authenticateToken, requireClin
   try {
     const rx = (await loadRows('prescriptions')).find(r => r && r.id === req.params.rxId);
     if (!rx) return res.status(404).json({ error: 'Prescription not found', code: 'RX_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rx.clientId)) return;
     const { client } = await loadClinicalClient(rx.clientId);
     if (!client) return res.status(404).json({ error: 'Client not found' });
     const intake = client.intake || {};
@@ -16061,6 +16318,7 @@ app.post('/api/clinical/prescriptions/:rxId/transmission', authenticateToken, re
     const rows = await loadRows('prescriptions');
     const idx = rows.findIndex(r => r && r.id === req.params.rxId);
     if (idx === -1) return res.status(404).json({ error: 'Prescription not found', code: 'RX_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
     const body = req.body || {};
     const applied = rxTransmission.applyTransmission({ rx: rows[idx], status: body.status, reason: body.reason, note: body.note, actor: req.user });
     if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
@@ -16337,7 +16595,7 @@ const refuseUnlessCoordinator = (req, res, order) => {
 // Only the colleague it went to. Anyone else who needs to stop it cancels it.
 const internalReferralStep = (apply, verb) => async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     const applied = apply({ order, actor: actorFromReq(req), note: (req.body || {}).note });
@@ -16872,6 +17130,7 @@ app.post('/api/clinical/orders/:orderId/status', authenticateToken, requireClini
     const rows = await loadRows('clinical_orders');
     const idx = rows.findIndex(o => o && o.id === req.params.orderId);
     if (idx === -1) return res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
     if (refuseUnlessCoordinator(req, res, rows[idx])) return;
     const next = clinicalRepo.advanceOrderStatus(rows[idx], String((req.body || {}).status || ''), actorFromReq(req), (req.body || {}).note);
     if (next.error) return res.status(next.code === 'ORDER_BAD_TRANSITION' ? 409 : 400).json({ error: next.error, code: next.code });
@@ -16981,11 +17240,13 @@ app.get('/api/clinical/patients/:clientId/orders', authenticateToken, requireCli
 
 // One place that loads an order and the client it belongs to, so nine routes
 // cannot drift on which of them refuses a missing order or a wrong service line.
-const loadOrderForActor = async (orderId, res) => {
+const loadOrderForActor = async (orderId, res, req) => {
   const rows = await loadRows('clinical_orders');
   const idx = rows.findIndex(o => o && o.id === orderId);
   if (idx === -1) { res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' }); return null; }
   const order = rows[idx];
+  // Care team scope: an order is the patient's record, so it follows the patient.
+  if (await refuseOutsideCareTeam(req, res, order.clientId)) return null;
   const { client, wrongLine } = await loadClinicalClient(order.clientId);
   if (!client) {
     res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
@@ -17002,7 +17263,7 @@ const loadOrderForActor = async (orderId, res) => {
 // and the share sheet is three taps further off.
 app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     // A referral inside the team is never faxed, so it has no requisition.
@@ -17114,7 +17375,7 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
 app.post('/api/clinical/orders/:orderId/sent', authenticateToken, requireClinicalWrite,
   requireOrderCoordinator, async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     if (refuseUnlessCoordinator(req, res, order)) return;
@@ -17164,7 +17425,7 @@ const requireOrderDestinationEditor = (req, res, next) => {
 };
 app.put('/api/clinical/orders/:orderId/destination', authenticateToken, requireOrderDestinationEditor, async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     const applied = orderReq.applyDestinationEdit({ order, input: req.body, actor: actorFromReq(req) });
@@ -17199,7 +17460,7 @@ app.put('/api/clinical/orders/:orderId/destination', authenticateToken, requireO
 app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireClinicalWrite,
   requireOrderCoordinator, async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     if (refuseUnlessCoordinator(req, res, order)) return;
@@ -17365,7 +17626,7 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }) => 
 app.post('/api/clinical/orders/:orderId/result', authenticateToken, requireClinicalWrite, uploadLimiter,
   upload.single('file'), async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     // The same rule as faxing and scheduling: the page only ever offered this
     // to whoever may work the order through, and now the route agrees.
@@ -17395,7 +17656,7 @@ const requireOrderAnnotator = (req, res, next) => {
 };
 app.post('/api/clinical/orders/:orderId/notes', authenticateToken, requireOrderAnnotator, async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     const built = orderReq.buildOrderNote({
@@ -17419,7 +17680,7 @@ app.post('/api/clinical/orders/:orderId/notes', authenticateToken, requireOrderA
 app.post('/api/clinical/orders/:orderId/files', authenticateToken, requireOrderAnnotator, uploadLimiter,
   upload.single('file'), async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     if (!req.file || !req.file.buffer || !req.file.buffer.length) {
@@ -17474,7 +17735,7 @@ app.post('/api/clinical/orders/:orderId/files', authenticateToken, requireOrderA
 // Open an attached file through the app, so every read is audited.
 app.get('/api/clinical/orders/:orderId/files/:fileId', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
-    const found = await loadOrderForActor(req.params.orderId, res);
+    const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { order, client } = found;
     const file = (order.orderFiles || []).find(f => f && f.id === req.params.fileId);
@@ -17545,7 +17806,10 @@ app.post('/api/clinical/patients/:clientId/results', authenticateToken, requireC
 // forgotten.
 app.get('/api/clinical/results/inbox', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
-    const [results, users] = await Promise.all([loadRows('clinical_results'), getUsers()]);
+    const [allResults, users] = await Promise.all([loadRows('clinical_results'), getUsers()]);
+    // Care team scope: only results for patients this viewer may see.
+    const visibleIds = patientScope.visibleClientIds(req.user, users);
+    const results = allResults.filter(r => r && patientScope.rowVisible(visibleIds, r.clientId));
     const isAdmin = req.user.role === config.ROLES.ADMIN;
     const rows = clinicalResults.buildInbox(results, { user: req.user, isAdmin });
     const nameOf = (id) => { const u = users.find(x => x && x.id === id); return (u && u.name) || null; };
@@ -17582,6 +17846,7 @@ app.post('/api/clinical/results/:resultId/acknowledge', authenticateToken, requi
     const results = await loadRows('clinical_results');
     const idx = results.findIndex(r => r && r.id === req.params.resultId);
     if (idx === -1) return res.status(404).json({ error: 'Result not found', code: 'RESULT_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, results[idx].clientId)) return;
     const applied = clinicalResults.applyAcknowledgement({
       result: results[idx], actor: actorFromReq(req), input: req.body
     });
@@ -17641,7 +17906,10 @@ app.post('/api/clinical/results/:resultId/acknowledge', authenticateToken, requi
 // number it went to are on the row so somebody can pick up the phone.
 app.get('/api/clinical/orders/overdue', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
-    const [orders, users] = await Promise.all([loadRows('clinical_orders'), getUsers()]);
+    const [allOrders, users] = await Promise.all([loadRows('clinical_orders'), getUsers()]);
+    // Care team scope: only orders for patients this viewer may see.
+    const visibleIds = patientScope.visibleClientIds(req.user, users);
+    const orders = allOrders.filter(o => o && patientScope.rowVisible(visibleIds, o.clientId));
     const rows = orderReq.buildOverdueList(orders);
     const nameOf = (id) => { const u = users.find(x => x && x.id === id); return (u && u.name) || null; };
     // The other half of "nobody noticed": an order placed with the agency still
@@ -20086,6 +20354,7 @@ app.post('/api/clinical/orders/:orderId/co-sign', authenticateToken, requireClin
     const rows = await loadRows('clinical_orders');
     const idx = rows.findIndex(o => o && o.id === req.params.orderId);
     if (idx === -1) return res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
     const next = standingOrders.applyOrderCoSign(rows[idx], actorFromReq(req));
     if (next.error) return res.status(next.code === 'CO_SIGN_CREDENTIAL' ? 403 : 409).json({ error: next.error, code: next.code });
     rows[idx] = next.order;
@@ -20137,13 +20406,20 @@ app.get('/api/clinical/my-day', authenticateToken, requireClinicalRead, async (r
     const scope = resolveProviderScope(req.user, req.query.providerId);
     const scopeProblem = scope.error ? { error: scope.error, code: scope.code } : null;
 
-    const [timingRows, linkRows, attestations, orderRows, resultRows, users, videoRows, rosterRows] = await Promise.all([
+    const [timingRows, linkRows, attestations, allOrderRows, allResultRows, users, videoRows, rosterRows] = await Promise.all([
       loadVisitTimings(), getAppointmentLinkage(), loadRows('encounter_attestations'),
       loadRows('clinical_orders'), loadRows('clinical_results'), getUsers(), loadVideoLinks(),
       // Track E. The exam line is its own record and this is a READ of it — no
       // appointment, no encounter, no shared model (owner, 2026-11-04).
       db.get('veteran_roster')
     ]);
+    // Care team scope: orders and results counted here are this viewer's
+    // patients only. A clinician's own calendar is already theirs (and booking
+    // a visit puts them on the patient's care team); a case manager, who reads
+    // the unified calendar, sees only their own patients' visits on it.
+    const visibleIds = patientScope.visibleClientIds(req.user, users);
+    const orderRows = (allOrderRows || []).filter(r => r && patientScope.rowVisible(visibleIds, r.clientId));
+    const resultRows = (allResultRows || []).filter(r => r && patientScope.rowVisible(visibleIds, r.clientId));
     const clientsById = new Map(users
       .filter(u => u.role === config.ROLES.CLIENT)
       .map(u => [String(u.id), u]));
@@ -20172,6 +20448,7 @@ app.get('/api/clinical/my-day', authenticateToken, requireClinicalRead, async (r
         }));
         appointments = await summarizeCalendarRows(rows, r =>
           (!scope.providerId || String(r.pc_aid) === scope.providerId));
+        if (!scope.locked) appointments = appointments.filter(a => patientScope.rowVisible(visibleIds, a.clientId));
       } catch (e) {
         calendar = { ok: false, error: `OpenEMR calendar could not be read: ${e.message}` };
       }
@@ -20598,10 +20875,16 @@ app.get('/api/clinical/patients/:clientId/pre-visit', authenticateToken, require
 app.get('/api/clinical/work-queues', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
     const today = practiceToday();
-    const [orderRows, resultRows, attestations, billing, linkRows, users] = await Promise.all([
+    const [allOrderRows, allResultRows, attestations, allBilling, linkRows, users] = await Promise.all([
       loadRows('clinical_orders'), loadRows('clinical_results'), loadRows('encounter_attestations'),
       loadRows('encounter_billing'), getAppointmentLinkage(), getUsers()
     ]);
+    // Care team scope: every queue below lists only this viewer's patients.
+    const visibleIds = patientScope.visibleClientIds(req.user, users);
+    const inScope = (r) => r && patientScope.rowVisible(visibleIds, r.clientId);
+    const orderRows = (allOrderRows || []).filter(inScope);
+    const resultRows = (allResultRows || []).filter(inScope);
+    const billing = (allBilling || []).filter(inScope);
     const nameOf = (clientId) => {
       const u = users.find(x => x && x.id === clientId);
       return (u && u.name) || null;
@@ -20777,6 +21060,7 @@ app.post('/api/clinical/tasks', authenticateToken, requireTaskManager, async (re
     const clientId = req.body && req.body.clientId ? String(req.body.clientId) : null;
     const client = clientId ? (users || []).find(u => u && String(u.id) === clientId && u.role === config.ROLES.CLIENT) : null;
     if (clientId && !client) return res.status(404).json({ error: 'Patient not found.', code: 'TASK_CLIENT_NOT_FOUND' });
+    if (clientId && await refuseOutsideCareTeam(req, res, clientId)) return;
     const actor = actorFromReq(req);
     const task = clinicalTasks.createTask({ input: req.body, actor, client, findUser });
     const rows = await loadRows('clinical_tasks');
@@ -20832,12 +21116,19 @@ app.get('/api/clinical/digest', authenticateToken, requireTaskManager, async (re
   try {
     const today = practiceToday();
     const viewer = actorFromReq(req);
-    const [tasks, records, attestations, orderRows, resultRows, visitLogs, users] = await Promise.all([
+    const [tasks, allRecords, attestations, allOrderRows, allResultRows, allVisitLogs, users] = await Promise.all([
       loadRows('clinical_tasks'), loadRows('encounter_billing'), loadRows('encounter_attestations'),
       loadRows('clinical_orders'), loadRows('clinical_results'), loadRows('caregiver_visit_logs'), getUsers()
     ]);
     const { nameOf } = taskNameLookup(users);
-    const clients = users.filter(u => u.role === config.ROLES.CLIENT);
+    // Care team scope: the digest reads only this viewer's patients.
+    const visibleIds = patientScope.visibleClientIds(req.user, users);
+    const inScope = (r) => r && patientScope.rowVisible(visibleIds, r.clientId);
+    const records = (allRecords || []).filter(inScope);
+    const orderRows = (allOrderRows || []).filter(inScope);
+    const resultRows = (allResultRows || []).filter(inScope);
+    const visitLogs = (allVisitLogs || []).filter(inScope);
+    const clients = patientScope.filterPatients(req.user, users.filter(u => u.role === config.ROLES.CLIENT));
     const patientNames = new Map(clients.map(c => [String(c.id), c.name || null]));
     const inbox = clinicalInbox.buildInbox({
       viewer, encounterRecords: records, attestations, orders: orderRows,
@@ -20845,7 +21136,7 @@ app.get('/api/clinical/digest', authenticateToken, requireTaskManager, async (re
       // clinician too, and the inbox already counts it. The digest did not.
       carePlanClients: clients,
       visitLogs, patientNames, now: new Date().toISOString(),
-      prescriptions: await loadRows('prescriptions')
+      prescriptions: (await loadRows('prescriptions')).filter(inScope)
     });
 
     // Upcoming visits come from the viewer's OWN calendar. Somebody with no
@@ -21013,6 +21304,7 @@ app.get('/api/clinical/nearby', authenticateToken, requireClinicalRead, async (r
   try {
     const { client, wrongLine } = await loadClinicalClient(String(req.query.clientId || ''));
     if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    if (await refuseOutsideCareTeam(req, res, client.id)) return;
     const origin = myDay.coordsOf(client);
     if (!origin) {
       // Not an error and not an empty list: those are different facts, and an
@@ -21032,8 +21324,9 @@ app.get('/api/clinical/nearby', authenticateToken, requireClinicalRead, async (r
       const prev = lastVisitByClient.get(String(r.clientId));
       if (!prev || ymd > prev) lastVisitByClient.set(String(r.clientId), ymd);
     });
-    const candidates = users
-      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine))
+    // Care team scope: only patients this viewer may already see are offered.
+    const candidates = patientScope.filterPatients(req.user, users
+      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine)))
       .map(u => ({
         clientId: u.id, name: u.name || null,
         coords: myDay.coordsOf(u),
@@ -22036,11 +22329,17 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/resync', authentica
 // inbox never offers a button the route would refuse.
 app.get('/api/clinical/inbox', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
-    const [records, attestations, orders, visitLogs, users] = await Promise.all([
+    const [allRecords, attestations, allOrders, allVisitLogs, users] = await Promise.all([
       loadRows('encounter_billing'), loadRows('encounter_attestations'),
       loadRows('clinical_orders'), loadRows('caregiver_visit_logs'), getUsers()
     ]);
-    const clients = users.filter(u => u.role === config.ROLES.CLIENT);
+    // Care team scope: the inbox is built only from this viewer's patients.
+    const visibleIds = patientScope.visibleClientIds(req.user, users);
+    const inScope = (r) => r && patientScope.rowVisible(visibleIds, r.clientId);
+    const records = (allRecords || []).filter(inScope);
+    const orders = (allOrders || []).filter(inScope);
+    const visitLogs = (allVisitLogs || []).filter(inScope);
+    const clients = patientScope.filterPatients(req.user, users.filter(u => u.role === config.ROLES.CLIENT));
     const patientNames = new Map(clients.map(c => [String(c.id), c.name || null]));
     // Any client's plan can wait on a second signature (an LMSW authors a
     // home care plan too); the pending flag on the plan decides.
@@ -22048,7 +22347,7 @@ app.get('/api/clinical/inbox', authenticateToken, requireClinicalRead, async (re
     // Calls waiting to be documented (2026-10-19), each described with its
     // patient's name; who may document one is canDocumentCall, the same
     // answer the Document Call route gives.
-    const calls = (await loadRows('phone_calls')).filter(c => c && !c.pending_summary)
+    const calls = (await loadRows('phone_calls')).filter(c => c && !c.pending_summary && patientScope.rowVisible(visibleIds, c.client_id))
       .map(c => ({ ...c, detail: chartComms.callDetail(c, patientNames.get(String(c.client_id))) }));
     const nameById = new Map(users.map(u => [String(u.id), u.name || u.email || null]));
     const clinicianNamesFor = (clientId) => {
@@ -22061,7 +22360,7 @@ app.get('/api/clinical/inbox', authenticateToken, requireClinicalRead, async (re
       encounterRecords: records, attestations, orders,
       carePlanClients, visitLogs, patientNames, now: new Date().toISOString(),
       calls, canDocumentCall: canDocumentCall(req.user), clinicianNamesFor,
-      prescriptions: await loadRows('prescriptions')
+      prescriptions: (await loadRows('prescriptions')).filter(inScope)
     });
     res.json(built);
   } catch (error) {
@@ -22096,6 +22395,7 @@ app.post('/api/clinical/calls/:callId/document', authenticateToken, requireClini
     }
     const { calls, i, call } = await findCall(req.params.callId);
     if (!call) return res.status(404).json({ error: 'That call was not found.', code: 'CALL_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, call.client_id)) return;
     if (call.status === chartComms.CALL_STATUS.DOCUMENTED || call.status === chartComms.CALL_STATUS.DISMISSED) {
       return res.status(409).json({ error: call.status === 'documented' ? 'This call has already been documented.' : 'This call was dismissed.', code: 'CALL_ALREADY_HANDLED' });
     }
@@ -22141,6 +22441,7 @@ app.post('/api/clinical/calls/:callId/dismiss', authenticateToken, requireClinic
     if (reason.length < 3) return res.status(400).json({ error: 'Say why this call does not need a note (for example: a scheduling call).', code: 'CALL_DISMISS_REASON_REQUIRED' });
     const { calls, i, call } = await findCall(req.params.callId);
     if (!call) return res.status(404).json({ error: 'That call was not found.', code: 'CALL_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, call.client_id)) return;
     if (call.status === chartComms.CALL_STATUS.DOCUMENTED) return res.status(409).json({ error: 'This call has already been documented.', code: 'CALL_ALREADY_HANDLED' });
     calls[i] = { ...call, status: chartComms.CALL_STATUS.DISMISSED, dismissed_by_id: req.user.id, dismissed_by_name: req.user.name || req.user.email, dismissed_at: new Date().toISOString(), dismissed_reason: reason, updated_at: new Date().toISOString() };
     await db.set('phone_calls', calls);
@@ -22317,7 +22618,10 @@ app.get('/api/clinical/encounters/queue', authenticateToken, requireClinicalRead
     // An orders-only visit with no note is not a visit waiting to be coded or
     // signed (2026-11-22). It still lists under All.
     const ordersOnly = new Set(records.filter(isOpenOrdersOnly).map(r => String(r.encounterUuid)));
-    const filtered = rows.filter(r => !voided.has(String(r.encounterUuid))).filter(r => filter === 'all' ? true
+    // Care team scope: only encounters for patients this viewer may see.
+    const visibleIds = patientScope.visibleClientIds(req.user, await getUsers());
+    const filtered = rows.filter(r => !voided.has(String(r.encounterUuid)))
+      .filter(r => patientScope.rowVisible(visibleIds, r.clientId)).filter(r => filter === 'all' ? true
       : filter === 'open' ? ((r.state !== 'signed' && !ordersOnly.has(String(r.encounterUuid))) || awaiting(r))
       : filter === 'awaiting_billing' ? awaiting(r)
       : r.state === filter)
@@ -23445,7 +23749,9 @@ const enrollmentDetail = (client) => {
 app.get('/api/gfc/admin/enrollment/list', authenticateToken, requireEnrollmentStaff, async (req, res) => {
   try {
     const users = await getUsers();
-    let clients = users.filter(u => u.role === config.ROLES.CLIENT);
+    // Care team scope (owner, 2026-12-02): a clinician or case manager lists
+    // only their own patients; whoever holds the Clients module lists everyone.
+    let clients = patientScope.filterPatients(req.user, users.filter(u => u.role === config.ROLES.CLIENT));
 
     // Search first (name or DOB), so the chip counts reflect the search scope.
     const query = String(req.query.q || '').trim().toLowerCase();
@@ -25227,6 +25533,7 @@ app.post('/api/clinical/ai/reviews/:id/decisions', authenticateToken, requireCli
     if (!row) return res.status(404).json({ error: 'Review not found', code: 'AI_REVIEW_NOT_FOUND' });
     // The review belongs to a client, and reaching it means being allowed to
     // reach that client's chart.
+    if (await refuseOutsideCareTeam(req, res, row.clientId)) return;
     const { client, wrongLine } = await loadClinicalClient(row.clientId);
     if (!client) {
       return res.status(wrongLine ? 409 : 404).json({
