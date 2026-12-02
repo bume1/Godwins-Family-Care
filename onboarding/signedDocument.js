@@ -51,7 +51,8 @@ async function buildSignedCopy(originalPdf, record) {
   if (mine.length) {
     await AF.stampFields(doc, mine, 'hire', {
       signaturePng: record.signaturePng || null, name: record.printedName || '',
-      dateLabel: record.preview ? AF.dateLabel() : AF.dateLabel(record.signedAt)
+      dateLabel: record.preview ? AF.dateLabel() : AF.dateLabel(record.signedAt),
+      fieldValues: record.fieldValues || {}
     });
   }
   const filledPages = [...new Set(mine.map(f => f.page))].sort((a, b) => a - b);

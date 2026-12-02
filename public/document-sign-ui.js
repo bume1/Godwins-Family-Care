@@ -109,7 +109,8 @@ const fetchPdf = async (path, opts) => {
 const DOC_PATHS = {
   file: (d) => (d.kind === 'policy' ? `/api/my/policy-docs/${encodeURIComponent(d.policyId)}/file` : `/api/my/document-sends/${encodeURIComponent(d.id)}/file`),
   preview: (d) => (d.kind === 'policy' ? `/api/my/policy-docs/${encodeURIComponent(d.policyId)}/preview` : `/api/my/document-sends/${encodeURIComponent(d.id)}/preview`),
-  sign: (d) => (d.kind === 'policy' ? `/api/my/policy-docs/${encodeURIComponent(d.policyId)}/sign` : `/api/my/document-sends/${encodeURIComponent(d.id)}/sign`)
+  sign: (d) => (d.kind === 'policy' ? `/api/my/policy-docs/${encodeURIComponent(d.policyId)}/sign` : `/api/my/document-sends/${encodeURIComponent(d.id)}/sign`),
+  fields: (d) => (d.kind === 'policy' ? `/api/my/policy-docs/${encodeURIComponent(d.policyId)}/fields` : `/api/my/document-sends/${encodeURIComponent(d.id)}/fields`)
 };
 function SignWorkspace({ doc, onDone, onCancel }) {
   const [name, setName] = useState('');
@@ -119,6 +120,8 @@ function SignWorkspace({ doc, onDone, onCancel }) {
   const [pages, setPages] = useState(null); const [problem, setProblem] = useState('');
   const [added, setAdded] = useState(null);
   const [showDoc, setShowDoc] = useState(true);
+  // Lines they type themselves, e.g. "Training completed on" (2026-12-02).
+  const [inputs, setInputs] = useState([]); const [vals, setVals] = useState({});
   const abort = React.useRef(null);
   const addedRef = React.useRef(null);
   const paneRef = React.useRef(null);
@@ -136,6 +139,7 @@ function SignWorkspace({ doc, onDone, onCancel }) {
         if (!gone) setPages(imgs);
       } catch (e) { if (!gone) setProblem(e.message); }
     })();
+    call(DOC_PATHS.fields(doc)).then(r => { if (!gone) setInputs((r && r.inputs) || []); }).catch(() => { /* no typed lines */ });
     return () => { gone = true; document.body.style.overflow = was; if (abort.current) abort.current.abort(); };
   }, [doc.id]);
   // The page their signing adds, redrawn as they type and sign.
@@ -147,7 +151,7 @@ function SignWorkspace({ doc, onDone, onCancel }) {
       try {
         const res = await fetch(DOC_PATHS.preview(doc), { method: 'POST', signal: ctl.signal,
           headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ printedName: name.trim(), signaturePng: signing ? sig : undefined }) });
+          body: JSON.stringify({ printedName: name.trim(), signaturePng: signing ? sig : undefined, fieldValues: vals }) });
         if (!res.ok || ctl.signal.aborted) return;
         // The pages their signing changes (2026-12-02): their own lines inside
         // the document, then the record page. An older server sends none.
@@ -158,14 +162,14 @@ function SignWorkspace({ doc, onDone, onCancel }) {
       } catch (e) { /* the preview is a help, never a blocker */ }
     }, added ? 500 : 0);
     return () => clearTimeout(t);
-  }, [name, sig]);
+  }, [name, sig, vals]);
   const toAdded = () => { if (addedRef.current && addedRef.current.scrollIntoView) addedRef.current.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
-  const ready = name.trim() && ack && (!signing || sig);
+  const ready = name.trim() && ack && (!signing || sig) && (!signing || inputs.every(i => String(vals[i.id] || '').trim()));
   const submit = async () => {
     setBusy(true); setErr('');
     try {
       await call(DOC_PATHS.sign(doc), { method: 'POST',
-        body: { printedName: name.trim(), acknowledged: ack, signaturePng: signing ? sig : undefined } });
+        body: { printedName: name.trim(), acknowledged: ack, signaturePng: signing ? sig : undefined, fieldValues: vals } });
       await onDone();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
@@ -205,6 +209,12 @@ function SignWorkspace({ doc, onDone, onCancel }) {
             <span>I have read and understood this document{signing ? ', and I agree to it' : ''}.</span></label>
           <label className="ds-l">Your full name</label>
           <input type="text" value={name} maxLength={160} onFocus={toAdded} onChange={e => setName(e.target.value)} autoComplete="name" />
+          {signing && inputs.map(i => (
+            <div key={i.id}>
+              <label className="ds-l">{i.label} (page {i.page})</label>
+              <input type="text" value={vals[i.id] || ''} maxLength={80} onFocus={toAdded} onChange={e => setVals(Object.assign({}, vals, { [i.id]: e.target.value }))} />
+            </div>
+          ))}
           {signing && (
             <div onPointerDown={toAdded}>
               <label className="ds-l">Your signature</label>
@@ -268,15 +278,30 @@ function SendForm({ userId, userName, types, onSent, onCancel }) {
   const [f, setF] = useState({ title: '', note: '', action: 'sign', types: [] });
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  // Every line in the PDF and whose it is (2026-12-02), read when it is chosen.
+  const [lines, setLines] = useState(null); const [reading, setReading] = useState(false);
   const set = (k, v) => setF(Object.assign({}, f, { [k]: v }));
   const toggle = (t) => set('types', f.types.includes(t) ? f.types.filter(x => x !== t) : f.types.concat([t]));
-  const ready = f.title.trim() && file && (userId || f.types.length);
+  const pick = async (chosen) => {
+    setFile(chosen); setLines(null); setErr('');
+    if (!chosen) return;
+    setReading(true);
+    try {
+      const fd = new FormData(); fd.append('file', chosen); if (userId) fd.append('userId', userId);
+      const out = await call('/api/my/admin/document-sends/fields', { method: 'POST', body: fd });
+      setLines(out.fields || []);
+    } catch (e) { setErr(e.message); } finally { setReading(false); }
+  };
+  const setOwner = (id, party) => setLines(lines.map(x => (x.id === id ? Object.assign({}, x, { party }) : x)));
+  const unplaced = (lines || []).filter(x => x.party === 'unknown').length;
+  const ready = f.title.trim() && file && lines && !reading && !unplaced && (userId || f.types.length);
   const send = async () => {
     setBusy(true); setErr('');
     try {
       const fd = new FormData();
       fd.append('file', file); fd.append('title', f.title.trim()); fd.append('note', f.note); fd.append('action', f.action);
       fd.append('scope', JSON.stringify(userId ? { userId } : { types: f.types }));
+      fd.append('fieldPlan', JSON.stringify(Object.fromEntries((lines || []).map(x => [x.id, x.party]))));
       const out = await call('/api/my/admin/document-sends', { method: 'POST', body: fd });
       await onSent(out.send);
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
@@ -286,7 +311,9 @@ function SendForm({ userId, userName, types, onSent, onCancel }) {
       <label className="ds-l">Document name</label>
       <input type="text" value={f.title} maxLength={200} onChange={e => set('title', e.target.value)} placeholder="e.g. Employment Agreement 2027" />
       <label className="ds-l">The PDF</label>
-      <input type="file" accept="application/pdf,.pdf" onChange={e => setFile(e.target.files[0] || null)} />
+      <input type="file" accept="application/pdf,.pdf" onChange={e => pick(e.target.files[0] || null)} />
+      {reading && <div className="ds-note">Reading every signature, name and date line…</div>}
+      {lines && <FieldOwners lines={lines} onChange={setOwner} />}
       <label className="ds-l">What they do with it</label>
       <label className="ds-check"><input type="radio" checked={f.action === 'sign'} onChange={() => set('action', 'sign')} /><span><b>Sign</b>: they draw their signature and type their name</span></label>
       <label className="ds-check"><input type="radio" checked={f.action === 'acknowledge'} onChange={() => set('action', 'acknowledge')} /><span><b>Acknowledge</b>: they confirm they read it and type their name</span></label>
@@ -301,12 +328,80 @@ function SendForm({ userId, userName, types, onSent, onCancel }) {
           ))}
         </div>
       )}
-      <div className="ds-who">They sign it alone. Put anything GFC signs on the PDF before you send it.</div>
+      <div className="ds-who">Their lines fill in when they sign. GFC's lines wait for a countersignature after they sign, from the person named on them or anyone on the admin team.</div>
       {err && <div className="ds-err">{err}</div>}
       <div className="ds-acts">
         <button className="ds-btn" disabled={busy || !ready} onClick={send}>{busy ? 'Sending…' : 'Send Document'}</button>
         {onCancel && <button className="ds-btn ds-ghost" disabled={busy} onClick={onCancel}>Cancel</button>}
       </div>
+    </div>
+  );
+}
+
+const OWNERS = [['hire', 'They fill it'], ['office', 'GFC countersigns it'], ['send', 'Date it when sent'], ['skip', 'Leave it blank']];
+function FieldOwners({ lines, onChange }) {
+  const open = lines.filter(x => x.party === 'unknown').length;
+  if (!lines.length) return <div className="ds-note">No signature, name or date lines were found inside this PDF. Their signing adds a record page at the end.</div>;
+  return (
+    <div className="ds-box">
+      <div className="ds-who">{lines.length} line{lines.length === 1 ? '' : 's'} found. {open ? `${open} need${open === 1 ? 's' : ''} an owner before it can go.` : 'Each one has an owner.'}</div>
+      {lines.map(x => (
+        <div className="ds-row" key={x.id}>
+          <div className="ds-grow"><b>{x.label || 'Line'}</b><small>Page {x.page}{x.context ? ` · ${x.context}` : ''}</small></div>
+          <select value={x.party === 'unknown' ? '' : x.party} onChange={e => onChange(x.id, e.target.value || 'unknown')}>
+            <option value="">Who fills it?</option>
+            {OWNERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Signed documents with lines for GFC, waiting on a countersignature.
+function CountersignQueue({ userId }) {
+  const [d, setD] = useState(null); const [err, setErr] = useState(''); const [open, setOpen] = useState(null); const [msg, setMsg] = useState('');
+  const [name, setName] = useState(''); const [title, setTitle] = useState(''); const [sig, setSig] = useState(''); const [ack, setAck] = useState(false); const [busy, setBusy] = useState(false);
+  const Pad = window.GFCWelcomePacketUI && window.GFCWelcomePacketUI.SignaturePad;
+  const load = useCallback(() => call(`/api/my/admin/countersign${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`).then(setD).catch(e => setErr(e.message)), [userId]);
+  useEffect(() => { load(); }, [load]);
+  if (!d || !d.documents.length) return msg ? <div className="ds"><div className="ds-okmsg">{msg}</div></div> : null;
+  const go = async (x) => {
+    setBusy(true); setErr('');
+    try {
+      await call(`/api/my/admin/documents/${encodeURIComponent(x.documentId)}/countersign`, { method: 'POST', body: { printedName: name.trim(), title: title.trim(), signaturePng: sig, acknowledged: ack } });
+      setOpen(null); setSig(''); setAck(false); setMsg(`Countersigned. The fully executed copy of "${x.title}" is in ${x.name}'s Documents.`); await load();
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="ds" style={{ marginBottom: 14 }}>
+      <h3 style={{ margin: '0 0 4px', color: 'var(--n)' }}>Waiting for GFC to countersign</h3>
+      {msg && <div className="ds-okmsg">{msg}</div>}{err && <div className="ds-err">{err}</div>}
+      {d.documents.map(x => (
+        <div key={x.documentId}>
+          <div className="ds-row">
+            <i className="ti ti-signature" style={{ fontSize: 22, color: 'var(--n)' }} />
+            <div className="ds-grow"><b>{x.title}</b><small>{userId ? '' : `${x.name} · `}signed {fmtDate(x.signedAt)} · {x.lines} GFC line{x.lines === 1 ? '' : 's'}{x.signer ? ` for ${x.signer}` : ''}</small></div>
+            <button className="ds-btn ds-ghost" onClick={() => openPdf(`/api/caregiver/documents/${encodeURIComponent(x.documentId)}/file`, `${x.title}.pdf`).catch(e => setErr(e.message))}>Their Signed Copy</button>
+            {open !== x.documentId && <button className="ds-btn" onClick={() => { setOpen(x.documentId); setMsg(''); }}>Countersign</button>}
+          </div>
+          {open === x.documentId && (
+            <div className="ds-box">
+              <label className="ds-check"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /><span>I reviewed their signed copy and sign it for Godwins Family Care LLC.</span></label>
+              <label className="ds-l">Your full name</label>
+              <input type="text" value={name} maxLength={160} onChange={e => setName(e.target.value)} autoComplete="name" />
+              <label className="ds-l">Your title (printed on any Title line)</label>
+              <input type="text" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} />
+              <label className="ds-l">Your signature</label>
+              {Pad ? <Pad onChange={setSig} /> : <div className="ds-note">Loading the signature pad…</div>}
+              <div className="ds-acts">
+                <button className="ds-btn" disabled={busy || !ack || !name.trim() || !sig} onClick={() => go(x)}>{busy ? 'Signing…' : 'Countersign'}</button>
+                <button className="ds-btn ds-ghost" disabled={busy} onClick={() => setOpen(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -335,6 +430,7 @@ function OfficeDocuments({ userId, userName }) {
   const openCopy = (r, s) => openPdf(`/api/caregiver/documents/${encodeURIComponent(r.documentId)}/file`, `${s.title} - ${r.name}.pdf`).catch(e => setErr(e.message));
   return (
     <div className="ds">
+      <CountersignQueue userId={userId} />
       {err && <div className="ds-err">{err}</div>}{msg && <div className="ds-okmsg">{msg}</div>}
       {!adding && <button className="ds-btn" onClick={() => { setAdding(true); setMsg(''); }}><i className="ti ti-send" />Send a Document</button>}
       {adding && <SendForm userId={userId} userName={userName} types={d && d.types} onCancel={() => setAdding(false)}
@@ -424,5 +520,5 @@ function OfficePolicies({ userId }) {
   );
 }
 
-window.GFCDocSign = { WaitingOnYou, SignWorkspace, SendForm, OfficeDocuments, OfficePolicies, openPdf };
+window.GFCDocSign = { WaitingOnYou, SignWorkspace, SendForm, OfficeDocuments, OfficePolicies, CountersignQueue, openPdf };
 })();

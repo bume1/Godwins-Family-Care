@@ -92,14 +92,16 @@ function kindOf(label) {
 // out in a proportional font, so this is an estimate from the share of the
 // characters before the first underscore; the stamp is offset a little to
 // clear the label either way.
-function blankGeometry(item) {
-  const m = item.str.match(BLANK);
+function blankGeometry(item, which) {
+  const m = which || (() => { const x = item.str.match(BLANK); return x ? { index: x.index, len: x[0].length } : null; })();
   const at = m ? m.index : 0;
   const len = item.str.length || 1;
-  const blankChars = m ? m[0].length : len;
+  const blankChars = m ? m.len : len;
   // Underscores run wider than the average letter, so weight them.
-  const unit = item.w / ((len - blankChars) * 1 + blankChars * 1.1 || 1);
-  const x = item.x + at * unit;
+  const allBlank = (item.str.match(new RegExp(BLANK.source, 'g')) || []).join('').length;
+  const unit = item.w / ((len - allBlank) * 1 + allBlank * 1.1 || 1);
+  const atW = (() => { const pre = item.str.slice(0, at); const u = (pre.match(/_/g) || []).length; return (pre.length - u) + u * 1.1; })();
+  const x = item.x + atW * unit;
   return { x: Math.round(x * 10) / 10, y: Math.round(item.y * 10) / 10, w: Math.round(Math.max(40, blankChars * 1.1 * unit) * 10) / 10 };
 }
 
@@ -143,28 +145,40 @@ async function detectFields(pdfBytes, people = {}) {
     lines.forEach((line, i) => {
       for (const item of line.items) {
         if (!BLANK.test(item.str)) continue;
-        // The label is whatever precedes the blank on the line.
-        const before = line.items.filter(x => x.x < item.x).map(x => x.str).join(' ');
-        const label = (before + ' ' + item.str.split(BLANK)[0]).replace(/\s+/g, ' ').trim().replace(/:$/, '');
+        // One piece of text can hold more than one blank ("Signature: ____
+        // Date: ____"), so every blank in it is its own line (2026-12-02).
+        const blanks = []; const re = new RegExp(BLANK.source, 'g'); let bm;
+        while ((bm = re.exec(item.str))) blanks.push({ index: bm.index, len: bm[0].length });
+        blanks.forEach((bl, bi) => {
+        // The label is whatever precedes the blank: the earlier pieces of the
+        // line for the first blank, the text since the previous blank after that.
+        const prevEnd = bi ? blanks[bi - 1].index + blanks[bi - 1].len : 0;
+        const before = bi ? '' : line.items.filter(x => x.x < item.x).map(x => x.str).join(' ');
+        const label = (before + ' ' + item.str.slice(prevEnd, bl.index)).replace(/\s+/g, ' ').trim().replace(/[\s:|]+$/, '');
         const kind = kindOf(label);
-        const g = blankGeometry(item);
+        const g = blankGeometry(item, bl);
         let party = 'unknown'; let context = '';
         const block = blockOf(i);
         const ownText = block ? block.lines.map(l => l.text).join(' | ') : '';
         // A heading just above the block ("GODWINS FAMILY CARE LLC",
         // "CLINICIAN", "ACCEPTED AND AGREED:"), never the previous block's lines.
         const heading = block && block.above[0] && !BLANK.test(block.above[0].text) && !/:\s*\S/.test(block.above[0].text) ? block.above[0].text : '';
+        // "Approved by:" a few lines up is the document's own approval (a
+        // policy's adoption by its owners), never a line for the person signing.
+        const approval = (() => { for (let k = i; k >= 0 && k >= i - 8; k--) { if (/^\s*approved by\b/i.test(lines[k].text)) return true; if (k < i && /^\s*\d+(\.\d+)*\s+[A-Z]/.test(lines[k].text) && !BLANK.test(lines[k].text)) break; } return false; })();
         if (scheduleOrExhibitAck) { party = 'later'; context = 'Schedule acknowledgment'; }
+        else if (approval) { party = 'skip'; context = 'Document approval, not for the signer'; }
         else if (/\b(clinician|employee|personnel|examiner|contractor|new hire|staff member)\b/i.test(label)) { party = 'hire'; context = label; }
         else if (/\b(gfc|company|employer)\b/i.test(label)) { party = 'office'; context = label; }
         else if (block) {
           // The printed name in the block (or the name under a bare line).
           const named = block.lines.slice(1).map(l => l.text).find(t => /printed name|^name:/i.test(t)) ||
             block.lines.slice(1).map(l => l.text).find(t => !BLANK.test(t)) || '';
-          context = named.replace(/^printed name:\s*/i, '');
+          // A printed-name line that is still blank names nobody.
+          context = BLANK.test(named) ? '' : named.replace(/^printed name:?\s*/i, '').replace(/^\|\s*/, '').trim();
           const hireNamed = hireName && mentions(named, hireName) && !officeNames.some(n => mentions(named, n));
           if (hireNamed) party = 'hire';
-          else if (isOfficeText(ownText) || /godwins family care|\bgfc\b|company|employer/i.test(heading)) party = 'office';
+          else if (isOfficeText(ownText) || /godwins family care|\bgfc\b|company|employer|supervisor/i.test(heading)) party = 'office';
           else if (/\b(clinician|employee|personnel|examiner|contractor|accepted and agreed)\b/i.test(heading)) party = 'hire';
           else if (hireName && mentions(ownText, hireName)) party = 'hire';
         } else if (kind === 'date') {
@@ -172,6 +186,7 @@ async function detectFields(pdfBytes, people = {}) {
           party = 'send'; context = 'Date of the document';
         }
         fields.push({ id: `p${pg.page}-${Math.round(g.y)}-${Math.round(g.x)}`, page: pg.page, kind, party, label: label || 'Signature line', context, x: g.x, y: g.y, w: g.w });
+        });
       }
     });
   }
@@ -183,6 +198,36 @@ async function detectFields(pdfBytes, people = {}) {
 function applyPlan(fields, plan) {
   const p = plan && typeof plan === 'object' ? plan : {};
   return fields.map(f => (PARTIES.includes(p[f.id]) && p[f.id] !== 'unknown' ? Object.assign({}, f, { party: p[f.id], assignedBy: 'office' }) : f));
+}
+
+// A document only the signer signs, with no send step (a GFC policy): a
+// signature block nobody else is named on is theirs, a "version" line takes
+// the document's version, any other free-text line is theirs to type, and a
+// date "of the document" has nobody to date it. Lines already placed stay.
+function signerOnlyPlan(fields, { version } = {}) {
+  return (fields || []).map(f => {
+    if (f.party === 'send') return Object.assign({}, f, { party: 'skip', context: f.context || 'Not filled at signing' });
+    if (f.party !== 'unknown') return f;
+    if (f.kind === 'text' && /version/i.test(f.label) && version) return Object.assign({}, f, { party: 'hire', value: String(version), context: 'Filled with the document version' });
+    return Object.assign({}, f, { party: 'hire' });
+  });
+}
+
+// The free-text lines the signer types themselves, for the signing screen.
+function signerInputs(fields) {
+  return (fields || []).filter(f => f.party === 'hire' && f.kind === 'text' && (f.value == null || f.value === ''))
+    .map(f => ({ id: f.id, label: f.label || 'Entry', page: f.page }));
+}
+
+// Checks what the signer typed: every input answered, nothing else kept.
+function cleanValues(fields, raw) {
+  const out = {}; const missing = [];
+  const given = raw && typeof raw === 'object' ? raw : {};
+  for (const inp of signerInputs(fields)) {
+    const v = String(given[inp.id] == null ? '' : given[inp.id]).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!v) missing.push(inp.label); else out[inp.id] = v;
+  }
+  return { values: out, missing };
 }
 
 // What the office is shown, counted.
@@ -219,7 +264,13 @@ async function stampFields(docOrBytes, fields, party, values = {}) {
     } else if (f.kind === 'date') { if (values.dateLabel) text(values.dateLabel); }
     else if (f.kind === 'name') { if (values.name) text(values.name); }
     else if (f.kind === 'title') { if (values.title) text(values.title); }
-    else if (values.name) text(values.name);
+    else {
+      // A free-text line ("Training completed on", "Handbook version
+      // received"): the value set for it, or what the signer typed. Never
+      // their name by default (2026-12-02).
+      const v = f.value != null && f.value !== '' ? f.value : (values.fieldValues || {})[f.id];
+      if (v) text(String(v).slice(0, 80));
+    }
   }
   if (docOrBytes instanceof PDFDocument) return doc;
   return Buffer.from(await doc.save());
@@ -228,4 +279,4 @@ async function stampFields(docOrBytes, fields, party, values = {}) {
 // "December 2, 2026", in Georgia.
 const dateLabel = (iso) => new Date(iso || Date.now()).toLocaleDateString('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'long', day: 'numeric' });
 
-module.exports = { PARTIES, KINDS, nameTokens, mentions, readLines, detectFields, applyPlan, summarize, stampFields, dateLabel };
+module.exports = { PARTIES, KINDS, nameTokens, mentions, readLines, detectFields, applyPlan, summarize, stampFields, dateLabel, signerOnlyPlan, signerInputs, cleanValues };
