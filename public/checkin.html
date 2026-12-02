@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Video Check-in | Godwins Family Care</title>
+<style>
+  :root { --navy:#13294b; --gold:#b89b5e; --cream:#faf7f1; --ink:#2b2b2b; --muted:#6b6b6b; --danger:#9b2c2c; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--cream); color:var(--ink);
+    font:17px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
+  .wrap { max-width:36rem; margin:0 auto; padding:2rem 1rem; }
+  .wrap.wide { max-width:60rem; }
+  .card { background:#fff; border-radius:14px; padding:1.75rem 1.5rem; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .brand { display:flex; align-items:center; gap:.6rem; color:var(--navy); font-weight:700; letter-spacing:.02em; }
+  .brand img { height:34px; width:auto; }
+  .rule { height:3px; width:3.5rem; background:var(--gold); border-radius:2px; margin:.6rem 0 1.25rem; }
+  h1 { font-size:1.35rem; color:var(--navy); margin:0 0 .6rem; }
+  label { display:block; font-weight:600; margin:1.1rem 0 .35rem; }
+  input[type=date] { width:100%; font:inherit; padding:.7rem .8rem; border:1px solid #cfc8bb; border-radius:10px; background:#fff; }
+  button { margin-top:1.25rem; width:100%; background:var(--navy); color:#fff; border:0; font:inherit; font-weight:600;
+    padding:.85rem 1.4rem; border-radius:10px; cursor:pointer; }
+  button[disabled] { opacity:.6; cursor:default; }
+  .note { color:var(--muted); font-size:.92rem; }
+  .error { color:var(--danger); margin-top:1rem; }
+  .call { display:inline-block; margin-top:.75rem; color:var(--navy); font-weight:600; }
+  .video { position:relative; width:100%; aspect-ratio:16/10; border-radius:12px; overflow:hidden; background:#000; margin-top:1rem; }
+  .video iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <div class="card">
+    <div class="brand"><img src="/logo.webp" alt="">Godwins Family Care</div>
+    <div class="rule"></div>
+
+    <section id="step-verify">
+      <h1>Your video check-in</h1>
+      <p>You will be talking with <strong>Mia</strong>, the virtual assistant for Godwins Family Care. Mia is an AI, not a person. The call takes about five minutes and Godwins Family Care does not record it.</p>
+      <p class="note">Mia cannot give medical advice. In an emergency, call 911.</p>
+      <form id="verify-form" novalidate>
+        <label for="dob">To make sure this is you, enter your date of birth</label>
+        <input id="dob" name="dob" type="date" required autocomplete="bday">
+        <button id="start" type="submit">Start Video Check-in</button>
+      </form>
+      <p class="error" id="error" role="alert" hidden></p>
+      <a class="call" id="call" href="#" hidden>Call us instead</a>
+    </section>
+
+    <section id="step-video" hidden>
+      <h1 id="video-heading">Mia is joining</h1>
+      <p class="note">Allow your camera and microphone when your phone asks.</p>
+      <div class="video"><iframe id="frame" title="Video check-in with Mia" allow="camera; microphone; autoplay; fullscreen; display-capture"></iframe></div>
+      <a class="call" id="call-2" href="#" hidden>Having trouble? Call us</a>
+    </section>
+  </div>
+</div>
+<script>
+(function () {
+  var token = decodeURIComponent((location.pathname.split('/')[2] || ''));
+  var form = document.getElementById('verify-form');
+  var btn = document.getElementById('start');
+  var err = document.getElementById('error');
+  var call = document.getElementById('call');
+  var telHref = function (phone) { return 'tel:' + String(phone || '').replace(/[^\d+]/g, ''); };
+  var showError = function (msg, office) {
+    err.textContent = msg; err.hidden = false;
+    if (office) { call.href = telHref(office); call.textContent = 'Call us at ' + office; call.hidden = false; }
+  };
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    err.hidden = true;
+    var dob = document.getElementById('dob').value;
+    if (!dob) { showError('Please enter your date of birth.'); return; }
+    btn.disabled = true; btn.textContent = 'Connecting…';
+    fetch('/api/checkin/' + encodeURIComponent(token) + '/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dob: dob })
+    }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.body.joinUrl) {
+          btn.disabled = false; btn.textContent = 'Start Video Check-in';
+          showError(res.body.error || 'The check-in could not start.', res.body.office);
+          return;
+        }
+        document.getElementById('step-verify').hidden = true;
+        document.getElementById('step-video').hidden = false;
+        document.getElementById('wrap').classList.add('wide');
+        if (res.body.firstName) document.getElementById('video-heading').textContent = 'Hi ' + res.body.firstName + ', Mia is joining';
+        document.getElementById('frame').src = res.body.joinUrl;
+        if (res.body.office) { var c2 = document.getElementById('call-2'); c2.href = telHref(res.body.office); c2.hidden = false; }
+      })
+      .catch(function () {
+        btn.disabled = false; btn.textContent = 'Start Video Check-in';
+        showError('Something went wrong. Please check your connection and try again.');
+      });
+  });
+})();
+</script>
+</body>
+</html>
