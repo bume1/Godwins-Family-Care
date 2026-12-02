@@ -201,6 +201,29 @@ test('S7b the ROUTE honours the empty-digest rule, not just the helper', async (
   assert.strictEqual(h.of('staff_onboarding_digest').length, 1);
 });
 
+test('S7c no daily digest while her offer holds her access (unsigned, or signed and awaiting release)', async (t) => {
+  const h = await mount(t);
+  await start(h);
+  const states = {
+    unsigned: { status: 'sent', everSigned: false },
+    awaitingRelease: { status: 'signed', everSigned: true, releasePending: true }
+  };
+  try {
+    for (const [label, offer] of Object.entries(states)) {
+      NP.offer = offer;
+      h.notices.length = 0;
+      await sweep(h, { today: label === 'unsigned' ? '2026-11-10' : '2026-11-11' });
+      assert.deepStrictEqual(h.of('staff_onboarding_digest'), [],
+        `${label}: the digest links to My GFC, which she cannot open yet`);
+    }
+    // Released: the digest resumes.
+    NP.offer = { status: 'signed', everSigned: true, releasePending: false };
+    h.notices.length = 0;
+    await sweep(h, { today: '2026-11-12' });
+    assert.strictEqual(h.of('staff_onboarding_digest').length, 1, 'once released she hears about her onboarding again');
+  } finally { delete NP.offer; }
+});
+
 // ---------------------------------------------------------------------------
 // The sweep
 // ---------------------------------------------------------------------------

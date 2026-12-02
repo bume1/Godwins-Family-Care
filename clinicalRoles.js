@@ -188,6 +188,11 @@ const resolveClinicalRole = (user) => {
   // which a tick box does not confer. Read from the record, like the role.
   const ma = (user.moduleAccess && typeof user.moduleAccess === 'object') ? user.moduleAccess : {};
   if (Array.isArray(ma.removed) && ma.removed.includes('clinical')) return null;
+  // GUIDED ACCESS (owner, 2026-12-02): a new hire whose office has not yet
+  // released the Clinical Workspace holds no clinical role at all, licensed
+  // or not, the same as a module the grid removed. Without this the gate
+  // held only the hub tile, and every /api/clinical route still answered.
+  if (user.offer && Array.isArray(user.offer.heldModules) && user.offer.heldModules.map(String).includes('clinical')) return null;
   const granted = Array.isArray(ma.granted) && ma.granted.includes('clinical');
   if (isValidClinicalRole(user.clinicalRole)) return String(user.clinicalRole);
   // Derived fallback — today's model, preserved.

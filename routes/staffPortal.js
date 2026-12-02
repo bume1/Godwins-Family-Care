@@ -289,6 +289,11 @@ module.exports = function createStaffPortalRoutes(deps) {
       isLiaison: type === 'liaison',
       employmentType: req.user.employmentType || null,
       isClinician: ['provider', 'rn', 'lcsw', 'lmsw'].includes(type) || !!req.user.hasClinicalAccess,
+      // Whether the Clinical Workspace is open to them NOW. A new hire whose
+      // office released My GFC but is still holding the clinical module
+      // (guided access, 2026-12-02) is a clinician who cannot open it yet,
+      // so My GFC must not offer a link that lands on a refusal.
+      clinicalOpen: accountTypes.hasModule(req.user, 'clinical'),
       // My Schedule reads this person's own OpenEMR calendar beside their
       // shifts (owner, 2026-12-02). The provider id names WHOSE calendar, so an
       // admin who is also a provider reads theirs rather than the practice's.
