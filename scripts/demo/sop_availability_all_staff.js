@@ -47,6 +47,8 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   // A caregiver's availability comes from the caregiver app; seed one so the
   // office list shows all four groups.
   const tasha = users.find(x => x.email === 'tasha.reed@example.com');
+  // Part One of her welcome packet is done, so the caregiver app opens.
+  STORE.set('welcome_packets', [{ id: 'wp-tasha', caregiver_id: tasha.id, status: 'submitted', submitted_at: new Date().toISOString(), data: {} }]);
   const tl = await login('tasha.reed@example.com', 'DemoPass!2026');
   const cgPost = await call('POST', '/api/scheduling/availability', tl.token, { effectiveFrom: plus(15), windows: [{ day: 'Mon', start: '08:00', end: '16:00' }, { day: 'Wed', start: '08:00', end: '16:00' }] });
   if (cgPost.status !== 200) throw new Error('caregiver availability: ' + JSON.stringify(cgPost.body));
@@ -160,6 +162,32 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   await pg.goto(BASE + '/my#availability'); await pg.reload(); await pg.waitForTimeout(2500);
   expect(await pg.locator('#mg-availability >> text=Recorded for you by').count() > 0, 'liaison sees the office-recorded change');
   await shot('10_staff_sees_recorded', '#mg-availability');
+
+  // 6. A caregiver, on a phone: the caregiver app's Schedule → Availability
+  // is the same form and the same rules.
+  await fresh();
+  await ctx.close();
+  ctx = await browser.newContext({ ...require('playwright').devices['iPhone 13'] });
+  await ctx.route(/^https:\/\//, async route => {
+    const url = route.request().url();
+    if (/fonts\.(googleapis|gstatic)\.com/.test(url)) return route.fulfill({ status: 200, body: '', contentType: 'text/css' });
+    const f = localFor(url);
+    if (!f || !fs.existsSync(f)) return route.abort();
+    route.fulfill({ status: 200, body: fs.readFileSync(f), contentType: TYPES[path.extname(f)] || 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } });
+  });
+  await ctx.addInitScript(() => { window.tailwind = window.tailwind || { config: {} }; });
+  pg = await ctx.newPage();
+  pg.on('pageerror', e => { problems.push('PAGEERR ' + e.message); console.log('PAGEERR', e.message); });
+  await pg.goto(BASE + '/login'); await pg.fill('input[autocomplete=username]', 'tasha.reed@example.com'); await pg.fill('input[type=password]', 'DemoPass!2026'); await pg.click('button[type=submit]'); await pg.waitForTimeout(3000);
+  await pg.goto(BASE + '/caregiver'); await pg.waitForTimeout(3000);
+  await pg.getByText('Open Schedule').first().click(); await pg.waitForTimeout(2500);
+  const avTab = pg.locator('[data-tab="availability"]');
+  if (await avTab.count()) {
+    await avTab.first().click(); await pg.waitForTimeout(1200);
+    expect(await pg.locator('text=Tasha Reed').count() > 0, 'caregiver sees their submission in the caregiver app');
+    await pg.evaluate(() => window.scrollTo(0, 0));
+    await shot('11_caregiver_app_availability');
+  } else { expect(false, 'caregiver app shows an Availability tab'); await shot('11_caregiver_app_debug'); }
 
   await browser.close();
   console.log(problems.length ? `\n${problems.length} PROBLEM(S):\n` + problems.join('\n') : '\nALL CHECKS PASSED');

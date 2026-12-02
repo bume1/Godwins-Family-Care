@@ -720,7 +720,7 @@
         // Somebody updating what they already told us is telling us their life
         // changed. Leading with the 14-day rule here reads as a refusal of the
         // thing they came to do.
-        ? 'You can change this at short notice — the earliest it can start is ' + esc(earliest) + '. ' +
+        ? 'You can change this at short notice. The earliest it can start is ' + esc(fmtPlainDate(earliest)) + '. ' +
           'Your new answer replaces the one before it; the office works from your most recent one. ' +
           // A clinician (availability-only mount) has visits, not shifts.
           (state.onlyTabs
@@ -728,7 +728,7 @@
             : '<strong>Shifts you have already accepted do not change.</strong> To move or hand back one of those, ' +
               'use Request a change on the shift itself.')
         : 'Availability is submitted at least ' + lead +
-          ' days ahead, so the office can build the schedule around it. The earliest you can start is ' + esc(earliest) + '. ' +
+          ' days ahead, so the office can build the schedule around it. The earliest you can start is ' + esc(fmtPlainDate(earliest)) + '. ' +
           'Submitting again replaces what you have now — the office works from your most recent one.') +
       '</p>' +
       '<div class="gfield"><label>Starts from</label>' +
