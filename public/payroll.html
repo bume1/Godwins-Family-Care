@@ -856,22 +856,24 @@ const WisePay = ({ inv, reload, setErr }) => {
 // Remitly (owner, 2026-12-02) is the standard way to pay a contractor. It has
 // no API: the office opens Remitly, sends the money there, then records the
 // Remitly receipt number here, which marks the invoice paid.
-const PAID_VIA = { remitly: 'Remitly', pnc: 'PNC', wire: 'Wire', check: 'Check', wise: 'Wise' };
+const PAID_VIA = { remitly: 'Remitly', pnc: 'Direct deposit (PNC)', wire: 'Wire', check: 'Check', wise: 'Wise' };
 const RemitlyPay = ({ inv, url, reload, setErr }) => {
-  const [receipt, setReceipt] = useState(''); const [method, setMethod] = useState('remitly'); const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState(''); const [method, setMethod] = useState(inv.payTo && inv.payTo.method === 'direct_deposit' ? 'pnc' : 'remitly'); const [busy, setBusy] = useState(false);
   const save = () => { const r = receipt.trim(); if (!r) { setErr(method === 'remitly' ? 'Paste the Remitly receipt number first.' : 'Paste the confirmation number first.'); return; }
     setErr(''); setBusy(true); post(`/api/payroll/admin/contractor-invoices/${enc(inv.id)}/pay`, { method, confirmation: r }).then(() => { setReceipt(''); reload(); }).catch(e => setErr(e.message)).finally(() => setBusy(false)); };
   return (
     <div className="mt-2 rounded-lg border border-stone-200 p-2 text-[13px]" data-remitly-pay>
       <div className="flex flex-wrap items-center gap-2">
-        <a className="btn !py-1" href={url || 'https://www.remitly.com/'} target="_blank" rel="noopener noreferrer">Open Remitly</a>
-        <span className="text-stone-500">Send {usd(inv.totalCents)} to {inv.name} on Remitly, then record the receipt number here.</span>
+        {method === 'remitly' ? <><a className="btn !py-1" href={url || 'https://www.remitly.com/'} target="_blank" rel="noopener noreferrer">Open Remitly</a>
+        <span className="text-stone-500">Send {usd(inv.totalCents)} to {inv.name} on Remitly, then record the receipt number here.</span></>
+        : method === 'pnc' ? <span className="text-stone-500">Send {usd(inv.totalCents)} to {inv.name} by direct deposit in the PNC app, the same way as payroll, then record the PNC receipt number here.</span>
+        : <span className="text-stone-500">Send {usd(inv.totalCents)} to {inv.name}, then record the confirmation number here.</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2 mt-2">
-        <select className="inp !w-32 !py-1" value={method} onChange={e => setMethod(e.target.value)} aria-label="Paid with">
-          <option value="remitly">Remitly</option><option value="pnc">PNC</option><option value="wire">Wire</option><option value="check">Check</option>
+        <select className="inp !w-52 !py-1" value={method} onChange={e => setMethod(e.target.value)} aria-label="Paid with">
+          <option value="remitly">Remitly</option><option value="pnc">Direct deposit (PNC)</option><option value="wire">Wire</option><option value="check">Check</option>
         </select>
-        <input className="inp !w-56 !py-1" placeholder={method === 'remitly' ? 'Remitly receipt #' : 'Confirmation #'} value={receipt} onChange={e => setReceipt(e.target.value)} aria-label="Receipt number" />
+        <input className="inp !w-56 !py-1" placeholder={method === 'remitly' ? 'Remitly receipt #' : method === 'pnc' ? 'PNC receipt #' : 'Confirmation #'} value={receipt} onChange={e => setReceipt(e.target.value)} aria-label="Receipt number" />
         <button className="btn !py-1" disabled={busy} onClick={save}>{busy ? 'Saving…' : method === 'remitly' ? 'Record Remitly Payment' : 'Record Payment'}</button>
       </div>
     </div>
@@ -908,7 +910,7 @@ const Contractors = ({ data, reload }) => {
           <div className="flex gap-2 mt-2">
             {d.canReview && i.status === 'submitted' && <><button className="btn !py-1" onClick={() => act(i, 'approve')}>Approve</button><button className="btn ghost !py-1" onClick={() => act(i, 'reject')}>Send Back</button></>}
           </div>
-          {i.status === 'paid' && i.paymentConfirmation && !(i.wise && i.wise.transferId) && <div className="text-[12.5px] text-stone-500 mt-1">{PAID_VIA[i.paidVia] || 'Paid'} receipt {i.paymentConfirmation} · {day(i.paidAt)} · {i.paidBy}</div>}
+          {i.status === 'paid' && i.paymentConfirmation && !(i.wise && i.wise.transferId) && <div className="text-[12.5px] text-stone-500 mt-1">{PAID_VIA[i.paidVia] || 'Paid'} receipt {i.paymentConfirmation} · {new Date(i.paidAt).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' })} · {i.paidBy}</div>}
           {d.canPay && i.status === 'approved' && !(i.wise && i.wise.transferId && !['cancelled', 'funds_refunded'].includes(i.wise.state)) && <RemitlyPay inv={i} url={d.remitlyUrl} reload={() => { load(); if (reload) reload(); }} setErr={setErr} />}
           {d.canPay && (d.wiseConnected || (i.wise && i.wise.transferId)) && <WisePay inv={i} reload={load} setErr={setErr} />}
         </div>
@@ -1258,8 +1260,8 @@ const Connections = () => {
         ))}
       </Card>
       <Card title="Wise (optional)">
-        <p className="text-stone-500 mb-3">Optional, and not in use: GFC pays contractors through Remitly, on the Contractors tab. Connect Wise only if you decide to use it. Once connected, it pays approved contractor invoices from GFC's Wise Business balance: U.S. bank accounts by ACH (their direct deposit details) and contractors abroad by Wise. Prepare shows the fee and moves nothing; Send moves the money. Keep enough dollars in the Wise balance to cover what you send.</p>
-        {d.wise.connected ? <p className="mb-2">Connected to {d.wise.profileName || 'the business profile'}{d.wise.sandbox ? ' (SANDBOX: test money only)' : ''} · token ending {d.wise.tokenLast4} <button className="text-primary underline ml-2" onClick={() => save({ disconnect: 'wise' }, 'Wise disconnected.')}>Disconnect</button></p> : <p className="text-stone-500 mb-2">Not connected. Contractor invoices are paid through Remitly.</p>}
+        <p className="text-stone-500 mb-3">Optional, and not in use: GFC pays contractors through Remitly or by direct deposit in the PNC app, recorded on the Contractors tab. Connect Wise only if you decide to use it. Once connected, it pays approved contractor invoices from GFC's Wise Business balance: U.S. bank accounts by ACH (their direct deposit details) and contractors abroad by Wise. Prepare shows the fee and moves nothing; Send moves the money. Keep enough dollars in the Wise balance to cover what you send.</p>
+        {d.wise.connected ? <p className="mb-2">Connected to {d.wise.profileName || 'the business profile'}{d.wise.sandbox ? ' (SANDBOX: test money only)' : ''} · token ending {d.wise.tokenLast4} <button className="text-primary underline ml-2" onClick={() => save({ disconnect: 'wise' }, 'Wise disconnected.')}>Disconnect</button></p> : <p className="text-stone-500 mb-2">Not connected. Contractor invoices are paid through Remitly or PNC direct deposit.</p>}
         {d.wise.error && <Warn>{d.wise.error}</Warn>}
         {(d.wise.balances || []).length > 0 && <p className="mb-2">Balance: {d.wise.balances.map(b => `${b.currency === 'USD' ? usd(b.amountCents) : (b.amountCents / 100).toFixed(2)} ${b.currency}`).join(' · ')}</p>}
         <div className="flex flex-wrap gap-2 items-end"><label>Wise API token<input type="password" autoComplete="off" className="inp !w-80" value={f.wiseToken} onChange={e => setF({ ...f, wiseToken: e.target.value })} placeholder={d.wise.connected ? 'Paste a new token to replace it' : 'Paste the token from Wise'} /></label>

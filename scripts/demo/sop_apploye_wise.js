@@ -1,4 +1,5 @@
-// SOP screenshots for Apploye hours and Wise payouts (Admin SOP Set 8 v2.0).
+// SOP screenshots for Apploye hours and Remitly payouts (Admin SOP Set 8 v2.0).
+// Wise is optional and not connected here (owner, 2026-12-02).
 // Boots the REAL app on an in-memory store with made-up people; Apploye and
 // Wise are answered by fakes at the fetch layer. TEST DATA ONLY.
 // Run: node scripts/demo/sop_apploye_wise.js <outDir>
@@ -77,12 +78,9 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
   await shot('f01_connections_empty', '[data-tab-body]');
   await pg.fill('input[placeholder="Paste the key from Apploye"]', 'apl-test-key-0000');
   await pg.click('button:has-text("Connect Apploye")'); await pg.waitForSelector('text=Apploye connected.');
-  await pg.fill('input[placeholder="Paste the token from Wise"]', 'wise-test-token-0000');
-  await pg.click('button:has-text("Connect Wise")'); await pg.waitForSelector('text=Wise connected.');
   await pg.waitForTimeout(1200);
   await shot('f02_connections_done', '[data-tab-body]');
   // Casey's Apploye email differs: link by hand.
-  const caseyId = String(users.find(x => x.name === 'Casey Morgan').id);
   await pg.locator('[data-apploye-person]').nth(1).locator('select').selectOption('apl-2');
   await pg.waitForTimeout(1200);
   await shot('f03_link_member', '[data-apploye-person] >> nth=1');
@@ -92,24 +90,33 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
   await pg.click('button:has-text("Build From Apploye")'); await pg.waitForSelector('text=invoice(s) built from Apploye hours');
   await pg.waitForTimeout(1200);
   await shot('f04_built', '[data-tab-body]');
-  const jordan = pg.locator('div.py-2.border-b', { hasText: 'Jordan Ellis' }).first();
-  await jordan.locator('button:has-text("Approve")').click(); await pg.waitForTimeout(1200);
-  await shot('f05_approved', 'div.py-2.border-b:has-text("Jordan Ellis")');
-  await pg.locator('div.py-2.border-b', { hasText: 'Jordan Ellis' }).first().locator('button:has-text("Prepare Wise Payment")').click();
-  await pg.waitForSelector('text=Nothing has moved yet'); await pg.waitForTimeout(800);
-  await shot('f06_prepared', 'div.py-2.border-b:has-text("Jordan Ellis")');
-  await pg.locator('div.py-2.border-b', { hasText: 'Jordan Ellis' }).first().locator('button:has-text("via Wise")').click();
-  await pg.waitForTimeout(2000);
-  await shot('f07_after_send', 'div.py-2.border-b:has-text("PAID VIA WISE")');
-  // The contractor's own view.
+  // The contractor checks the invoice built from their hours.
+  const asContractor = async (name) => {
+    await pg.evaluate(() => localStorage.clear());
+    await signIn('jordan.ellis@example.com', 'DemoPass!2026');
+    await pg.goto(BASE + '/my'); await pg.waitForTimeout(2500);
+    await pg.locator('aside.mg-side button', { hasText: 'Hours & Pay' }).first().click(); await pg.waitForTimeout(3000);
+    await pg.getByText('Contractor Invoices', { exact: true }).first().scrollIntoViewIfNeeded();
+    await pg.waitForTimeout(800);
+    await shot(name, '.mp-form:has-text("Paid to you this year")');
+  };
+  await asContractor('f05_contractor_review');
   await pg.evaluate(() => localStorage.clear());
-  await signIn('jordan.ellis@example.com', 'DemoPass!2026');
-  await pg.goto(BASE + '/my'); await pg.waitForTimeout(2500);
-  await pg.locator('aside.mg-side button', { hasText: 'Hours & Pay' }).first().click(); await pg.waitForTimeout(3000);
-  console.log('MYURL', pg.url(), (await pg.evaluate(() => document.body.innerText)).slice(0, 400).replace(/\n/g, ' | '));
-  await pg.getByText('Contractor Invoices', { exact: true }).first().scrollIntoViewIfNeeded();
+  await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
+  await pg.goto(BASE + '/payroll#contractors'); await pg.waitForTimeout(1500);
+  await pg.click('button.tabbtn:has-text("Contractors")'); await pg.waitForSelector('text=Jordan Ellis', { timeout: 20000 });
+  const jordan = () => pg.locator('div.py-2.border-b', { hasText: 'Jordan Ellis' }).first();
+  await jordan().locator('button:has-text("Approve")').click(); await pg.waitForSelector('[data-remitly-pay]');
   await pg.waitForTimeout(800);
-  await shot('f08_contractor_view', '.mp-form:has-text("Paid to you this year")');
+  await shot('f06b_direct_deposit', 'div.py-2.border-b:has-text("Jordan Ellis")');
+  await jordan().locator('select[aria-label="Paid with"]').selectOption('remitly'); await pg.waitForTimeout(500);
+  await shot('f06_approved_remitly', 'div.py-2.border-b:has-text("Jordan Ellis")');
+  await jordan().locator('input[aria-label="Receipt number"]').fill('RMT-48213907');
+  await shot('f07_receipt_entered', 'div.py-2.border-b:has-text("Jordan Ellis")');
+  await jordan().locator('button:has-text("Record Remitly Payment")').click();
+  await pg.waitForSelector('text=PAID VIA REMITLY'); await pg.waitForTimeout(1000);
+  await shot('f08_paid_remitly', 'div.py-2.border-b:has-text("PAID VIA REMITLY")');
+  await asContractor('f09_contractor_paid');
   await b2.close();
   process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

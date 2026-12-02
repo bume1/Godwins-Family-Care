@@ -486,7 +486,7 @@ module.exports = function createPayrollRoutes(deps) {
   // How a contractor invoice can be marked paid by hand. Wise has its own
   // door (prepare and send) and is never chosen here.
   const REMITLY_URL = 'https://www.remitly.com/us/en/users/login';
-  const CONTRACTOR_PAY_METHODS = { remitly: 'Remitly', pnc: 'PNC', wire: 'Wire', check: 'Check' };
+  const CONTRACTOR_PAY_METHODS = { remitly: 'Remitly', pnc: 'Direct deposit (PNC)', wire: 'Wire', check: 'Check' };
   router.get('/api/payroll/admin/contractor-invoices', authenticateToken, requireTimesheetViewer, async (req, res) => {
     const profiles = await readProfiles();
     const isSuper = isRunner(req.user);
