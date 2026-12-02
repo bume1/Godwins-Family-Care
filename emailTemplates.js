@@ -143,10 +143,12 @@ function headerBlock() {
 </td></tr><tr><td style="background:${PALETTE.gold};height:4px;font-size:0;line-height:0;">&nbsp;</td></tr>`;
 }
 
-function signatureBlock(signoff) {
+// `closing` (2026-12-02): a formal letter, like an offer of engagement,
+// closes "Sincerely," where the house default is "Warmly,".
+function signatureBlock(signoff, closing) {
   const s = signoff || TEAM_SIGNOFF;
   const titleLine = s.title ? `${esc(s.title)}<br>` : '';
-  return `<p style="margin:28px 0 0 0;">Warmly,</p>
+  return `<p style="margin:28px 0 0 0;">${esc(closing || 'Warmly,')}</p>
 <p style="margin:18px 0 0 0;">
 <strong>${esc(s.name)}</strong><br>
 ${titleLine}${esc(ORG.name)}<br>
@@ -224,7 +226,8 @@ function fieldsBlock(fields) {
  */
 function renderGfcEmail(opts) {
   const o = opts || {};
-  const greeting = o.greeting ? `Hi ${esc(o.greeting)},` : 'Hello,';
+  // `salutation` (2026-12-02): "Dear" for a formal letter; "Hi" otherwise.
+  const greeting = o.greeting ? `${o.salutation === 'Dear' ? 'Dear' : 'Hi'} ${esc(o.greeting)},` : 'Hello,';
   const paragraphs = (Array.isArray(o.paragraphs) ? o.paragraphs : []).filter(Boolean);
   const headline = o.headline
     ? `<h1 style="font-family:Georgia,serif;font-size:22px;color:${PALETTE.navy};margin:0 0 24px 0;">${esc(o.headline)}</h1>`
@@ -261,7 +264,7 @@ ${bodyHtml}
 ${fieldsBlock(o.fields)}
 ${calloutBlock(o.callout, o.calloutLabel)}
 ${ctaButton(o.ctaUrl, o.ctaLabel)}
-${signatureBlock(o.signoff)}
+${signatureBlock(o.signoff, o.closing === 'Sincerely,' ? 'Sincerely,' : null)}
 </div></td></tr>
 ${footerBlock(o.unsubscribeUrl, contactEmail(o.signoff))}
 </table></td></tr></table>
@@ -281,7 +284,7 @@ ${footerBlock(o.unsubscribeUrl, contactEmail(o.signoff))}
   if (o.callout) textParts.push(o.calloutLabel ? `${o.calloutLabel}: ${o.callout}` : o.callout, '');
   if (safeUrl(o.ctaUrl)) textParts.push(`${o.ctaLabel || 'Open your portal'}: ${safeUrl(o.ctaUrl)}`, '');
   textParts.push(
-    'Warmly,',
+    o.closing === 'Sincerely,' ? 'Sincerely,' : 'Warmly,',
     (o.signoff || TEAM_SIGNOFF).name,
     ORG.name,
     `O: ${ORG.phone}`,

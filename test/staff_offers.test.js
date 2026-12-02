@@ -92,7 +92,9 @@ test('the gate is in authenticateToken, server-side, after the inactive check', 
   const src = noComments(read('server.js'));
   const at = src.indexOf('const authenticateToken = async');
   const body = src.slice(at, src.indexOf('req.user = {', at));
-  const gate = body.indexOf('staffOffers.offerPending(freshUser)');
+  // accessHeld (2026-12-02) is the offer gate widened to "signed, not yet
+  // released": it includes offerPending, so the same guard holds both.
+  const gate = body.indexOf('staffOffers.accessHeld(freshUser)');
   assert.ok(gate > 0, 'the offer gate must sit in authenticateToken');
   assert.ok(body.indexOf("code: 'AUTH_INACTIVE'") < gate, 'after the inactive check');
   assert.ok(/staffOffers\.pathAllowedWhilePending\(req\.originalUrl, freshUser\)/.test(body.slice(gate, gate + 300)));
@@ -102,7 +104,7 @@ test('the gate is in authenticateToken, server-side, after the inactive check', 
 test('sign-in lands on /offer before the welcome packet', () => {
   const src = noComments(read('server.js'));
   const login = src.slice(src.indexOf("app.post('/api/auth/login'"), src.indexOf("app.post('/api/auth/client-login'"));
-  const w = login.indexOf('staffWelcomePending(user)'); const o = login.indexOf('staffOffers.offerPending(user)');
+  const w = login.indexOf('staffWelcomePending(user)'); const o = login.indexOf('staffOffers.accessHeld(user)');
   assert.ok(w > 0 && o > w, 'the offer landing must be set after (so it wins over) the welcome packet');
   const page = read('public/login.html');
   const d = page.slice(page.indexOf('const directDestination'));

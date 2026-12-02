@@ -2621,9 +2621,14 @@ const authenticateToken = async (req, res, next) => {
       // declines their offer letter, it is the only thing they can open:
       // enforced here, so no page can skip it. "View as" is exempt, so the
       // Super Admin can still look at what the person sees.
-      if (staffOffers.offerPending(freshUser) && !impersonation.isActingAs(sess.row)
+      // GUIDED ACCESS (owner, 2026-12-02): once signed, it stays the only
+      // thing they can open until the office releases their access. Same
+      // code, so every page sends them back to the offer page, which says so.
+      if (staffOffers.accessHeld(freshUser) && !impersonation.isActingAs(sess.row)
         && !staffOffers.pathAllowedWhilePending(req.originalUrl, freshUser)) {
-        return res.status(409).json({ error: 'Please read and sign your offer letter first.', code: 'OFFER_PENDING' });
+        return res.status(409).json(staffOffers.offerPending(freshUser)
+          ? { error: 'Please read and sign your offer letter first.', code: 'OFFER_PENDING' }
+          : { error: 'Your agreements are signed. The office will open your access shortly.', code: 'OFFER_PENDING', detail: 'awaiting_release' });
       }
       // Defense in depth: a session for an MFA-required role is only ever
       // issued after the code verifies (finishLogin), but the role can be
@@ -4328,7 +4333,7 @@ app.post('/api/auth/login', async (req, res) => {
     if (await staffWelcomePending(user)) userResponse.landing = appLinks.PATHS.STAFF_WELCOME;
     // An unsigned offer letter comes before everything, the welcome packet
     // included (owner, 2026-11-19).
-    if (staffOffers.offerPending(user)) userResponse.landing = appLinks.PATHS.OFFER;
+    if (staffOffers.accessHeld(user)) userResponse.landing = appLinks.PATHS.OFFER;
     // Include client-specific fields
     if (user.role === config.ROLES.CLIENT) {
       userResponse.practiceName = user.practiceName;
@@ -5037,15 +5042,24 @@ async function issueOfferLink(user) {
     await db.set(PASSWORD_SET_LINKS, passwordSetLinks.addLink(links, record));
     const url = `${await getAppBaseUrl()}/password-reset-${token}`;
     const name = (user.preferredName || user.name || 'there').split(' ')[0];
+    // A FORMAL OFFER (owner, 2026-12-02): ask them to review every agreement
+    // thoroughly, invite questions first, and say what opens after signing.
+    const docs = staffOffers.docsOf(user.offer);
+    const many = docs.length > 1;
+    const what = many ? 'agreements' : 'offer letter';
     const paragraphs = [
-      `We are delighted to offer you a place on the ${config.BRAND.COMPANY_NAME} team.`,
-      'Your offer letter is ready to read and sign in My GFC, our staff portal. Use the button below to choose your password. Your offer opens straight after.',
-      'Once you sign, you will go on to your welcome packet and the rest of your onboarding.',
-      `The link works once and expires in 7 days. Questions about your offer? Call us on ${consentText.ORG.phone}.`
+      `On behalf of ${config.BRAND.COMPANY_NAME}, we are pleased to formally offer you ${many ? 'these agreements' : 'this position'}. We hope to welcome you to our team.`,
+      many ? `Your agreements are ready to review in My GFC, our staff portal: ${docs.map(d => d.title).join('; ')}.` : 'Your offer letter is ready to review in My GFC, our staff portal.',
+      `Please review ${many ? 'each one' : 'it'} thoroughly before signing. If you have any questions or concerns, contact our office at ${consentText.ORG.phone} or reply to this email.`,
+      `Use the button below to set your password. Your ${what} open${many ? '' : 's'} right after.`,
+      `Once ${many ? 'every agreement is' : 'it is'} signed, our office will open your access to My GFC so you can complete your profile and onboarding. Your training modules and the tools for your role follow from there.`,
+      'This link works once and expires in 7 days.'
     ];
-    const htmlBody = emailTemplates.renderGfcEmail({ greeting: name, headline: 'Your offer is ready', paragraphs, ctaUrl: url, ctaLabel: 'Review Your Offer' }).html;
-    const text = `Hi ${name},\n\n${paragraphs.join('\n\n')}\n\n${url}`;
-    const sent = await sendEmail(user.email, `Your offer from ${config.BRAND.COMPANY_NAME}`, text, { htmlBody });
+
+    const rendered = emailTemplates.renderGfcEmail({ greeting: name, salutation: 'Dear', closing: 'Sincerely,', headline: many ? 'Your offer of engagement and agreements' : 'Your offer of engagement', paragraphs, ctaUrl: url, ctaLabel: many ? 'Review Your Agreements' : 'Review Your Offer' });
+    const htmlBody = rendered.html;
+    const text = rendered.text;
+    const sent = await sendEmail(user.email, `Your offer of engagement from ${config.BRAND.COMPANY_NAME}`, text, { htmlBody });
     await logActivity('system', 'System', 'offer_link_sent', 'user', user.id, {});
     return { ok: !!(sent && sent.success), channel: 'email', record, error: sent && !sent.success ? (sent.error || sent.reason || null) : null };
   } catch (e) {
@@ -5185,7 +5199,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
     if (found.record.purpose === 'offer') {
       const user = users[idx];
       const userResponse = loginProfileFor(user);
-      userResponse.landing = staffOffers.offerPending(user) ? appLinks.PATHS.OFFER : (accountTypes.landingFor(user) || appLinks.PATHS.LOGIN);
+      userResponse.landing = staffOffers.accessHeld(user) ? appLinks.PATHS.OFFER : (accountTypes.landingFor(user) || appLinks.PATHS.LOGIN);
       const signIn = await finishLogin({ user, req, surface: 'unified', userResponse });
       return res.json({ message: 'Your password is set.', signIn });
     }
@@ -34564,7 +34578,7 @@ const requireSalesTicket = async (req, res, next) => {
     if (!sess.ok || sess.row.userId !== t.uid) return deny(401, 'You have been signed out.');
     const user = (await getUsers()).find(u => u.id === t.uid);
     if (!user || user.accountStatus === 'inactive') return deny(401, 'You have been signed out.');
-    if (staffOffers.offerPending(user)) return deny(403, 'Please finish your offer letter first.');
+    if (staffOffers.accessHeld(user)) return deny(403, 'Please finish your offer letter first.');
     if (!(user.role === config.ROLES.ADMIN || accountTypes.hasModule(user, 'sales'))) return deny(403, 'The Sales Portal is for the Community Care Liaison, managers and the Super Admin.');
     res.set('Cache-Control', 'no-store');
     res.set('X-Robots-Tag', 'noindex');

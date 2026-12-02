@@ -145,11 +145,16 @@ function SignWorkspace({ doc, onDone, onCancel }) {
       if (abort.current) abort.current.abort();
       const ctl = new AbortController(); abort.current = ctl;
       try {
-        const buf = await fetchPdf(DOC_PATHS.preview(doc), { method: 'POST', signal: ctl.signal,
+        const res = await fetch(DOC_PATHS.preview(doc), { method: 'POST', signal: ctl.signal,
+          headers: { Authorization: `Bearer ${getToken()}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ printedName: name.trim(), signaturePng: signing ? sig : undefined }) });
-        if (ctl.signal.aborted) return;
-        const imgs = await Pdf.pages(buf, { lastOnly: true });
-        if (!ctl.signal.aborted) setAdded(imgs[0] || null);
+        if (!res.ok || ctl.signal.aborted) return;
+        // The pages their signing changes (2026-12-02): their own lines inside
+        // the document, then the record page. An older server sends none.
+        const filled = String(res.headers.get('X-Filled-Pages') || '').split(',').map(Number).filter(n => n > 0);
+        const buf = await res.arrayBuffer();
+        const imgs = await Pdf.pages(buf, filled.length ? { only: filled } : { lastOnly: true });
+        if (!ctl.signal.aborted) setAdded(imgs.length ? imgs : null);
       } catch (e) { /* the preview is a help, never a blocker */ }
     }, added ? 500 : 0);
     return () => clearTimeout(t);
@@ -184,14 +189,18 @@ function SignWorkspace({ doc, onDone, onCancel }) {
           ))}
           {!problem && pages && added && (
             <div ref={addedRef}>
-              <div className="ds-ws-added">This page is added when you {signing ? 'sign' : 'acknowledge'}. Preview, not signed.</div>
-              <div className="ds-ws-page" style={zoomer.pageStyle || undefined}><img src={added.src} alt={`The page your ${signing ? 'signature' : 'acknowledgment'} adds, preview`} /></div>
+              <div className="ds-ws-added">{added.length > 1
+                ? `What your ${signing ? 'signature' : 'acknowledgment'} fills in: your lines on page${added.length > 2 ? 's' : ''} ${added.slice(0, -1).map(p => p.page).join(', ')}, and the record page added at the end. Preview, not signed.`
+                : `This page is added when you ${signing ? 'sign' : 'acknowledge'}. Preview, not signed.`}</div>
+              {added.map((p, i) => (
+                <div key={i} className="ds-ws-page" style={zoomer.pageStyle || undefined}><img src={p.src} alt={i === added.length - 1 ? `The page your ${signing ? 'signature' : 'acknowledgment'} adds, preview` : `Page ${p.page} with your lines filled, preview`} /></div>
+              ))}
             </div>
           )}
         </div>
         <div className="ds-ws-side">
           {doc.note && <div className="ds-note">{doc.note}</div>}
-          <div className="ds-who">Read the whole document before you {signing ? 'sign' : 'acknowledge'} it. Its last page shows what your {signing ? 'signature' : 'acknowledgment'} adds, and fills in as you type.</div>
+          <div className="ds-who">Read the whole document before you {signing ? 'sign' : 'acknowledge'} it. Below it, a preview shows every line your {signing ? 'signature' : 'acknowledgment'} fills in, and the record page it adds. It fills in as you type and sign.</div>
           <label className="ds-check"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} />
             <span>I have read and understood this document{signing ? ', and I agree to it' : ''}.</span></label>
           <label className="ds-l">Your full name</label>
