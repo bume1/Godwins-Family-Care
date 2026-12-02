@@ -833,8 +833,10 @@ module.exports = function createStaffPortalRoutes(deps) {
     }
     if (s.sha256 && signedDocument.sha256(original) !== s.sha256) return res.status(409).json({ error: 'This document changed after it was sent. Ask the office to send it again.', code: 'DOC_CHANGED' });
     try {
-      const built = await signedDocument.buildSignedCopy(original, { action: s.action, title: s.title, printedName, email: req.user.email, signaturePng: sig, preview: true });
+      const built = await signedDocument.buildSignedCopy(original, { action: s.action, title: s.title, printedName, email: req.user.email, signaturePng: sig, preview: true, fields: s.fields || null });
       res.setHeader('Content-Type', 'application/pdf');
+      // The pages the preview changes: their lines inside the document, then the record page.
+      res.setHeader('X-Filled-Pages', (built.filledPages || []).concat([built.recordPage]).filter(Boolean).join(','));
       res.setHeader('Cache-Control', 'no-store');
       return res.send(built.bytes);
     } catch (err) {
@@ -867,7 +869,9 @@ module.exports = function createStaffPortalRoutes(deps) {
     const built = await signedDocument.buildSignedCopy(original, {
       action: s.action, title: s.title, printedName, email: req.user.email, signedAt, ipHash,
       signedAtLabel: new Date(signedAt).toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'long', timeStyle: 'short' }) + ' Eastern',
-      signaturePng: s.action === 'sign' ? sig : null
+      signaturePng: s.action === 'sign' ? sig : null,
+      // Their own lines inside the document (owner, 2026-12-02).
+      fields: s.fields || null
     });
     const fileName = `${s.title} - ${s.action === 'sign' ? 'signed' : 'acknowledged'} ${signedAt.slice(0, 10)}.pdf`.replace(/[\\/:*?"<>|]/g, '-');
     let stored;

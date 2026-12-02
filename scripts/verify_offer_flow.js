@@ -70,6 +70,18 @@ async function offerPdf(name) {
   page.drawText(`Offer of employment for ${name} (TEST DATA)`, { x: 60, y: 720, size: 16, font });
   return Buffer.from(await doc.save());
 }
+// An agreement laid out like GFC's (2026-12-02): a document date, GFC's
+// signature block and the clinician's, so every line has an owner to find.
+async function agreementPdf(title, hire) {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const lines = [[740, `${title} (TEST DATA)`], [700, 'Date: ____________________'], [680, hire], [600, 'IN WITNESS WHEREOF, the Parties have signed.'],
+    [570, 'GODWINS FAMILY CARE LLC'], [554, 'Signature: _______________________________'], [538, 'Printed Name: GFC Admin'], [522, 'Title: Executive Director'], [506, 'Date: _______________________________'],
+    [480, 'CLINICIAN'], [464, 'Signature: _______________________________'], [448, `Printed Name: ${hire}`], [432, 'Date: _______________________________']];
+  lines.forEach(([y, t]) => page.drawText(t, { x: 60, y, size: 11, font }));
+  return Buffer.from(await doc.save());
+}
 async function sendOffer(userId, tok, name, extra) {
   const fd = new FormData();
   fd.append('file', new Blob([await offerPdf(name)], { type: 'application/pdf' }), 'offer.pdf');
@@ -82,11 +94,12 @@ const SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 const PW = 'Passw0rdAbc';
 const ADMIN = { id: 'u_admin', role: 'admin', email: 'admin@example.test', name: 'GFC Admin', accountStatus: 'active' };
 const OLDHAND = { id: 'u_old', role: 'user', accountType: 'rn', clinicalRole: 'rn', hasClinicalAccess: true, email: 'old@example.test', name: 'Old Hand', accountStatus: 'active' };
+const COORD = { id: 'u_coord', role: 'user', accountType: 'coordinator', email: 'coord@example.test', name: 'Cory Coordinator', accountStatus: 'active' };
 const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel: 'pca', email: 'cgx@example.test', name: 'Existing Caregiver', accountStatus: 'active' };
 
 (async () => {
   const hash = await bcrypt.hash(PW, 4);
-  STORE.set('users', [ADMIN, OLDHAND, CG].map(u => ({ ...u, password: hash })));
+  STORE.set('users', [ADMIN, OLDHAND, CG, COORD].map(u => ({ ...u, password: hash })));
   require(path.join(__dirname, '..', 'server.js'));
   await new Promise(r => setTimeout(r, 3500));
   const adminTok = (await login(ADMIN.email, PW)).body.token;
@@ -103,7 +116,8 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   check('the offer is sent', r.status === 200 && r.body.offer && r.body.offer.status === 'sent' && r.body.emailed === true, r.body);
   const offerMail = SENT.filter(m => m.to === 'grace@example.test').pop();
   const token = linkFrom(offerMail);
-  check('Grace gets ONE email, "Your offer", with a set-password link', !!token && /Your offer from/.test(offerMail.subject) && /Review Your Offer/.test(offerMail.html), offerMail && offerMail.subject);
+  check('Grace gets ONE email, "Your offer", with a set-password link', !!token && /Your offer of engagement from/.test(offerMail.subject) && /Review Your Offer/.test(offerMail.html), offerMail && offerMail.subject);
+  check('the email is formal: review thoroughly, questions first, and the office opens access after', /Dear Grace/.test(offerMail.text) && /thoroughly before signing/.test(offerMail.text) && /questions or concerns/.test(offerMail.text) && /open your access to My GFC/.test(offerMail.text) && /Sincerely,/.test(offerMail.text), offerMail && offerMail.text);
   check('the email carries no password and no document', offerMail && !/Gf1abcdef/.test(offerMail.text + offerMail.html) && !/%PDF/.test(offerMail.html));
   const g1 = userBy('grace@example.test');
   check('her account holds the offer as sent, gated', g1.offer && g1.offer.status === 'sent' && !g1.offer.everSigned && g1.offer.itemId === 'B.5.01', g1.offer);
@@ -143,17 +157,33 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
 
   console.log('\n── She signs ──');
   r = await call('POST', `/api/my/document-sends/${doc.id}/sign`, { printedName: 'Grace Hopewell', acknowledged: true, signaturePng: SIG }, gTok);
-  check('the offer is signed, and she is sent on to her welcome packet', r.status === 200 && r.body.next === '/my#welcome', r.body);
+  check('the offer is signed, and she stays on the offer page (the office opens her access)', r.status === 200 && r.body.next === '/offer', r.body);
   const g2 = userBy('grace@example.test');
-  check('her offer reads signed, and the gate is gone', g2.offer.status === 'signed' && g2.offer.everSigned && !!g2.offer.signedAt, g2.offer);
+  check('her offer reads signed, and her access is held for the office', g2.offer.status === 'signed' && g2.offer.everSigned && !!g2.offer.signedAt && g2.offer.releasePending === true, g2.offer);
   const rec2 = (STORE.get('onboarding_records') || []).find(x => x.userId === grace.id);
   check('B.5.01: her sign step is done, with the signed copy on the item', rec2.items['B.5.01'].steps[1] && (rec2.items['B.5.01'].files || []).some(f => f.documentId), rec2.items['B.5.01']);
   const docs = (STORE.get('caregiver_documents') || []).filter(d => d.owner_id === grace.id || d.ownerId === grace.id || d.caregiver_id === grace.id);
   check('the signed copy is filed to her Documents', docs.length === 1, docs.map(d => d.kind));
   check('the office is told she signed', queued('staff_offer_signed').some(n => n.recipientEmail === ADMIN.email));
   r = await call('GET', '/api/my/document-sends', null, gTok);
+  check('GUIDED ACCESS: My Documents still answers OFFER_PENDING, awaiting release', r.status === 409 && r.body.code === 'OFFER_PENDING' && r.body.detail === 'awaiting_release', r.body);
+  check('signing in still lands on the offer page', (await login('grace@example.test', 'MyOwn1Pass')).body.user.landing === '/offer');
+  r = await call('GET', '/api/my/offer', null, gTok);
+  check('her offer page says the office is opening her access', r.status === 200 && r.body.awaitingRelease === true, r.body);
+  r = await call('POST', `/api/onboarding/admin/people/${grace.id}/offer/release`, { modules: [] }, gTok);
+  check('she cannot release her own access', r.status === 409 || r.status === 403, r.status);
+  const oldTokR = (await login(OLDHAND.email, PW)).body.token;
+  r = await call('POST', `/api/onboarding/admin/people/${grace.id}/offer/release`, { modules: [] }, oldTokR);
+  check('an RN cannot release anyone\'s access', r.status === 403 && r.body.code === 'RELEASE_NOT_ALLOWED', r.body);
+  r = await call('GET', `/api/onboarding/admin/people/${grace.id}/offer`, null, adminTok);
+  check('the office card shows her access waiting, and that the admin can release it', r.status === 200 && r.body.offer.awaitingRelease && r.body.offer.canRelease, r.body.offer);
+  const coordTok = (await login(COORD.email, PW)).body.token;
+  r = await call('POST', `/api/onboarding/admin/people/${grace.id}/offer/release`, { modules: [] }, coordTok);
+  check('a care coordinator releases her access, and she is emailed', r.status === 200 && r.body.emailed === true && queued('staff_access_released').some(n => n.recipientEmail === 'grace@example.test'), r.body);
+  r = await call('GET', '/api/my/document-sends', null, gTok);
   check('My Documents opens now', r.status === 200, r.body);
   check('signing in now lands on the welcome packet', (await login('grace@example.test', 'MyOwn1Pass')).body.user.landing === '/my#welcome');
+  check('the release is audited', (STORE.get('activity_log') || []).some(a => a.action === 'staff_access_released'));
 
   console.log('\n── A caregiver: same flow, and the welcome packet\'s offer item is done ──');
   r = await call('POST', '/api/users', { name: 'Carla Rivers', email: 'carla@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'caregiver', licenseLevel: 'pca', sendWelcomeEmail: false, employmentType: 'W2' }, adminTok);
@@ -166,23 +196,35 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   check('the caregiver app is closed until she signs', r.status === 409 && r.body.code === 'OFFER_PENDING', r.body);
   const cDoc = (await call('GET', '/api/my/offer', null, cTok)).body.doc;
   r = await call('POST', `/api/my/document-sends/${cDoc.id}/sign`, { printedName: 'Carla Rivers', acknowledged: true, signaturePng: SIG }, cTok);
-  check('signing sends her on to the caregiver app', r.status === 200 && r.body.next === '/caregiver', r.body);
+  check('signing keeps her on the offer page until the office releases her', r.status === 200 && r.body.next === '/offer', r.body);
   const cDocs = (STORE.get('caregiver_documents') || []).filter(d => JSON.stringify(d).includes(carla.id));
   check('her signed offer is filed as her offer letter (the packet item counts it)', cDocs.some(d => d.kind === 'offer_letter' && d.status === 'accepted'), cDocs.map(d => [d.kind, d.status]));
   r = await call('GET', '/api/caregiver/me', null, cTok);
-  check('the caregiver app opens now', r.status === 200, r.body && r.body.code);
+  check('the caregiver app is still closed', r.status === 409 && r.body.code === 'OFFER_PENDING', r.body);
+  await call('POST', `/api/onboarding/admin/people/${carla.id}/offer/release`, { modules: [] }, adminTok);
+  r = await call('GET', '/api/caregiver/me', null, cTok);
+  check('the caregiver app opens once released', r.status === 200, r.body && r.body.code);
 
   console.log('\n── Every agreement up front: a hybrid clinician signs four, one by one (2026-12-02) ──');
   r = await call('POST', '/api/users', { name: 'Kara Stone', email: 'kara@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'provider', sendWelcomeEmail: false, employmentType: 'HYBRID' }, adminTok);
   const kara = userBy('kara@example.test');
   const fdK = new FormData();
   const parts = [['Offer of Engagement', 'offer'], ['Clinician Employment Agreement', 'offer'], ['Confidentiality NDA', 'nda'], ['IME Services Agreement', 'contract']];
-  for (const [t] of parts) fdK.append('files', new Blob([await offerPdf(`Kara Stone ${t}`)], { type: 'application/pdf' }), `${t}.pdf`);
+  // Every line found before sending (the office's Check Lines).
+  const fdF = new FormData();
+  fdF.append('files', new Blob([await agreementPdf('Offer of Engagement', 'Kara Stone, FNP-C')], { type: 'application/pdf' }), 'Offer of Engagement.pdf');
+  fdF.append('hireName', 'Kara Stone');
+  r = await call('POST', '/api/onboarding/admin/offer-fields', fdF, adminTok);
+  const sum = r.body && r.body.documents && r.body.documents[0] && r.body.documents[0].summary;
+  check('reading an agreement finds every line and its owner', r.status === 200 && sum && sum.total === 5 && sum.send === 1 && sum.office === 2 && sum.hire === 2 && sum.unknown === 0, r.body);
+  for (const [t] of parts) fdK.append('files', new Blob([await agreementPdf(t, 'Kara Stone, FNP-C')], { type: 'application/pdf' }), `${t}.pdf`);
   fdK.append('titles', JSON.stringify(parts.map(p => p[0])));
   fdK.append('roles', JSON.stringify(parts.map(p => p[1])));
   fdK.append('title', 'Offer and Agreements');
   r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer`, fdK, adminTok);
   const k1 = userBy('kara@example.test');
+  const kSends = (STORE.get('staff_document_sends') || []).filter(x => k1.offer && k1.offer.docs.some(d => d.sendId === x.id));
+  check('each agreement keeps its lines and owners', kSends.length === 4 && kSends.every(x => (x.fields || []).length === 5 && x.fields.filter(f => f.party === 'hire').length === 2), kSends.map(x => (x.fields || []).length));
   check('one send carries four agreements, in order', r.status === 200 && k1.offer.docs.length === 4 && k1.offer.docs.map(d => d.title).join('|') === parts.map(p => p[0]).join('|'), r.body);
   check('the offer and employment agreement are on C.5.01, the IME agreement on E.2.01', k1.offer.itemId === 'C.5.01' && k1.offer.docs[1].itemId === 'C.5.01' && k1.offer.docs[2].itemId === 'C.5.08' && k1.offer.docs[3].itemId === 'E.2.01', k1.offer.docs);
   const recK = (STORE.get('onboarding_records') || []).find(x => x.userId === kara.id);
@@ -207,7 +249,7 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   }
   check('the office has not been told yet', !queued('staff_offer_signed').some(n => JSON.stringify(n).includes('Kara Stone')));
   r = await call('POST', `/api/my/document-sends/${kDocs[3].id}/sign`, { printedName: 'Kara Stone', acknowledged: true, signaturePng: SIG }, kTok);
-  check('the last one signed: on to her welcome packet', r.status === 200 && r.body.next === '/my#welcome', r.body);
+  check('the last one signed: she stays on the offer page for the office', r.status === 200 && r.body.next === '/offer', r.body);
   const k2 = userBy('kara@example.test');
   check('her offer reads signed only now, every document dated', k2.offer.status === 'signed' && k2.offer.docs.every(d => d.signedAt), k2.offer);
   const recK2 = (STORE.get('onboarding_records') || []).find(x => x.userId === kara.id);
@@ -215,7 +257,44 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   check('C.5.01, the NDA item C.5.08 and E.2.01 all read signed by her', hersDone('C.5.01') && hersDone('C.5.08') && hersDone('E.2.01'), recK2.items);
   check('four signed copies are filed to her Documents', (STORE.get('caregiver_documents') || []).filter(d => JSON.stringify(d).includes(kara.id)).length === 4);
   check('the office is told once', queued('staff_offer_signed').filter(n => n.recipientEmail === ADMIN.email && JSON.stringify(n).includes('Kara Stone')).length === 1);
+  const AF = require('../onboarding/agreementFields');
+  const kSigned = (STORE.get('caregiver_documents') || []).filter(d => JSON.stringify(d).includes(kara.id));
+  const today = AF.dateLabel();
+  const kBytes = await require('../googledrive').downloadFileBuffer(kSigned[0].driveFileId || kSigned[0].drive_file_id);
+  const kText = (await AF.readLines(kBytes))[0].text;
+  check('her signed copy carries the document date, and her date on her own line', kText.split('\n').filter(l => l.includes(today)).length === 2 && !kText.split('\n').find(l => /^Date:/.test(l) && l.includes(today) && false), kText);
+  check('her onboarding stays closed until released', (await call('GET', '/api/onboarding/me', null, kTok)).body.code === 'OFFER_PENDING');
+  r = await call('GET', `/api/onboarding/admin/people/${kara.id}/offer`, null, adminTok);
+  check('the office card shows four to countersign and what is held', r.status === 200 && r.body.offer.docs.every(d => d.needsCountersign && !d.countersignedAt) && r.body.offer.held.some(m => m.id === 'clinical'), r.body.offer);
+  r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/countersign`, { printedName: 'GFC Admin', signaturePng: SIG }, coordTok);
+  check('a coordinator without the onboarding module cannot countersign', r.status === 403, r.body);
+  r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/countersign`, { printedName: 'GFC Admin', signaturePng: SIG }, adminTok);
+  check('GFC\'s named signatory countersigns all four', r.status === 200 && r.body.countersigned === 4, r.body);
+  const executed = (STORE.get('caregiver_documents') || []).filter(d => JSON.stringify(d).includes(kara.id) && /Fully executed/.test(JSON.stringify(d)));
+  check('four fully executed copies are filed beside her signed ones', executed.length === 4, executed.length);
+  const eText = (await AF.readLines(await require('../googledrive').downloadFileBuffer(executed[0].driveFileId || executed[0].drive_file_id)))[0].text;
+  check('the executed copy has every date line filled', eText.split('\n').filter(l => l.includes(today)).length === 3, eText);
+  r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/countersign`, { printedName: 'GFC Admin', signaturePng: SIG }, adminTok);
+  check('nothing is countersigned twice', r.status === 409 && r.body.code === 'OFFER_NOTHING_TO_COUNTERSIGN', r.body);
+  r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/release`, { modules: ['ime'] }, coordTok);
+  check('released with the IME module, the clinical workspace still held', r.status === 200 && userBy('kara@example.test').offer.heldModules.includes('clinical') && !userBy('kara@example.test').offer.heldModules.includes('ime'), userBy('kara@example.test').offer);
   check('her onboarding opens now', (await call('GET', '/api/onboarding/me', null, kTok)).status === 200);
+  const acc = require('../accountTypes');
+  check('the clinical workspace stays shut until it is released too', !acc.hasModule(userBy('kara@example.test'), 'clinical') && acc.hasModule(userBy('kara@example.test'), 'ime'));
+  r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/release`, { modules: ['clinical'] }, coordTok);
+  check('and opens when it is', r.status === 200 && acc.hasModule(userBy('kara@example.test'), 'clinical'), r.body);
+
+  console.log('\n── A line nobody can place stops the send ──');
+  r = await call('POST', '/api/users', { name: 'Uma Field', email: 'uma@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'provider', sendWelcomeEmail: false, employmentType: 'W2' }, adminTok);
+  const uma = userBy('uma@example.test');
+  const odd = await (async () => { const d = await PDFDocument.create(); const pg = d.addPage([612, 792]); const f = await d.embedFont(StandardFonts.Helvetica); pg.drawText('Offer for Uma (TEST DATA)', { x: 60, y: 720, size: 12, font: f }); pg.drawText('Notes: ______________________', { x: 60, y: 600, size: 11, font: f }); return Buffer.from(await d.save()); })();
+  const fdU = new FormData(); fdU.append('files', new Blob([odd], { type: 'application/pdf' }), 'offer.pdf'); fdU.append('roles', JSON.stringify(['offer']));
+  r = await call('POST', `/api/onboarding/admin/people/${uma.id}/offer`, fdU, adminTok);
+  check('an unplaced line refuses the send, naming the page', r.status === 400 && r.body.code === 'OFFER_FIELDS_UNASSIGNED' && /page 1/.test(r.body.error), r.body);
+  const fdU2 = new FormData(); fdU2.append('files', new Blob([odd], { type: 'application/pdf' }), 'offer.pdf'); fdU2.append('roles', JSON.stringify(['offer']));
+  fdU2.append('fieldPlans', JSON.stringify([{ [r.body.fields[0].id]: 'skip' }]));
+  r = await call('POST', `/api/onboarding/admin/people/${uma.id}/offer`, fdU2, adminTok);
+  check('once the office places it, it sends', r.status === 200, r.body);
 
   console.log('\n── The office cannot send without an offer letter, or an exam contract to a W-2 clinician ──');
   r = await call('POST', '/api/users', { name: 'Lee Park', email: 'lee@example.test', password: 'Gf1abcdef0123456789Z', accountType: 'provider', sendWelcomeEmail: false, employmentType: 'W2' }, adminTok);

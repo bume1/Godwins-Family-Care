@@ -325,6 +325,8 @@ const NOT_YET_EDITABLE = Object.freeze([
   // The office's notices about a new hire's offer letter (2026-11-19), written
   // out like the other staff onboarding notices until those migrate together.
   'staff_offer_signed', 'staff_offer_declined',
+  // To the new hire when the office releases their access (2026-12-02).
+  'staff_access_released',
   'referral_accepted', 'referral_completed', 'abnormal_result_waiting',
   'payment_received', 'clinical_enrollment_activated', 'document_shared',
   'account_mfa_reset', 'account_sessions_revoked', 'account_deactivated', 'account_role_changed',

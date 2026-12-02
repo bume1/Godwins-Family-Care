@@ -352,6 +352,9 @@ function hasModule(u, id) {
   const type = accountTypeOf(u);
   const def = moduleDefault(u, id);
   if (type === TYPES.ADMIN) return def;
+  // GUIDED ACCESS (owner, 2026-12-02): a module a new hire signed for but the
+  // office has not released yet (staffOffers.js `heldModules`) stays shut.
+  if (u.offer && Array.isArray(u.offer.heldModules) && u.offer.heldModules.map(String).includes(id)) return false;
   // Belt and braces: moduleAccessOf already drops locked ids, so a locked
   // row cannot move even without this line (a mutation removing it survives).
   if (!isTeamType(type) || !GRANTABLE_MODULES.includes(id)) return def;

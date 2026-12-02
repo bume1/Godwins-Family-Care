@@ -70,6 +70,7 @@ function recipientFor({ payMethod, holderName, routing, account, address, curren
     return { value: { currency, type: 'email', profile: profileId, accountHolderName: name, details: { email: pm.wiseEmail } } };
   }
   if (pm.method === 'intl_wire') return { error: 'An international wire is sent by hand. Send it, then use Mark Paid.', code: 'WISE_WIRE_MANUAL' };
+  if (pm.method === 'remitly') return { error: 'They are paid through Remitly. Send it in Remitly, then record the receipt number.', code: 'WISE_REMITLY_MANUAL' };
   if (pm.method === 'check') return { error: 'They are paid by paper check.', code: 'WISE_CHECK' };
   return { error: 'They have not chosen how to be paid.', code: 'WISE_NO_METHOD' };
 }

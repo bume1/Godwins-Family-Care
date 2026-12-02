@@ -57,7 +57,7 @@ const signOut = () => {
 };
 
 function Steps({ stage }) {
-  const at = stage === 'signed' ? 2 : 1;
+  const at = stage === 'signed' ? 3 : stage === 'waiting' ? 2 : 1;
   const row = (n, title, sub) => (
     <li key={n}><span className={`of-n${n < at ? ' of-done' : n === at ? ' of-now' : ''}`}>{n < at ? <i className="ti ti-check" /> : n}</span>
       <div><b>{title}</b><small>{sub}</small></div></li>
@@ -65,8 +65,9 @@ function Steps({ stage }) {
   return (
     <ol className="of-steps">
       {row(1, 'Sign your offer and agreements', 'Read each one in full, then sign it with your finger or mouse.')}
-      {row(2, 'Your welcome packet', 'How to reach you, your emergency contact and your availability. About five minutes.')}
-      {row(3, 'Your onboarding checklist', 'Everything else, step by step, in My GFC.')}
+      {row(2, 'The office opens your access', 'Once everything is signed, our office opens My GFC for you and lets you know by email.')}
+      {row(3, 'Your profile and welcome packet', 'How to reach you, your emergency contact and your availability. About five minutes.')}
+      {row(4, 'Your onboarding and training', 'Everything else, step by step, in My GFC. Your training and the tools for your role open as you go.')}
     </ol>
   );
 }
@@ -83,6 +84,8 @@ function App() {
 
   const load = React.useCallback(() => call('/api/my/offer').then(r => {
     // Nothing waiting on them: the offer page has nothing to do.
+    // Signed and waiting on the office (guided access, 2026-12-02): this page says so.
+    if (r.awaitingRelease) { setD(r); setStage('waiting'); return; }
     if (!r.offer || r.offer.status === 'signed') { window.location.replace(r.next || '/my'); return; }
     setNext(r.next || '/my#welcome');
     setD(r);
@@ -99,7 +102,13 @@ function App() {
   const signed = async () => {
     const was = open; setOpen(null); window.scrollTo(0, 0);
     const rest = left.filter(x => !was || x.id !== was.id);
-    if (!rest.length) { setStage('signed'); return; }
+    if (!rest.length) {
+      // The last one: the office opens their access, unless this was a new
+      // version for someone already working.
+      const r = await call('/api/my/offer').catch(() => null);
+      if (r && r.awaitingRelease) { setD(r); setStage('waiting'); return; }
+      setStage('signed'); return;
+    }
     await load();
   };
   const decline = async () => {
@@ -113,7 +122,7 @@ function App() {
 
   const first = (d && d.firstName) || '';
   const sections = [{ id: 'home', label: 'Your Offer', icon: 'ti-file-certificate' }];
-  const hello = stage === 'signed'
+  const hello = (stage === 'signed' || stage === 'waiting')
     ? { title: `Welcome to the team${first ? `, ${first}` : ''}`, sub: 'Your offer is signed · Godwins Family Care' }
     : stage === 'declined'
       ? { title: 'Thank you for letting us know', sub: 'Godwins Family Care' }
@@ -175,6 +184,20 @@ function App() {
             </div>
           </Section>
           <Section title="What happens next"><Steps stage="signed" /></Section>
+        </>
+      )}
+
+      {stage === 'waiting' && (
+        <>
+          <Section>
+            <div className="of-welcome">
+              <i className="ti ti-circle-check" />
+              <h2 style={{ marginTop: 6 }}>{docs.length > 1 ? 'Your agreements are signed' : 'Your offer is signed'}</h2>
+              <p className="mg-lead" style={{ marginTop: 6 }}>Thank you{first ? `, ${first}` : ''}. Your signed {docs.length > 1 ? 'copies are' : 'copy is'} saved. Our office will now open your access to My GFC and email you as soon as it is ready. You can close this page.</p>
+              <button className="mg-btn mg-ghost" onClick={() => load()}><i className="ti ti-refresh" />Check Again</button>
+            </div>
+          </Section>
+          <Section title="What happens next"><Steps stage="waiting" /></Section>
         </>
       )}
 

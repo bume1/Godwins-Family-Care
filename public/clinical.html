@@ -250,6 +250,13 @@
       }).then(handleResponse),
       status: () => authedFetch('/api/clinical/status'),
       patients: (q) => authedFetch(`/api/clinical/patients${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+      // Emergency access (owner, 2026-12-02): a covering clinician opens a
+      // patient outside their care team, with a reason, for a few hours.
+      emergencySearch: (q) => authedFetch(`/api/clinical/emergency-access/search?q=${encodeURIComponent(q)}`),
+      emergencyGrants: () => authedFetch('/api/clinical/emergency-access'),
+      emergencyActive: () => authedFetch('/api/clinical/emergency-access/active'),
+      endEmergency: (grantId, reason) => authedFetch(`/api/clinical/emergency-access/${encodeURIComponent(grantId)}/end`, { method: 'POST', body: JSON.stringify({ reason }) }),
+      requestEmergency: (clientId, reason) => authedFetch('/api/clinical/emergency-access', { method: 'POST', body: JSON.stringify({ clientId, reason }) }),
       link: (id, body) => authedFetch(`/api/clinical/patients/${id}/link`, { method: 'POST', body: JSON.stringify(body || {}) }),
       chart: (id) => authedFetch(`/api/clinical/patients/${id}/chart`),
       visit: (id, body) => authedFetch(`/api/clinical/patients/${id}/visit`, { method: 'POST', body: JSON.stringify(body) }),
@@ -10456,7 +10463,139 @@
       try { const v = JSON.parse(window.localStorage.getItem('gfc.clinical.recent') || '[]'); return Array.isArray(v) ? v : []; }
       catch { return []; }
     };
-    const PatientsView = ({ patients, err, q, setQ, onClearSearch, onRetry, onOpen, isAdmin }) => {
+    // ── Emergency access (owner, 2026-12-02) ──
+    // A clinician or case manager sees only their care team's patients. When
+    // covering for a colleague they find the patient here, say why, and hold
+    // access for a few hours. The Super Admin sees every use on the Audit Log.
+    const EmergencyAccessCard = ({ hours, onGranted }) => {
+      const [open, setOpen] = useState(false);
+      const [term, setTerm] = useState('');
+      const [found, setFound] = useState(null);
+      const [pick, setPick] = useState(null);
+      const [reason, setReason] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [msg, setMsg] = useState('');
+      const [grants, setGrants] = useState([]);
+      const loadGrants = () => api.emergencyGrants().then(r => setGrants(r.grants || [])).catch(() => {});
+      useEffect(() => { loadGrants(); }, []);
+      const search = () => {
+        setMsg(''); setPick(null); setFound(null);
+        api.emergencySearch(term).then(r => setFound(r.patients || [])).catch(e => setMsg(e.message));
+      };
+      const submit = () => {
+        setBusy(true); setMsg('');
+        api.requestEmergency(pick.id, reason)
+          .then(() => { setOpen(false); setTerm(''); setFound(null); setPick(null); setReason(''); loadGrants(); onGranted(pick); })
+          .catch(e => setMsg(e.message))
+          .finally(() => setBusy(false));
+      };
+      return (
+        <div className="card p-4 mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-[13.5px]"><i className="ti ti-urgent mr-1 text-amber-600" />Emergency access</div>
+              <div className="text-[12.5px] text-stone-500">
+                This list shows only patients on your care team. Covering for a colleague? Open another patient for {hours || 4} hours. Each use is logged and reviewed.
+              </div>
+            </div>
+            {!open && <button className="btn ghost" onClick={() => setOpen(true)}>Open Another Patient</button>}
+          </div>
+          {grants.length > 0 && (
+            <div className="mt-3 text-[12.5px] text-stone-600">
+              {grants.map(g => <div key={g.id}>You have access to <b>{g.clientName || 'a patient'}</b> until {fmtTs(g.expiresAt)}.</div>)}
+            </div>
+          )}
+          {open && (
+            <div className="mt-3 space-y-3">
+              <div className="flex gap-2">
+                <input className="inp flex-1" value={term} onChange={e => setTerm(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter' && term.trim().length >= 3) search(); }}
+                  placeholder="Patient name (at least 3 letters)" />
+                <button className="btn" disabled={term.trim().length < 3} onClick={search}>Search</button>
+                <button className="btn ghost" onClick={() => { setOpen(false); setMsg(''); setFound(null); setPick(null); }}>Cancel</button>
+              </div>
+              {found && found.length === 0 && <p className="text-[12.5px] text-stone-500">No other patient matches that name.</p>}
+              {found && found.length > 0 && !pick && (
+                <div className="border border-stone-200 rounded-lg">
+                  {found.map(p => (
+                    <button key={p.id} type="button" className="w-full text-left px-3 py-2 border-b border-stone-100 last:border-0 hover:bg-stone-50"
+                      onClick={() => setPick(p)}>
+                      <span className="font-semibold">{p.name}</span>
+                      {p.dob && <span className="text-stone-500 text-[12px] ml-2">DOB {fmtDate(p.dob)}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {pick && (
+                <div className="space-y-2">
+                  <div className="text-[13px]">Opening <b>{pick.name}</b>{pick.dob ? ` (DOB ${fmtDate(pick.dob)})` : ''}.</div>
+                  <textarea className="inp w-full" rows={2} value={reason} onChange={e => setReason(e.target.value)}
+                    placeholder="Why you need this chart, for example: covering today's visit for a colleague who is out sick." />
+                  <div className="flex gap-2">
+                    <button className="btn gold" disabled={busy || reason.trim().length < 15} onClick={submit}>{busy ? 'Opening…' : 'Open Chart'}</button>
+                    <button className="btn ghost" onClick={() => setPick(null)}>Back</button>
+                  </div>
+                </div>
+              )}
+              {msg && <p className="text-[12.5px] text-red-600">{msg}</p>}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    // Managers and the Super Admin see every emergency access still open and
+    // can end one early (owner, 2026-12-02). Ending is logged; the grant stays
+    // on the Audit Log with who ended it.
+    const EmergencyAccessInUse = () => {
+      const [grants, setGrants] = useState(null);
+      const [msg, setMsg] = useState('');
+      const [ending, setEnding] = useState(null);
+      const [note, setNote] = useState('');
+      const [busy, setBusy] = useState(false);
+      const load = () => api.emergencyActive().then(r => setGrants(r.grants || [])).catch(e => setMsg(e.message));
+      useEffect(() => { load(); }, []);
+      const end = (g) => {
+        setBusy(true); setMsg('');
+        api.endEmergency(g.id, note)
+          .then(() => { setEnding(null); setNote(''); load(); })
+          .catch(e => setMsg(e.message))
+          .finally(() => setBusy(false));
+      };
+      return (
+        <div className="card p-4 mt-4">
+          <div className="font-semibold text-[13.5px]"><i className="ti ti-urgent mr-1 text-amber-600" />Emergency access in use</div>
+          <div className="text-[12.5px] text-stone-500">Clinicians who opened a patient outside their care team. Access ends on its own; end it early if it is no longer needed.</div>
+          {grants === null && !msg && <p className="mt-2 text-[12.5px] text-stone-500">Loading…</p>}
+          {grants && grants.length === 0 && <p className="mt-2 text-[12.5px] text-stone-500">No one is using emergency access right now.</p>}
+          {grants && grants.length > 0 && (
+            <div className="mt-3 border border-stone-200 rounded-lg">
+              {grants.map(g => (
+                <div key={g.id} className="px-3 py-2 border-b border-stone-100 last:border-0 text-[12.5px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <b>{g.userName || 'A clinician'}</b> has <b>{g.clientName || 'a patient'}</b> until {fmtTs(g.expiresAt)}.
+                      <div className="text-stone-500">Reason: {g.reason}</div>
+                    </div>
+                    {ending !== g.id && <button className="btn ghost" onClick={() => { setEnding(g.id); setNote(''); setMsg(''); }}>End Access</button>}
+                  </div>
+                  {ending === g.id && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <input className="inp flex-1" value={note} onChange={e => setNote(e.target.value)} placeholder="Note (optional), for example: colleague is back" />
+                      <button className="btn gold" disabled={busy} onClick={() => end(g)}>{busy ? 'Ending…' : 'End Now'}</button>
+                      <button className="btn ghost" onClick={() => setEnding(null)}>Cancel</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {msg && <p className="mt-2 text-[12.5px] text-red-600">{msg}</p>}
+        </div>
+      );
+    };
+
+    const PatientsView = ({ patients, err, q, setQ, onClearSearch, onRetry, onOpen, isAdmin, careTeamScoped, canEndEmergency, emergencyHours, onEmergencyGranted }) => {
       const [tab, setTab] = useState('all');
       const recent = readRecent();
       const rows = tab === 'recent'
@@ -10512,6 +10651,7 @@
                               <div className="cw-avatar w-9 h-9 text-[12.5px]">{initials(p.name)}</div>
                               <div className="min-w-0">
                                 <div className="font-semibold text-primary truncate">{p.name}</div>
+                                {p.emergencyAccess && <span className="chip bg-amber-50 text-amber-800" title="Opened through emergency access">Emergency access</span>}
                                 {p.preferredName && <div className="text-[11.5px] text-stone-500">“{p.preferredName}”</div>}
                               </div>
                             </div>
@@ -10547,6 +10687,7 @@
                         <div className="cw-avatar w-10 h-10 text-[13px]">{initials(p.name)}</div>
                         <div className="min-w-0 flex-1">
                           <div className="font-semibold text-primary truncate">{p.name}</div>
+                          {p.emergencyAccess && <span className="chip bg-amber-50 text-amber-800">Emergency access</span>}
                           <div className="text-[12px] text-stone-500">
                             {[p.dob ? `${fmtDate(p.dob)}${age != null ? ` (${age})` : ''}` : null,
                               (CARE_CHIPS[String(p.serviceLine || '').toUpperCase()] || []).map(c => c[0]).join(' + ') || null].filter(Boolean).join(' • ')}
@@ -10560,6 +10701,8 @@
               </>
             )}
           </div>
+          {careTeamScoped && <EmergencyAccessCard hours={emergencyHours} onGranted={onEmergencyGranted} />}
+          {canEndEmergency && <EmergencyAccessInUse />}
         </div>
       );
     };
@@ -10950,7 +11093,10 @@
         canEditOrderDestination: !!(emrStatus && emrStatus.access && emrStatus.access.canEditOrderDestination),
         canManageTasks: !!(emrStatus && emrStatus.access && emrStatus.access.canManageTasks),
         canCoSignCarePlan: !!(emrStatus && emrStatus.access && emrStatus.access.canCoSignCarePlan),
-        credentialCeiling: (emrStatus && emrStatus.access && emrStatus.access.credentialCeiling) || []
+        credentialCeiling: (emrStatus && emrStatus.access && emrStatus.access.credentialCeiling) || [],
+        careTeamScoped: !!(emrStatus && emrStatus.access && emrStatus.access.careTeamScoped),
+        canEndEmergencyAccess: !!(emrStatus && emrStatus.access && emrStatus.access.canEndEmergencyAccess),
+        emergencyAccessHours: (emrStatus && emrStatus.access && emrStatus.access.emergencyAccessHours) || 4
       };
       // A home care client's care plan, on its own page (no chart).
       const standaloneCarePlanId = new URLSearchParams(window.location.search).get('carePlan');
@@ -11140,7 +11286,9 @@
             {view === 'charts' && !sel && (
               <PatientsView patients={patients} err={err} q={q} setQ={setQ} onRetry={loadPatients}
                 onClearSearch={() => api.patients('').then(r => setPatients(r.patients)).catch(e => setErr(e.message))}
-                onOpen={(p) => openPatient(p)} isAdmin={user.role === 'admin'} />
+                onOpen={(p) => openPatient(p)} isAdmin={user.role === 'admin'}
+                careTeamScoped={!!access.careTeamScoped} canEndEmergency={!!access.canEndEmergencyAccess} emergencyHours={access.emergencyAccessHours}
+                onEmergencyGranted={(p) => { loadPatients(); openPatient(p); }} />
             )}
             {view === 'charts' && sel && (
               <div>

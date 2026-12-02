@@ -124,9 +124,9 @@ function normalizeSettings(b, current) {
   }
   if (b.overseas !== undefined) {
     const o = b.overseas || {};
-    const methods = (Array.isArray(o.payMethods) ? o.payMethods : []).filter(m => ['wise', 'intl_wire'].includes(m));
-    if (o.enabled === true && !methods.length) return { error: 'Choose at least one way to pay contractors abroad.', code: 'OVERSEAS_METHODS' };
-    s.overseas = { enabled: o.enabled === true, payMethods: methods.length ? [...new Set(methods)] : ['wise'] };
+    // Remitly is always on (owner, 2026-12-02); Wise and a wire are optional.
+    const methods = ['remitly', ...(Array.isArray(o.payMethods) ? o.payMethods : []).filter(m => ['wise', 'intl_wire'].includes(m))];
+    s.overseas = { enabled: o.enabled === true, payMethods: [...new Set(methods)] };
   }
   if (b.p2pAccount !== undefined) {
     const t = String(b.p2pAccount || '').trim().replace(/^\$/, '');
