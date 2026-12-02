@@ -9,6 +9,9 @@
 //   POST /api/my/desk/:id/reply       answer, reply, or change the status
 //   POST /api/my/desk/mia/session     a single-use Nuance session token, so
 //                                     the page can open a video call with Mia
+//   PUT  /api/my/desk/mia/connection  Super Admin: save (or remove) the Nuance
+//                                     API key, checked with Nuance first and
+//                                     stored encrypted, like the Apploye key
 //
 // Under /api/my, so every read and write is in the PHI audit trail: a request
 // may name a patient.
@@ -22,9 +25,12 @@ const desk = require('../miaDesk');
 const quoSms = require('../quoSms');
 const practiceTime = require('../public/gfc-time');
 const crypto = require('crypto');
+const pc = require('../payrollCrypto');
 
 const STORE = 'mia_desk_requests';
 const DIGESTS = 'mia_desk_digests';
+const SETTINGS = 'mia_desk_settings';
+const KEY_SHAPE = /^nk_[A-Za-z0-9_-]{20,200}$/;
 const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
 
 module.exports = function createMiaDeskRoutes(deps) {
@@ -34,7 +40,19 @@ module.exports = function createMiaDeskRoutes(deps) {
   const sms = () => (typeof deps.sms === 'function' ? deps.sms() : deps.sms) || null;
   const env = deps.env || process.env;
   const doFetch = deps.fetchImpl || ((...a) => fetch(...a));
-  const miaKey = () => String(env.NUANCE_API_KEY || '').trim();
+  // The key saved in the app (encrypted) wins; NUANCE_API_KEY on the server is
+  // the fallback. Either one switches Mia on.
+  const settings = async () => ((await db.get(SETTINGS)) || {});
+  async function miaKeySource() {
+    const st = await settings();
+    if (st.nuanceKeyEnc) {
+      try { return { key: pc.open(st.nuanceKeyEnc, env), source: 'app', st }; }
+      catch (e) { console.error('[DESK] the saved Nuance key could not be opened:', e.message); }
+    }
+    const fromEnv = String(env.NUANCE_API_KEY || '').trim();
+    return { key: fromEnv || null, source: fromEnv ? 'server' : null, st };
+  }
+  const miaKey = async () => (await miaKeySource()).key;
   const miaHost = () => String(env.NUANCE_API_URL || 'https://api.nuancelabs.ai').replace(/\/+$/, '');
   const router = express.Router();
   const nowIso = () => new Date().toISOString();
@@ -84,7 +102,14 @@ module.exports = function createMiaDeskRoutes(deps) {
       const out = { mine: desk.mine(all, req.user.id), canAnswer: desk.mayAnswer(typeOf(req.user)),
         options: { kinds: desk.KINDS, for: desk.FOR, urgency: desk.URGENCY },
         // Mia on video shows only once a Nuance key is on the server.
-        mia: { available: !!miaKey() } };
+        mia: { available: false } };
+      const k = await miaKeySource();
+      out.mia.available = !!k.key;
+      // Only a Super Admin sees how Mia is connected, and never the key itself.
+      if (req.user.role === 'admin') {
+        out.mia.connection = { connected: !!k.key, source: k.source, keyLast4: k.source === 'app' ? (k.st.nuanceKeyLast4 || null) : null,
+          connectedAt: k.source === 'app' ? (k.st.nuanceConnectedAt || null) : null, canSave: pc.configured(env) };
+      }
       if (out.canAnswer) out.inbox = desk.inbox(all);
       res.json(out);
     } catch (e) {
@@ -136,7 +161,7 @@ module.exports = function createMiaDeskRoutes(deps) {
   // leaves the server. end_user_id is a one-way hash of the user id, never a
   // name or email (Nuance's rule), so one person's policy pause is theirs alone.
   router.post('/api/my/desk/mia/session', authenticateToken, requireStaff, async (req, res) => {
-    const key = miaKey();
+    const key = await miaKey();
     if (!key) return res.status(503).json({ error: 'Mia is not switched on yet.', code: 'MIA_NOT_CONFIGURED' });
     const salt = String(env.JWT_SECRET || env.SESSION_SECRET || 'gfc-mia');
     const endUserId = 'gfc_' + crypto.createHash('sha256').update(`${salt}:${req.user.id}`).digest('hex').slice(0, 40);
@@ -165,6 +190,41 @@ module.exports = function createMiaDeskRoutes(deps) {
     if (Array.isArray(data.warnings) && data.warnings.length) console.warn('[DESK] Nuance token warnings:', JSON.stringify(data.warnings).slice(0, 500));
     await logActivity(req.user.id, req.user.name, 'mia_call_started', 'mia_desk', null, {});
     res.json({ token: data.token });
+  });
+
+  // Save or remove the Nuance key (Super Admin only). The key is tried with
+  // Nuance first, using Mia's real setup, so a wrong key or a prompt Nuance
+  // will not accept is refused here rather than on a staff member's call.
+  router.put('/api/my/desk/mia/connection', authenticateToken, async (req, res) => {
+    if (!req.user || req.user.role !== 'admin') return res.status(403).json({ error: 'Only a Super Admin can connect Mia.', code: 'MIA_ADMIN_ONLY' });
+    const b = req.body || {};
+    if (b.disconnect === true) {
+      await db.set(SETTINGS, {});
+      await logActivity(req.user.id, req.user.name, 'mia_disconnected', 'mia_desk', null, {});
+      return res.json({ ok: true, connected: false });
+    }
+    const key = String(b.key || '').trim();
+    if (!KEY_SHAPE.test(key)) return res.status(400).json({ error: 'That does not look like a Nuance API key. It starts with nk_.', code: 'MIA_KEY_SHAPE' });
+    if (!pc.configured(env)) return res.status(503).json({ error: 'The app cannot store secrets yet (PAYROLL_ENCRYPTION_KEY is not set on the server).', code: 'MIA_CANNOT_STORE' });
+    let r; let data = null;
+    try {
+      r = await doFetch(`${miaHost()}/session-tokens`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(desk.miaTokenBody({ endUserId: 'gfc_connection_check', personaId: String(env.NUANCE_PERSONA_ID || '').trim() || null }))
+      });
+      try { data = await r.json(); } catch (_) { data = null; }
+    } catch (e) {
+      return res.status(502).json({ error: 'Nuance could not be reached to check the key. Try again in a minute.', code: 'MIA_UNREACHABLE' });
+    }
+    if (r.status === 401 || r.status === 403) return res.status(400).json({ error: 'Nuance refused that key. Check it was copied in full.', code: 'MIA_KEY_REFUSED' });
+    if (!r.ok || !data || !data.token) {
+      const detail = data && (typeof data.detail === 'string' ? data.detail : data.message || (data.error && data.error.message)) || '';
+      return res.status(502).json({ error: `Nuance did not accept Mia's setup${detail ? `: ${String(detail).slice(0, 300)}` : '.'}`, code: 'MIA_SETUP_REFUSED', status: r.status });
+    }
+    await db.set(SETTINGS, { nuanceKeyEnc: pc.seal(key, env), nuanceKeyLast4: key.slice(-4), nuanceConnectedAt: nowIso(), nuanceConnectedBy: req.user.name || null });
+    await logActivity(req.user.id, req.user.name, 'mia_connected', 'mia_desk', null, { keyLast4: key.slice(-4) });
+    res.json({ ok: true, connected: true, keyLast4: key.slice(-4) });
   });
 
   // The 7 AM and 5 PM digest to the Super Admins, judged on Georgia's clock.

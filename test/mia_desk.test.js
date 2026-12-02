@@ -303,3 +303,76 @@ test('routes: Nuance busy or refusing gives the page a plain fallback, never Nua
     } finally { server.close(); }
   }
 });
+
+test('routes: a Super Admin connects Mia in the app; the key is checked, stored encrypted, and never shown', async () => {
+  const PAYKEY = 'a'.repeat(64);
+  let verdict = { ok: true, status: 201, json: async () => ({ token: 'st_ok', warnings: [] }) };
+  const calls = [];
+  const fetchImpl = async (url, opts) => { calls.push({ url, opts }); return verdict; };
+  const store = new Map();
+  const db = { get: async (k) => store.get(k) || null, set: async (k, v) => { store.set(k, v); } };
+  const logs = [];
+  const router = createMiaDeskRoutes({ db, env: { PAYROLL_ENCRYPTION_KEY: PAYKEY, JWT_SECRET: 's' }, fetchImpl, uuidv4: () => 'x',
+    logActivity: async (...a) => { logs.push(a); }, getUsers: async () => USERS, getAppBaseUrl: async () => '',
+    authenticateToken: (req, res, next) => { req.user = USERS.find(u => u.id === req.headers['x-user']); next(); } });
+  const app = express(); app.use(express.json()); app.use(router);
+  const server = http.createServer(app);
+  await new Promise(r => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const put = (who, body) => fetch(`${base}/api/my/desk/mia/connection`, { method: 'PUT', headers: { 'x-user': who, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.json() }));
+  const read = (who) => fetch(`${base}/api/my/desk`, { headers: { 'x-user': who } }).then(r => r.json());
+  const KEY = 'nk_TestKeyValue1234567890abcdWXYZ';
+  try {
+    let d = await read('owner');
+    assert.equal(d.mia.available, false);
+    assert.deepEqual({ connected: d.mia.connection.connected, canSave: d.mia.connection.canSave }, { connected: false, canSave: true });
+    assert.equal((await read('mgr')).mia.connection, undefined, 'only a Super Admin sees the connection');
+
+    assert.equal((await put('mgr', { key: KEY })).status, 403, 'a manager cannot connect Mia');
+    assert.equal((await put('owner', { key: 'not-a-key' })).body.code, 'MIA_KEY_SHAPE');
+    assert.equal(calls.length, 0, 'a malformed key never reaches Nuance');
+
+    verdict = { ok: false, status: 401, json: async () => ({ detail: 'bad key' }) };
+    assert.equal((await put('owner', { key: KEY })).body.code, 'MIA_KEY_REFUSED');
+    assert.equal(store.get('mia_desk_settings'), undefined, 'a refused key is not saved');
+
+    verdict = { ok: true, status: 201, json: async () => ({ token: 'st_ok', warnings: [] }) };
+    const ok = await put('owner', { key: KEY });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.keyLast4, 'WXYZ');
+    assert.equal(calls.at(-1).opts.headers.Authorization, `Bearer ${KEY}`, 'checked with Nuance using Mia\'s real setup');
+    assert.match(calls.at(-1).opts.body, /You are Mia/);
+    const saved = store.get('mia_desk_settings');
+    assert.ok(saved.nuanceKeyEnc);
+    assert.doesNotMatch(JSON.stringify(saved), new RegExp(KEY), 'stored encrypted, never in the clear');
+    assert.doesNotMatch(JSON.stringify(logs), new RegExp(KEY), 'the key never lands in the activity log');
+
+    d = await read('owner');
+    assert.equal(d.mia.available, true);
+    assert.deepEqual([d.mia.connection.source, d.mia.connection.keyLast4], ['app', 'WXYZ']);
+    assert.doesNotMatch(JSON.stringify(d), new RegExp(KEY), 'the key never comes back to the page');
+    assert.equal((await read('rn')).mia.available, true, 'staff now see Mia');
+
+    const s = await fetch(`${base}/api/my/desk/mia/session`, { method: 'POST', headers: { 'x-user': 'rn' } });
+    assert.equal(s.status, 200);
+    assert.equal(calls.at(-1).opts.headers.Authorization, `Bearer ${KEY}`, 'calls use the key saved in the app');
+
+    assert.equal((await put('owner', { disconnect: true })).body.connected, false);
+    assert.equal((await read('rn')).mia.available, false);
+  } finally { server.close(); }
+});
+
+test('routes: without the encryption key the app refuses to store a Nuance key in the clear', async () => {
+  const fetchImpl = async () => { throw new Error('must not be called'); };
+  const router = createMiaDeskRoutes({ db: { get: async () => null, set: async () => { throw new Error('nothing may be saved'); } }, env: {}, fetchImpl,
+    uuidv4: () => 'x', logActivity: async () => {}, getUsers: async () => USERS, getAppBaseUrl: async () => '',
+    authenticateToken: (req, res, next) => { req.user = USERS[0]; next(); } });
+  const app = express(); app.use(express.json()); app.use(router);
+  const server = http.createServer(app);
+  await new Promise(r => server.listen(0, r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/my/desk/mia/connection`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'nk_TestKeyValue1234567890abcd' }) });
+    assert.equal(r.status, 503);
+    assert.equal((await r.json()).code, 'MIA_CANNOT_STORE');
+  } finally { server.close(); }
+});

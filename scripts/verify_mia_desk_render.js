@@ -50,8 +50,9 @@ const userFrom = (req) => USERS.find(u => `Bearer ${u.id}` === req.headers.autho
 // A stand-in for Nuance's token route: the real one needs a live key.
 const nuanceCalls = [];
 const fetchImpl = async (url, opts) => { nuanceCalls.push({ url, body: JSON.parse(opts.body) }); return { ok: true, status: 200, json: async () => ({ token: 'st_probe', warnings: [] }) }; };
+const probeEnv = { NUANCE_API_KEY: 'nk_probe', PAYROLL_ENCRYPTION_KEY: 'b'.repeat(64) };
 const desk = createMiaDeskRoutes({
-  db, env: { NUANCE_API_KEY: 'nk_probe' }, fetchImpl, uuidv4: () => `req-${++n}`, logActivity: async () => {}, getUsers: async () => USERS,
+  db, env: probeEnv, fetchImpl, uuidv4: () => `req-${++n}`, logActivity: async () => {}, getUsers: async () => USERS,
   getAppBaseUrl: async () => 'https://app.example.test',
   authenticateToken: (req, res, next) => { req.user = userFrom(req); return req.user ? next() : res.status(401).json({ error: 'no' }); },
   sms: () => ({ sendAccountText: async (a) => { texts.push(a); return { ok: true }; } }),
@@ -204,6 +205,30 @@ app.use((req, res) => {
     await page.click('button:has-text("Hang Up")');
     ok('mia: hang up returns to the start button', !!(await page.waitForSelector('button:has-text("Talk to Mia")', { timeout: 5000 })));
     ok('mia: no page errors', errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
+
+  // 5. A Super Admin connects Mia from the page: no key on the server, she
+  //    pastes the Nuance key, the app checks it and Mia appears for staff.
+  {
+    store.clear(); delete probeEnv.NUANCE_API_KEY; nuanceCalls.length = 0;
+    let { page, ctx, errors } = await open(OWNER, { width: 390, height: 844 });
+    ok('connect: no Talk to Mia before a key', !(await page.$('text=Talk to Mia')));
+    ok('connect: the Super Admin sees Connect Mia', !!(await page.$('text=Connect Mia')));
+    await page.fill('input[placeholder="nk_…"]', 'nk_ProbeKeyValue1234567890abcdWXYZ');
+    if (shot) await page.screenshot({ path: path.join(shot, 'desk-6-connect-mia-phone.png'), fullPage: true });
+    await page.click('button:has-text("Connect Mia")');
+    await page.waitForSelector('text=Talk to Mia', { timeout: 10000 });
+    ok('connect: the key was checked with Nuance', nuanceCalls.length === 1 && nuanceCalls[0].body.end_user_id === 'gfc_connection_check');
+    ok('connect: the page says connected with the last four only', !!(await page.$('text=Nuance key ending WXYZ')) && !(await page.content()).includes('nk_ProbeKeyValue'));
+    ok('connect: stored encrypted', !JSON.stringify(store.get('mia_desk_settings') || {}).includes('nk_ProbeKeyValue'));
+    if (shot) await page.screenshot({ path: path.join(shot, 'desk-7-mia-connected-phone.png'), fullPage: true });
+    ok('connect: owner page has no errors', errors.length === 0, errors.join(' | '));
+    await ctx.close();
+    ({ page, ctx, errors } = await open(NURSE, { width: 390, height: 844 }));
+    ok('connect: the nurse now sees Talk to Mia', !!(await page.$('text=Talk to Mia')));
+    ok('connect: the nurse never sees the connection', !(await page.$('text=Connect Mia')) && !(await page.$('text=Nuance key ending')));
+    ok('connect: nurse page has no errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 

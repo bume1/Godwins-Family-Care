@@ -1032,6 +1032,39 @@ function MiaCall({ onSent }) {
     </div>
   );
 }
+// Super Admin only: connect Mia by pasting the Nuance API key. The server
+// checks it with Nuance first and stores it encrypted; the key never comes
+// back to the page, only its last four characters.
+function MiaConnect({ c, onChanged }) {
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async (body) => {
+    setBusy(true); setErr('');
+    try { await call('/api/my/desk/mia/connection', { method: 'PUT', body }); setKey(''); onChanged(); }
+    catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  if (c.connected) {
+    return (
+      <p className="mg-note" style={{ marginTop: 10 }}>
+        Mia is connected{c.source === 'app' && c.keyLast4 ? ` (Nuance key ending ${c.keyLast4})` : ' (key set on the server)'}.
+        {c.source === 'app' && <> <button className="mg-btn mg-warn" disabled={busy} onClick={() => { if (window.confirm('Disconnect Mia? Staff will only be able to type requests.')) save({ disconnect: true }); }}>Disconnect</button></>}
+        {err && <span className="mg-err" style={{ display: 'block' }}>{err}</span>}
+      </p>
+    );
+  }
+  return (
+    <Section title="Connect Mia" sub="Paste the API key from platform.nuancelabs.ai. The app checks it with Nuance and stores it encrypted. Only Super Admins see this.">
+      {err && <div className="mg-err">{err}</div>}
+      {!c.canSave && <p className="mg-note">The app cannot store secrets yet, so the key has to be set on the server instead.</p>}
+      <input type="password" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} placeholder="nk_…"
+        style={{ fontFamily: 'inherit', fontSize: 15, padding: '9px 10px', borderRadius: 10, border: '1px solid var(--edge2)', width: '100%', boxSizing: 'border-box' }} />
+      <button className="mg-btn" style={{ marginTop: 10 }} disabled={busy || !key.trim() || !c.canSave} onClick={() => save({ key: key.trim() })}>{busy ? 'Checking with Nuance…' : 'Connect Mia'}</button>
+    </Section>
+  );
+}
+
 function MiaDesk({ profile }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState('');
@@ -1068,7 +1101,8 @@ function MiaDesk({ profile }) {
     <div>
       {err && <div className="mg-err">{err}</div>}
       {/* Mia's face comes first (owner, 2026-12-02); typing stays as the backup. */}
-      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need from Dr. Ume or the office. Mia sends it to the desk, the same as typing it."><MiaCall onSent={load} /></Section>}
+      {d.mia && d.mia.connection && !d.mia.connection.connected && <MiaConnect c={d.mia.connection} onChanged={load} />}
+      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need from Dr. Ume or the office. Mia sends it to the desk, the same as typing it."><MiaCall onSent={load} />{d.mia.connection && <MiaConnect c={d.mia.connection} onChanged={load} />}</Section>}
       {d.canAnswer && d.inbox && (
         <Section title={`Waiting on the Office (${d.inbox.open.length})`} sub="Every request still waiting on an answer, most urgent first, then the one waiting longest. Answer here and the person is emailed that an answer is waiting.">
           {d.inbox.open.length ? d.inbox.open.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={String(r.requesterId) === String(profile.id)} onChanged={load} showWho />)
