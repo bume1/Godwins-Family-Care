@@ -200,7 +200,7 @@ const EmergencyGrants = () => {
                   <td>{g.userName || g.userId}</td>
                   <td>{g.clientName || g.clientId}</td>
                   <td>{g.reason}</td>
-                  <td className="mono">{g.live ? <span className="chip w">Open until {fmtTs(g.expiresAt)}</span> : fmtTs(g.expiresAt)}</td>
+                  <td className="mono">{g.live ? <span className="chip w">Open until {fmtTs(g.expiresAt)}</span> : g.revokedAt ? `Ended early ${fmtTs(g.revokedAt)}${g.revokedByName ? ` by ${g.revokedByName}` : ''}` : fmtTs(g.expiresAt)}</td>
                 </tr>
               ))}
             </tbody>

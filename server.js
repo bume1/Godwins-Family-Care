@@ -10913,6 +10913,7 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
       // Care team scope: this viewer sees only their own patients, and may ask
       // for emergency access to another one. The office sees everyone.
       careTeamScoped: patientScope.isScoped(req.user),
+      canEndEmergencyAccess: patientScope.canEndEmergencyAccess(req.user),
       emergencyAccessHours: patientScope.EMERGENCY_ACCESS_HOURS
     },
     ...(await openemr.getStatus(req.user)), serverStartedAt: SERVER_STARTED_AT,
@@ -10933,8 +10934,9 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
 // letters, a short list, nothing clinical), give a reason, and hold access for
 // patientScope.EMERGENCY_ACCESS_HOURS. Every search and grant is logged, the
 // Super Admin is emailed (no PHI) and sees each grant on the Audit Log page.
-// A grant ends on its own; the window is short so nothing needs revoking. The
-// office never needs this: they see everyone.
+// A grant ends on its own after the window, and a manager or the Super Admin
+// can end one early (owner, 2026-12-02). The office never needs this: they
+// see everyone.
 const EMERGENCY_SEARCH_LIMIT = 10;
 // Asking for emergency access is a request for a READ, so the people who may
 // ask are the people who read charts (case managers included), and only those
@@ -10947,8 +10949,14 @@ const requireEmergencyAccessRequester = (req, res, next) => {
 const publicEmergencyGrant = (g, now = Date.now()) => g && ({
   id: g.id, userId: g.userId, userName: g.userName, clientId: g.clientId, clientName: g.clientName,
   reason: g.reason, grantedAt: g.grantedAt, expiresAt: g.expiresAt,
+  revokedAt: g.revokedAt || null, revokedByName: g.revokedByName || null,
   live: patientScope.grantIsLive(g, now)
 });
+// Ending a grant early: the Super Admin and managers only.
+const requireEmergencyAccessEnder = (req, res, next) => {
+  if (patientScope.canEndEmergencyAccess(req.user)) return next();
+  return res.status(403).json({ error: 'Only a manager or the Super Admin can end emergency access.', code: 'EMERGENCY_END_NOT_PERMITTED' });
+};
 
 // Find a patient outside your care team. Names and dates of birth only.
 app.get('/api/clinical/emergency-access/search', authenticateToken, requireClinicalRead, requireEmergencyAccessRequester, async (req, res) => {
@@ -11017,6 +11025,43 @@ app.post('/api/clinical/emergency-access', authenticateToken, requireEmergencyAc
     res.json({ grant: publicEmergencyGrant(grant) });
   } catch (error) {
     console.error('Emergency access grant error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Every live grant across the practice, for the people who may end one.
+app.get('/api/clinical/emergency-access/active', authenticateToken, requireEmergencyAccessEnder, async (req, res) => {
+  try {
+    const now = Date.now();
+    const grants = ((await db.get('emergency_access_grants')) || [])
+      .filter(g => patientScope.grantIsLive(g, now))
+      .sort((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt)))
+      .map(g => publicEmergencyGrant(g, now));
+    res.json({ grants });
+  } catch (error) {
+    console.error('Emergency access active list error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// End a grant now. The grant is stamped, never deleted, and the next request
+// from that clinician no longer carries it (authenticateToken reads live
+// grants on every request).
+app.post('/api/clinical/emergency-access/:grantId/end', authenticateToken, requireEmergencyAccessEnder, async (req, res) => {
+  try {
+    const grants = (await db.get('emergency_access_grants')) || [];
+    const idx = grants.findIndex(g => String(g.id) === String(req.params.grantId));
+    if (idx === -1) return res.status(404).json({ error: 'That emergency access was not found.', code: 'EMERGENCY_GRANT_NOT_FOUND' });
+    if (!patientScope.grantIsLive(grants[idx], Date.now())) {
+      return res.status(409).json({ error: 'That emergency access has already ended.', code: 'EMERGENCY_GRANT_ENDED' });
+    }
+    grants[idx] = patientScope.endEmergencyGrant(grants[idx], { by: req.user, reason: (req.body || {}).reason });
+    await db.set('emergency_access_grants', grants);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'emergency_access_ended', 'client', grants[idx].clientId,
+      { grantId: grants[idx].id, grantedTo: grants[idx].userId });
+    res.json({ grant: publicEmergencyGrant(grants[idx]) });
+  } catch (error) {
+    console.error('Emergency access end error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });

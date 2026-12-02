@@ -177,3 +177,31 @@ test('emergency access is wired: attached in auth, granted with a reason, logged
   const reg = require('../dataMigration').COLLECTION_REGISTRY.find(c => c.key === 'emergency_access_grants');
   assert.ok(reg && reg.phi === true, 'emergency_access_grants is registered as PHI');
 });
+
+// ---- Ending emergency access early (owner, 2026-12-02: managers and admins only)
+test('only a manager or the Super Admin may end emergency access, and ending closes the grant', () => {
+  assert.equal(scope.canEndEmergencyAccess(admin), true);
+  assert.equal(scope.canEndEmergencyAccess(manager), true);
+  assert.equal(scope.canEndEmergencyAccess(coordinator), false, 'a care coordinator is not a manager here');
+  assert.equal(scope.canEndEmergencyAccess(provider('fnp1')), false);
+  assert.equal(scope.canEndEmergencyAccess(caseManager('cm1')), false);
+  assert.equal(scope.canEndEmergencyAccess({ ...admin, accountStatus: 'inactive' }), false);
+  const now = Date.parse('2026-12-02T15:00:00Z');
+  const g = scope.buildEmergencyGrant({ id: 'g1', user: provider('fnpX'), client: other, reason: 'Covering a visit for a colleague out sick', now });
+  const ended = scope.endEmergencyGrant(g, { by: manager, reason: ' colleague is back ', now: now + 60000 });
+  assert.equal(ended.revokedBy, 'm1');
+  assert.equal(ended.revokeReason, 'colleague is back');
+  assert.equal(ended.reason, g.reason, 'the original reason is kept');
+  assert.deepStrictEqual(scope.activeEmergencyClientIds('fnpX', [ended], now + 120000), [], 'an ended grant opens nothing');
+});
+
+test('the end route is gated, logged and never deletes the grant', () => {
+  const h = handlerOf('post', '/api/clinical/emergency-access/:grantId/end');
+  assert.match(h, /requireEmergencyAccessEnder/);
+  assert.match(h, /patientScope\.endEmergencyGrant\(/);
+  assert.match(h, /'emergency_access_ended'/);
+  assert.doesNotMatch(h, /\.splice\(|\.filter\(/, 'ending stamps the grant; it is never removed');
+  assert.match(handlerOf('get', '/api/clinical/emergency-access/active'), /requireEmergencyAccessEnder/);
+  const gate = src.slice(src.indexOf('const requireEmergencyAccessEnder'), src.indexOf('const requireEmergencyAccessEnder') + 300);
+  assert.match(gate, /patientScope\.canEndEmergencyAccess\(req\.user\)/);
+});

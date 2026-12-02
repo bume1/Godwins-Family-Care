@@ -88,6 +88,26 @@ function emergencyReasonError(reason) {
   return null;
 }
 
+// Who may end a grant early (owner, 2026-12-02): the Super Admin and managers.
+// A care coordinator is stored with the manager flag but is not a manager for
+// this purpose; a clinician never ends someone else's grant.
+function canEndEmergencyAccess(user) {
+  if (!user || user.accountStatus === 'inactive') return false;
+  if (user.role === 'admin') return true;
+  return accountTypes.accountTypeOf(user) === accountTypes.TYPES.MANAGER;
+}
+
+// Ending a grant stamps it; nothing is deleted, so the review keeps the record.
+function endEmergencyGrant(grant, { by, reason, now = Date.now() } = {}) {
+  return {
+    ...grant,
+    revokedAt: new Date(now).toISOString(),
+    revokedBy: by ? String(by.id) : null,
+    revokedByName: by ? (by.name || by.email || null) : null,
+    revokeReason: typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : null
+  };
+}
+
 function buildEmergencyGrant({ id, user, client, reason, now = Date.now() }) {
   return {
     id, userId: String(user.id), userName: user.name || user.email || null,
@@ -154,5 +174,6 @@ module.exports = {
   careTeamIds, isOnCareTeam, hasRosterAccess, isScoped, canSeePatient,
   filterPatients, visibleClientIds, rowVisible,
   EMERGENCY_ACCESS_HOURS, EMERGENCY_REASON_MIN, hasEmergencyAccess, grantIsLive,
-  activeEmergencyClientIds, emergencyReasonError, buildEmergencyGrant
+  activeEmergencyClientIds, emergencyReasonError, buildEmergencyGrant,
+  canEndEmergencyAccess, endEmergencyGrant
 };

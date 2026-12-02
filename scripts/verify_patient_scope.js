@@ -31,6 +31,7 @@ const check = (label, ok, detail) => {
     { ...base, id: 'p-off', email: 'p-off@test.local', name: 'Provider Off Team', role: 'user', accountType: 'provider', clinicalRole: 'provider', hasClinicalAccess: true },
     { ...base, id: 'cm-on', email: 'cm-on@test.local', name: 'Case Manager On Team', role: 'caseManager', accountType: 'lmsw', clinicalRole: 'lmsw', hasClinicalAccess: true },
     { ...base, id: 'adm', email: 'adm@test.local', name: 'Super Admin', role: 'admin', accountType: 'admin' },
+    { ...base, id: 'mgr', email: 'mgr@test.local', name: 'Office Manager', role: 'user', accountType: 'manager', isManager: true, clinicalRole: 'readOnly', managerClinicalAccess: 'view' },
     { ...base, id: 'coord', email: 'coord@test.local', name: 'Care Coordinator', role: 'user', accountType: 'coordinator', isManager: true, clinicalRole: 'coordinator' },
     { ...base, id: 'p-clients', email: 'p-clients@test.local', name: 'Provider With Clients Grant', role: 'user', accountType: 'provider', clinicalRole: 'provider', hasClinicalAccess: true,
       moduleAccess: { granted: ['clients'], removed: [] } },
@@ -51,7 +52,7 @@ const check = (label, ok, detail) => {
   ]);
 
   const tok = {};
-  for (const id of ['p-on', 'p-off', 'cm-on', 'coord', 'p-clients', 'adm']) {
+  for (const id of ['p-on', 'p-off', 'cm-on', 'coord', 'p-clients', 'adm', 'mgr']) {
     tok[id] = (await env.login(`${id}@test.local`, 'Scope-test-2026!')).token;
   }
   const ids = (r) => ((r.body && r.body.patients) || []).map(p => p.id).sort().join(',');
@@ -135,6 +136,28 @@ const check = (label, ok, detail) => {
     check('the Super Admin sees the grant with its reason', rev.status === 200 && !!mineRow && /colleague out sick/.test(mineRow.reason), String(rev.status));
     const notAuditor = await env.call('GET', '/api/admin/emergency-access', tok['p-on']);
     check('a clinician cannot read the review', notAuditor.status === 403, String(notAuditor.status));
+
+    console.log('\nEnding emergency access early (managers and the Super Admin)');
+    const grantId = r2.body.grant.id;
+    const act1 = await env.call('GET', '/api/clinical/emergency-access/active', tok['p-on']);
+    check('a clinician cannot list open grants', act1.status === 403, String(act1.status));
+    const act2 = await env.call('GET', '/api/clinical/emergency-access/active', tok.mgr);
+    check('a manager lists the open grant', act2.status === 200 && (act2.body.grants || []).some(g => g.id === grantId), String(act2.status));
+    const e1 = await env.call('POST', `/api/clinical/emergency-access/${grantId}/end`, tok['p-on'], {});
+    check('the clinician holding it cannot end it this way', e1.status === 403 && e1.body.code === 'EMERGENCY_END_NOT_PERMITTED', String(e1.status));
+    const e2 = await env.call('POST', `/api/clinical/emergency-access/${grantId}/end`, tok.coord, {});
+    check('a care coordinator cannot end it', e2.status === 403, String(e2.status));
+    const e3 = await env.call('POST', `/api/clinical/emergency-access/${grantId}/end`, tok.mgr, { reason: 'Colleague is back' });
+    check('a manager ends it', e3.status === 200 && e3.body.grant && e3.body.grant.live === false && !!e3.body.grant.revokedAt, String(e3.status));
+    const gone = await env.call('GET', '/api/gfc/admin/enrollment/c-other', tok['p-on']);
+    check('the clinician is refused again right away', gone.status === 403, String(gone.status));
+    const e4 = await env.call('POST', `/api/clinical/emergency-access/${grantId}/end`, tok.adm, {});
+    check('ending it twice says it already ended', e4.status === 409 && e4.body.code === 'EMERGENCY_GRANT_ENDED', String(e4.status));
+    const rev2 = await env.call('GET', '/api/admin/emergency-access', tok.adm);
+    const row2 = ((rev2.body && rev2.body.grants) || []).find(g => g.id === grantId);
+    check('the review still lists it, marked ended by the manager', !!row2 && row2.revokedByName === 'Office Manager', JSON.stringify(row2 || null).slice(0, 80));
+    const stored = (env.STORE.get('emergency_access_grants') || []).find(g => g.id === grantId);
+    check('the stored grant keeps its reason and the note', !!stored && /colleague out sick/.test(stored.reason) && stored.revokeReason === 'Colleague is back', '');
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
