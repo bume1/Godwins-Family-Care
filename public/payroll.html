@@ -183,7 +183,7 @@ const ManualTaxes = ({ run, w, onSaved, onClose }) => {
 // "check" pay dates went by Zelle or Cash App while moving off Gusto. For
 // Gusto history only; amounts never change, and the stub says what Gusto
 // recorded and that the office corrected it. Nobody is emailed.
-const METHOD_LABEL = { check: 'Paper check', direct_deposit: 'Direct deposit', zelle: 'Zelle', cashapp: 'Cash App', p2p: 'Cash App', wise: 'Wise' };
+const METHOD_LABEL = { check: 'Paper check', direct_deposit: 'Direct deposit', zelle: 'Zelle', cashapp: 'Cash App', p2p: 'Cash App', wise: 'Wise', remitly: 'Remitly', intl_wire: 'International wire' };
 const PaymentCorrection = ({ run, w, onSaved, onClose }) => {
   const cur = w.paymentCorrection;
   const others = (run.correctionOptions || {})[w.userId] || [];
@@ -356,7 +356,7 @@ const PaymentRow = ({ runId, s, onDone, p2pAccount }) => {
           {s.method === 'direct_deposit' ? <>
             {s.bankName} {s.accountType} · routing {full.routing || `••••${s.routingLast4}`} {full.routing ? <Copy text={full.routing} /> : SUPER && <button className="underline" onClick={() => reveal('routing')}>show</button>}
             {' '}· account {full.account || `••••${s.accountLast4}`} {full.account ? <Copy text={full.account} /> : SUPER && <button className="underline" onClick={() => reveal('account')}>show</button>}
-          </> : s.method === 'p2p' ? <>P2P · send from GFC's Cash App ({p2pAccount || '$GodwinsFamilyCare'}){s.phone ? <> · their phone {s.phone} <Copy text={s.phone} /></> : ''}</> : s.method === 'check' ? 'Paper check' : s.method === 'wise' ? 'Wise' : 'No pay method'}
+          </> : s.method === 'p2p' ? <>P2P · send from GFC's Cash App ({p2pAccount || '$GodwinsFamilyCare'}){s.phone ? <> · their phone {s.phone} <Copy text={s.phone} /></> : ''}</> : s.method === 'check' ? 'Paper check' : s.method === 'wise' ? 'Wise' : s.method === 'remitly' ? 'Remitly' : s.method === 'intl_wire' ? 'International wire' : 'No pay method'}
         </div>
         {err && <div className="text-red-700 text-[12px]">{err}</div>}
       </div>
@@ -646,7 +646,7 @@ const Runs = ({ data, reload }) => {
 // restated here: everything else they submitted lives in their Documents and
 // Onboarding. How they are paid is payroll data, so it is one line too.
 const payLine = (m) => !m ? null : m.method === 'direct_deposit' ? `Direct deposit, ${m.bankName || 'bank'} ••••${m.accountLast4 || ''}`
-  : m.method === 'check' ? 'Paper check' : m.method === 'wise' ? `Wise${m.wiseEmail ? `, ${m.wiseEmail}` : ''}`
+  : m.method === 'check' ? 'Paper check' : m.method === 'remitly' ? PAY_TO(m) : m.method === 'wise' ? `Wise${m.wiseEmail ? `, ${m.wiseEmail}` : ''}`
   : m.method === 'intl_wire' ? `International wire, ${m.bankName || ''} ••••${m.accountLast4 || ''}` : m.method;
 // The SSN and a W-9's taxpayer ID, revised by the office (2026-11-15). A new
 // full number is typed and saved sealed; the full number is never shown here.
@@ -882,7 +882,9 @@ const RemitlyPay = ({ inv, url, reload, setErr }) => {
 // Contractor invoices (owner, 2026-11-13): managers, care coordinators and the
 // Super Admin approve or send back; only the Super Admin pays. An invoice may
 // be an uploaded PDF or spreadsheet with its total instead of lines.
-const PAY_TO = (t) => !t ? '' : t.method === 'intl_wire' ? `International wire · ${t.bankName || ''}${t.bankCountry ? `, ${t.bankCountry}` : ''} · SWIFT ${t.swift || ''} · account ••••${t.accountLast4 || ''}`
+const REMITLY_HOW = { bank: 'bank deposit', mobile_wallet: 'mobile wallet', cash_pickup: 'cash pickup' };
+const PAY_TO = (t) => !t ? '' : t.method === 'remitly' ? `Remitly · ${REMITLY_HOW[t.remitlyDelivery] || ''}${t.remitlyProvider ? ` (${t.remitlyProvider})` : ''}${t.remitlyCountry ? `, ${t.remitlyCountry}` : ''}${t.remitlyPhone ? ` · ${t.remitlyPhone}` : ''}${t.remitlyName ? ` · ID name ${t.remitlyName}` : ''}`
+  : t.method === 'intl_wire' ? `International wire · ${t.bankName || ''}${t.bankCountry ? `, ${t.bankCountry}` : ''} · SWIFT ${t.swift || ''} · account ••••${t.accountLast4 || ''}`
   : t.method === 'wise' ? `Wise${t.wiseEmail ? ` · ${t.wiseEmail}` : ''}` : t.method === 'direct_deposit' ? `Direct deposit · ${t.bankName || 'Bank'} ••••${t.accountLast4 || ''}` : t.method === 'check' ? 'Paper check' : 'No pay method yet';
 const Contractors = ({ data, reload }) => {
   const [err, setErr] = useState(''); const [d, setD] = useState(null);
@@ -1187,7 +1189,7 @@ const Settings = ({ data, reload }) => {
   const s = data.settings;
   const [sch, setSch] = useState(Object.fromEntries((data.schedules || []).map(x => [x.key, { frequency: x.frequency, payDateOffsetDays: x.payDateOffsetDays, anchor: x.anchor }])));
   const setS = (k, field, v) => setSch({ ...sch, [k]: { ...sch[k], [field]: v } });
-  const [f, setF] = useState({ federalDepositSchedule: s.federalDepositSchedule, gaWithholdingFrequency: s.gaWithholdingFrequency, gaSutaRatePct: s.gaSutaRatePct === null ? '' : s.gaSutaRatePct, reminderLeadBusinessDays: s.reminderLeadBusinessDays, skipBankHolidays: s.skipBankHolidays !== false, employerEin: s.employerEin || '', p2pAccount: s.p2pAccount || '$GodwinsFamilyCare', payStubFolder: s.payStubFolderId ? `https://drive.google.com/drive/folders/${s.payStubFolderId}` : '', overseas: { enabled: !!(s.overseas && s.overseas.enabled), payMethods: (s.overseas && s.overseas.payMethods) || ['wise'] } });
+  const [f, setF] = useState({ federalDepositSchedule: s.federalDepositSchedule, gaWithholdingFrequency: s.gaWithholdingFrequency, gaSutaRatePct: s.gaSutaRatePct === null ? '' : s.gaSutaRatePct, reminderLeadBusinessDays: s.reminderLeadBusinessDays, skipBankHolidays: s.skipBankHolidays !== false, employerEin: s.employerEin || '', p2pAccount: s.p2pAccount || '$GodwinsFamilyCare', payStubFolder: s.payStubFolderId ? `https://drive.google.com/drive/folders/${s.payStubFolderId}` : '', overseas: { enabled: !!(s.overseas && s.overseas.enabled), payMethods: (s.overseas && s.overseas.payMethods) || ['remitly'] } });
   const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
   return (
     <Card title="Payroll Settings">
@@ -1217,7 +1219,7 @@ const Settings = ({ data, reload }) => {
           <b className="text-primary">Contractors outside the U.S.</b>
           <label className="flex gap-2 items-center mt-1"><input type="checkbox" checked={!!f.overseas.enabled} onChange={e => setF({ ...f, overseas: { ...f.overseas, enabled: e.target.checked } })} />Pay contractors who live outside the U.S. They give a W-8BEN instead of a W-9 and get no 1099.</label>
           <div className="flex gap-4 mt-1 text-[13px]"><span className="text-stone-500">Ways to pay them:</span>
-            {[['wise', 'Wise'], ['intl_wire', 'International wire']].map(([k, l]) => <label key={k} className="flex gap-1 items-center"><input type="checkbox" checked={f.overseas.payMethods.includes(k)} onChange={e => setF({ ...f, overseas: { ...f.overseas, payMethods: e.target.checked ? [...f.overseas.payMethods, k] : f.overseas.payMethods.filter(x => x !== k) } })} />{l}</label>)}</div>
+            {[['remitly', 'Remitly (always on)'], ['wise', 'Wise'], ['intl_wire', 'International wire']].map(([k, l]) => <label key={k} className="flex gap-1 items-center"><input type="checkbox" disabled={k === 'remitly'} checked={k === 'remitly' || f.overseas.payMethods.includes(k)} onChange={e => setF({ ...f, overseas: { ...f.overseas, payMethods: e.target.checked ? [...f.overseas.payMethods, k] : f.overseas.payMethods.filter(x => x !== k) } })} />{l}</label>)}</div>
         </div>
       </div>
       <OtherStates data={data} reload={reload} />
