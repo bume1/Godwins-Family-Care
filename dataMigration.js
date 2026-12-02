@@ -283,6 +283,7 @@ const COLLECTION_REGISTRY = Object.freeze([
   // the visit is for, and carries the caregiver's reason in free text.
   { key: 'shift_change_requests', phi: true, owner: '7' },
   { key: 'caregiver_availability', phi: false, owner: '7' },
+  { key: 'planned_hours', phi: false, owner: 'scheduling 12/2026', note: 'contractors\' weekly planned hours, beside availability; pay never reads it' },
   { key: 'time_logs', phi: true, owner: '7', note: 'GPS clock-in at a client address' },
   { key: 'time_log_edits', phi: true, owner: '7' },
   // Time logs the Super Admin removed (owner, 2026-11-25), kept whole with who,
