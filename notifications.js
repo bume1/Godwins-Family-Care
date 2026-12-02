@@ -1289,13 +1289,16 @@ function createNotifier(deps) {
 
   // ---- A new hire answered their offer letter (owner, 2026-11-19) ----------
   // To the office. The decline note is theirs to the office, so it rides here.
-  async function staffOfferSigned({ user, staffName, title, ctaUrl, actorId }) {
+  async function staffOfferSigned({ user, staffName, title, ctaUrl, actorId, awaitingRelease }) {
     try {
       return { notified: await send({
         type: 'staff_offer_signed', user,
         subject: `Offer signed: ${staffName}`,
         headline: 'An offer letter was signed',
-        paragraphs: [
+        paragraphs: awaitingRelease ? [
+          `${staffName} signed "${title}" and every agreement sent with it.`,
+          'Their signed copies are filed on their record. Their access stays closed until someone in the office releases it: open their offer card in Staff Onboarding to countersign the agreements and release My GFC and their other modules.'
+        ] : [
           `${staffName} signed "${title}".`,
           'The signed copy is filed on their record, and they are moving on to their welcome packet and onboarding.'
         ],
@@ -1305,6 +1308,27 @@ function createNotifier(deps) {
       }) ? 1 : 0 };
     } catch (e) {
       console.error('[OFFER] signed notice failed (non-fatal):', e.message);
+      return { notified: 0, reason: e.message };
+    }
+  }
+  // ---- Their access is open (owner, 2026-12-02) -------------------------------
+  // To the new hire, when the office releases My GFC after they sign.
+  async function staffAccessReleased({ user, ctaUrl, actorId }) {
+    try {
+      return { notified: await send({
+        type: 'staff_access_released', user,
+        subject: 'Your Godwins Family Care access is ready',
+        headline: 'Your access is ready',
+        paragraphs: [
+          'Thank you for signing your agreements. Our office has opened your access to My GFC.',
+          'Please sign in to complete your profile and your onboarding checklist. Your training modules and the clinical workspace open as you move through onboarding, and the office will let you know as each one is ready.'
+        ],
+        ctaUrl, ctaLabel: 'Open My GFC',
+        relatedEntityId: `accessreleased:${user && user.id}:${distinctMoment()}`, relatedEntityType: 'onboarding',
+        actorId, phi: false
+      }) ? 1 : 0 };
+    } catch (e) {
+      console.error('[OFFER] access notice failed (non-fatal):', e.message);
       return { notified: 0, reason: e.message };
     }
   }
@@ -2327,7 +2351,7 @@ function createNotifier(deps) {
     // clinical to-dos
     taskAssigned, taskDueToday, taskOverdue, taskCompleted,
     // staff onboarding and credentialing (2026-11-09)
-    staffDocumentSent, staffOfferSigned, staffOfferDeclined, staffOnboardingStarted, staffOnboardingReturned, staffItemSubmitted,
+    staffDocumentSent, staffOfferSigned, staffOfferDeclined, staffAccessReleased, staffOnboardingStarted, staffOnboardingReturned, staffItemSubmitted,
     staffOnboardingDigest, staffCredentialExpiring, staffOnboardingWeekly,
     // gaps closed by the 2026-11-09 notification audit
     caregiverPacketSubmitted, caregiverDocumentReturned, incidentClosed, staffIncidentFiled,

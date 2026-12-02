@@ -38,14 +38,18 @@
     var lib = await load();
     var doc = await lib.getDocument({ data: buf }).promise;
     var out = [];
+    // `only` (2026-12-02): just these page numbers, e.g. the pages a
+    // signature fills in, for the preview beside the document.
+    var only = opts && Array.isArray(opts.only) && opts.only.length ? opts.only : null;
     for (var i = (opts && opts.lastOnly) ? doc.numPages : 1; i <= doc.numPages; i++) {
+      if (only && only.indexOf(i) === -1) continue;
       var pg = await doc.getPage(i);
       var base = pg.getViewport({ scale: 1 });
       // Drawn sharp enough to stay crisp when zoomed in.
       var vp = pg.getViewport({ scale: 2.4 });
       var c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
       await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-      out.push({ src: c.toDataURL('image/png'), width: base.width, height: base.height });
+      out.push({ src: c.toDataURL('image/png'), width: base.width, height: base.height, page: i });
     }
     doc.destroy();
     return out;

@@ -1190,44 +1190,107 @@ const CustomTaskList = () => {
 // offer letter and employment agreement item, the NDA item, the exam
 // contract item (hybrid clinicians only), or none.
 const OFFER_ROLES = [['offer', 'Offer letter and employment agreement item'], ['nda', 'NDA item'], ['contract', 'Exam contract item (hybrid only)'], ['', 'No checklist item']];
-const OfferDocsPicker = ({ docs, setDocs }) => {
+// EVERY LINE HAS AN OWNER (owner, 2026-12-02: "I don't want anything to be
+// missed"). Each PDF is read as it is added: every blank line in it is found
+// and given to them, to GFC, to the date it is sent, or to later (a
+// schedule's acknowledgment). The office sees the count per document, can
+// open the list, and must place any line the app could not before sending.
+const FIELD_PARTIES = [['hire', 'They fill it'], ['office', 'GFC countersigns it'], ['send', 'Date it when sent'], ['later', 'Later, with a schedule'], ['skip', 'Leave it blank']];
+const FIELD_KIND = { signature: 'Signature', date: 'Date', name: 'Name', title: 'Title', initials: 'Initials', text: 'Line' };
+const fieldsOf = (d) => (d.fields || []).map(f => Object.assign({}, f, { party: (d.plan && d.plan[f.id]) || f.party }));
+const openFields = (d) => fieldsOf(d).filter(f => f.party === 'unknown');
+const FieldList = ({ d, onPlace }) => {
+  const [open, setOpen] = useState(false);
+  const fs = fieldsOf(d);
+  if (d.reading) return <div className="meta" style={{ gridColumn: '1 / -1' }}>Reading the lines in this document…</div>;
+  if (d.fieldsError) return <div className="meta" style={{ gridColumn: '1 / -1', color: 'var(--red)' }}>{d.fieldsError}</div>;
+  if (!d.fields) return null;
+  const count = (p) => fs.filter(f => f.party === p).length;
+  const bits = [['hire', 'they fill'], ['office', 'GFC countersigns'], ['send', 'dated when sent'], ['later', 'later'], ['skip', 'left blank']]
+    .map(([p, w]) => (count(p) ? `${count(p)} ${w}` : null)).filter(Boolean);
+  const unplaced = count('unknown');
+  return (
+    <div style={{ gridColumn: '1 / -1', fontSize: 13 }}>
+      <span style={{ color: unplaced ? 'var(--red)' : 'var(--mut)' }}>
+        {fs.length === 0 ? 'No blank lines found. Their signature page is added when they sign.' : `${fs.length} line${fs.length === 1 ? '' : 's'}: ${bits.join(' · ')}${unplaced ? ` · ${unplaced} need${unplaced === 1 ? 's' : ''} an owner` : ''}`}
+      </span>
+      {fs.length > 0 && <button className="btn sm ghost" style={{ marginLeft: 6 }} onClick={() => setOpen(!open)}>{open || unplaced ? 'Hide Lines' : 'Check Lines'}</button>}
+      {(open || unplaced > 0) && fs.length > 0 && (
+        <div style={{ marginTop: 4 }}>
+          {fs.map(f => (
+            <div key={f.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 200px', gap: 6, alignItems: 'center', marginTop: 3 }}>
+              <span>Page {f.page} · {FIELD_KIND[f.kind] || 'Line'}{f.label && f.label !== 'Signature line' ? ` (“${f.label}”)` : ''}{f.context ? ` · ${f.context}` : ''}</span>
+              <select value={f.party === 'unknown' ? '' : f.party} onChange={e => onPlace(f.id, e.target.value)} aria-label={`Who fills page ${f.page} ${f.kind}`}
+                style={f.party === 'unknown' ? { borderColor: 'var(--red)' } : undefined}>
+                {f.party === 'unknown' && <option value="">Choose who fills it</option>}
+                {FIELD_PARTIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+const OfferDocsPicker = ({ docs, setDocs, hireName }) => {
+  const latest = React.useRef(docs); latest.current = docs;
+  const update = (fn) => { const next = fn(latest.current); latest.current = next; setDocs(next); };
+  // Reads each new PDF's lines on the server. Nothing is stored.
+  const readFields = async (added) => {
+    for (const d of added) {
+      try {
+        const fd = new FormData(); fd.append('files', d.file); fd.append('hireName', hireName || '');
+        const out = await call('/api/onboarding/admin/offer-fields', { method: 'POST', body: fd });
+        const r = out.documents && out.documents[0];
+        update(list => list.map(x => (x.key === d.key ? Object.assign({}, x, { reading: false, fields: r ? r.fields : [], plan: {} }) : x)));
+      } catch (e) {
+        update(list => list.map(x => (x.key === d.key ? Object.assign({}, x, { reading: false, fieldsError: `Its lines could not be read (${e.message}). The office can still send it; the server checks again.` }) : x)));
+      }
+    }
+  };
   const add = (list) => {
-    const more = Array.from(list || []).map((file, n) => ({ file, title: file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' '),
+    const more = Array.from(list || []).map((file, n) => ({ key: `${Date.now()}_${n}_${file.name}`, file, title: file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' '), reading: true,
       role: (docs.length + n) === 0 || /employment/i.test(file.name) ? 'offer'
         : /(^|[^a-z])(nda|confidentiality|non-?disclosure)([^a-z]|$)/i.test(file.name) ? 'nda'
         : /(^|[^a-z])(ime|examination)([^a-z]|$)/i.test(file.name) ? 'contract' : '' }));
-    setDocs(docs.concat(more).slice(0, 8));
+    const kept = more.slice(0, Math.max(0, 8 - docs.length));
+    update(l => l.concat(kept));
+    readFields(kept);
   };
-  const set = (i, k, v) => setDocs(docs.map((d, n) => (n === i ? Object.assign({}, d, { [k]: v }) : d)));
+  const set = (i, k, v) => update(l => l.map((d, n) => (n === i ? Object.assign({}, d, { [k]: v }) : d)));
+  const place = (i, id, party) => update(l => l.map((d, n) => (n === i ? Object.assign({}, d, { plan: Object.assign({}, d.plan, { [id]: party }) }) : d)));
   // Drag a row by its handle to change the signing order (the house rule: drag, never arrows on every row).
   const [drag, setDrag] = useState(null);
-  const moveTo = (from, to) => { if (from === null || from === to) return; const a = docs.slice(); const [x] = a.splice(from, 1); a.splice(to, 0, x); setDocs(a); };
+  const moveTo = (from, to) => { if (from === null || from === to) return; const a = docs.slice(); const [x] = a.splice(from, 1); a.splice(to, 0, x); update(() => a); };
   return (
     <div>
       <label className="f">Offer and agreements (PDF, in the order they sign)</label>
       <input type="file" multiple accept="application/pdf,.pdf" onChange={e => { add(e.target.files); e.target.value = ''; }} />
       {docs.map((d, i) => (
-        <div key={i} className="line-card" onDragOver={e => e.preventDefault()} onDrop={() => { moveTo(drag, i); setDrag(null); }}
+        <div key={d.key || i} className="line-card" onDragOver={e => e.preventDefault()} onDrop={() => { moveTo(drag, i); setDrag(null); }}
           style={{ marginTop: 6, display: 'grid', gridTemplateColumns: 'auto minmax(0,1fr) 220px auto', gap: 6, alignItems: 'center', opacity: drag === i ? 0.5 : 1 }}>
           <span draggable onDragStart={() => setDrag(i)} onDragEnd={() => setDrag(null)} title="Drag to change the order" style={{ cursor: 'grab', color: 'var(--mut)' }}>
             <i className="ti ti-grip-vertical" /> {i + 1}
           </span>
           <input type="text" value={d.title} maxLength={200} onChange={e => set(i, 'title', e.target.value)} aria-label="Title they see" />
           <select value={d.role} onChange={e => set(i, 'role', e.target.value)} aria-label="Checklist item">{OFFER_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          <button className="btn sm ghost" onClick={() => setDocs(docs.filter((_, n) => n !== i))} aria-label="Remove"><i className="ti ti-x" /></button>
+          <button className="btn sm ghost" onClick={() => update(l => l.filter((_, n) => n !== i))} aria-label="Remove"><i className="ti ti-x" /></button>
+          <FieldList d={d} onPlace={(id, party) => place(i, id, party)} />
         </div>
       ))}
     </div>
   );
 };
-const offerDocsOk = (docs) => docs.length > 0 && docs.every(d => d.title.trim()) && docs.some(d => d.role === 'offer');
+const offerDocsOk = (docs) => docs.length > 0 && docs.every(d => d.title.trim() && !d.reading && openFields(d).length === 0) && docs.some(d => d.role === 'offer');
 const appendOfferDocs = (fd, docs) => {
   docs.forEach(d => fd.append('files', d.file));
   fd.append('titles', JSON.stringify(docs.map(d => d.title.trim())));
   fd.append('roles', JSON.stringify(docs.map(d => d.role)));
+  fd.append('fieldPlans', JSON.stringify(docs.map(d => d.plan || {})));
 };
 const OFFER_STATUS = { sent: ['p-her', 'Sent, waiting on them'], signed: ['p-COMPLETE', 'Signed'], declined: ['p-RETURNED', 'Declined'] };
-const OfferSendForm = ({ userId, newVersion, onSent, onCancel }) => {
+const offerPill = (o) => (o && o.status === 'signed' && o.awaitingRelease ? ['p-office', 'Signed, access not released'] : (OFFER_STATUS[o.status] || ['', o.status]));
+const OfferSendForm = ({ userId, personName, newVersion, onSent, onCancel }) => {
   const [docs, setDocs] = useState([]); const [title, setTitle] = useState('Offer letter'); const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const go = async () => {
@@ -1242,7 +1305,7 @@ const OfferSendForm = ({ userId, newVersion, onSent, onCancel }) => {
   };
   return (
     <div className="line-card" style={{ marginTop: 10 }}>
-      <OfferDocsPicker docs={docs} setDocs={setDocs} />
+      <OfferDocsPicker docs={docs} setDocs={setDocs} hireName={personName} />
       <label className="f">Title of the offer</label>
       <input type="text" value={title} maxLength={200} onChange={e => setTitle(e.target.value)} />
       <label className="f">A note for them (optional)</label>
@@ -1255,7 +1318,79 @@ const OfferSendForm = ({ userId, newVersion, onSent, onCancel }) => {
     </div>
   );
 };
-const OfferCard = ({ userId, firstName, onChanged }) => {
+// GFC'S COUNTERSIGNATURE (owner, 2026-12-02). After they sign every
+// agreement, GFC's named signatory signs GFC's lines here: each document
+// gets GFC's signature and date on its own lines, and the fully executed
+// copy files to their Documents. The server refuses anyone not named there.
+const CountersignPanel = ({ userId, o, onDone }) => {
+  const [open, setOpen] = useState(false); const [name, setName] = useState(''); const [sig, setSig] = useState(''); const [title, setTitle] = useState('');
+  const [ack, setAck] = useState(false); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const Pad = window.GFCWelcomePacketUI && window.GFCWelcomePacketUI.SignaturePad;
+  const owed = (o.docs || []).filter(d => d.needsCountersign && !d.countersignedAt);
+  const signer = (owed.find(d => d.officeSigner) || {}).officeSigner;
+  if (!owed.length) return null;
+  const go = async () => {
+    setBusy(true); setErr('');
+    try { await call(`/api/onboarding/admin/people/${encodeURIComponent(userId)}/offer/countersign`, { method: 'POST', body: { printedName: name.trim(), title: title.trim(), signaturePng: sig } }); setOpen(false); await onDone('Countersigned. The fully executed copies are in their Documents.'); }
+    catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="line-card" style={{ marginTop: 10 }}>
+      <b>Countersign for GFC</b>
+      <div className="meta">{owed.length} agreement{owed.length === 1 ? '' : 's'} {owed.length === 1 ? 'has' : 'have'} GFC signature lines{signer ? ` for ${signer}` : ''}: {owed.map(d => d.title).join('; ')}. Your signature and today's date go on GFC's lines in each one.</div>
+      {!open && <button className="btn sm" style={{ marginTop: 6 }} onClick={() => setOpen(true)}><i className="ti ti-signature" />Countersign</button>}
+      {open && (
+        <div style={{ marginTop: 6 }}>
+          <label className="f"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /> I have reviewed the signed agreements and sign them for Godwins Family Care LLC.</label>
+          <label className="f">Your full name</label>
+          <input type="text" value={name} maxLength={160} onChange={e => setName(e.target.value)} autoComplete="name" />
+          <label className="f">Your title (printed on any Title line)</label>
+          <input type="text" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} placeholder="e.g. Co-Owner & Executive Director" />
+          <label className="f">Your signature</label>
+          {Pad ? <Pad onChange={setSig} /> : <div className="note">Loading the signature pad…</div>}
+          {err && <div className="err">{err}</div>}
+          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+            <button className="btn sm" disabled={busy || !ack || !name.trim() || !sig} onClick={go}>{busy ? 'Signing…' : 'Countersign'}</button>
+            <button className="btn sm ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+// GUIDED ACCESS (owner, 2026-12-02). Signing no longer opens the app. A
+// coordinator, manager or admin releases it: My GFC first (profile,
+// onboarding, training), and any of the modules their role opens, now or later.
+const ReleasePanel = ({ userId, o, firstName, onDone }) => {
+  const held = o.held || [];
+  const [pick, setPick] = useState({}); const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  if (!o.awaitingRelease && !held.length) return null;
+  if (!o.canRelease) return <div className="note" style={{ marginTop: 8 }}>{o.awaitingRelease ? 'Their access is waiting for a coordinator, manager or admin to release it.' : `Still held: ${held.map(m => m.label).join(', ')}.`}</div>;
+  const go = async () => {
+    setBusy(true); setErr('');
+    try {
+      const r = await call(`/api/onboarding/admin/people/${encodeURIComponent(userId)}/offer/release`, { method: 'POST', body: { modules: held.filter(m => pick[m.id]).map(m => m.id) } });
+      setPick({});
+      await onDone(o.awaitingRelease ? `Released. ${firstName || 'They'} can open My GFC now${r.emailed ? ', and we emailed them' : ''}.` : 'Released.');
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="line-card" style={{ marginTop: 10 }}>
+      <b>{o.awaitingRelease ? 'Release Their Access' : 'Release More Modules'}</b>
+      <div className="meta">{o.awaitingRelease
+        ? `Everything is signed. Nothing opens for ${firstName || 'them'} until you release it. Releasing opens My GFC: their profile, onboarding checklist and training. Tick any other module to open with it, or release those later.`
+        : 'These modules are still closed to them. Tick the ones to open now.'}</div>
+      {held.map(m => (
+        <label key={m.id} className="f" style={{ display: 'block' }}><input type="checkbox" checked={!!pick[m.id]} onChange={e => setPick(Object.assign({}, pick, { [m.id]: e.target.checked }))} /> {m.label}</label>
+      ))}
+      {err && <div className="err">{err}</div>}
+      <button className="btn sm" style={{ marginTop: 6 }} disabled={busy || (!o.awaitingRelease && !held.some(m => pick[m.id]))} onClick={go}>
+        <i className="ti ti-lock-open" />{busy ? 'Releasing…' : (o.awaitingRelease ? 'Release Access' : 'Release Selected')}
+      </button>
+    </div>
+  );
+};
+const OfferCard = ({ userId, firstName, personName, onChanged }) => {
   const [o, setO] = useState(undefined); const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
   const [sending, setSending] = useState(false); const [busy, setBusy] = useState(false);
   const path = `/api/onboarding/admin/people/${encodeURIComponent(userId)}/offer`;
@@ -1272,7 +1407,7 @@ const OfferCard = ({ userId, firstName, onChanged }) => {
     setMsg(out.channel === 'documents' ? 'Sent to their My Documents to sign.' : (out.emailed ? `Sent. ${firstName || 'They'} will get an email to choose a password and open it.` : 'Saved, but the email did not go. Use Resend Link.'));
     await load(); if (onChanged) await onChanged();
   };
-  const [cls, label] = o ? (OFFER_STATUS[o.status] || ['', o.status]) : [];
+  const [cls, label] = o ? offerPill(o) : [];
   return (
     <div className="card" style={{ marginTop: 12 }}>
       <div className="card-h"><h2><i className="ti ti-file-certificate" style={{ color: 'var(--gold)' }} /> Offer Letter</h2>{o && <span className={`pill ${cls}`}>{label}</span>}</div>
@@ -1287,10 +1422,12 @@ const OfferCard = ({ userId, firstName, onChanged }) => {
           <div><b>{o.title}</b> · sent {fmtDate(o.sentAt)}{o.sentByName ? ` by ${o.sentByName}` : ''}</div>
           {o.docs && o.docs.length > 1 && (
             <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-              {o.docs.map(x => <li key={x.sendId}>{x.title}{x.signedAt ? <span style={{ color: 'var(--green)' }}> · signed {fmtDate(x.signedAt)}</span> : <span style={{ color: 'var(--mut)' }}> · not signed yet</span>}</li>)}
+              {o.docs.map(x => <li key={x.sendId}>{x.title}{x.signedAt ? <span style={{ color: 'var(--green)' }}> · signed {fmtDate(x.signedAt)}</span> : <span style={{ color: 'var(--mut)' }}> · not signed yet</span>}{x.countersignedAt ? <span style={{ color: 'var(--green)' }}> · countersigned {fmtDate(x.countersignedAt)}</span> : (x.signedAt && x.needsCountersign ? <span style={{ color: 'var(--mut)' }}> · GFC to countersign</span> : null)}</li>)}
             </ul>
           )}
-          {o.status === 'signed' && <div style={{ color: 'var(--green)', marginTop: 4 }}>Signed {fmtDate(o.signedAt)}. The signed copy is on the offer task and in their Documents.</div>}
+          {o.status === 'signed' && <div style={{ color: 'var(--green)', marginTop: 4 }}>Signed {fmtDate(o.signedAt)}. The signed copy is on the offer task and in their Documents.{o.releasedAt ? ` Access released ${fmtDate(o.releasedAt)}${o.releasedByName ? ` by ${o.releasedByName}` : ''}.` : ''}</div>}
+          {o.status === 'signed' && <CountersignPanel userId={userId} o={o} onDone={async (m) => { setMsg(m); await load(); }} />}
+          {(o.status === 'signed' || o.awaitingRelease) && <ReleasePanel userId={userId} o={o} firstName={firstName} onDone={async (m) => { setMsg(m); await load(); if (onChanged) await onChanged(); }} />}
           {o.status === 'sent' && <div style={{ color: 'var(--mut)', marginTop: 4 }}>{o.gated ? 'Their account opens only the offer until they sign.' : 'Waiting in their My Documents.'}</div>}
           {o.status === 'declined' && (
             <div style={{ marginTop: 6 }}>
@@ -1306,7 +1443,7 @@ const OfferCard = ({ userId, firstName, onChanged }) => {
           )}
         </div>
       )}
-      {sending && <OfferSendForm userId={userId} newVersion={!!o} onSent={sent} onCancel={() => setSending(false)} />}
+      {sending && <OfferSendForm userId={userId} personName={personName} newVersion={!!o} onSent={sent} onCancel={() => setSending(false)} />}
       {msg && <div className="note" style={{ marginTop: 8 }}>{msg}</div>}
       {err && <div className="err" style={{ marginTop: 8 }}>{err}</div>}
     </div>
@@ -1356,7 +1493,7 @@ const NewHireForm = ({ onDone, onCancel }) => {
         {f.accountType === 'caregiver' && <div><label className="f">Licence level</label><select value={f.licenseLevel} onChange={set('licenseLevel')}>{LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>}
         {f.accountType === 'provider' && <div><label className="f">Employment</label><select value={f.employmentType} onChange={set('employmentType')}><option value="W2">Employed (W-2)</option><option value="1099">Contracted (1099)</option><option value="HYBRID">Both (W-2 and 1099)</option></select></div>}
       </div>
-      <OfferDocsPicker docs={docs} setDocs={setDocs} />
+      <OfferDocsPicker docs={docs} setDocs={setDocs} hireName={f.name} />
       <label className="f">Title of the offer</label>
       <input type="text" value={f.title} maxLength={200} onChange={set('title')} />
       <label className="f">A note for them (optional)</label>
@@ -1411,7 +1548,7 @@ const Person = ({ userId, onBack }) => {
         </div>
       </div>
 
-      <OfferCard userId={userId} firstName={String(t.person.name || '').split(' ')[0]} onChanged={load} />
+      <OfferCard userId={userId} firstName={String(t.person.name || '').split(' ')[0]} personName={t.person.name} onChanged={load} />
       {tab === 'checklist' && (
         <div className="card">
           <div className="phases">
