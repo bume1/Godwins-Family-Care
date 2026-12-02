@@ -53,6 +53,34 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   const cgPost = await call('POST', '/api/scheduling/availability', tl.token, { effectiveFrom: plus(15), windows: [{ day: 'Mon', start: '08:00', end: '16:00' }, { day: 'Wed', start: '08:00', end: '16:00' }] });
   if (cgPost.status !== 200) throw new Error('caregiver availability: ' + JSON.stringify(cgPost.body));
 
+  // My Schedule and the team calendar (owner, 2026-12-02). Shifts this week:
+  // a caregiver visit Tasha has accepted, and a liaison office shift offered
+  // to Casey, who accepts it from My GFC in step 1.
+  const cl = await call('POST', '/api/users', a.token, { name: 'Pat Sample', email: 'pat.sample@example.com', password: 'DemoPass!2026', role: 'client', practiceName: 'Pat Sample', sendWelcomeEmail: false });
+  if (cl.status >= 300) throw new Error('client: ' + JSON.stringify(cl.body));
+  env.settleUsers();
+  const us2 = STORE.get('users'); const pat = us2.find(x => x.email === 'pat.sample@example.com');
+  pat.enrollmentStatus = 'enrolled'; pat.serviceLine = 'PHC'; STORE.set('users', us2);
+  const casey = us2.find(x => x.email === 'casey.morgan@example.com');
+  const at = (d, hh) => `${plus(d)}T${hh}:00:00.000Z`;   // 14:00Z = 9 AM Eastern
+  const cgShift = await call('POST', '/api/scheduling/shifts', a.token, { clientId: pat.id, start: at(1, '14'), end: at(1, '18'), requiredLicenseLevel: 'any', assignToCaregiverId: tasha.id });
+  if (cgShift.status >= 300) throw new Error('caregiver shift: ' + JSON.stringify(cgShift.body));
+  const cgId = (cgShift.body.shift || cgShift.body).id;
+  const acc = await call('POST', `/api/scheduling/shifts/${cgId}/accept`, tl.token, {});
+  if (acc.status >= 300) throw new Error('accept: ' + JSON.stringify(acc.body));
+  const stShift = await call('POST', '/api/scheduling/shifts', a.token, { staffRole: 'liaison', start: at(2, '14'), end: at(2, '21'), assignToCaregiverId: casey.id });
+  if (stShift.status >= 300) throw new Error('staff shift: ' + JSON.stringify(stShift.body));
+
+  // OpenEMR is not reachable from this copy, so the clinical calendar read is
+  // answered in the browser with made-up visits for the provider (id 7).
+  const jordan = us2.find(x => x.email === 'jordan.ellis@example.com');
+  jordan.openEmrProviderId = '7'; jordan.hasClinicalAccess = true; STORE.set('users', us2);
+  const FAKE_VISITS = [
+    { eid: '901', date: plus(1), startTime: '10:00', endTime: '11:00', title: 'Follow-up', patientName: 'Lee Sample', providerId: '7', status: '-', location: 'home' },
+    { eid: '902', date: plus(2), startTime: '13:30', endTime: '14:15', title: 'New Patient', patientName: 'Kim Sample', providerId: '7', status: '-', location: 'telehealth' }
+  ];
+  let fakeEmr = true;
+
   const { chromium } = require('playwright');
   const browser = await chromium.launch();
   const problems = [];
@@ -71,6 +99,11 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     // The page configures the Tailwind CDN script; the local Tailwind build
     // does not define that global, so give it one.
     await ctx.addInitScript(() => { window.tailwind = window.tailwind || { config: {} }; });
+    await ctx.route(/\/api\/clinical\/(appointments|providers)/, async route => {
+      if (!fakeEmr) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Sign in to OpenEMR first.', code: 'EMR_NOT_CONNECTED' }) });
+      if (/providers/.test(route.request().url())) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ providers: [{ id: '7', name: 'Jordan Ellis' }] }) });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ appointments: FAKE_VISITS }) });
+    });
     pg = await ctx.newPage();
     pg.on('pageerror', e => { problems.push('PAGEERR ' + e.message); console.log('PAGEERR', e.message); });
     pg.on('console', m => { if (m.type() === 'error' && !/ERR_FAILED/.test(m.text())) console.log('CONERR', m.text().slice(0, 200)); });
@@ -82,11 +115,25 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   };
   const expect = (cond, msg) => { if (!cond) { problems.push(msg); console.log('FAIL', msg); } else console.log('OK', msg); };
 
-  // 1. A W-2 liaison: My GFC → My Availability (its own section now).
+  // 1. A W-2 liaison: My GFC → My Schedule. The calendar on top, with the
+  // office shift offered to them; availability underneath.
   await signIn('casey.morgan@example.com', 'DemoPass!2026');
   await pg.goto(BASE + '/my#home'); await pg.waitForTimeout(2000);
-  expect(await pg.locator('text=My Availability').count() > 0, 'My GFC home shows a My Availability tile for a liaison');
+  expect(await pg.locator('text=My Schedule').count() > 0, 'My GFC home shows a My Schedule tile for a liaison');
   await shot('01_my_gfc_home_tile');
+  await pg.goto(BASE + '/my#availability'); await pg.reload(); await pg.waitForTimeout(2500);
+  const schedBox = await pg.locator('#mg-schedule').boundingBox(); const availBox = await pg.locator('#mg-availability').boundingBox();
+  expect(schedBox && availBox && schedBox.y < availBox.y, 'the schedule calendar sits above availability');
+  expect(await pg.locator('#mg-schedule .gshift.offered').count() > 0, 'the offered office shift is on the liaison calendar');
+  await pg.locator('#mg-schedule [data-tab="offers"]').click(); await pg.waitForTimeout(800);
+  await shot('12_staff_offer', '#mg-schedule');
+  await pg.locator('#mg-schedule button:has-text("Accept")').first().click(); await pg.waitForTimeout(1500);
+  await pg.locator('#mg-schedule [data-tab="schedule"]').click(); await pg.waitForTimeout(800);
+  expect(await pg.locator('#mg-schedule .gshift.confirmed').count() > 0, 'accepted shift shows as confirmed on the calendar');
+  await pg.locator(`#mg-schedule [data-day="${plus(2)}"]`).click(); await pg.waitForTimeout(600);
+  await shot('13_staff_my_schedule', '#mg-schedule');
+  await pg.goto(BASE + '/my#hours'); await pg.reload(); await pg.waitForTimeout(2500);
+  expect(await pg.locator('#mg-clock [data-tab="schedule"]').count() === 0, 'Hours & Pay no longer carries the shift calendar');
   await pg.goto(BASE + '/my#availability'); await pg.reload(); await pg.waitForTimeout(2500);
   await pg.fill('#gfcs-avail-note', 'Field visits Tuesday and Thursday mornings');
   await pg.locator('[data-win="0"][data-k="day"]').selectOption('Tue');
@@ -117,9 +164,18 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   await shot('04_contractor_planned_hours', '[data-planned-hours]');
   await shot('05_contractor_full', '#mg-availability');
 
-  // 3. A 1099 provider: the clinical workspace's My Availability card.
+  // 3. A 1099 provider: My Schedule shows their clinical visits. First with
+  // OpenEMR not signed in (the calendar says so), then signed in.
+  fakeEmr = false;
   await signIn('jordan.ellis@example.com', 'DemoPass!2026');
   await pg.goto(BASE + '/my#availability'); await pg.reload(); await pg.waitForTimeout(2500);
+  expect(await pg.locator('#mg-schedule >> text=sign in to OpenEMR').count() > 0, 'provider told to sign in to OpenEMR when the visit read is refused');
+  fakeEmr = true;
+  await pg.reload(); await pg.waitForTimeout(2500);
+  expect(await pg.locator('#mg-schedule .gshift.visit').count() === 2, 'provider calendar shows both clinical visits');
+  await pg.locator(`#mg-schedule [data-day="${plus(1)}"]`).click(); await pg.waitForTimeout(600);
+  expect(await pg.locator('#mg-schedule >> text=Lee Sample').count() > 0, 'visit detail names the patient');
+  await shot('14_provider_my_schedule', '#mg-schedule');
   await pg.fill('#gfcs-eff', plus(16)); await pg.dispatchEvent('#gfcs-eff', 'change');
   await pg.locator('[data-win="0"][data-k="day"]').selectOption('Fri');
   await pg.click('[data-act="submit-availability"]'); await pg.waitForTimeout(1500);
@@ -127,9 +183,17 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   await pg.locator('[data-planned-hours] [data-k="hours"]').nth(0).fill('8');
   await pg.locator('[data-act="save-ph"]').nth(0).click(); await pg.waitForTimeout(1200);
 
-  // 4. The office: Staff Scheduling → Availability.
+  // 4. The office: Staff Scheduling → Team calendar, then Availability.
   await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
   await pg.goto(BASE + '/scheduling'); await pg.waitForTimeout(3000);
+  await pg.locator('button.tab:has-text("Team calendar")').click(); await pg.waitForTimeout(2000);
+  const team = pg.locator('[data-team-calendar]');
+  if (plus(2) > (() => { const d = new Date(); d.setUTCDate(d.getUTCDate() - d.getUTCDay() + 6); return d.toISOString().slice(0, 10); })()) {
+    await team.locator('button:has-text("Next")').click(); await pg.waitForTimeout(1500);
+  }
+  for (const n of ['Tasha Reed', 'Casey Morgan', 'Jordan Ellis']) expect(await team.locator(`tbody th:has-text("${n}")`).count() > 0, `team calendar has a row for ${n}`);
+  expect(await team.locator('.teamitem.visit').count() > 0, 'team calendar shows clinical visits');
+  await shot('15_office_team_calendar', '[data-team-calendar]');
   await pg.locator('button:has-text("Availability")').first().click(); await pg.waitForTimeout(1500);
   const names = ['Tasha Reed', 'Jordan Ellis', 'Casey Morgan', 'Riley Brooks'];
   for (const n of names) expect(await pg.locator(`[data-avail-filters] ~ div >> text=${n}`).count() > 0 || await pg.locator(`text=${n}`).count() > 0, `office list shows ${n}`);
@@ -179,8 +243,10 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   pg = await ctx.newPage();
   pg.on('pageerror', e => { problems.push('PAGEERR ' + e.message); console.log('PAGEERR', e.message); });
   await pg.goto(BASE + '/login'); await pg.fill('input[autocomplete=username]', 'tasha.reed@example.com'); await pg.fill('input[type=password]', 'DemoPass!2026'); await pg.click('button[type=submit]'); await pg.waitForTimeout(3000);
+  // Straight to the Schedule tab: with a shift tomorrow, Home shows the
+  // shift card rather than the "Open Schedule" prompt.
   await pg.goto(BASE + '/caregiver'); await pg.waitForTimeout(3000);
-  await pg.getByText('Open Schedule').first().click(); await pg.waitForTimeout(2500);
+  await pg.getByText('Schedule', { exact: true }).last().click(); await pg.waitForTimeout(2500);
   const avTab = pg.locator('[data-tab="availability"]');
   if (await avTab.count()) {
     await avTab.first().click(); await pg.waitForTimeout(1200);

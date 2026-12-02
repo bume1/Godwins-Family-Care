@@ -98,6 +98,23 @@
     .callegend .dot.in_progress{background:var(--navy)}
     .callegend .dot.completed{background:#e7edf0}
     .callegend .dot.cancelled{background:#f3eaea}
+    /* ---- Team calendar (2026-12-02) ---- */
+    .teamwrap{overflow-x:auto}
+    table.team{width:100%;border-collapse:separate;border-spacing:3px;min-width:760px}
+    table.team th,table.team td{vertical-align:top;font-size:12px;text-align:left}
+    table.team thead th{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#8a8378;padding:2px 4px}
+    table.team tbody th{white-space:nowrap;padding:6px 8px 6px 2px;color:var(--navy);font-weight:700}
+    table.team td{background:#fff;border:1px solid #e9e3d8;border-radius:6px;padding:3px;min-width:92px}
+    table.team .istoday{box-shadow:inset 0 0 0 1px var(--gold)}
+    .teamitem{border-radius:5px;padding:3px 5px;margin-bottom:3px;line-height:1.3}
+    .teamitem b{display:block;font-size:11px}
+    .teamitem span{display:block;font-size:11px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
+    .teamitem.confirmed,.teamitem.in_progress{background:#eef3f0;color:var(--green)}
+    .teamitem.assigned,.teamitem.claimed{background:#fdf3dd;color:#8a6a1e}
+    .teamitem.completed{background:#e7edf0;color:var(--navy)}
+    .teamitem.visit{background:#efe9f6;color:#4b3a6b}
+    .teamitem.open{background:#eee8db;color:#6d675d}
+    .callegend .dot.visit{background:#efe9f6;border:1px solid #8f7cb3}
     .row.flash{animation:gfcflash 1.6s ease-out}
     @keyframes gfcflash{0%{background:#fdf3dd}100%{background:transparent}}
     /* A phone shows the month as a readable strip rather than seven columns of
@@ -113,6 +130,7 @@
     .empty i{display:block;font-size:32px;color:#c8bda6;margin-bottom:8px}
     .note{background:var(--cream);border:1.5px dashed var(--goldd);border-radius:10px;padding:12px;margin:10px 0;font-size:14px;color:var(--mut)}
     .note b{color:var(--navy);display:block}
+    .warn{background:#fdf3dd;border:1px solid #e3cf9e;color:#6b5418;border-radius:9px;padding:10px 12px;font-size:14px}
   </style>
   <script src="/session-guard.js"></script>
   <script src="/staff-nav.js"></script>
@@ -708,6 +726,122 @@ const ShiftCalendar = ({ shifts, onOpen, selected }) => {
         {['open', 'claimed', 'assigned', 'confirmed', 'in_progress', 'completed', 'cancelled'].map(st => (
           <span key={st}><i className={`dot ${st}`} /> {titleize(st)}</span>
         ))}
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// Team calendar (owner, 2026-12-02)
+// ============================================================================
+// "Admins, coordinators and managers can see who is on the schedule." One
+// week, one row per person: caregiver shifts, staff shifts, and each
+// clinician's OpenEMR visits, side by side. It reads the SAME shifts the
+// master calendar reads (no second shift fetch) plus the clinical calendar,
+// which is OpenEMR's and is read live with this viewer's own OpenEMR sign-in.
+// A visit read that fails is SAID, never shown as an empty week: "no visits"
+// and "could not read visits" are opposite facts.
+const TEAM_ON = ['assigned', 'claimed', 'confirmed', 'in_progress', 'completed'];
+const TeamCalendar = ({ shifts }) => {
+  const T = window.GFC_TIME;
+  const todayKey = T ? T.zonedParts(new Date().toISOString()).isoDate : new Date().toISOString().slice(0, 10);
+  const sundayOf = (key) => {
+    const d = new Date(`${key}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+    return d.toISOString().slice(0, 10);
+  };
+  const addDays = (key, n) => { const d = new Date(`${key}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const [weekStart, setWeekStart] = useState(() => sundayOf(todayKey));
+  const [visits, setVisits] = useState({ rows: [], note: '', loading: true });
+  const days = [0, 1, 2, 3, 4, 5, 6].map(n => addDays(weekStart, n));
+  const weekEnd = days[6];
+
+  useEffect(() => {
+    let live = true;
+    setVisits(v => ({ ...v, loading: true }));
+    Promise.all([
+      api(`/api/clinical/appointments?from=${weekStart}&to=${weekEnd}`),
+      api('/api/clinical/providers').catch(() => ({ providers: [] }))
+    ]).then(([a, p]) => {
+      if (!live) return;
+      const names = new Map((p.providers || []).map(x => [String(x.id), x.name]));
+      const rows = (a.appointments || []).filter(v => v && v.status !== 'x' && v.date && v.startTime).map(v => ({
+        id: `v${v.eid}`, kind: 'visit', who: names.get(String(v.providerId)) || `Provider ${v.providerId}`,
+        day: v.date, start: v.startTime, end: v.endTime, label: [v.title, v.patientName].filter(Boolean).join(' · ')
+      }));
+      setVisits({ rows, note: '', loading: false });
+    }).catch(e => {
+      if (!live) return;
+      setVisits({ rows: [], loading: false, note: e && e.code === 'EMR_NOT_CONNECTED'
+        ? 'Clinical visits show here once you are signed in to OpenEMR. Open the Clinical Workspace and sign in, then come back.'
+        : e && e.status === 403 ? 'Clinical visits are not shown: your account does not read the clinical calendar.'
+        : `Clinical visits could not be loaded just now${e && e.message ? `: ${e.message}` : '.'}` });
+    });
+    return () => { live = false; };
+  }, [weekStart]);
+
+  const hm = (iso) => { const p = T ? T.zonedParts(iso) : null; return p ? `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}` : ''; };
+  const dayOf = (iso) => (T ? T.zonedParts(iso).isoDate : String(iso).slice(0, 10));
+  const shiftItems = shifts.filter(s => s && TEAM_ON.includes(s.status) && s.caregiverName && days.includes(dayOf(s.start))).map(s => ({
+    id: s.id, kind: s.status, who: s.caregiverName, day: dayOf(s.start), start: hm(s.start), end: hm(s.end),
+    label: s.staffRole ? `${s.staffRoleLabel}${s.clientName ? ` · ${s.clientName}` : ''}` : (s.clientName || '')
+  }));
+  const open = shifts.filter(s => s && s.status === 'open' && days.includes(dayOf(s.start))).map(s => ({
+    id: s.id, kind: 'open', who: 'Open, nobody yet', day: dayOf(s.start), start: hm(s.start), end: hm(s.end),
+    label: s.staffRole ? s.staffRoleLabel : (s.clientName || '')
+  }));
+  const items = [...shiftItems, ...visits.rows, ...open];
+  const people = [...new Set(items.filter(i => i.kind !== 'open').map(i => i.who))].sort((a, b) => a.localeCompare(b));
+  if (open.length) people.push('Open, nobody yet');
+  const fmt = (hhmm) => (T && hhmm ? T.fmtClock(hhmm) : hhmm || '');
+  const dayLabel = (k) => { const d = new Date(`${k}T12:00:00Z`); return `${DOW[d.getUTCDay()]} ${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
+
+  return (
+    <div className="card" data-team-calendar>
+      <div className="calhdr">
+        <button className="btn ghost" onClick={() => setWeekStart(addDays(weekStart, -7))}>‹ Previous</button>
+        <h2 style={{ margin: 0 }}>Week of {dayLabel(weekStart)}</h2>
+        <button className="btn ghost" onClick={() => setWeekStart(addDays(weekStart, 7))}>Next ›</button>
+        <button className="btn ghost" onClick={() => setWeekStart(sundayOf(todayKey))}>This week</button>
+      </div>
+      <p className="sub">Who is on the schedule this week: caregiver and staff shifts, and each clinician's visits. Every time is Eastern.</p>
+      {visits.note && <div className="warn" style={{ marginBottom: 10 }}>{visits.note}</div>}
+      {visits.loading && <p className="sub">Loading clinical visits…</p>}
+      {people.length === 0
+        ? <Empty icon="calendar-off">Nobody is scheduled this week.</Empty>
+        : (
+          <div className="teamwrap">
+            <table className="team">
+              <thead><tr><th>Person</th>{days.map(k => <th key={k} className={k === todayKey ? 'istoday' : ''}>{dayLabel(k)}</th>)}</tr></thead>
+              <tbody>
+                {people.map(who => (
+                  <tr key={who}>
+                    <th>{who}</th>
+                    {days.map(k => {
+                      const cell = items.filter(i => i.who === who && i.day === k).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+                      return (
+                        <td key={k} className={k === todayKey ? 'istoday' : ''}>
+                          {cell.map(i => (
+                            <div key={i.id} className={`teamitem ${i.kind}`} title={i.label}>
+                              <b>{fmt(i.start)}{i.end ? `–${fmt(i.end)}` : ''}</b>
+                              <span>{i.label}</span>
+                            </div>
+                          ))}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      <div className="callegend">
+        <span><i className="dot confirmed" /> Confirmed or working</span>
+        <span><i className="dot assigned" /> Offered or claimed</span>
+        <span><i className="dot completed" /> Completed</span>
+        <span><i className="dot visit" /> Clinical visit</span>
+        <span><i className="dot open" /> Open</span>
       </div>
     </div>
   );
@@ -1580,6 +1714,7 @@ const App = () => {
 
   const TABS = access.availabilityOnly ? [{ id: 'availability', label: 'Availability' }] : [
     { id: 'calendar', label: 'Master calendar' },
+    { id: 'team', label: 'Team calendar' },
     { id: 'post', label: 'Post a shift' },
     { id: 'requests', label: `Requests${requests.filter(r => r.status === 'requested').length ? ` (${requests.filter(r => r.status === 'requested').length})` : ''}` },
     { id: 'availability', label: 'Availability' },
@@ -1611,6 +1746,8 @@ const App = () => {
               onClick={() => { setTab(t.id); setErr(''); setOk(''); }}>{t.label}</button>
           ))}
         </div>
+
+        {shownTab === 'team' && <TeamCalendar shifts={shifts} />}
 
         {shownTab === 'post' && (
           <div>

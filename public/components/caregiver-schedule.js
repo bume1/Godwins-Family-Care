@@ -24,6 +24,13 @@
  *   My hours, for W-2 staff without shifts. My GFC mounts it that way.
  *   `onlyTabs: ['availability']` shows just the availability form; the
  *   clinical Schedule view mounts it that way for clinicians.
+ *   `onlyTabs: ['schedule', 'offers']` is My GFC's My Schedule (owner,
+ *   2026-12-02): the calendar on top, availability mounted separately below.
+ *   `loadVisits: (from, to) => Promise<appointments[]>` adds the person's own
+ *   clinical visits to the calendar. THE HOST reads them: this component is
+ *   PHCP scheduling and never names a clinical route itself (build-enforced),
+ *   so My GFC hands it a loader for the person's own OpenEMR calendar. A
+ *   rejection carrying `code: 'EMR_NOT_CONNECTED'` reads as "sign in".
  *
  * `caregiverId` is passed for display and for the host page's own bookkeeping.
  * It is NOT what authorizes anything: every route below resolves the caregiver
@@ -149,6 +156,10 @@
     '.gfcs .gshift.confirmed{background:#eef3f0;color:var(--green)}',
     '.gfcs .gshift.in_progress{background:var(--navy);color:var(--gold)}',
     '.gfcs .gshift.completed{background:#e7edf0;color:var(--navy)}',
+    '.gfcs .gshift.visit{background:#efe9f6;color:#4b3a6b}',
+    '.gfcs .gdot.visit{background:#efe9f6;border:1px solid #8f7cb3}',
+    '.gfcs .gchip.gk-visit{background:#efe9f6;color:#4b3a6b}',
+    '.gfcs .gwarn{background:#fdf3dd;color:#6b5418;border-radius:8px;padding:8px 10px;margin:0 0 8px;font-size:13px}',
     '.gfcs .glegend{display:flex;gap:6px 12px;flex-wrap:wrap;margin-top:10px}',
     '.gfcs .gkey{border:0;background:none;padding:2px 0;font-size:12.5px;color:var(--mut);cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:5px}',
     '.gfcs .gkey.off{opacity:.4;text-decoration:line-through}',
@@ -263,13 +274,13 @@
     // `onlyTabs` (2026-11-08): a host that needs only part of this screen,
     // such as the clinical Schedule view's Availability, names the tabs.
     var tabs = state.onlyTabs ? state.onlyTabs.map(function (id) {
-      return { id: id, label: ({ clock: 'Time clock', time: 'My hours', availability: 'Availability' })[id] || id };
+      return { id: id, label: ({ clock: 'Time clock', time: 'My hours', availability: 'Availability', schedule: 'My schedule',
+        offers: 'Offers' + (state.offers.length ? ' (' + state.offers.length + ')' : '') })[id] || id };
     }) : state.staffOnly ? [
-      // Staff shifts by role (owner, 2026-11-09): the shifts the office
-      // assigns them, to accept and clock in on, beside the plain clock.
+      // Staff shifts by role (owner, 2026-11-09) moved to My GFC → My
+      // Schedule (owner, 2026-12-02), where they sit on one calendar with any
+      // clinical visits. Hours & Pay keeps the plain clock and the hours.
       { id: 'clock', label: 'Time clock' },
-      { id: 'schedule', label: 'My shifts' },
-      { id: 'offers', label: 'Offers' + (state.offers.length ? ' (' + state.offers.length + ')' : '') },
       { id: 'time', label: 'My hours' }
     ] : [
       { id: 'schedule', label: 'My schedule' },
@@ -315,7 +326,7 @@
       var tooEarly = !running && !isNaN(opens.getTime()) && Date.now() < opens.getTime();
       return '<div class="grow" style="display:block">' +
         '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
-        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '')) + (s.careTier ? ' · ' + esc(s.careTier) : '') + '</div>' +
+        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '')) + (s.careTier ? ' · ' + esc(s.careTier) : '') + '</div>' +
         '<div class="gmu"><span class="gchip ' + (running ? 'on' : 'ok') + '">' + esc(titleize(s.status)) + '</span></div>' +
         (tooEarly
           ? '<div class="gmu">Clock in opens at ' + esc(T ? T.fmtTime(opens) : '') + '.</div>'
@@ -400,8 +411,14 @@
     { id: 'completed', label: 'Completed' },
     { id: 'offered', label: 'Offered to you' },
     { id: 'claimed', label: 'Claimed, awaiting approval' },
-    { id: 'open', label: 'Open, you can claim' }
+    { id: 'open', label: 'Open, you can claim' },
+    { id: 'visit', label: 'Clinical visit' }
   ];
+  // The kinds this person can actually have. A caregiver has no clinical
+  // visits, and a legend chip for one would read as a filter that does nothing.
+  function calKinds(state) {
+    return CAL_KINDS.filter(function (k) { return k.id !== 'visit' || state.withVisits; });
+  }
   function calKind(s, fromPool) {
     if (!s || s.status === 'cancelled') return null;
     if (fromPool) return s.status === 'open' && s.claimable !== false ? 'open' : null;
@@ -420,6 +437,7 @@
       var k = calKind(s, true);
       if (k && !seen[s.id]) out.push({ shift: s, kind: k });
     });
+    if (state.withVisits) (state.visits || []).forEach(function (v) { out.push({ shift: v, kind: 'visit' }); });
     return out;
   }
   // Bucketed by the day it is IN GEORGIA, never the phone's own date: an 8pm
@@ -490,8 +508,9 @@
         '<button class="gbtn ghost gsm" data-act="cal-today">Today</button>' +
       '</div>' +
       '<p class="gmu" style="margin:0 0 8px">' + (inMonth
-        ? inMonth + ' shift' + (inMonth > 1 ? 's' : '') + ' this month. Every time is Eastern. Tap a day to see its shifts.'
-        : 'No shifts this month.') + '</p>' +
+        ? inMonth + (state.withVisits ? ' item' : ' shift') + (inMonth > 1 ? 's' : '') + ' this month. Every time is Eastern. Tap a day to see ' + (state.withVisits ? 'what is on it.' : 'its shifts.')
+        : (state.withVisits ? 'Nothing scheduled this month.' : 'No shifts this month.')) + '</p>' +
+      (state.withVisits && state.visitsNote ? '<div class="gwarn">' + esc(state.visitsNote) + '</div>' : '') +
       '<div class="gcal ghead">' + DOW.map(function (d) { return '<div class="gdow">' + d + '</div>'; }).join('') + '</div>' +
       '<div class="gcal">';
     cells.forEach(function (d, i) {
@@ -511,7 +530,7 @@
       '</button>';
     });
     html += '</div>' +
-      '<div class="glegend">' + CAL_KINDS.map(function (k) {
+      '<div class="glegend">' + calKinds(state).map(function (k) {
         return '<button class="gkey' + (cal.hidden[k.id] ? ' off' : '') + '" data-act="cal-filter" data-kind="' + k.id + '" aria-pressed="' + (cal.hidden[k.id] ? 'false' : 'true') + '">' +
           '<i class="gdot ' + k.id + '"></i>' + esc(k.label) + '</button>';
       }).join('') + '</div>' +
@@ -536,6 +555,14 @@
     if (e.kind === 'confirmed' || e.kind === 'in_progress') return scheduleRow(state, s);
     if (e.kind === 'offered') return offerRow(state, s, tag);
     if (e.kind === 'open') return openRow(s, tag);
+    if (e.kind === 'visit') {
+      return '<div class="grow" style="display:block">' +
+        '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
+        '<div class="gmu">' + esc([s.title, s.clientName].filter(Boolean).join(' · ')) + '</div>' +
+        (s.location ? '<div class="gmu">' + esc(VISIT_PLACES[s.location] || s.location) + '</div>' : '') + tag +
+        '<div class="gmu"><a href="/clinical">Open in the Clinical Workspace</a></div>' +
+      '</div>';
+    }
     // Completed, or a claim waiting on the office: nothing to do but read it.
     return '<div class="grow" style="display:block">' +
       '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
@@ -545,7 +572,7 @@
   }
 
   function whoLine(s) {
-    return s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '');
+    return s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '');
   }
 
   // WHERE AN ANSWER IS READ. A declined request carries the office's reason,
@@ -635,7 +662,7 @@
       return '<div class="grow" style="display:block">' +
         '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
         (tag || '') +
-        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '')) + '</div>' +
+        '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '')) + '</div>' +
         (s.notes ? '<div class="gmu">' + esc(s.notes) + '</div>' : '') +
         // An offer at the wrong time is where a change is cheapest to ask
         // about: the alternative is declining outright, and then the office
@@ -684,7 +711,7 @@
         return '<div class="grow' + (can ? '' : ' gblocked') + '" style="display:block">' +
           '<div class="gwhen">' + esc(fmtRange(s.start, s.end)) + '</div>' +
           (tag || '') +
-          '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · visit: ' + s.clientName : ' · office')) : (s.clientName || '')) +
+          '<div class="gmu">' + esc(s.staffRole ? (s.staffRoleLabel + ' shift' + (s.clientName ? ' · Visit with ' + s.clientName : ' · In the office')) : (s.clientName || '')) +
             (s.levelRequirementLabel ? ' · ' + esc(s.levelRequirementLabel) : '') + '</div>' +
           // Only a rate POSTED on the shift by an admin — identical for everyone
           // eligible, so it says nothing about any other caregiver's pay. A
@@ -949,7 +976,9 @@
           }
           var mk = c.year + '-' + pad2(c.month + 1);
           c.day = t.key.slice(0, 7) === mk ? t.key : mk + '-01';
-          return render(state);
+          render(state);
+          if (state.withVisits) loadVisits(state).then(function () { render(state); });
+          return;
         }
         if (act === 'cal-day') { calCursor(state).day = btn.getAttribute('data-day'); state.asking = null; return render(state); }
         if (act === 'cal-filter') {
@@ -1116,8 +1145,47 @@
       .catch(function (err) { state.error = err.message; render(state); });
   }
 
+  // ---- Clinical visits (owner, 2026-12-02) -----------------------------------
+  // A clinician's schedule is their OpenEMR calendar, not the shift board, so
+  // My Schedule reads it beside their shifts. One month at a time, the month
+  // on screen. A read that fails SAYS SO above the calendar: an empty month and
+  // an unreadable one look the same and are opposite facts.
+  var VISIT_PLACES = { home: 'Home visit', telehealth: 'Video visit', office: 'Office visit', phone: 'Phone call' };
+  function loadVisits(state) {
+    var c = calCursor(state);
+    var mk = c.year + '-' + pad2(c.month + 1);
+    if (state.visitsMonth === mk) return Promise.resolve();
+    var last = new Date(Date.UTC(c.year, c.month + 1, 0)).getUTCDate();
+    return Promise.resolve().then(function () {
+      return state.visitLoader(mk + '-01', mk + '-' + pad2(last));
+    }).then(function (list) {
+      state.visitsMonth = mk;
+      state.visitsNote = '';
+      state.visits = (list || []).filter(function (a) {
+        return a && a.status !== 'x' && a.date && a.startTime;
+      }).map(function (a) {
+        var start = T && T.instantFromZoned ? T.instantFromZoned(a.date, a.startTime) : null;
+        var end = T && T.instantFromZoned && a.endTime ? T.instantFromZoned(a.date, a.endTime) : null;
+        return start ? { id: 'visit-' + a.eid, start: start, end: end || start, title: a.title || 'Clinical visit',
+          clientName: a.patientName || '', location: a.location || null } : null;
+      }).filter(Boolean);
+    }).catch(function (err) {
+      state.visits = [];
+      state.visitsNote = err && err.code === 'EMR_NOT_CONNECTED'
+        ? 'Your clinical visits show here once you sign in to OpenEMR from the Clinical Workspace, then come back to this page.'
+        : 'Your clinical visits could not be loaded just now' + (err && err.message ? ': ' + err.message : '.');
+    });
+  }
+
   // ---- Data ---------------------------------------------------------------
   function refresh(state) {
+    if (state.withVisits) {
+      state.visitsMonth = null;
+      return Promise.all([refreshShifts(state), loadVisits(state)]).then(function () { render(state); });
+    }
+    return refreshShifts(state);
+  }
+  function refreshShifts(state) {
     if (state.onlyTabs && state.onlyTabs.indexOf('availability') !== -1 && state.onlyTabs.length === 1) {
       // A refused read is said out loud, never shown as an empty list: an
       // empty "Submitted" under a form somebody just used reads as lost work.
@@ -1195,6 +1263,9 @@
       // rather than this component trying to render a form it does not own.
       onVisitLogRequired: options.onVisitLogRequired || null,
       staffOnly: !!options.staffOnly,
+      withVisits: typeof options.loadVisits === 'function',
+      visitLoader: typeof options.loadVisits === 'function' ? options.loadVisits : null,
+      visits: [], visitsMonth: null, visitsNote: '',
       onlyTabs: Array.isArray(options.onlyTabs) && options.onlyTabs.length ? options.onlyTabs.slice() : null,
       tab: options.initialTab || (Array.isArray(options.onlyTabs) && options.onlyTabs.length ? options.onlyTabs[0] : options.staffOnly ? 'clock' : 'schedule'),
       loading: true,

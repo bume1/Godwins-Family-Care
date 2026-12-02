@@ -159,3 +159,34 @@ test('the shared availability form shows planned hours, with no disclaimer wordi
   assert.match(page, /\/api\/scheduling\/planned-hours\/office/);
   assert.match(page, /Contractors only/);
 });
+
+// My Schedule and the team calendar (owner, 2026-12-02): "a calendar with your
+// schedule at the top, availability at the bottom", and a team view for the
+// office of who is on the schedule.
+test('My GFC → My Schedule: the calendar on top, availability beneath, clinical visits for clinicians', () => {
+  const src = read('public/my-gfc.js');
+  const sec = src.slice(src.indexOf("view === 'availability' && !profile.isCaregiver"));
+  const cal = sec.indexOf('<StaffScheduleMount'); const av = sec.indexOf('<StaffAvailabilityMount');
+  assert.ok(cal > 0 && av > cal, 'the schedule calendar sits above the availability form');
+  assert.match(src, /label: 'My Schedule'/);
+  assert.match(src, /onlyTabs: \['schedule', 'offers'\], loadVisits/);
+  assert.match(src, /profile\.isClinician\) \? async/, 'only a clinician gets a visit loader');
+  assert.match(src, /\/api\/clinical\/appointments\?/);
+  // Shifts moved out of Hours & Pay; the plain clock stays there.
+  const comp = read('public/components/caregiver-schedule.js');
+  const staffTabs = comp.slice(comp.indexOf('state.staffOnly ? ['), comp.indexOf('] : [', comp.indexOf('state.staffOnly ? [')));
+  assert.ok(!/'schedule'|'offers'/.test(staffTabs), 'Hours & Pay keeps the clock and hours only');
+});
+
+test('the profile names whose OpenEMR calendar My Schedule reads', () => {
+  assert.match(read('routes/staffPortal.js'), /visitProviderId: req\.user\.openEmrProviderId \?/);
+});
+
+test('the office has a team calendar: shifts and each clinician\'s visits, one row per person', () => {
+  const page = read('public/scheduling.html');
+  assert.match(page, /\{ id: 'team', label: 'Team calendar' \}/);
+  assert.match(page, /shownTab === 'team' && <TeamCalendar shifts=\{shifts\} \/>/);
+  assert.match(page, /api\(`\/api\/clinical\/appointments\?from=\$\{weekStart\}&to=\$\{weekEnd\}`\)/);
+  assert.match(page, /EMR_NOT_CONNECTED/, 'a failed visit read is said, never an empty week');
+  assert.ok(!/TEAM_ON = \[[^\]]*'cancelled'/.test(page), 'a cancelled shift is not "on"');
+});
