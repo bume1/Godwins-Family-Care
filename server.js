@@ -33355,6 +33355,149 @@ app.get('/v/:token', async (req, res) => {
   }
 });
 
+// ============== VIDEO CHECK-IN WITH AN AI PERSONA ("Mia") ==============
+// Owner-directed 2026-12-02. The rules live in avatarCheckins.js; the vendor
+// call in avatarVendors.js. Three things a later change must not undo:
+//  - NO SESSION STARTS UNLESS readiness() SAYS SO, and it says so only with a
+//    signed BAA on file for the configured vendor. Issuing a link is refused
+//    too, so no patient is texted a link that can only fail.
+//  - THE VENDOR IS TOLD A FIRST NAME AND A PURPOSE. personaContext takes
+//    nothing else.
+//  - THE DATE OF BIRTH ON FILE MUST MATCH before a session starts, and five
+//    wrong tries shut the link.
+const avatarCheckins = require('./avatarCheckins');
+const avatarVendors = require('./avatarVendors');
+
+app.get('/api/clinical/video-checkins/status', authenticateToken, requireClinicalRead, (req, res) => {
+  const r = avatarCheckins.readiness();
+  res.json({
+    ready: r.ready, reason: r.reason, vendorLabel: r.vendorLabel,
+    purposes: Object.entries(avatarCheckins.PURPOSES).map(([id, label]) => ({ id, label })),
+    linkHours: avatarCheckins.LINK_HOURS
+  });
+});
+
+app.get('/api/clinical/patients/:clientId/video-checkins', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    const now = Date.now();
+    const rows = (await loadRows('avatar_checkins')).filter(r => r && r.clientId === client.id)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 20);
+    res.json({ checkins: rows.map(r => avatarCheckins.forStaff(r, now)) });
+  } catch (error) {
+    console.error('Video check-in list error:', error);
+    res.status(500).json({ error: 'Could not load video check-ins.' });
+  }
+});
+
+app.post('/api/clinical/patients/:clientId/video-checkins', authenticateToken, requireClinicalDocumenter, async (req, res) => {
+  try {
+    const ready = avatarCheckins.readiness();
+    if (!ready.ready) return res.status(409).json({ error: `Video check-ins are not switched on. ${ready.reason}`, code: 'AVATAR_NOT_READY' });
+    const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    const purpose = String((req.body || {}).purpose || 'general');
+    if (!avatarCheckins.PURPOSES[purpose]) return res.status(400).json({ error: 'Choose what the check-in is for.', code: 'CHECKIN_BAD_PURPOSE' });
+    if (!avatarCheckins.isoDob((client.intake && client.intake.dob) || client.dob)) {
+      return res.status(409).json({ error: 'This patient has no date of birth on file, so they could not prove who they are on the link. Add it to their enrollment first.', code: 'CHECKIN_NO_DOB_ON_FILE' });
+    }
+    // The same texting rules every Care Team text follows: the patient turned
+    // texts on themselves, and nothing leaves between 9pm and 8am Eastern.
+    const to = quoSms.phoneForUser(client, client);
+    if (!to) return res.status(409).json({ error: 'There is no mobile number on file for this patient.', code: 'CHECKIN_NO_PHONE' });
+    if (!quoSms.textsOn(client)) {
+      return res.status(409).json({ error: 'This patient has not turned on texts from the care team, so the link cannot be texted. They can turn texts on in their portal settings.', code: 'CHECKIN_NO_TEXT_OPT_IN' });
+    }
+    if (quoSms.quietUntil(new Date())) {
+      return res.status(409).json({ error: 'Texts do not go out between 9pm and 8am Eastern. Send the link after 8am.', code: 'CHECKIN_QUIET_HOURS' });
+    }
+    const rows = await loadRows('avatar_checkins');
+    avatarCheckins.revokeLiveFor(rows, client.id, 'replaced by a new link');
+    const { token, row } = avatarCheckins.buildCheckin({ clientId: client.id, purpose, issuedBy: req.user, salt: JWT_SECRET });
+    const url = `${await getAppBaseUrl()}${appLinks.videoCheckinFor(token)}`;
+    try {
+      await quoSms.createClient().sendText({ to, content: avatarCheckins.smsText(url), from: quoSms.careTeamNumber() });
+      row.textedAt = new Date().toISOString(); row.textOutcome = 'sent';
+    } catch (e) {
+      row.textOutcome = 'failed';
+      row.revokedAt = new Date().toISOString(); row.revokedReason = 'text failed';
+      await db.set('avatar_checkins', [...rows, row]);
+      return res.status(502).json({ error: `The link could not be texted: ${e.message}`, code: e.code || 'CHECKIN_TEXT_FAILED' });
+    }
+    await db.set('avatar_checkins', [...rows, row]);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'video_checkin_link_sent', 'client', client.id, { purpose, vendor: ready.vendor });
+    res.json({ message: 'The video check-in link was texted to the patient.', checkin: avatarCheckins.forStaff(row) });
+  } catch (error) {
+    console.error('Video check-in send error:', error);
+    res.status(500).json({ error: 'Could not send the video check-in link.' });
+  }
+});
+
+// The patient's page. Static: every answer comes from the start route, so a
+// bad token reads the same as a good one until a date of birth is entered.
+app.get('/c/:token', (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer');
+  res.sendFile(__dirname + '/public/checkin.html');
+});
+
+app.post('/api/checkin/:token/start', async (req, res) => {
+  const office = consentText.ORG.phone;
+  const refuse = (status, code, error) => res.status(status).json({ error, code, office });
+  try {
+    const rows = await loadRows('avatar_checkins');
+    const row = avatarCheckins.findByToken(rows, req.params.token, JWT_SECRET);
+    const state = avatarCheckins.linkState(row);
+    if (!state.ok) {
+      const words = {
+        CHECKIN_NOT_FOUND: 'This link is not valid. Check the text it came in, or call us.',
+        CHECKIN_REVOKED: 'This link has been turned off. Your care team may have sent a newer one.',
+        CHECKIN_EXPIRED: 'This link has expired. Call us and we will send a new one.',
+        CHECKIN_LOCKED: 'This link is locked after too many tries. Call us and we will help.'
+      };
+      return refuse(state.code === 'CHECKIN_NOT_FOUND' ? 404 : 410, state.code, words[state.code]);
+    }
+    const users = await getUsers();
+    const client = users.find(u => u.id === row.clientId && u.role === config.ROLES.CLIENT);
+    if (!client) return refuse(410, 'CHECKIN_REVOKED', 'This link has been turned off. Call us and we will help.');
+    const dob = avatarCheckins.checkDob((client.intake && client.intake.dob) || client.dob, (req.body || {}).dob);
+    if (!dob.ok) {
+      row.dobAttempts = Number(row.dobAttempts || 0) + 1;
+      await db.set('avatar_checkins', rows);
+      await logActivity(null, 'system', 'video_checkin_dob_mismatch', 'client', row.clientId, { attempts: row.dobAttempts });
+      const left = avatarCheckins.MAX_DOB_ATTEMPTS - row.dobAttempts;
+      return refuse(403, 'CHECKIN_DOB_MISMATCH', left > 0
+        ? 'That date of birth does not match our records. Please try again.'
+        : 'That date of birth does not match our records, and the link is now locked. Call us and we will help.');
+    }
+    // Checked again at the moment of connecting: a BAA flag removed after the
+    // link went out must stop the session, not just the next link.
+    const ready = avatarCheckins.readiness();
+    if (!ready.ready) return refuse(503, 'AVATAR_NOT_READY', 'Video check-ins are not available right now. Please call us instead.');
+    const firstName = avatarCheckins.firstNameOf(client);
+    const context = avatarCheckins.personaContext({ firstName, purpose: row.purpose });
+    const greeting = firstName ? `Hi ${firstName}, I'm Mia, the virtual assistant for Godwins Family Care.` : "Hi, I'm Mia, the virtual assistant for Godwins Family Care.";
+    let session;
+    try {
+      session = await avatarVendors.createVendors().startSession(ready.vendor, { context, greeting });
+    } catch (e) {
+      if (e.code === 'AVATAR_BUSY') return refuse(503, 'AVATAR_BUSY', 'Mia is busy right now. Please try again in a few minutes, or call us.');
+      console.error('Video check-in vendor error:', e.code || '', e.message);
+      return refuse(502, 'AVATAR_VENDOR_ERROR', 'The video check-in could not start. Please call us instead.');
+    }
+    row.verifiedAt = row.verifiedAt || new Date().toISOString();
+    row.sessionStartedAt = new Date().toISOString();
+    row.vendor = ready.vendor;
+    row.sessionId = session.sessionId || null;
+    await db.set('avatar_checkins', rows);
+    await logActivity(row.clientId, null, 'video_checkin_started', 'client', row.clientId, { vendor: ready.vendor, purpose: row.purpose });
+    res.json({ joinUrl: session.joinUrl, firstName: firstName || null, office });
+  } catch (error) {
+    console.error('Video check-in start error:', error);
+    refuse(500, 'CHECKIN_ERROR', 'Something went wrong. Please try again, or call us.');
+  }
+});
+
 // ============== CHANGELOG API ==============
 
 // Get all changelog entries (public, sorted by version descending)

@@ -68,7 +68,10 @@ const PATHS = Object.freeze({
   // recipient (`videoJoinFor`), so this entry is the prefix and not a whole
   // path — which means the boot-time link sweep requests it with a bogus
   // token and expects the page to refuse, rather than expecting a 200.
-  VIDEO_JOIN_PREFIX: '/v'
+  VIDEO_JOIN_PREFIX: '/v',
+  // The video check-in link's PREFIX (2026-12-02, avatarCheckins.js). Same
+  // shape as the join link: the token is appended per patient.
+  VIDEO_CHECKIN_PREFIX: '/c'
 });
 
 const ROLES = { ADMIN: 'admin', CLIENT: 'client', FAMILY: 'family', VENDOR: 'vendor', CLINICAL: 'user', CASE_MANAGER: 'caseManager' };
@@ -145,6 +148,7 @@ const routeOf = (p) => String(p || '').split('#')[0].split('?')[0];
 // The sweep requests each of these and expects the app to serve it. The video
 // join PREFIX is not a servable path on its own (it needs a token), so it is
 // excluded here and checked by its own assertion with a bogus token.
-const ALL_PATHS = Object.freeze(Object.values(PATHS).filter(p => p !== PATHS.VIDEO_JOIN_PREFIX));
+const videoCheckinFor = (token) => `${PATHS.VIDEO_CHECKIN_PREFIX}/${encodeURIComponent(String(token || ''))}`;
+const ALL_PATHS = Object.freeze(Object.values(PATHS).filter(p => p !== PATHS.VIDEO_JOIN_PREFIX && p !== PATHS.VIDEO_CHECKIN_PREFIX));
 
-module.exports = { PATHS, ALL_PATHS, homeFor, messagesFor, shiftFor, tasksFor, myOnboardingFor, staffOnboardingFor, payFor, documentsFor, announcementsFor, videoJoinFor, routeOf, isCaregiver, isClinical };
+module.exports = { PATHS, ALL_PATHS, homeFor, messagesFor, shiftFor, tasksFor, myOnboardingFor, staffOnboardingFor, payFor, documentsFor, announcementsFor, videoJoinFor, videoCheckinFor, routeOf, isCaregiver, isClinical };

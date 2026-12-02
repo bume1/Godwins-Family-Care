@@ -148,6 +148,9 @@ const COLLECTION_REGISTRY = Object.freeze([
   // one recipient, and dead outside the join window — but a live token is a
   // door onto a patient's video visit, so it moves with the same care.
   { key: 'appointment_join_tokens', phi: true, owner: 'T1' },
+  // Video check-in links (avatarCheckins.js, 2026-12-02). Hashed tokens, but
+  // each row names a patient and whether they verified, so it is PHI.
+  { key: 'avatar_checkins', phi: true, owner: 'avatar-checkin 12/2026' },
   { key: 'caregiver_documents', phi: false, owner: '6+', note: 'employment paperwork (timesheets, certs) — pointers only, bytes in Drive' },
   // The caregiver welcome packet: their profile answers, their signature, and
   // the office's own onboarding checklist. NOT patient PHI — it is employment
