@@ -140,6 +140,7 @@ const caregiverRoutes = require('./routes/caregiver'); // caregiver app: visit l
 const schedulingRoutes = require('./routes/scheduling');
 const welcomePacketRoutes = require('./routes/welcomePacket'); // caregiver onboarding packet + gate (2026-09)
 const staffPortalRoutes = require('./routes/staffPortal'); // My GFC, the staff portal (2026-11-08)
+const patientCodes = require('./patientCodes');
 const miaDeskRoutes = require('./routes/miaDesk'); // the Mia Desk: staff requests to Dr. Ume and the office (2026-12-02)
 // W-2 staff clock in through My GFC; 1099 staff come in from other platforms
 // later (owner, 2026-11-08).
@@ -8451,6 +8452,32 @@ async function migrateAccountTypes() {
   return { changed: changed.length, needsReview: needsReview.length };
 }
 
+// ── Patient codes (owner, 2026-12-02) ───────────────────────────────────
+// Every client gets a random code staff can say on a Mia call instead of a
+// name or MRN. Runs at boot and every ten minutes, so a client added since is
+// covered; a code once given never changes. See patientCodes.js.
+async function migratePatientCodes() {
+  const users = await getUsers();
+  const { assigned } = patientCodes.assignMissing(users, config.ROLES.CLIENT);
+  if (assigned) {
+    await db.set('users', users);
+    invalidateUsersCache();
+    console.log(`[patient codes] ${assigned} client${assigned === 1 ? '' : 's'} given a patient code.`);
+  }
+  return { assigned };
+}
+
+// The users list with every client's patient code in place: assigns any that
+// are missing first, so a client added a minute ago has one on first view.
+async function getUsersWithPatientCodes() {
+  let users = await getUsers();
+  if (users.some(u => u && u.role === config.ROLES.CLIENT && !patientCodes.isCode(u.patientCode))) {
+    await migratePatientCodes();
+    users = await getUsers();
+  }
+  return users;
+}
+
 // ── Family links (owner, 2026-10-20) ─────────────────────────────────────
 // Writes `familyLinks` onto every family account that still carries only the
 // single linked-client field. Readers do not depend on it (linksOf reads the
@@ -11106,12 +11133,12 @@ app.get('/api/admin/emergency-access', authenticateToken, requireAuditReader, as
 app.get('/api/clinical/patients', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
     const q = String(req.query.q || '').toLowerCase().trim();
-    const users = await getUsers();
+    const users = await getUsersWithPatientCodes();
     // Care team scope (owner, 2026-12-02): a clinician or case manager lists
     // only the patients whose care team names them; the office lists everyone.
     const rows = patientScope.filterPatients(req.user, users
       .filter(u => u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine)))
-      .filter(u => !q || String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q) || String(u.openEmrRecordNumber || '').toLowerCase() === q)
+      .filter(u => !q || String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q) || String(u.openEmrRecordNumber || '').toLowerCase() === q || (u.patientCode && u.patientCode === patientCodes.normalize(q)))
       .map(u => ({
         id: u.id,
         name: u.name,
@@ -11124,6 +11151,8 @@ app.get('/api/clinical/patients', authenticateToken, requireClinicalRead, async 
         openEmrPatientId: u.openEmrPatientId || null,
         // OpenEMR's record number, read at link time or first chart open.
         mrn: (u.openEmrPatientId && u.openEmrRecordNumber) || null,
+        // The random code staff say on a Mia call (patientCodes.js).
+        patientCode: u.patientCode || null,
         // Where this patient is seen. Drives the encounter's facility and the
         // POS on their claim; surfaced so an admin can see who is unassigned.
         openEmrFacilityId: u.openEmrFacilityId || null,
@@ -11426,6 +11455,10 @@ app.get('/api/clinical/patients/:clientId/chart', authenticateToken, requireClin
   try {
     const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
     if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    if (!patientCodes.isCode(client.patientCode)) {
+      const fresh = (await getUsersWithPatientCodes()).find(u => u.id === client.id);
+      if (fresh) client.patientCode = fresh.patientCode;
+    }
     const intake = client.intake || {};
     const demographics = {
       id: client.id,
@@ -23675,6 +23708,7 @@ const enrollmentDetail = (client) => {
   return {
     ...enrollmentListRow(client),
     email: client.email || null,
+    patientCode: client.patientCode || null,
     serviceLineResolved: serviceLine,
     // Who approved, and whether they did it over outstanding items. An override
     // that the detail view cannot show is the silent approval it replaced.
@@ -24313,7 +24347,7 @@ app.post('/api/gfc/admin/enrollment/:clientId/family-invites/:inviteId/decide', 
 
 app.get('/api/gfc/admin/enrollment/:clientId', authenticateToken, requireEnrollmentStaff, async (req, res) => {
   try {
-    const users = await getUsers();
+    const users = await getUsersWithPatientCodes();
     const client = users.find(u => u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
     if (!client) return res.status(404).json({ error: 'Client not found' });
     // Whether THIS viewer may edit is answered by the server, from the same
@@ -35510,6 +35544,14 @@ app.listen(PORT, () => {
     } catch (err) {
       console.error('Prescription-schedule migration failed (non-fatal):', err.message);
     }
+    try {
+      await migratePatientCodes();
+    } catch (err) {
+      console.error('Patient-code assignment failed (non-fatal):', err.message);
+    }
+    // New clients get theirs within ten minutes. Chained after the boot steps
+    // so it never races them on the users blob.
+    setInterval(() => { migratePatientCodes().catch(err => console.error('Patient-code assignment failed (non-fatal):', err.message)); }, 10 * 60 * 1000).unref?.();
   })();
 
   // Session 5: housekeeping. Revoked/idle session rows older than 7 days and

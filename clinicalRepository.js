@@ -2987,6 +2987,8 @@ const buildPatientBanner = ({ client, linked, emrAllergies, facility, lastVisitA
     // number is resolved by the caller where the EMR is reachable and is null
     // rather than invented when it is not — a made-up MRN is worse than none.
     mrn: c.openEmrRecordNumber || null,
+    // The random code staff say on a Mia call instead of a name or MRN.
+    patientCode: c.patientCode || null,
     openEmrPatientId: c.openEmrPatientId || null,
     mbi: String(medicare.id || '').trim() || null,
     codeStatus: String(advance.status || '').trim() || null,

@@ -2097,6 +2097,7 @@
         b.dob ? `DOB ${fmtDate(b.dob)}${b.age != null ? ` (${b.age})` : ''}` : (b.age != null ? `Age ${b.age}` : null),
         b.sex || null,
         b.mrn ? `MRN ${b.mrn}` : null,
+        b.patientCode ? `Code ${b.patientCode}` : null,
         b.mbi ? `MBI ${b.mbi}` : null
       ].filter(Boolean);
       const draftOpen = !!(visitDraft && visitDraft.open);
@@ -4408,7 +4409,7 @@
               <div className="min-w-0 flex-1">
                 <div className="serif text-[22px] leading-tight font-semibold text-primary">{v.patientName || 'Unnamed patient'}</div>
                 <div className="text-[12.5px] text-stone-500">
-                  {[b.dob ? `DOB ${fmtDate(b.dob)}${b.age != null ? ` (${b.age})` : ''}` : null, b.mrn ? `MRN ${b.mrn}` : null].filter(Boolean).join(' • ') || ' '}
+                  {[b.dob ? `DOB ${fmtDate(b.dob)}${b.age != null ? ` (${b.age})` : ''}` : null, b.mrn ? `MRN ${b.mrn}` : null, b.patientCode ? `Code ${b.patientCode}` : null].filter(Boolean).join(' • ') || ' '}
                 </div>
               </div>
               <VisitStatePill state={v.state} />
