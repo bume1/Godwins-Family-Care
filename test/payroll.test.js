@@ -103,7 +103,7 @@ test('a form is a signature: typed name and agreement, or nothing saves', () => 
 
 test('who is missing what: a run refuses anyone without W-4, G-4, SSN, I-9 or pay method', () => {
   const p = pp.defaultProfile({ id: 'u', role: 'user' });
-  assert.deepEqual(pp.missingForPay(p).slice(0, 6), ['How they are paid (bank details, check or Wise)', 'SSN', 'W-4', 'G-4', 'I-9 Section 1 (theirs)', 'I-9 Section 2 (the office)'], 'both halves of the I-9 are named');
+  assert.deepEqual(pp.missingForPay(p).slice(0, 6), ['How they are paid (bank details, check, Remitly or Wise)', 'SSN', 'W-4', 'G-4', 'I-9 Section 1 (theirs)', 'I-9 Section 2 (the office)'], 'both halves of the I-9 are named');
   const ready = { ...p, payMethod: { method: 'check' }, ssn: { last4: '6789' }, w4: {}, g4: {}, i9: { section1: {}, section2: {} }, hourlyRateCents: 3000 };
   assert.deepEqual(pp.missingForPay(ready), []);
   assert.deepEqual(pp.missingForPay({ ...ready, i9: { section1: {} } }), ['I-9 Section 2 (the office)']);

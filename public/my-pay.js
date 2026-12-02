@@ -190,7 +190,7 @@ function FormBody({ which, data, form, set }) {
       <select name="method" value={form.method || ''} onChange={e => set({ ...form, method: e.target.value })}>
         <option value="">Choose…</option>
         {!abroad && <><option value="direct_deposit">Direct deposit</option><option value="check">Paper check</option></>}
-        {data.contractor && (abroad ? Object.entries((data.overseas && data.overseas.payMethods) || { wise: 'Wise' }) : [['wise', 'Wise (outside the US)']]).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        {data.contractor && abroad && Object.entries((data.overseas && data.overseas.payMethods) || { remitly: 'Remitly' }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select>
       {form.method === 'direct_deposit' && (
         <div>
@@ -202,6 +202,19 @@ function FormBody({ which, data, form, set }) {
           <label>Account type</label>
           <select name="accountType" value={form.accountType || ''} onChange={e => set({ ...form, accountType: e.target.value })}><option value="">Choose…</option><option value="checking">Checking</option><option value="savings">Savings</option></select>
           <p className="mg-note">I authorize Godwins Family Care to deposit my pay into this account. Stored encrypted; only the last four show after you save.</p>
+        </div>
+      )}
+      {form.method === 'remitly' && (
+        <div>
+          <p className="mg-note">GFC sends your pay through Remitly. The office adds you as a recipient once, using these details.</p>
+          <div className="mp-grid">
+            <div><label>Country you receive it in</label><input name="remitlyCountry" type="text" value={form.remitlyCountry || ''} onChange={e => set({ ...form, remitlyCountry: e.target.value })} /></div>
+            <div><label>How you receive it</label><select name="remitlyDelivery" value={form.remitlyDelivery || ''} onChange={e => set({ ...form, remitlyDelivery: e.target.value })}><option value="">Choose…</option><option value="bank">Bank deposit</option><option value="mobile_wallet">Mobile wallet</option><option value="cash_pickup">Cash pickup</option></select></div>
+            {form.remitlyDelivery !== 'cash_pickup' && <div><label>{form.remitlyDelivery === 'mobile_wallet' ? 'Wallet name (for example GCash)' : 'Bank name'}</label><input name="remitlyProvider" type="text" value={form.remitlyProvider || ''} onChange={e => set({ ...form, remitlyProvider: e.target.value })} /></div>}
+            <div><label>Mobile number, with country code</label><input name="remitlyPhone" type="tel" value={form.remitlyPhone || ''} onChange={e => set({ ...form, remitlyPhone: e.target.value })} /></div>
+          </div>
+          <label>Name on your ID (if different from your profile)</label><input name="remitlyName" type="text" value={form.remitlyName || ''} onChange={e => set({ ...form, remitlyName: e.target.value })} />
+          <p className="mg-note">Do not enter account numbers here. If the office needs them to add you in Remitly, they will ask you directly.</p>
         </div>
       )}
       {form.method === 'wise' && <div><label>Wise email</label><input name="wiseEmail" type="email" value={form.wiseEmail || ''} onChange={e => set({ ...form, wiseEmail: e.target.value })} /></div>}
@@ -424,7 +437,7 @@ function PaySetup() {
   const p = data.profile;
   // Who entered the number (2026-11-15): theirs to update either way.
   const byOffice = (src) => src === 'office' ? ', added by the office' : '';
-  const detail = (k) => k === 'ssn' && p.ssnLast4 ? `On file, ending ${p.ssnLast4}${byOffice(p.ssnSource)}` : k === 'pay' && p.payMethod ? (p.payMethod.method === 'direct_deposit' ? `${p.payMethod.bankName || 'Bank'} ••••${p.payMethod.accountLast4}` : p.payMethod.method === 'check' ? 'Paper check' : 'Wise') : (k === 'w9' || k === 'tin') && p.tinLast4 ? `Taxpayer ID ending ${p.tinLast4}${byOffice(p.tinSource)}` : null;
+  const detail = (k) => k === 'ssn' && p.ssnLast4 ? `On file, ending ${p.ssnLast4}${byOffice(p.ssnSource)}` : k === 'pay' && p.payMethod ? (p.payMethod.method === 'direct_deposit' ? `${p.payMethod.bankName || 'Bank'} ••••${p.payMethod.accountLast4}` : p.payMethod.method === 'check' ? 'Paper check' : p.payMethod.method === 'remitly' ? `Remitly · ${[p.payMethod.remitlyProvider, p.payMethod.remitlyCountry].filter(Boolean).join(', ')}` : p.payMethod.method === 'intl_wire' ? 'International wire' : 'Wise') : (k === 'w9' || k === 'tin') && p.tinLast4 ? `Taxpayer ID ending ${p.tinLast4}${byOffice(p.tinSource)}` : null;
   return (
     <div className="mp-form">
       <p className="mg-note" style={{ marginTop: 0 }}>What payroll needs to pay you and send your W-2 or 1099. Your other hiring paperwork is in onboarding.</p>

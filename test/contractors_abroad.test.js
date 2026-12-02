@@ -86,7 +86,10 @@ test('abroad is off until Settings turn it on; then W-8BEN, a wire, and no 1099'
   h.store.set('payroll_profiles', { ana: { ...pp.defaultProfile({ id: 'ana', role: 'user' }), workerType: '1099' } });
   let r = await h.call('ana', 'PUT', '/api/my/pay-setup/tax-residence', { residence: 'foreign' });
   assert.equal(r.body.code, 'OVERSEAS_OFF');
-  assert.equal((await h.call('own', 'PUT', '/api/payroll/admin/settings', { overseas: { enabled: true, payMethods: [] } })).body.code, 'OVERSEAS_METHODS');
+  // Remitly is always on, so an empty list still saves with Remitly in it.
+  r = await h.call('own', 'PUT', '/api/payroll/admin/settings', { overseas: { enabled: true, payMethods: [] } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.settings ? r.body.settings.overseas.payMethods : (h.store.get('payroll_settings') || {}).overseas.payMethods, ['remitly']);
   r = await h.call('own', 'PUT', '/api/payroll/admin/settings', { overseas: { enabled: true, payMethods: ['wise', 'intl_wire'] } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   r = await h.call('ana', 'PUT', '/api/my/pay-setup/tax-residence', { residence: 'foreign' });
@@ -148,4 +151,22 @@ test('a contractor abroad with a W-8BEN is left off the 1099s and listed apart',
   const fed = { ssWageBaseCents: 18000000, necThresholdCents: 200000 };
   const out = cal.yearEnd([], [{ userId: 'u', name: 'U', amountCents: 500000, paidAt: '2026-05-01' }], { year: 2026, fed });
   assert.equal(out.nec.length, 1, 'the builder itself is unchanged; the route filters');
+});
+
+test('Remitly: contractors save delivery details with no account numbers, employees cannot pick it', async () => {
+  const h = harness();
+  h.store.set('payroll_profiles', {
+    ana: { ...pp.defaultProfile({ id: 'ana', role: 'user' }), workerType: '1099' },
+    cg1: { ...pp.defaultProfile({ id: 'cg1', role: 'vendor' }), workerType: 'W2' }
+  });
+  assert.equal(pp.normalizePayMethod({ method: 'remitly', remitlyDelivery: 'bank', remitlyCountry: 'Philippines', remitlyPhone: '+63 917 555 0101' }).code, 'REMITLY_PROVIDER');
+  assert.equal(pp.normalizePayMethod({ method: 'remitly', remitlyDelivery: 'teleport', remitlyCountry: 'Philippines' }).code, 'REMITLY_DELIVERY');
+  assert.ok(!pp.normalizePayMethod({ method: 'remitly', remitlyDelivery: 'cash_pickup', remitlyCountry: 'Egypt', remitlyPhone: '+20 100 555 0101', remitlyName: 'Test Person' }).error, 'cash pickup needs no provider');
+  let r = await h.call('ana', 'PUT', '/api/my/pay-setup/pay-method', { method: 'remitly', remitlyDelivery: 'mobile_wallet', remitlyCountry: 'Philippines', remitlyProvider: 'GCash', remitlyPhone: '+63 917 555 0101', remitlyName: 'Ana Test', account: '123456789' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.profile.payMethod.method, 'remitly');
+  assert.equal(r.body.profile.payMethod.remitlyProvider, 'GCash');
+  assert.ok(!JSON.stringify(h.store.get('payroll_profiles')).includes('123456789'), 'no account number is stored');
+  r = await h.call('cg1', 'PUT', '/api/my/pay-setup/pay-method', { method: 'remitly', remitlyDelivery: 'bank', remitlyCountry: 'Philippines', remitlyProvider: 'BDO', remitlyPhone: '+63 917 555 0101' });
+  assert.equal(r.body.code, 'REMITLY_CONTRACTORS_ONLY');
 });

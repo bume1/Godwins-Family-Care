@@ -137,7 +137,9 @@ module.exports = function createPayrollRoutes(deps) {
   // What a signed W-4, G-4, I-9 or W-9 puts on the real government form. The
   // secrets are opened here, on the server, only to draw that form.
   const gov = require('../govForms');
-  const overseasOf = (settings) => ({ enabled: false, payMethods: ['wise'], ...((settings && settings.overseas) || {}) });
+  // Remitly is always offered to contractors abroad (owner, 2026-12-02), even on
+  // settings saved before it existed.
+  const overseasOf = (settings) => { const o = { enabled: false, payMethods: ['remitly'], ...((settings && settings.overseas) || {}) }; return { ...o, payMethods: [...new Set(['remitly', ...(o.payMethods || [])])] }; };
   const openJson = (box) => { try { return box && box.enc ? JSON.parse(pc.open(box.enc, env)) : null; } catch (e) { return null; } };
   const openPlain = (box) => { try { return box && box.enc ? pc.open(box.enc, env) : null; } catch (e) { return null; } };
   // `extra` carries the preview's options (owner, 2026-11-14): no signature,
@@ -325,6 +327,7 @@ module.exports = function createPayrollRoutes(deps) {
         }
         case 'pay-method': {
           const n = pp.normalizePayMethod(b); if (n.error) return res.status(400).json(n);
+          if (n.value.method === 'remitly' && !pp.isContractor(p)) return res.status(409).json({ error: 'Remitly is for contractors. Employees are paid by direct deposit or check.', code: 'REMITLY_CONTRACTORS_ONLY' });
           if (n.value.method === 'intl_wire') {
             const ov = overseasOf(await readSettings());
             if (p.taxResidence !== 'foreign' || !ov.enabled || !ov.payMethods.includes('intl_wire')) return res.status(409).json({ error: 'An international wire is for contractors abroad, where the office has turned it on.', code: 'WIRE_NOT_OFFERED' });
@@ -492,7 +495,7 @@ module.exports = function createPayrollRoutes(deps) {
     const isSuper = isRunner(req.user);
     // How each is paid, for the Super Admin who pays it: never a full number.
     const payTo = (uid) => { const p = profiles[String(uid)] || {}; const pm = p.payMethod || {};
-      return { method: pm.method || null, bankName: pm.bankName || null, bankCountry: pm.bankCountry || null, swift: pm.swift || null, accountLast4: pm.accountLast4 || null, wiseEmail: pm.wiseEmail || null, abroad: p.taxResidence === 'foreign' }; };
+      return { method: pm.method || null, bankName: pm.bankName || null, bankCountry: pm.bankCountry || null, swift: pm.swift || null, accountLast4: pm.accountLast4 || null, wiseEmail: pm.wiseEmail || null, remitlyDelivery: pm.remitlyDelivery || null, remitlyCountry: pm.remitlyCountry || null, remitlyProvider: pm.remitlyProvider || null, remitlyPhone: pm.remitlyPhone || null, remitlyName: pm.remitlyName || null, abroad: p.taxResidence === 'foreign' }; };
     // A paid invoice stays on the list for 30 days, with how it was paid and its
     // receipt number, so the office can check it from the same screen. A Wise
     // payment that bounced stays until someone deals with it.
@@ -1829,7 +1832,7 @@ module.exports = function createPayrollRoutes(deps) {
     });
     await logActivity(req.user.id, req.user.name, 'payment_sheet_opened', 'payroll_run', run.id, {});
     // How each approved contractor invoice is paid: never a full account number.
-    const payTo = (uid) => { const pm = (all[uid] || {}).payMethod || {}; return { method: pm.method || null, bankName: pm.bankName || null, bankCountry: pm.bankCountry || null, swift: pm.swift || null, accountLast4: pm.accountLast4 || null, wiseEmail: pm.wiseEmail || null, abroad: (all[uid] || {}).taxResidence === 'foreign' }; };
+    const payTo = (uid) => { const pm = (all[uid] || {}).payMethod || {}; return { method: pm.method || null, bankName: pm.bankName || null, bankCountry: pm.bankCountry || null, swift: pm.swift || null, accountLast4: pm.accountLast4 || null, wiseEmail: pm.wiseEmail || null, remitlyDelivery: pm.remitlyDelivery || null, remitlyCountry: pm.remitlyCountry || null, remitlyProvider: pm.remitlyProvider || null, remitlyPhone: pm.remitlyPhone || null, remitlyName: pm.remitlyName || null, abroad: (all[uid] || {}).taxResidence === 'foreign' }; };
     const settings = await readSettings();
     const send = tax.sendByDate(run.period.payDate, { skipBankHolidays: settings.skipBankHolidays, detail: true });
     res.json({ run: { id: run.id, status: run.status, period: run.period }, sendBy: send.date, sendBySkipped: send.skipped, skipBankHolidays: !!settings.skipBankHolidays, p2pAccount: settings.p2pAccount, sheet, contractors: (await rows(CONTRACTOR_INVOICES)).filter(x => x.status === 'approved').map(x => ({ ...x, payTo: payTo(x.userId) })) });
