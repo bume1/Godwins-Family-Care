@@ -41,3 +41,9 @@ test('the request user carries the held modules, so every gate reads the hold', 
   const src = strip(fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8'));
   assert.match(src, /offer:\s*\(freshUser\.offer && Array\.isArray\(freshUser\.offer\.heldModules\)[\s\S]{0,120}heldModules: freshUser\.offer\.heldModules\.map\(String\)/);
 });
+
+test('no sign-in page still carries the lab-era "Precision Diagnostics" name', () => {
+  for (const f of ['admin-hub.html', 'portal.html', 'service-portal.html']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../public', f), 'utf8'), /Precision Diagnostics/, f);
+  }
+});
