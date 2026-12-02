@@ -350,12 +350,14 @@ test('a malformed spec writes NOTHING — the instruction itself is the mistake'
   } finally { server.close(); }
 });
 
+// "Still to come" shifts below are dated 2099. They were 2026-12, which
+// turned into the past on 2026-12-02 and failed three tests on main.
 test('ONE email per caregiver, not one per shift', async () => {
   const h = harness();
-  const future = (d) => `2026-12-${d}T14:00:00.000Z`;
+  const future = (d) => `2099-12-${d}T14:00:00.000Z`;
   await h.db.set('shifts', [1, 2, 3, 4].map(n => shift({
     id: `s${n}`, status: 'confirmed', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
-    start: future(`0${n}`), end: `2026-12-0${n}T18:00:00.000Z`
+    start: future(`0${n}`), end: `2099-12-0${n}T18:00:00.000Z`
   })));
   await h.db.set('time_logs', []);
   const { server, port } = await listen(h.app);
@@ -378,11 +380,11 @@ test('THE THREE CASES ARE NOT FLATTENED — a mixed batch gets the right sentenc
   await h.db.set('shifts', [
     // Future, confirmed: it has MOVED.
     shift({ id: 'future', status: 'confirmed', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
-      start: '2026-12-01T14:00:00.000Z', end: '2026-12-01T18:00:00.000Z' }),
+      start: '2099-12-01T14:00:00.000Z', end: '2099-12-01T18:00:00.000Z' }),
     // An OFFER they have not answered: telling them it moved would say they are
     // committed to work they never accepted.
     shift({ id: 'offer', status: 'assigned', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
-      start: '2026-12-02T14:00:00.000Z', end: '2026-12-02T18:00:00.000Z' }),
+      start: '2099-12-02T14:00:00.000Z', end: '2099-12-02T18:00:00.000Z' }),
     // Past: a RECORD CORRECTION, and the question is about their pay.
     shift({ id: 'past', status: 'completed', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
       start: '2020-01-06T14:00:00.000Z', end: '2020-01-06T18:00:00.000Z' })
@@ -417,11 +419,11 @@ test('two caregivers in one batch get one email each, and neither hears about th
   const h = harness();
   await h.db.set('shifts', [
     shift({ id: 'a1', status: 'confirmed', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
-      start: '2026-12-01T14:00:00.000Z', end: '2026-12-01T18:00:00.000Z' }),
+      start: '2099-12-01T14:00:00.000Z', end: '2099-12-01T18:00:00.000Z' }),
     shift({ id: 'a2', status: 'confirmed', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
-      start: '2026-12-02T14:00:00.000Z', end: '2026-12-02T18:00:00.000Z' }),
+      start: '2099-12-02T14:00:00.000Z', end: '2099-12-02T18:00:00.000Z' }),
     shift({ id: 'b1', status: 'confirmed', caregiver_id: 'cg2', caregiver_name: 'Rosa Nunez',
-      start: '2026-12-03T14:00:00.000Z', end: '2026-12-03T18:00:00.000Z' })
+      start: '2099-12-03T14:00:00.000Z', end: '2099-12-03T18:00:00.000Z' })
   ]);
   await h.db.set('time_logs', []);
   const { server, port } = await listen(h.app);
@@ -440,8 +442,8 @@ test('two caregivers in one batch get one email each, and neither hears about th
 test('an OPEN pool shift moves with nobody emailed — there is nobody on it', async () => {
   const h = harness();
   await h.db.set('shifts', [
-    shift({ id: 'p1', status: 'open', start: '2026-12-01T14:00:00.000Z', end: '2026-12-01T18:00:00.000Z' }),
-    shift({ id: 'p2', status: 'open', start: '2026-12-02T14:00:00.000Z', end: '2026-12-02T18:00:00.000Z' })
+    shift({ id: 'p1', status: 'open', start: '2099-12-01T14:00:00.000Z', end: '2099-12-01T18:00:00.000Z' }),
+    shift({ id: 'p2', status: 'open', start: '2099-12-02T14:00:00.000Z', end: '2099-12-02T18:00:00.000Z' })
   ]);
   await h.db.set('time_logs', []);
   const { server, port } = await listen(h.app);
@@ -459,7 +461,7 @@ test('THE CLIENT hears only about visits still to come that they were promised',
   const h = harness();
   await h.db.set('shifts', [
     shift({ id: 'ahead', status: 'confirmed', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
-      start: '2026-12-01T14:00:00.000Z', end: '2026-12-01T18:00:00.000Z' }),
+      start: '2099-12-01T14:00:00.000Z', end: '2099-12-01T18:00:00.000Z' }),
     // PAST AND STILL `confirmed` — a visit that happened and was never marked
     // completed, which is the ordinary state of last week's board. The status
     // filter alone cannot tell this from an upcoming visit, so without the
@@ -469,7 +471,7 @@ test('THE CLIENT hears only about visits still to come that they were promised',
     shift({ id: 'gone', status: 'confirmed', caregiver_id: 'cg1', caregiver_name: 'Danielle Carter',
       start: '2020-01-06T14:00:00.000Z', end: '2020-01-06T18:00:00.000Z' }),
     // Open: never promised to the client at all.
-    shift({ id: 'open', status: 'open', start: '2026-12-05T14:00:00.000Z', end: '2026-12-05T18:00:00.000Z' })
+    shift({ id: 'open', status: 'open', start: '2099-12-05T14:00:00.000Z', end: '2099-12-05T18:00:00.000Z' })
   ]);
   await h.db.set('time_logs', []);
   const { server, port } = await listen(h.app);
@@ -565,8 +567,8 @@ test('an empty selection and an over-long one are both refused', async () => {
 test('the batch is recorded once in the activity log, with the fields and the count', async () => {
   const h = harness();
   await h.db.set('shifts', [
-    shift({ id: 's1', start: '2026-12-01T14:00:00.000Z', end: '2026-12-01T18:00:00.000Z' }),
-    shift({ id: 's2', start: '2026-12-02T14:00:00.000Z', end: '2026-12-02T18:00:00.000Z' })
+    shift({ id: 's1', start: '2099-12-01T14:00:00.000Z', end: '2099-12-01T18:00:00.000Z' }),
+    shift({ id: 's2', start: '2099-12-02T14:00:00.000Z', end: '2099-12-02T18:00:00.000Z' })
   ]);
   await h.db.set('time_logs', []);
   const { server, port } = await listen(h.app);
