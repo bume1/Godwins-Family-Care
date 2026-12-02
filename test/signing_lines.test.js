@@ -74,3 +74,42 @@ test('every route that builds a signed copy passes its lines (no document signs 
   for (const c of calls) assert.ok(/\bfields\b/.test(c.split('});')[0]), c.slice(0, 200));
   assert.ok(/DOC_FIELDS_UNASSIGNED/.test(src), 'an office send refuses unplaced lines');
 });
+
+test('lines under a labelled signature line ("Employee signature ____") belong to the same person', async () => {
+  const f = await AF.detectFields(await pdfOf([[700, 'Employee agrees to the vehicle use terms.'], [640, `Employee signature ${B}`], [622, `Printed name ${B}`], [604, `Date ${B}`],
+    [550, `Supervisor signature ${B}`], [532, `Printed name ${B}`], [514, `Date ${B}`]]), {});
+  assert.deepStrictEqual(f.map(x => x.party), ['hire', 'hire', 'hire', 'office', 'office', 'office'], JSON.stringify(f.map(x => [x.label, x.party])));
+});
+
+test('a drawn signature is cropped to its ink, so it fills the line instead of shrinking with the pad', () => {
+  const { PNG } = require('pngjs');
+  const pad = new PNG({ width: 600, height: 200 }); // transparent, like the signing canvas
+  for (let y = 90; y < 110; y++) for (let x = 40; x < 160; x++) { const i = (y * 600 + x) * 4; pad.data[i] = 10; pad.data[i + 1] = 20; pad.data[i + 2] = 30; pad.data[i + 3] = 255; }
+  const out = PNG.sync.read(AF.trimSignature(PNG.sync.write(pad)));
+  assert.ok(out.width < 140 && out.height < 40, `cropped to the ink: ${out.width}x${out.height}`);
+  assert.ok(out.width >= 120 && out.height >= 20, 'none of the ink is cut off');
+  const blank = PNG.sync.write(new PNG({ width: 50, height: 20 }));
+  assert.strictEqual(AF.trimSignature(blank), blank, 'an empty pad comes back as it was');
+  const junk = Buffer.from('not a png');
+  assert.strictEqual(AF.trimSignature(junk), junk, 'anything unreadable comes back as it was');
+});
+
+test('a signature never rises into the text above its line', async () => {
+  const { PNG } = require('pngjs');
+  const ink = new PNG({ width: 300, height: 120 });
+  for (let i = 0; i < ink.data.length; i += 4) { ink.data[i + 3] = 255; } // all ink: the image is the signature
+  const sig = 'data:image/png;base64,' + PNG.sync.write(ink).toString('base64');
+  const pdf = await pdfOf([[700, 'Terms.'], [640, `Employee signature ${B}`], [550, 'Supervisor'], [534, `Signature ${B}`]]);
+  const fields = await AF.detectFields(pdf, {});
+  const tight = fields.find(f => f.party === 'office'); const open = fields.find(f => f.party === 'hire');
+  assert.ok(tight.room < 20 && open.room > 40, JSON.stringify(fields.map(f => [f.label, f.room])));
+  const { PDFDocument: D } = require('pdf-lib');
+  const heights = [];
+  for (const f of [tight, open]) {
+    const doc = await D.load(pdf); const page = doc.getPages()[0];
+    const orig = page.drawImage.bind(page); page.drawImage = (img, o) => { heights.push(o.height); return orig(img, o); };
+    await AF.stampFields(doc, [f], f.party, { signaturePng: sig });
+  }
+  assert.ok(heights[0] <= tight.room, `the Supervisor line's signature stays under its heading (${heights[0]} <= ${tight.room})`);
+  assert.ok(heights[1] >= 20, `an open line gets a full-size signature (${heights[1]})`);
+});
