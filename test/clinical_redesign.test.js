@@ -46,7 +46,7 @@ test('the newest reading wins, and a draft reading (appended last) beats OpenEMR
 test('the Results table has no value, range or trend column', () => {
   const body = slice('const ResultsTab = (', '// ---- D5 TIMELINE');
   const heads = [...body.matchAll(/<th>([^<]*)<\/th>/g)].map(m => m[1]);
-  assert.deepStrictEqual(heads, ['Date', 'Test', 'Flag', 'Status', 'Reviewed by']);
+  assert.deepStrictEqual(heads, ['Date', 'Test', 'Flag', 'Status', 'Reviewed by', 'Shared with patient']);
   assert.ok(!/Reference range|Ref\. range|View Trends|r\.value\b/i.test(body), 'the app stores no values, so the page must not imply it does');
 });
 

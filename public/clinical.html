@@ -401,6 +401,15 @@
       addOrder: (id, euuid, body) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/orders`, { method: 'POST', body: JSON.stringify(body) }),
       createOrdersOnlyVisit: (id) => authedFetch(`/api/clinical/patients/${id}/encounters/orders-only`, { method: 'POST', body: '{}' }),
       signOrdersOnly: (id, euuid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/sign-orders`, { method: 'POST', body: JSON.stringify({ attest: true }) }),
+      // Draft orders (2026-12-03): the care coordinator prepares, a clinician signs.
+      draftOrders: (id) => authedFetch(`/api/clinical/patients/${id}/draft-orders`),
+      addDraftOrder: (id, body) => authedFetch(`/api/clinical/patients/${id}/draft-orders`, { method: 'POST', body: JSON.stringify(body) }),
+      editDraftOrder: (draftId, body) => authedFetch(`/api/clinical/draft-orders/${encodeURIComponent(draftId)}`, { method: 'PUT', body: JSON.stringify(body) }),
+      signDraftOrder: (draftId, body) => authedFetch(`/api/clinical/draft-orders/${encodeURIComponent(draftId)}/sign`, { method: 'POST', body: JSON.stringify(body) }),
+      returnDraftOrder: (draftId, reason) => authedFetch(`/api/clinical/draft-orders/${encodeURIComponent(draftId)}/return`, { method: 'POST', body: JSON.stringify({ reason }) }),
+      medrecPrepare: (id, decisions, note) => authedFetch(`/api/clinical/patients/${id}/medrec/prepare`, { method: 'POST', body: JSON.stringify({ decisions, note }) }),
+      medrecDiscardPrepared: (id) => authedFetch(`/api/clinical/patients/${id}/medrec/prepare`, { method: 'DELETE' }),
+      shareResult: (resultId, method, note) => authedFetch(`/api/clinical/results/${encodeURIComponent(resultId)}/shared`, { method: 'POST', body: JSON.stringify({ method, note }) }),
       // Session 4.8 — "what may I actually act on". The server answers with the
       // protocol's permitted tests and the intersection with my credential
       // ceiling, so the form never computes either.
@@ -1719,7 +1728,10 @@
       encounter_awaiting_billing: 'ti-receipt',
       internal_referral: 'ti-arrow-forward-up',
       phone_call: 'ti-phone',
-      rx_to_send: 'ti-prescription'
+      rx_to_send: 'ti-prescription',
+      draft_order_to_sign: 'ti-file-pencil',
+      draft_order_returned: 'ti-arrow-back-up',
+      med_rec_prepared: 'ti-pill'
     };
     // 2026-10-12 redesign (owner mockup 7): the same items, filed under
     // All · Co-sign · Orders · Other. The grouping is by KIND only; who may act
@@ -1727,7 +1739,7 @@
     const INBOX_GROUPS = [
       ['all', 'All', null],
       ['cosign', 'Co-Sign', ['encounter_co_sign', 'care_plan_co_sign']],
-      ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned', 'rx_to_send']],
+      ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned', 'rx_to_send', 'draft_order_to_sign', 'draft_order_returned', 'med_rec_prepared']],
       ['other', 'Other', 'rest']
     ];
     const inboxGroupOf = (kind) => {
@@ -1779,6 +1791,8 @@
         if (i.encounterUuid) return onOpenEncounter(i.clientId, i.encounterUuid);
         // A home care client has no chart here, so their plan opens on its own page.
         if (i.kind === 'care_plan_co_sign' && i.noChart) { window.location.href = `/clinical?carePlan=${encodeURIComponent(i.clientId)}`; return; }
+        if (i.kind === 'draft_order_to_sign' || i.kind === 'draft_order_returned') return onOpenChart(i.clientId, { tab: 'orders' });
+        if (i.kind === 'med_rec_prepared') return onOpenChart(i.clientId, { tab: 'medications' });
         return onOpenChart(i.clientId, i.kind === 'care_plan_co_sign' ? { tab: 'careplan' } : i.kind === 'internal_referral' ? { tab: 'referrals' } : i.kind === 'rx_to_send' ? { tab: 'medications' } : undefined);
       };
       const referralStep = (i, fn) => {
@@ -2306,10 +2320,11 @@
       );
     };
 
-    // ── 2026-12-03: a care coordinator cannot enter a prescription, but the
-    // calls asking for one come to them. "Ask Prescriber" turns the call into
-    // a to-do for the licence holder, who writes it (or answers it) themselves.
-    // The coordinator never chooses a drug or a dose on anyone's behalf.
+    // ── 2026-12-03: "Ask Prescriber" turns a call into a to-do for the
+    // licence holder, who writes it (or answers it) themselves. The care
+    // coordinator also enters refill and change REQUESTS (rxRequest), which
+    // wait for the prescriber to send in iPrescribe; a new medicine or a
+    // question about one goes through here.
     const RX_ASK_KINDS = [['refill', 'Refill'], ['change', 'Dose or instructions change'], ['new', 'New medication'], ['question', 'Question about a medication']];
     const AskPrescriberForm = ({ patient, prescriber, onDone }) => {
       const [f, setF] = useState({ kind: 'refill', medication: '', details: '', priority: 'routine' });
@@ -2358,7 +2373,10 @@
       const canPrescribe = useCan('prescribe');
       const canEnterRx = canPrescribe || useCan('rxRequest');
       const access = useContext(AccessContext);
-      const canAsk = !canEnterRx && !!access.canManageTasks;
+      // The coordinator enters refill and change REQUESTS himself (2026-12-03)
+      // and keeps Ask Prescriber for a new medicine or a question, which are
+      // the prescriber's to decide.
+      const canAsk = !!access.canManageTasks && (!canEnterRx || !!access.isCoordinator);
       const [asking, setAsking] = useState(false);
       const load = () => api.patientRx(patient.id).then(r => { setD(r); setErr(''); }).catch(e => setErr(e.message));
       useEffect(() => { load(); }, [patient.id]);
@@ -2899,6 +2917,241 @@
       );
     };
 
+    // ── Draft orders (owner, 2026-12-03) ────────────────────────────────────
+    // The care coordinator fills in the order form and picks the clinician who
+    // signs it. The draft is not an order: nothing can be faxed, printed or
+    // filed from it. The clinician reviews it here (or from their inbox), may
+    // correct it, and signs it, which places it under their own name; or
+    // returns it with a note. Every button is the server's `can` answer.
+    const DRAFT_TONE = {
+      awaiting_signature: 'bg-amber-50 text-amber-800 border-amber-200',
+      returned: 'bg-red-50 text-red-700 border-red-200',
+      signed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      withdrawn: 'bg-stone-100 text-stone-600 border-stone-200'
+    };
+    const DraftOrderSetup = ({ signers, targets, value, onChange }) => {
+      const openVisits = (targets || []).filter(t => !t.signed && !t.afterSigning);
+      return (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <Field label="Clinician To Sign">
+            <select className="inp" value={value.signerId || ''} onChange={e => onChange({ ...value, signerId: e.target.value })}>
+              <option value="">Choose a clinician…</option>
+              {(signers || []).map(u => <option key={u.id} value={u.id}>{u.name}{u.onCareTeam ? ' (care team)' : ''}</option>)}
+            </select>
+          </Field>
+          <Field label="Visit">
+            <select className="inp" value={value.encounterUuid || ''} onChange={e => onChange({ ...value, encounterUuid: e.target.value })}>
+              <option value="">No visit: signed onto today's orders-only visit</option>
+              {openVisits.map(t => (
+                <option key={t.encounterUuid} value={t.encounterUuid}>{[t.date ? fmtDate(t.date) : 'Undated', t.visitLabel || t.reason || 'Visit', 'Open'].join(' · ')}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Note To The Clinician (optional)" className="sm:col-span-2">
+            <input className="inp" value={value.note || ''} onChange={e => onChange({ ...value, note: e.target.value })} placeholder="e.g. Patient asked about this at today's call" />
+          </Field>
+        </div>
+      );
+    };
+    const draftDiagnoses = (targets, encounterUuid) => {
+      const t = (targets || []).find(x => x.encounterUuid === encounterUuid);
+      return (t && t.diagnoses) || [];
+    };
+    const DraftOrderRow = ({ draft, patient, placement, signers, onChanged }) => {
+      const [mode, setMode] = useState(null); // 'review' | 'edit' | 'signEdit' | 'return'
+      const [attest, setAttest] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const [msg, setMsg] = useState(null);
+      const [reason, setReason] = useState('');
+      const [ack, setAck] = useState(null);
+      const [ackForm, setAckForm] = useState({ acknowledged: false, reason: '' });
+      const [setup, setSetup] = useState({ signerId: draft.signer && draft.signer.id, encounterUuid: draft.encounterUuid || '', note: draft.note || '' });
+      const p = draft.payload || {};
+      const can = draft.can || {};
+      const done = (r) => { setMode(null); setMsg({ ok: true, text: r.message, warnings: r.warnings || [] }); if (onChanged) onChanged(); return r; };
+      const fail = (e) => {
+        if (e && e.data && e.data.needsReason) setAck(e.data);
+        setMsg({ ok: false, text: (e && e.message) || 'That did not save.' });
+        return null;
+      };
+      const sign = (payload) => {
+        setBusy(true); setMsg(null);
+        const body = { attest: true, ...(payload ? { payload } : {}),
+          ...(ack ? { enrollmentAcknowledgment: { acknowledged: ackForm.acknowledged, reason: ackForm.reason.trim() } } : {}) };
+        return api.signDraftOrder(draft.id, body).then(done).catch(fail).finally(() => setBusy(false));
+      };
+      const sendBack = () => {
+        setBusy(true); setMsg(null);
+        return api.returnDraftOrder(draft.id, reason.trim()).then(done).catch(fail).finally(() => setBusy(false));
+      };
+      const saveEdit = (payload) => {
+        setBusy(true); setMsg(null);
+        return api.editDraftOrder(draft.id, { payload, signerId: setup.signerId, encounterUuid: setup.encounterUuid || null, note: setup.note })
+          .then(done).catch(fail).finally(() => setBusy(false));
+      };
+      const withdraw = () => {
+        if (!window.confirm('Withdraw this draft? The clinician will no longer see it.')) return;
+        setBusy(true); setMsg(null);
+        api.editDraftOrder(draft.id, { action: 'withdraw' }).then(done).catch(fail).finally(() => setBusy(false));
+      };
+      const dxList = (p.diagnosisCodes || []).join(', ');
+      return (
+        <div className="rounded-xl border border-stone-200 bg-white p-3 text-[12.5px] grid gap-1.5" data-draft-id={draft.id}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-primary">{draft.summary}</div>
+            <span className={`chip border ${DRAFT_TONE[draft.status] || ''}`}>{draft.statusLabel}</span>
+          </div>
+          <div className="text-stone-600">
+            Drafted by {(draft.preparedBy && draft.preparedBy.name) || 'the coordinator'} {fmtTs(draft.preparedAt)} · for {(draft.signer && draft.signer.name) || 'a clinician'} to sign
+            {p.priority && p.priority !== 'routine' ? ` · ${p.priority}` : ''}{dxList ? ` · Dx ${dxList}` : ''}
+          </div>
+          {p.notes && <div className="text-stone-600">Order notes: {p.notes}</div>}
+          {draft.note && <div className="text-stone-700"><b>Coordinator:</b> {draft.note}</div>}
+          {draft.status === 'returned' && draft.returned && (
+            <div className="text-red-700"><b>Returned by {(draft.returned.by && draft.returned.by.name) || 'a clinician'}:</b> {draft.returned.reason}</div>
+          )}
+          {draft.status === 'signed' && (
+            <div className="text-emerald-800">Signed by {(draft.signedBy && draft.signedBy.name) || 'a clinician'} {fmtTs(draft.signedAt)}{draft.placedOrderReference ? ` · ${draft.placedOrderReference}` : ''}. It is now an order in the list below.</div>
+          )}
+          {msg && (
+            <div className={msg.ok ? 'text-emerald-800' : 'text-red-700'}>
+              {msg.text}
+              {(msg.warnings || []).map((w, i) => <div key={i} className="text-amber-800 mt-1">{w}</div>)}
+            </div>
+          )}
+          {ack && can.sign && (
+            <div className="rounded border border-amber-300 bg-amber-50 p-2.5 grid gap-2">
+              <label className="flex items-center gap-2 text-[12px]">
+                <input type="checkbox" checked={ackForm.acknowledged} onChange={e => setAckForm({ ...ackForm, acknowledged: e.target.checked })} />
+                I understand and want to place this order anyway
+              </label>
+              <Field label="Reason (recorded on the order)"><input className="inp" value={ackForm.reason} onChange={e => setAckForm({ ...ackForm, reason: e.target.value })} /></Field>
+            </div>
+          )}
+          {mode === null && (
+            <div className="flex flex-wrap gap-1.5 mt-1">
+              {can.sign && <button className="btn !py-1.5" onClick={() => { setMode('review'); setMsg(null); }}>Review & Sign</button>}
+              {can.edit && <button className="btn ghost !py-1.5" onClick={() => { setMode('edit'); setMsg(null); }}>{draft.status === 'returned' ? 'Edit & Resubmit' : 'Edit Draft'}</button>}
+              {can.withdraw && <button className="btn ghost !py-1.5" disabled={busy} onClick={withdraw}>Withdraw</button>}
+            </div>
+          )}
+          {mode === 'review' && (
+            <div className="grid gap-2 mt-1 p-2.5 rounded border border-amber-200 bg-amber-50/60">
+              <label className="flex items-start gap-2">
+                <input type="checkbox" checked={attest} onChange={e => setAttest(e.target.checked)} className="mt-0.5" />
+                <span>I have reviewed this order and sign it as the ordering clinician.</span>
+              </label>
+              <p className="text-[11.5px] text-stone-500">{draft.encounterUuid ? 'It is placed on the visit the coordinator chose.' : "It is placed on today's orders-only visit, which closes with your signature."} Nothing is sent until you sign.</p>
+              <div className="flex flex-wrap gap-1.5">
+                <button className="btn !py-1.5" disabled={!attest || busy || (ack && (!ackForm.acknowledged || !ackForm.reason.trim()))} onClick={() => sign(null)}>{busy ? 'Signing…' : 'Sign Order'}</button>
+                <button className="btn ghost !py-1.5" onClick={() => setMode('signEdit')}>Edit Before Signing</button>
+                <button className="btn ghost !py-1.5" onClick={() => setMode('return')}>Return To Coordinator</button>
+                <button className="btn ghost !py-1.5" onClick={() => setMode(null)}>Close</button>
+              </div>
+            </div>
+          )}
+          {mode === 'return' && (
+            <div className="grid gap-2 mt-1 p-2.5 rounded border border-red-200 bg-red-50/40">
+              <Field label="What needs to change? (required)">
+                <input className="inp" value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Add a lipid panel and link E78.5" />
+              </Field>
+              <div className="flex gap-1.5">
+                <button className="btn !py-1.5" disabled={busy || !reason.trim()} onClick={sendBack}>{busy ? 'Returning…' : 'Return With Note'}</button>
+                <button className="btn ghost !py-1.5" onClick={() => setMode('review')}>Back</button>
+              </div>
+            </div>
+          )}
+          {(mode === 'edit' || mode === 'signEdit') && (
+            <div className="grid gap-2 mt-1">
+              {mode === 'edit' && <DraftOrderSetup signers={signers} targets={placement && placement.targets} value={setup} onChange={setSetup} />}
+              {mode === 'signEdit' && (
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={attest} onChange={e => setAttest(e.target.checked)} className="mt-0.5" />
+                  <span>I have reviewed this order and sign it as the ordering clinician.</span>
+                </label>
+              )}
+              <OrderForm key={`${draft.id}|${mode}`} clientId={patient.id} draftMode={mode === 'edit'} initial={p}
+                diagnoses={draftDiagnoses(placement && placement.targets, mode === 'edit' ? setup.encounterUuid : draft.encounterUuid)}
+                canAddDx types={placement && placement.orderTypes} priorities={placement && placement.orderPriorities} docTypes={placement && placement.documentOrderTypes}
+                standingOrders={[]} requireStandingOrder={false} busy={busy}
+                saveLabel={mode === 'edit' ? (draft.status === 'returned' ? 'Resubmit For Signature' : 'Save Draft') : 'Sign Order'}
+                onSave={(f) => mode === 'edit' ? (setup.signerId ? saveEdit(f) : Promise.resolve(setMsg({ ok: false, text: 'Choose the clinician who will sign this order.' }))) : (attest ? sign(f) : Promise.resolve(setMsg({ ok: false, text: 'Tick the statement to sign the order.' })))} />
+              <div><button className="btn ghost !py-1.5" onClick={() => setMode(mode === 'signEdit' ? 'review' : null)}>Cancel</button></div>
+            </div>
+          )}
+        </div>
+      );
+    };
+    const DraftOrdersPanel = ({ patient, placement, tick, onChanged }) => {
+      const [data, setData] = useState(null);
+      const [err, setErr] = useState('');
+      const [open, setOpen] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const [msg, setMsg] = useState(null);
+      const [formKey, setFormKey] = useState(0);
+      const [setup, setSetup] = useState({ signerId: '', encounterUuid: '', note: '' });
+      const [showHistory, setShowHistory] = useState(false);
+      const load = useCallback(() => {
+        if (!patient || !patient.id) return;
+        api.draftOrders(patient.id).then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message));
+      }, [patient && patient.id]);
+      useEffect(() => { load(); }, [load, tick]);
+      // Pre-choose a signer only when one clinician on the care team can sign.
+      // With two or more the coordinator chooses: a silent default sends the
+      // draft to whoever sorts first, who may not be the patient's provider.
+      useEffect(() => {
+        const team = ((data && data.signers) || []).filter(u => u.onCareTeam);
+        if (data && !setup.signerId && team.length === 1) setSetup(s => ({ ...s, signerId: team[0].id }));
+      }, [data]);
+      if (err) return <div className="card mb-4 p-4 text-sm text-red-600">{err}</div>;
+      if (!data) return null;
+      const drafts = data.drafts || [];
+      const openDrafts = drafts.filter(d => d.status === 'awaiting_signature' || d.status === 'returned');
+      const closedDrafts = drafts.filter(d => d.status === 'signed' || d.status === 'withdrawn');
+      if (!data.canDraft && !openDrafts.length && !closedDrafts.length) return null;
+      const changed = () => { load(); if (onChanged) onChanged(); };
+      const save = (f) => {
+        if (!setup.signerId) { setMsg({ ok: false, text: 'Choose the clinician who will sign this order.' }); return Promise.resolve(null); }
+        setBusy(true); setMsg(null);
+        return api.addDraftOrder(patient.id, { payload: f, signerId: setup.signerId, encounterUuid: setup.encounterUuid || null, note: setup.note })
+          .then(r => { setMsg({ ok: true, text: r.message }); setOpen(false); setFormKey(k => k + 1); setSetup(s => ({ ...s, note: '' })); changed(); return r; })
+          .catch(e => { setMsg({ ok: false, text: (e && e.message) || 'The draft did not save.' }); return null; })
+          .finally(() => setBusy(false));
+      };
+      return (
+        <div className="card mb-4">
+          <div className="card-h">
+            <h2>Draft Orders{openDrafts.length ? ` (${openDrafts.length})` : ''}</h2>
+            {data.canDraft && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : '+ New Draft Order'}</button>}
+          </div>
+          <div className="p-4 text-sm grid gap-2">
+            {data.canDraft && <p className="text-[12px] text-stone-600">You prepare the order; the clinician you choose reviews and signs it. Nothing is sent, faxed or filed until they sign.</p>}
+            {msg && (
+              <div className={`rounded border p-2.5 text-[12.5px] ${msg.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{msg.text}</div>
+            )}
+            {open && data.canDraft && (
+              <div className="grid gap-2">
+                {!(data.signers || []).length && <p className="text-[12.5px] text-amber-800">No active clinician can sign orders yet. An admin sets a provider's clinical role.</p>}
+                <DraftOrderSetup signers={data.signers} targets={placement && placement.targets} value={setup} onChange={setSetup} />
+                <OrderForm key={`new-draft|${formKey}|${setup.encounterUuid}`} clientId={patient.id} draftMode
+                  diagnoses={draftDiagnoses(placement && placement.targets, setup.encounterUuid)} canAddDx
+                  types={placement && placement.orderTypes} priorities={placement && placement.orderPriorities} docTypes={placement && placement.documentOrderTypes}
+                  standingOrders={[]} requireStandingOrder={false} busy={busy} saveLabel="Save Draft For Signature" onSave={save} />
+              </div>
+            )}
+            {openDrafts.length === 0 && !open && <p className="text-[12.5px] text-stone-500">No drafts waiting.</p>}
+            {openDrafts.map(d => <DraftOrderRow key={d.id} draft={d} patient={patient} placement={placement} signers={data.signers} onChanged={changed} />)}
+            {closedDrafts.length > 0 && (
+              <div>
+                <button className="text-[12px] text-accent underline" onClick={() => setShowHistory(v => !v)}>{showHistory ? 'Hide' : 'Show'} signed and withdrawn drafts ({closedDrafts.length})</button>
+                {showHistory && <div className="grid gap-2 mt-2">{closedDrafts.map(d => <DraftOrderRow key={d.id} draft={d} patient={patient} placement={placement} signers={data.signers} onChanged={changed} />)}</div>}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
     // The list and the opened order for one tab. The opened order is read from
     // the freshly loaded list, so a note or file added a moment ago shows at once.
     const OrderBrowser = ({ patient, keep, empty, presetType }) => {
@@ -2909,6 +3162,7 @@
       if (open) return <OrderDetail order={open} data={data} onBack={() => setOpenId(null)} onChanged={reload} />;
       return (
         <div>
+          <DraftOrdersPanel patient={patient} placement={data && data.placement} tick={data} onChanged={reload} />
           <NewOrderPanel patient={patient} placement={data && data.placement} orders={data && data.orders} presetType={presetType} onPlaced={reload} />
           <OrderList rows={rows} err={err} empty={empty} onOpen={setOpenId}
             signedVisits={(data && data.placement && data.placement.ordersOnlySigned) || []} />
@@ -2916,6 +3170,48 @@
       );
     };
 
+    // ── Shared with the patient (owner, 2026-12-03) ────────────────────────
+    // Once a clinician has reviewed a result, the care coordinator (or an RN
+    // or a provider) may tell the patient about it and record that here. A
+    // reminder sits beside the button: no clinical advice; anything about what
+    // it means for their care goes back to their provider.
+    const RESULT_SHARE_METHODS = [['phone', 'Phone call'], ['video', 'Video call'], ['in_person', 'In person'], ['portal_message', 'Portal message']];
+    const ResultShareCell = ({ r, canShare, onShared }) => {
+      const [open, setOpen] = useState(false);
+      const [method, setMethod] = useState('phone');
+      const [note, setNote] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState('');
+      const shared = r.sharedWithPatient || [];
+      const last = shared[shared.length - 1];
+      return (
+        <div className="text-[12.5px] text-stone-600" data-result-share={r.id}>
+          {last
+            ? <div>{(last.by && last.by.name) || 'Staff'} · {last.methodLabel}<br /><span className="text-stone-400">{fmtDate(last.at)}</span></div>
+            : !r.acknowledgedAt ? <span className="text-stone-400">After review</span> : <span className="text-stone-400">Not yet</span>}
+          {canShare && r.acknowledgedAt && !open && (
+            <button type="button" className="btn ghost !py-0.5 !px-2 text-[11.5px] mt-1" onClick={() => { setOpen(true); setErr(''); }}>{last ? 'Record Again' : 'Record Shared'}</button>
+          )}
+          {open && (
+            <div className="grid gap-1.5 mt-1.5 p-2 rounded border border-stone-200 bg-stone-50 min-w-[220px]">
+              <select className="inp !py-1" value={method} onChange={e => setMethod(e.target.value)}>
+                {RESULT_SHARE_METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+              <input className="inp !py-1" value={note} onChange={e => setNote(e.target.value)} placeholder="What was shared (optional)" />
+              <p className="text-[11px] text-stone-500">Share the clinician's reviewed result only. No clinical advice: refer questions about their care to their provider.</p>
+              {err && <p className="text-[11px] text-red-600">{err}</p>}
+              <div className="flex gap-1.5">
+                <button type="button" className="btn !py-1 !px-2 text-[11.5px]" disabled={busy}
+                  onClick={() => { setBusy(true); setErr(''); api.shareResult(r.id, method, note.trim()).then(x => { setOpen(false); setNote(''); onShared(x.result); }).catch(e => setErr(e.message)).finally(() => setBusy(false)); }}>
+                  {busy ? 'Saving…' : 'Save'}
+                </button>
+                <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px]" onClick={() => setOpen(false)}>Cancel</button>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    };
     // Every order the patient has, whatever kind. Referrals and DME used to be
     // filtered out of this tab, so a home health order placed here could only
     // be found on another one.
@@ -3017,6 +3313,8 @@
       const [err, setErr] = useState('');
       const [kind, setKind] = useState('all');
       const [status, setStatus] = useState('all');
+      const canShare = useCan('resultShare');
+      const replaceRow = (next) => setRows(rs => (rs || []).map(x => x.id === next.id ? { ...x, ...next } : x));
       useEffect(() => {
         if (!patient || !patient.id) return;
         let live = true;
@@ -3055,7 +3353,7 @@
             {shown.length > 0 && (
               <>
                 <table className="cw-table w-full hidden md:table">
-                  <thead><tr><th>Date</th><th>Test</th><th>Flag</th><th>Status</th><th>Reviewed by</th></tr></thead>
+                  <thead><tr><th>Date</th><th>Test</th><th>Flag</th><th>Status</th><th>Reviewed by</th><th>Shared with patient</th></tr></thead>
                   <tbody>
                     {shown.map(r => (
                       <tr key={r.id}>
@@ -3071,6 +3369,7 @@
                             ? <>{(r.acknowledgedBy && r.acknowledgedBy.name) || 'A clinician'}<br /><span className="text-stone-400">{fmtDate(r.acknowledgedAt)}</span></>
                             : '—'}
                         </td>
+                        <td><ResultShareCell r={r} canShare={canShare} onShared={replaceRow} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -3086,6 +3385,7 @@
                         <span className="text-[12px] text-stone-500">{r.receivedAt ? fmtDate(r.receivedAt) : 'Undated'}</span>
                         <ResultStatus r={r} />
                       </div>
+                      <div className="mt-1.5"><ResultShareCell r={r} canShare={canShare} onShared={replaceRow} /></div>
                     </div>
                   ))}
                 </div>
@@ -6236,11 +6536,38 @@
       // Reconciliation is an RN's or a provider's (medRec). A social worker
       // reads the list; offering them Save is offering a 403.
       const canWrite = useCan('medRec');
+      // The care coordinator (2026-12-03) PREPARES the reconciliation for an RN
+      // or a provider to confirm; nothing reaches OpenEMR until they do.
+      const canPrepareCap = useCan('medRecPrepare');
+      const canPrepare = !canWrite && canPrepareCap;
+      const canDecide = canWrite || canPrepare;
       const [data, setData] = useState(null);
       const [decisions, setDecisions] = useState({});
+      const [prepNote, setPrepNote] = useState('');
       const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(null);
       const load = useCallback(() => { api.medrec(patient.id).then(setData).catch(e => setMsg({ ok: false, text: e.message })); }, [patient.id]);
       useEffect(load, [load]);
+      // A prepared reconciliation is laid over the rows it was made against,
+      // matched by the OpenEMR id, else by the medicine's name. A row added to
+      // the list since then is left unmarked.
+      const preparedKey = data && data.prepared ? data.prepared.preparedAt : null;
+      useEffect(() => {
+        if (!data || !data.prepared) return;
+        const nm = (m) => String((m && (m.name || m.title)) || '').trim().toLowerCase();
+        const v = data.view;
+        const all = [
+          ...v.matched.map((m, i) => ({ key: `m${i}`, name: nm(m.family), emrUuid: m.emr.uuid || m.emr.id })),
+          ...v.familyOnly.map((m, i) => ({ key: `f${i}`, name: nm(m) })),
+          ...v.emrOnly.map((m, i) => ({ key: `e${i}`, name: nm({ name: m.title || m.name }), emrUuid: m.uuid || m.id }))
+        ];
+        const next = {};
+        for (const r of all) {
+          const hit = (data.prepared.decisions || []).find(d => (r.emrUuid && d.emrUuid && String(d.emrUuid) === String(r.emrUuid)) || (r.name && nm(d.med) === r.name));
+          if (hit) next[r.key] = { action: hit.action, med: hit.med, emrUuid: hit.emrUuid || r.emrUuid };
+        }
+        setDecisions(next);
+        setPrepNote(data.prepared.note || '');
+      }, [preparedKey]);
       // A failed load used to leave "Loading…" up forever with the error unseen.
       if (!data) return msg && !msg.ok ? <p className="text-sm text-red-600 p-4">{msg.text}</p> : <p className="text-sm text-stone-500 p-4">Loading…</p>;
       const { matched, familyOnly, emrOnly } = data.view;
@@ -6250,8 +6577,24 @@
         ...familyOnly.map((m, i) => ({ key: `f${i}`, label: m.name || m.title, sub: `${m.dose || ''} ${m.frequency || ''}`.trim(), src: 'Family-reported only', med: m })),
         ...emrOnly.map((m, i) => ({ key: `e${i}`, label: m.title || m.name, sub: m.comments || '', src: 'OpenEMR only', med: { name: m.title || m.name }, emrUuid: m.uuid || m.id }))
       ];
+      const listToSend = () => rows.map(r => decisions[r.key] ? { ...decisions[r.key] } : { action: 'keep', med: r.med, emrUuid: r.emrUuid });
+      const prepare = () => {
+        setBusy(true); setMsg(null);
+        api.medrecPrepare(patient.id, listToSend(), prepNote)
+          .then(r => { setMsg({ ok: true, text: r.message }); load(); })
+          .catch(e => setMsg({ ok: false, text: e.message }))
+          .finally(() => setBusy(false));
+      };
+      const discard = () => {
+        if (!window.confirm('Discard the prepared reconciliation?')) return;
+        setBusy(true); setMsg(null);
+        api.medrecDiscardPrepared(patient.id)
+          .then(r => { setDecisions({}); setPrepNote(''); setMsg({ ok: true, text: r.message }); load(); })
+          .catch(e => setMsg({ ok: false, text: e.message }))
+          .finally(() => setBusy(false));
+      };
       const save = () => {
-        const list = rows.map(r => decisions[r.key] ? { ...decisions[r.key] } : { action: 'keep', med: r.med, emrUuid: r.emrUuid });
+        const list = listToSend();
         setBusy(true); setMsg(null);
         api.medrecSave(patient.id, list)
           // Decisions are keyed by row POSITION, and the rows change once saved.
@@ -6268,6 +6611,14 @@
               {!data.emrOk && <span className="chip bg-amber-50 text-amber-800">EMR list unavailable</span>}
             </div>
             <div className="p-4">
+              {data.prepared && (
+                <div className="rounded border border-amber-200 bg-amber-50 p-2.5 mb-3 text-[12.5px] text-amber-900" data-medrec-prepared="1">
+                  <b>Prepared by {(data.prepared.preparedBy && data.prepared.preparedBy.name) || 'the care coordinator'}</b> {fmtTs(data.prepared.preparedAt)}.
+                  {canWrite ? ' Their choices are marked below. Review each row, change any you disagree with, then confirm.' : ' Waiting for an RN or a provider to confirm it. Nothing is in OpenEMR yet.'}
+                  {data.prepared.note && <div className="mt-1 text-stone-700">Note: {data.prepared.note}</div>}
+                  <div className="mt-1.5"><button className="btn ghost !py-1 !px-2 text-[11.5px]" disabled={busy} onClick={discard}>Discard Prepared</button></div>
+                </div>
+              )}
               {rows.length === 0 && <p className="text-sm text-stone-400">No medications reported anywhere.</p>}
               {rows.map(r => {
                 const d = decisions[r.key];
@@ -6277,7 +6628,7 @@
                       <div className="font-semibold text-[13px]">{r.label}</div>
                       <div className="text-xs text-stone-500">{r.sub} <span className="chip bg-primary-50 text-primary ml-1">{r.src}</span></div>
                     </div>
-                    {canWrite && <div className="flex gap-1.5">
+                    {canDecide && <div className="flex gap-1.5">
                       {['keep', 'add', 'discontinue'].map(a => (
                         <button key={a}
                           className={`chip border ${d && d.action === a ? 'bg-primary text-white border-primary' : 'bg-white text-primary border-stone-200'}`}
@@ -6292,11 +6643,18 @@
               {msg && <p className={`text-sm mt-3 ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</p>}
               {canWrite && <div className="flex flex-wrap items-center gap-2 mt-4">
                 <button className="btn" disabled={busy || rows.length === 0} onClick={save}>
-                  {busy ? 'Saving…' : 'Save to OpenEMR'}
+                  {busy ? 'Saving…' : data.prepared ? 'Confirm And Save To OpenEMR' : 'Save to OpenEMR'}
                 </button>
                 <Hint className="w-full">Unmarked rows default to "keep". Every kept or added medication not already in OpenEMR is written to OpenEMR's prescriptions, marked as a home medication (not a new GFC prescription). "Discontinue" end-dates the OpenEMR row and removes it from the app's list.</Hint>
               </div>}
-              {!canWrite && <p className="text-[11px] text-stone-400 mt-2">Read-only view — reconciliation is resolved by an RN or a provider.</p>}
+              {canPrepare && <div className="grid gap-2 mt-4">
+                <Field label="Note For The Confirming Clinician (optional)">
+                  <input className="inp" value={prepNote} onChange={ev => setPrepNote(ev.target.value)} placeholder="e.g. Daughter confirmed she stopped metoprolol in October" />
+                </Field>
+                <div><button className="btn" disabled={busy || rows.length === 0} onClick={prepare}>{busy ? 'Saving…' : data.prepared ? 'Update For Clinician Review' : 'Save For Clinician Review'}</button></div>
+                <Hint className="w-full">Unmarked rows default to "keep". An RN or a provider confirms this before anything is written to OpenEMR or the medication list.</Hint>
+              </div>}
+              {!canDecide && <p className="text-[11px] text-stone-400 mt-2">Read-only view — reconciliation is resolved by an RN or a provider.</p>}
             </div>
           </div>
         </div>
@@ -8103,24 +8461,36 @@
       try { if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID(); } catch (e) { /* fall through */ }
       return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     };
-    const OrderForm = ({ clientId, diagnoses: savedDiagnoses, types, priorities, onSave, busy, standingOrders, requireStandingOrder, docTypes, enrollmentWarning, initialType, diagnosesLocked, dxNotice, canAddDx }) => {
+    const OrderForm = ({ clientId, diagnoses: savedDiagnoses, types, priorities, onSave, busy, standingOrders: standingOrdersIn, requireStandingOrder: requireStandingOrderIn, docTypes, enrollmentWarning, initialType, diagnosesLocked, dxNotice, canAddDx, draftMode, initial, saveLabel }) => {
+      // DRAFT MODE (2026-12-03): the care coordinator fills in the same form
+      // for a clinician to sign. Every order type is offered and no protocol,
+      // because whose authority it is placed under is decided when the
+      // clinician signs. `initial` reopens a saved draft for an edit.
+      const standingOrders = draftMode ? [] : standingOrdersIn;
+      const requireStandingOrder = draftMode ? false : requireStandingOrderIn;
       // A diagnosis can be picked right here on a draft visit (2026-11-22). It
       // is ADDED to the visit with the order, never saved on its own.
-      const [newDx, setNewDx] = useState([]);
+      const [newDx, setNewDx] = useState(() => (initial && Array.isArray(initial.addDiagnoses)) ? initial.addDiagnoses : []);
       const [showDxPicker, setShowDxPicker] = useState(false);
       const diagnoses = [...(savedDiagnoses || []), ...newDx.filter(n => !(savedDiagnoses || []).some(d => d.code === n.code))];
       const isNewDx = (code) => newDx.some(n => n.code === code) && !(savedDiagnoses || []).some(d => d.code === code);
       // A REFERRAL is decided by where it goes (owner, 2026-10-12): any licensed
       // role refers within the team, a provider or an LCSW refers out. Someone
       // with no direct ordering authority still refers, with no protocol.
-      const canReferInternal = useCan('referInternal');
-      const canReferOut = useCan('referExternal');
-      const canOrderOwn = useCan('orderDirect');
+      const canReferInternal = useCan('referInternal') || !!draftMode;
+      const canReferOut = useCan('referExternal') || !!draftMode;
+      const canOrderOwn = useCan('orderDirect') || !!draftMode;
       const canReferExternal = canReferOut || canOrderOwn;
       const canRefer = canReferInternal || canReferExternal;
       const startType = initialType && (initialType === 'referral' ? canRefer : !requireStandingOrder && (types || []).includes(initialType))
         ? initialType : (requireStandingOrder && canRefer ? 'referral' : 'lab');
-      const [f, setF] = useState({ orderType: startType, tests: '', priority: 'routine', diagnosisCodes: diagnoses.map(d => d.code), notes: '', standingOrderId: '' });
+      const [f, setF] = useState(() => {
+        const base = { orderType: startType, tests: '', priority: 'routine', diagnosisCodes: diagnoses.map(d => d.code), notes: '', standingOrderId: '' };
+        if (!initial) return base;
+        const { addDiagnoses, ...rest } = initial;
+        return { ...base, ...rest, tests: Array.isArray(rest.tests) ? rest.tests.join('\n') : (rest.tests || ''),
+          diagnosisCodes: Array.isArray(rest.diagnosisCodes) && rest.diagnosisCodes.length ? rest.diagnosisCodes : base.diagnosisCodes };
+      });
       const submitKeyRef = useRef(newSubmitKey());
       // The linked diagnoses follow the list they are picked from: a code that
       // left the list is dropped, and an empty pick takes them all again.
@@ -8270,7 +8640,7 @@
                 const body = { ...base, idempotencyKey: submitKeyRef.current, ...(adding.length ? { addDiagnoses: adding } : {}) };
                 onSave(enrollmentWarning ? { ...body, enrollmentAcknowledgment: { acknowledged: ack.acknowledged, reason: ack.reason.trim() } } : body);
               }}>
-              {busy ? 'Recording…' : f.orderType === 'referral' ? (f.destination === 'internal' ? 'Send Referral' : 'Record Referral') : f.orderType === 'dme' ? 'Record Written Order' : 'Record Order'}
+              {busy ? (draftMode ? 'Saving…' : 'Recording…') : saveLabel ? saveLabel : f.orderType === 'referral' ? (f.destination === 'internal' ? 'Send Referral' : 'Record Referral') : f.orderType === 'dme' ? 'Record Written Order' : 'Record Order'}
             </button>
           </div>
         </div>

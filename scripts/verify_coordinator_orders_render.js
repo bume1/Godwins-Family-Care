@@ -237,7 +237,10 @@ const openOrder = async (page, title) => {
   await run(COORD, 'D. a care coordinator asks the prescriber', async (page, posted) => {
     await page.locator('.tabbtn:text-is("Medications")').first().click();
     await page.waitForSelector('text=Prescriptions', { timeout: 15000 });
-    ok('D1 no Rx entry for a coordinator', await page.locator('button:has-text("Refill Request"), button:has-text("Refill or Change")').count() === 0);
+    // 2026-12-03: he enters a prescription only as a REQUEST the prescriber
+    // sends in iPrescribe, and keeps Ask Prescriber for anything else.
+    ok('D1 a coordinator enters a refill only as a request', await page.locator('button:has-text("Refill Request")').count() >= 1 &&
+      await page.locator('button:has-text("Refill or Change")').count() === 0);
     await page.locator('button:text-is("Ask Prescriber")').first().click();
     const send = page.locator('button:text-is("Send to Prescriber")').first();
     ok('D2 Send waits for a medication and details', await send.isDisabled());

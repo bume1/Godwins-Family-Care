@@ -479,7 +479,11 @@ test('every order is anchored to an encounter — there is no patient-scoped ord
     // 2026-11-30: signs the orders on an existing ORDERS-ONLY encounter to
     // close it; it places no order and is anchored to the encounter.
     const signsVisit = l.includes("encounters/:euuid/sign-orders'");
-    assert.ok(isExecution || isOnExisting || opensVisit || signsVisit,
+    // 2026-12-03: a DRAFT order is not an order (draftOrders.js). It lives in
+    // its own collection and becomes an order only when a clinician signs it,
+    // through the encounter-anchored order route above.
+    const isDraft = /\/draft-orders/.test(l);
+    assert.ok(isExecution || isOnExisting || opensVisit || signsVisit || isDraft,
       `an order with no encounter has no clinical context and nothing to bill or audit against: ${l.slice(0, 90)}`);
   }
 });

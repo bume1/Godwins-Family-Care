@@ -44,6 +44,7 @@ const BLOCKED_WHILE_ACTING_AS = Object.freeze([
   { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/care-plan$/, what: 'signing a care plan' },
   { method: 'POST', pattern: /^\/api\/clinical\/patients\/[^/]+\/care-plan\/provider-cosign$/, what: 'co-signing a care plan' },
   { method: 'POST', pattern: /^\/api\/clinical\/orders\/[^/]+\/co-sign$/, what: 'co-signing an order' },
+  { method: 'POST', pattern: /^\/api\/clinical\/draft-orders\/[^/]+\/sign$/, what: 'signing a draft order' },
   { method: 'POST', pattern: /^\/api\/clinical\/standing-orders$/, what: 'signing a standing order' },
   { method: 'POST', pattern: /^\/api\/clinical\/standing-orders\/[^/]+\/revise$/, what: 'signing a standing order' },
   { method: 'POST', pattern: /^\/api\/clinical\/results\/[^/]+\/acknowledge$/, what: 'acknowledging a result' },

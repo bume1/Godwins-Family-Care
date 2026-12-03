@@ -226,6 +226,9 @@ const COLLECTION_REGISTRY = Object.freeze([
   { key: 'standing_order_executions', phi: true, owner: '4.8', note: 'the audit trail: who acted under whose authority, under which version' },
   { key: 'clinical_results', phi: true, owner: '4.10', note: 'received results: the interpretation, the chart pointer, and who acknowledged it' },
   { key: 'clinical_tasks', phi: true, owner: 'tasks', note: 'patient to-dos; seen only by the assignee and the author' },
+  // Orders a care coordinator drafts for a clinician to sign (owner, 2026-12-03).
+  // Kept apart from clinical_orders so nothing that sends or files an order can see one.
+  { key: 'draft_orders', phi: true, owner: 'draft-orders', note: 'prepared orders awaiting a clinician signature; signing places a real clinical_orders row' },
   // The outside practices GFC refers to (owner, 2026-10-12). An address book of
   // other providers: no client id and nothing about who was referred.
   { key: 'referral_providers', phi: false, owner: 'referrals', note: 'saved outside providers: name, practice, specialty, fax, edit history' },

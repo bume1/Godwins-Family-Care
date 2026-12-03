@@ -131,13 +131,15 @@ test('RingRx is the default fax channel and the default inbound route', () => {
   assert.ok(!/fax it from Doximity/i.test(PAGE), 'the page tells people to fax from RingRx');
 });
 
-test('a coordinator asks the prescriber through a to-do, never through the Rx form', () => {
+test('a coordinator asks the prescriber through a to-do, and enters an Rx only as a request', () => {
   assert.ok(clinicalTasks.CATEGORIES.some(c => c.value === 'rx_request'));
   assert.match(PAGE, /const AskPrescriberForm = /);
   assert.match(PAGE, /category: 'rx_request'/);
   assert.match(PAGE, /assigneeId: prescriber\.id/);
-  // Offered only to someone who cannot enter a prescription themselves.
-  assert.match(PAGE, /const canAsk = !canEnterRx && !!access\.canManageTasks;/);
+  // Offered to someone who cannot enter a prescription, and to the
+  // coordinator, who since 2026-12-03 enters one only as a REQUEST the
+  // prescriber sends in iPrescribe (rxRequest), so the to-do stays open to him.
+  assert.match(PAGE, /const canAsk = !!access\.canManageTasks && \(!canEnterRx \|\| !!access\.isCoordinator\);/);
   // And it says so when nobody is set up to receive it.
   assert.match(PAGE, /No prescriber is set for iPrescribe yet/);
 });
