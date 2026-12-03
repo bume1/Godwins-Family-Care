@@ -142,6 +142,7 @@ const schedulingRoutes = require('./routes/scheduling');
 const welcomePacketRoutes = require('./routes/welcomePacket'); // caregiver onboarding packet + gate (2026-09)
 const staffPortalRoutes = require('./routes/staffPortal'); // My GFC, the staff portal (2026-11-08)
 const patientCodes = require('./patientCodes');
+const recruitingRoutes = require('./routes/recruiting'); // website job applications + the office's review queue (2026-12-03)
 const miaDeskRoutes = require('./routes/miaDesk'); // the Mia Desk: staff requests to Dr. Ume and the office (2026-12-02)
 // W-2 staff clock in through My GFC; 1099 staff come in from other platforms
 // later (owner, 2026-11-08).
@@ -3332,6 +3333,13 @@ const miaDeskRouter = miaDeskRoutes({ db, logActivity, getUsers, authenticateTok
   // Read lazily: both are built further down this file.
   notify: () => notify, sms: () => (messagingRouter && messagingRouter.sms) || null });
 app.use(miaDeskRouter);
+// Recruiting (owner, 2026-12-03): the website's job applications land here,
+// and the office reviews resumes and books screening calls on /recruiting.
+app.use(recruitingRoutes({ db, logActivity, getUsers, authenticateToken, uuidv4, getAppBaseUrl, sendEmail, emailTemplates,
+  drive: googledrive, calendar: googleCalendar, officeEmail: config.ROI_ADMIN_EMAIL,
+  hashIp: (req) => roiRepo.hashIp(clientIpFrom(req), JWT_SECRET), makeLimiter: (o) => signups.makeLimiter(o),
+  // Wrapped: practiceToday() is declared further down this file.
+  practiceToday: () => practiceToday() }));
 // The offer letter, first (owner, 2026-11-19): the office sends it, the new
 // hire signs it before anything else opens.
 app.use(staffOfferRoutes({ db, config, logActivity, getUsers, invalidateUsersCache, authenticateToken, uuidv4,
@@ -35565,6 +35573,11 @@ const requireCcmReader = (req, res, next) => {
   if (u && u.accountStatus !== 'inactive' && (u.role === config.ROLES.ADMIN || accountTypes.hasModule(u, 'ccm'))) return next();
   return res.status(403).json({ error: 'The Care Management Program is for managers, care coordinators and the Super Admin.', code: 'CCM_READER_ONLY' });
 };
+// Recruiting (owner, 2026-12-03). Shell is public; every route it calls is
+// behind the Recruiting module (routes/recruiting.js).
+app.get('/recruiting', (req, res) => {
+  res.sendFile(__dirname + '/public/recruiting.html');
+});
 app.get('/ccm', (req, res) => {
   res.sendFile(__dirname + '/public/ccm.html');
 });

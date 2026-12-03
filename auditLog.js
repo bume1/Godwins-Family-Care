@@ -62,6 +62,10 @@ const PHI_PREFIXES = Object.freeze([
   // the gate-opening record the credentialing committee decision; this is the
   // read side of the same thing.
   '/api/onboarding',
+  // Job applications and screening calls. An applicant is not a patient, but
+  // an application carries a home address, answers about criminal history and
+  // a resume, and who opened it belongs in the trail (owner, 2026-12-03).
+  '/api/recruiting',
   // My GFC, the staff portal: a person's own employment documents, and which
   // shared Drive folders they opened. Who read what belongs in the trail.
   '/api/my',

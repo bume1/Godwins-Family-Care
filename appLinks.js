@@ -38,7 +38,8 @@ const PATHS = Object.freeze({
   CLINICAL_INBOX: '/clinical#inbox',        // straight to the clinical inbox (the page reads the fragment)
   CLINICAL_TASKS: '/clinical#queues',
   MY_ONBOARDING: '/my#onboarding',          // a staff member's OWN onboarding (a caregiver is redirected to /caregiver#onboarding, which resolves)
-  STAFF_ONBOARDING: '/onboarding',          // the OFFICE's staff-onboarding screen. Not `/my`, which is the person's own.
+  STAFF_ONBOARDING: '/onboarding',
+  RECRUITING: '/recruiting',                // the office's job-application queue (2026-12-03; the page reads #<application id>)          // the OFFICE's staff-onboarding screen. Not `/my`, which is the person's own.
   CLINICAL_VETERANS: '/clinical#veterans',
   IME_CASES: '/ime',                        // the IME record analyzer: an examiner's claim files  // a provider's IME veterans for today       // straight to Tasks → My To-Dos (`queues` is that view's key)
   SCHEDULING: '/scheduling',                // ADMIN shift board, not the caregiver's

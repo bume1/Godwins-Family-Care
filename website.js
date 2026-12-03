@@ -124,8 +124,40 @@ function staticHandler(prefix, preview) {
   };
 }
 
-function sendPage(res, file, preview) {
-  let html = readPage(file);
+// ---- The Apply button, on every page (owner, 2026-12-03) ----------------
+// "Make sure the apply button is available throughout all the pages." Added
+// as the page is served rather than edited into twenty page files, so a page
+// restored or rebuilt later still gets it. Where it goes:
+//   - a caregiver page: the application, with that track already chosen;
+//   - a role whose application is not in the app yet: that page's own
+//     "Apply" email link (phase two moves those into the form);
+//   - every other page: the caregiver application.
+// The application page itself gets no button: it IS the application.
+const APPLY_PATH = '/careers/apply';
+const APPLY_FOR_PAGE = Object.freeze({
+  '/careers/pca-student': `${APPLY_PATH}?role=caregiver_student`,
+  '/careers/pca-experienced': `${APPLY_PATH}?role=caregiver`
+});
+const NOT_IN_APP_YET = Object.freeze(['/careers/nurse-practitioner', '/careers/nurse-practitioner-behavioral', '/careers/lpn', '/careers/collaborating-physician', '/careers/community-care-liaison']);
+function applyHrefFor(pagePath, html) {
+  if (APPLY_FOR_PAGE[pagePath]) return APPLY_FOR_PAGE[pagePath];
+  if (NOT_IN_APP_YET.includes(pagePath)) {
+    const m = String(html).match(/href="(mailto:[^"]*\?subject=[^"]*)"/i) || String(html).match(/href="(mailto:[^"]*)"/i);
+    return m ? m[1] : '/contact';
+  }
+  return APPLY_PATH;
+}
+const escAttr = (v) => String(v).replace(/&(?!amp;|#|[a-z]+;)/g, '&amp;').replace(/"/g, '&quot;');
+function withApplyButton(html, pagePath) {
+  if (pagePath === APPLY_PATH || html.includes('id="gfc-apply-fab"')) return html;
+  const href = applyHrefFor(pagePath, html);
+  const btn = `<a id="gfc-apply-fab" href="${escAttr(href)}" aria-label="Apply to work at Godwins Family Care" style="position:fixed;right:16px;bottom:16px;z-index:99999;display:inline-flex;align-items:center;gap:8px;padding:13px 22px;border-radius:999px;background:#033D50;color:#fff;font:600 15px/1 'DM Sans',system-ui,sans-serif;text-decoration:none;border:2px solid #C9A44A;box-shadow:0 10px 24px -8px rgba(3,61,80,.55)">Apply now<span aria-hidden="true" style="color:#C9A44A">&rarr;</span></a>`;
+  const at = html.lastIndexOf('</body>');
+  return at >= 0 ? html.slice(0, at) + btn + html.slice(at) : html + btn;
+}
+
+function sendPage(res, file, preview, pagePath) {
+  let html = withApplyButton(readPage(file), pagePath || '');
   if (preview) html = toPreview(html);
   res.set('Cache-Control', 'no-cache');
   res.type('html').send(html);
@@ -138,13 +170,13 @@ function siteHostRouter() {
     if (!isSiteHost(req)) return next();
     const p = req.path;
     // The site's own forms post here; let the app routes handle them.
-    if (p === '/api/website/contact' || p === '/api/website/feedback') return next();
+    if (p === '/api/website/contact' || p === '/api/website/feedback' || p === '/api/website/apply' || p === '/api/website/apply/options') return next();
     if (p.startsWith('/wp-content/') || p.startsWith('/wp-includes/')) return assets(req, res, next);
     if (GONE.some(rx => rx.test(p))) return res.status(410).type('text').send('Gone');
     const file = PAGES[trimSlash(p)];
     if (file && (req.method === 'GET' || req.method === 'HEAD')) {
       if (p !== '/' && p.endsWith('/')) return res.redirect(301, trimSlash(p) + qs(req));
-      return sendPage(res, file, false);
+      return sendPage(res, file, false, trimSlash(p));
     }
     const r = resolveRedirect(p);
     if (r) return res.redirect(301, (r.app ? APP_ORIGIN : '') + r.to + (r.to.includes('#') ? '' : qs(req)));
@@ -166,7 +198,7 @@ function previewRouter() {
     const p = req.path;
     if (p.startsWith('/wp-content/') || p.startsWith('/wp-includes/')) return assets(req, res, next);
     const file = PAGES[trimSlash(p)];
-    if (file) return sendPage(res, file, true);
+    if (file) return sendPage(res, file, true, trimSlash(p));
     const r = resolveRedirect(p);
     if (r) return res.redirect(302, r.app ? r.to : PREVIEW + (r.to === '/' ? '' : r.to));
     res.status(404).type('text').send('Not a website page');
@@ -174,4 +206,4 @@ function previewRouter() {
   return router;
 }
 
-module.exports = { siteHostRouter, previewRouter, PAGES, REDIRECTS, SITE_HOSTS, resolveRedirect, toPreview, isSiteHost, PREVIEW };
+module.exports = { withApplyButton, applyHrefFor, APPLY_PATH, siteHostRouter, previewRouter, PAGES, REDIRECTS, SITE_HOSTS, resolveRedirect, toPreview, isSiteHost, PREVIEW };

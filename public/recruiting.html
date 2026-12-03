@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Godwins Family Care — Recruiting</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="/gfc-time.js"></script>
+  <script>window.GFC_TIME && window.GFC_TIME.installDefaultTimeZone();</script>
+  <link rel="icon" type="image/png" href="/brand/logo-mark-color-transparent.png">
+  <style>
+    /* Recruiting (owner, 2026-12-03): applications from the website, in the
+       My GFC look. Every element is built with DOM nodes and textContent;
+       nothing an applicant typed is ever parsed as HTML. */
+    :root{--navy:#033D50;--gold:#C9A44A;--gold-ink:#9A7430;--cream:#FAF7F2;--wash:#F6EFE2;--ink:#1a2a32;--mut:#41555f;--edge:#ECE4D6;--edge2:#E1D7C5;--green:#1d7a5a;--red:#B5462E}
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{background:var(--cream);color:var(--ink);font-family:'DM Sans',system-ui,sans-serif;font-size:15px;line-height:1.5}
+    .wrap{max-width:1240px;margin:0 auto;padding:24px 16px 60px}
+    h1{font-family:'Cormorant Garamond',Georgia,serif;font-weight:600;color:var(--navy);font-size:34px;line-height:1.15}
+    h2{font-family:'Cormorant Garamond',Georgia,serif;font-weight:600;color:var(--navy);font-size:26px;line-height:1.2}
+    h3{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--gold-ink);margin:0 0 8px}
+    .lead{color:var(--mut);margin:4px 0 16px;max-width:760px}
+    .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+    .tabs{display:flex;gap:6px;flex-wrap:wrap}
+    .tabs button,.chip{padding:7px 14px;border-radius:999px;font-weight:600;font-size:13.5px;cursor:pointer;color:var(--navy);background:#fff;border:1px solid var(--edge2);font-family:inherit}
+    .tabs button.on,.chip.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+    .chip .n{opacity:.7;margin-left:4px}
+    .search{flex:1;min-width:180px;max-width:320px}
+    .layout{display:grid;grid-template-columns:minmax(300px,400px) 1fr;gap:16px;align-items:start}
+    @media (max-width:900px){.layout{grid-template-columns:1fr}.layout.has-detail .list{display:none}.layout:not(.has-detail) .detail{display:none}}
+    .card{background:#fff;border:1px solid var(--edge);border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(3,61,80,.04),0 6px 18px -12px rgba(3,61,80,.18)}
+    .item{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--edge);border-radius:14px;padding:12px 14px;margin-bottom:8px;cursor:pointer;font:inherit;color:inherit}
+    .item:hover{border-color:var(--edge2)}
+    .item.on{border-color:var(--navy);box-shadow:0 0 0 2px rgba(3,61,80,.12)}
+    .row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+    .t{font-weight:700;color:var(--navy);font-size:16px}
+    .mut{color:var(--mut);font-size:13.5px}
+    .pill{display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:600;white-space:nowrap;background:#eef4f6;color:var(--navy)}
+    .pill.new{background:#FBF1DC;color:#6b5121}.pill.done{background:#e7f4ee;color:var(--green)}.pill.closed{background:#efefef;color:#555}
+    .pill.flag{background:#fdecea;color:var(--red)}
+    a{color:var(--navy);font-weight:600}
+    label{display:block;font-size:13px;font-weight:600;color:var(--mut);margin:10px 0 4px}
+    textarea,input,select{width:100%;border:1px solid var(--edge2);border-radius:11px;padding:9px 11px;font:inherit;background:#fff;color:var(--ink)}
+    input[type=checkbox]{width:auto;margin-right:6px}
+    textarea{min-height:70px}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+    @media (max-width:640px){.grid2,.grid3{grid-template-columns:1fr}}
+    .btn{border-radius:12px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--navy);background:var(--navy);color:#fff;margin-top:10px}
+    .btn.ghost{background:#fff;color:var(--navy);border-color:var(--edge2)}
+    .btn.warn{background:#fff;color:var(--red);border-color:rgba(181,70,46,.4)}
+    .btn[disabled]{opacity:.5;cursor:not-allowed}
+    .btns{display:flex;gap:8px;flex-wrap:wrap}
+    .err{background:#fdecea;border:1px solid rgba(181,70,46,.3);color:var(--red);border-radius:11px;padding:10px 12px;margin:10px 0;font-size:14px}
+    .ok{background:#e7f4ee;border:1px solid rgba(29,122,90,.3);color:var(--green);border-radius:11px;padding:10px 12px;margin:10px 0;font-size:14px}
+    .note{background:var(--wash);border:1px solid var(--edge);border-radius:12px;padding:12px 14px;color:var(--mut)}
+    .next{background:var(--wash);border:1px solid var(--gold);border-left:5px solid var(--gold);border-radius:12px;padding:12px 14px;margin:12px 0}
+    .flags li{margin:4px 0 4px 18px}.flags li.stop{color:var(--red);font-weight:600}
+    dl.kv{display:grid;grid-template-columns:minmax(140px,220px) 1fr;gap:4px 14px;font-size:14px}
+    dl.kv dt{color:var(--mut)}dl.kv dd{margin:0;white-space:pre-wrap}
+    @media (max-width:640px){dl.kv{grid-template-columns:1fr}dl.kv dt{margin-top:6px}}
+    .block{border-top:1px solid var(--edge);padding-top:12px;margin-top:14px}
+    .sub{background:var(--cream);border:1px solid var(--edge);border-radius:12px;padding:10px 12px;margin-top:8px}
+    .tl div{padding:6px 0;border-bottom:1px dashed var(--edge);font-size:13.5px}
+    .back{display:none}
+    @media (max-width:900px){.back{display:inline-block}}
+    .panel{display:none}.panel.on{display:block}
+  </style>
+  <script src="/session-guard.js"></script>
+  <script src="/staff-nav.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Recruiting</h1>
+    <p class="lead">Applications from the website. Open one to read it and the resume, book a screening call, and move the candidate forward or close the application with a reason.</p>
+    <div class="bar">
+      <nav class="tabs" id="tabs">
+        <button data-view="open" class="on">Open</button>
+        <button data-view="closed">Closed</button>
+        <button data-view="all">All</button>
+      </nav>
+      <input class="search" id="search" type="search" placeholder="Search name, city or reference">
+    </div>
+    <div class="bar" id="chips"></div>
+    <div class="layout" id="layout">
+      <div class="list" id="list"><p class="mut">Loading…</p></div>
+      <div class="detail" id="detail"></div>
+    </div>
+  </div>
+<script>
+(function () {
+  'use strict';
+  function getToken() {
+    try { return localStorage.getItem('admin_token') || localStorage.getItem('unified_token') || localStorage.getItem('portal_token'); } catch (e) { return null; }
+  }
+  if (!getToken()) { window.location.replace('/login'); return; }
+  var TZ = window.GFC_TIME && window.GFC_TIME.PRACTICE_TIMEZONE;
+  var listEl = document.getElementById('list'), detailEl = document.getElementById('detail'), layout = document.getElementById('layout');
+  // A refusal is about what was typed; once the person changes that, the old
+  // message is no longer true and must not sit beside a filled-in form.
+  function clearStaleError(e) {
+    var form = e.target && e.target.closest && (e.target.closest('.sub') || e.target.parentElement);
+    if (!form) return;
+    Array.prototype.forEach.call(form.querySelectorAll('.err'), function (x) { x.remove(); });
+  }
+  detailEl.addEventListener('input', clearStaleError);
+  detailEl.addEventListener('change', clearStaleError);
+  var state = { view: 'open', stage: '', q: '', data: null, selected: null, app: null };
+
+  function h(tag, attrs, kids) {
+    var el = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      var v = attrs[k];
+      if (v === null || v === undefined || v === false) return;
+      if (k.slice(0, 2) === 'on') el[k] = v;
+      else if (k === 'className') el.className = v;
+      else if (k === 'value') el.value = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    });
+    (Array.isArray(kids) ? kids : [kids]).forEach(function (c) {
+      if (c === null || c === undefined || c === false) return;
+      el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    });
+    return el;
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function when(iso) { return iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: TZ }) : ''; }
+  function day(iso) { return iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: TZ }) : ''; }
+  function callWhen(d, t) {
+    if (!d) return '';
+    var p = d.split('-'), dt = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12));
+    var hm = (t || '').split(':'), hr = +hm[0];
+    return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) + (t ? ' at ' + (((hr + 11) % 12) + 1) + ':' + hm[1] + ' ' + (hr < 12 ? 'AM' : 'PM') : '');
+  }
+  function clock(t) { if (!t) return ''; var p = t.split(':'), hr = +p[0]; return (((hr + 11) % 12) + 1) + ':' + p[1] + ' ' + (hr < 12 ? 'AM' : 'PM'); }
+  function ymdText(d) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return d || ''; var p = d.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }); }
+  function today() { return new Date().toLocaleDateString('en-CA', { timeZone: TZ || 'America/New_York' }); }
+  function api(method, path, body) {
+    var opts = { method: method, headers: { Authorization: 'Bearer ' + getToken() } };
+    if (body) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, body: j }; });
+    });
+  }
+  function stagePill(id, label) {
+    var cls = id === 'new' ? 'new' : (id === 'hired' ? 'done' : (['not_now', 'not_a_fit', 'withdrawn'].indexOf(id) >= 0 ? 'closed' : ''));
+    return h('span', { className: 'pill ' + cls }, label);
+  }
+  function msgBox(holder, kind, text) { clear(holder); if (text) holder.appendChild(h('div', { className: kind, role: kind === 'err' ? 'alert' : 'status' }, text)); }
+
+  // ---------------------------------------------------------------- list
+  function filtered() {
+    var d = state.data; if (!d) return [];
+    var q = state.q.toLowerCase();
+    return d.applications.filter(function (a) {
+      if (state.view === 'open' && !a.open) return false;
+      if (state.view === 'closed' && a.open) return false;
+      if (state.stage && a.stage !== state.stage) return false;
+      if (q && (a.name + ' ' + a.city + ' ' + a.ref).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+  }
+  function renderChips() {
+    var holder = document.getElementById('chips'); clear(holder);
+    var d = state.data; if (!d) return;
+    var pool = d.applications.filter(function (a) { return state.view === 'all' || (state.view === 'open' ? a.open : !a.open); });
+    d.stages.forEach(function (s) {
+      var n = pool.filter(function (a) { return a.stage === s.id; }).length;
+      if (!n && state.stage !== s.id) return;
+      holder.appendChild(h('button', { className: 'chip' + (state.stage === s.id ? ' on' : ''), onclick: function () { state.stage = state.stage === s.id ? '' : s.id; render(); } }, [s.label, h('span', { className: 'n' }, String(n))]));
+    });
+  }
+  function renderList() {
+    clear(listEl);
+    var rows = filtered();
+    if (!rows.length) { listEl.appendChild(h('div', { className: 'note' }, state.data.applications.length ? 'Nothing matches.' : 'No applications yet. They appear here as soon as someone applies on the website.')); return; }
+    rows.forEach(function (a) {
+      var meta = [a.roleLabel, a.city, 'Applied ' + day(a.submittedAt)].filter(Boolean).join(' · ');
+      listEl.appendChild(h('button', { className: 'item' + (state.selected === a.id ? ' on' : ''), onclick: function () { select(a.id); } }, [
+        h('div', { className: 'row' }, [h('span', { className: 't' }, a.name), stagePill(a.stage, a.stageLabel)]),
+        h('div', { className: 'mut' }, meta),
+        h('div', { className: 'row', style: 'margin-top:6px;justify-content:flex-start' }, [
+          a.screening ? h('span', { className: 'pill' }, 'Call ' + callWhen(a.screening.date, a.screening.time)) : null,
+          a.flags ? h('span', { className: 'pill flag' }, a.flags + (a.flags === 1 ? ' flag' : ' flags')) : null,
+          a.hasResume ? h('span', { className: 'pill' }, 'Resume') : null,
+          a.ownerName ? h('span', { className: 'mut' }, a.ownerName) : null
+        ])
+      ]));
+    });
+  }
+  function render() { renderChips(); renderList(); }
+  function load(keepDetail) {
+    return api('GET', '/api/recruiting/applications').then(function (r) {
+      if (!r.ok) { clear(listEl); listEl.appendChild(h('div', { className: 'err', role: 'alert' }, r.status === 403 ? 'Recruiting is for the office. Ask the Super Admin for the Recruiting module.' : (r.body.error || 'Applications could not be loaded.'))); return; }
+      state.data = r.body;
+      render();
+      if (!state.selected) { clear(detailEl); detailEl.appendChild(h('div', { className: 'note' }, state.data.applications.length ? 'Choose an application to read it.' : 'When someone applies on the website, their application opens here.')); }
+      var want = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
+      if (!keepDetail && want && state.data.applications.some(function (a) { return a.id === want; })) {
+        var a = state.data.applications.find(function (x) { return x.id === want; });
+        if (!a.open && state.view === 'open') { state.view = 'all'; setTab(); render(); }
+        select(want);
+      }
+    });
+  }
+
+  // -------------------------------------------------------------- detail
+  function select(id) {
+    state.selected = id;
+    if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+    renderList();
+    layout.classList.add('has-detail');
+    clear(detailEl); detailEl.appendChild(h('p', { className: 'mut' }, 'Loading…'));
+    api('GET', '/api/recruiting/applications/' + encodeURIComponent(id)).then(function (r) {
+      if (state.selected !== id) return;
+      clear(detailEl);
+      if (!r.ok) { detailEl.appendChild(h('div', { className: 'err', role: 'alert' }, r.body.error || 'That application could not be opened.')); return; }
+      state.app = r.body.application;
+      renderDetail(r.body.application, r.body.nextStep);
+      if (window.innerWidth <= 900) window.scrollTo({ top: 0 });
+    });
+  }
+  function refresh(app) {
+    state.app = app;
+    return load(true).then(function () { select(app.id); });
+  }
+
+  function kv(pairs) {
+    var dl = h('dl', { className: 'kv' });
+    pairs.forEach(function (p) { if (p[1] === '' || p[1] === null || p[1] === undefined) return; dl.appendChild(h('dt', {}, p[0])); dl.appendChild(h('dd', {}, Array.isArray(p[1]) ? p[1].join(', ') : String(p[1]))); });
+    return dl;
+  }
+  function section(title, kids) { return h('div', { className: 'block' }, [h('h3', {}, title)].concat(kids)); }
+
+  function openResume(app, btn, holder) {
+    btn.disabled = true; msgBox(holder, '', '');
+    // A download is a request like any other: it carries the token in the
+    // header, never in the address.
+    fetch('/api/recruiting/applications/' + encodeURIComponent(app.id) + '/resume', { headers: { Authorization: 'Bearer ' + getToken() } })
+      .then(function (r) {
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'The resume could not be opened.'); });
+        return r.blob();
+      })
+      .then(function (blob) {
+        btn.disabled = false;
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a'); a.href = url;
+        if (blob.type === 'application/pdf') a.target = '_blank'; else a.download = app.resume.fileName;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      })
+      .catch(function (e) { btn.disabled = false; msgBox(holder, 'err', e.message); });
+  }
+
+  function teamSelect(selected) {
+    var s = h('select', {}, [h('option', { value: '' }, 'Choose…')].concat((state.data.team || []).map(function (u) { return h('option', { value: u.id }, u.name); })));
+    s.value = selected || '';
+    return s;
+  }
+
+  function bookForm(app, holder) {
+    var cur = app.screening && app.screening.status === 'scheduled' ? app.screening : null;
+    var d = h('input', { type: 'date', min: today(), value: cur ? cur.date : '' });
+    var t = h('input', { type: 'time', step: '900', value: cur ? cur.time : '' });
+    var mins = h('select', {}, ['15', '20', '30', '45'].map(function (m) { return h('option', { value: m }, m + ' minutes'); }));
+    mins.value = String(cur ? cur.minutes : 20);
+    var method = h('select', {}, state.data.screenMethods.map(function (m) { return h('option', { value: m.id }, m.label); }));
+    method.value = cur ? cur.method : 'phone';
+    var who = teamSelect(cur ? cur.interviewerId : state.data.me);
+    var note = h('textarea', { placeholder: 'Anything the caller should know (optional)' });
+    var mail = h('input', { type: 'checkbox', checked: true });
+    var msg = h('div');
+    var btn = h('button', { className: 'btn', onclick: function () {
+      btn.disabled = true; msgBox(msg, '', '');
+      api('POST', '/api/recruiting/applications/' + encodeURIComponent(app.id) + '/screening', { date: d.value, time: t.value, minutes: mins.value, method: method.value, interviewerId: who.value, note: note.value, emailApplicant: mail.checked })
+        .then(function (r) {
+          btn.disabled = false;
+          if (!r.ok) return msgBox(msg, 'err', r.body.error || 'The call was not booked.');
+          var bits = ['Booked.'];
+          bits.push(r.body.emailed ? 'The applicant was emailed the time.' : (mail.checked ? 'The email to the applicant did not send; call or text them the time.' : 'The applicant was not emailed.'));
+          bits.push(r.body.invited ? 'A calendar invite went to both of you.' : 'No calendar invite was sent (' + (r.body.calendarReason === 'not_configured' ? 'Google Calendar is not set up for the app' : 'Google refused it') + '); add it to your own calendar.');
+          state.flash = bits.join(' ');
+          refresh(r.body.application);
+        });
+    } }, cur ? 'Move Screening Call' : 'Book Screening Call');
+    holder.appendChild(h('div', { className: 'sub' }, [
+      h('div', { className: 'grid3' }, [h('div', {}, [h('label', {}, 'Date'), d]), h('div', {}, [h('label', {}, 'Time (Eastern)'), t]), h('div', {}, [h('label', {}, 'Length'), mins])]),
+      h('div', { className: 'grid2' }, [h('div', {}, [h('label', {}, 'How'), method]), h('div', {}, [h('label', {}, 'Who makes the call'), who])]),
+      h('label', {}, 'Note for the caller'), note,
+      h('label', {}, [mail, 'Email the applicant the date and time']),
+      msg, btn
+    ]));
+  }
+
+  function outcomeForm(app, holder) {
+    var answers = {};
+    var qs = state.data.screenQuestions.map(function (q) { var ta = h('textarea', { rows: '2' }); answers[q.key] = ta; return h('div', {}, [h('label', {}, q.label), ta]); });
+    var outcome = h('select', {}, [h('option', { value: '' }, 'Choose…')].concat(state.data.outcomes.map(function (o) { return h('option', { value: o.id }, o.label); })));
+    var rating = h('select', {}, [h('option', { value: '' }, 'No rating')].concat([5, 4, 3, 2, 1].map(function (n) { return h('option', { value: String(n) }, n + (n === 5 ? ' (strong)' : n === 1 ? ' (weak)' : '')); })));
+    var notes = h('textarea', { placeholder: 'Overall impression. Required if not a fit.' });
+    var msg = h('div');
+    var btn = h('button', { className: 'btn', onclick: function () {
+      btn.disabled = true; msgBox(msg, '', '');
+      var a = {}; Object.keys(answers).forEach(function (k) { a[k] = answers[k].value; });
+      api('POST', '/api/recruiting/applications/' + encodeURIComponent(app.id) + '/screening/outcome', { outcome: outcome.value, answers: a, notes: notes.value, rating: rating.value })
+        .then(function (r) { btn.disabled = false; if (!r.ok) return msgBox(msg, 'err', r.body.error || 'That did not save.'); state.flash = 'Call recorded.'; refresh(r.body.application); });
+    } }, 'Save Call Notes');
+    holder.appendChild(h('div', { className: 'sub' }, qs.concat([
+      h('div', { className: 'grid2' }, [h('div', {}, [h('label', {}, 'Outcome'), outcome]), h('div', {}, [h('label', {}, 'Rating'), rating])]),
+      h('label', {}, 'Notes'), notes, msg, btn
+    ])));
+  }
+
+  function cancelForm(app, holder) {
+    var reason = h('input', { placeholder: 'Why (for example, applicant asked to reschedule)' });
+    var msg = h('div');
+    var btn = h('button', { className: 'btn warn', onclick: function () {
+      btn.disabled = true;
+      api('POST', '/api/recruiting/applications/' + encodeURIComponent(app.id) + '/screening/cancel', { reason: reason.value })
+        .then(function (r) { btn.disabled = false; if (!r.ok) return msgBox(msg, 'err', r.body.error || 'That did not save.'); state.flash = 'Call cancelled.'; refresh(r.body.application); });
+    } }, 'Cancel Call');
+    holder.appendChild(h('div', { className: 'sub' }, [h('label', {}, 'Reason'), reason, msg, btn]));
+  }
+
+  function stageForm(app, holder) {
+    var d = state.data;
+    var opts = d.stages.filter(function (s) { return s.id !== app.stage && !d.setByAction[s.id]; });
+    var sel = h('select', {}, [h('option', { value: '' }, 'Choose…')].concat(opts.map(function (s) { return h('option', { value: s.id }, s.label); })));
+    var reason = h('textarea', { placeholder: 'Reason (required to close: Not now, Not a fit, Withdrawn)' });
+    var mail = h('input', { type: 'checkbox' });
+    var mailRow = h('label', { style: 'display:none' }, [mail, 'Send the applicant a polite email that we are not moving forward']);
+    sel.onchange = function () { mailRow.style.display = (sel.value === 'not_a_fit' || sel.value === 'not_now') ? 'block' : 'none'; };
+    var msg = h('div');
+    var btn = h('button', { className: 'btn', onclick: function () {
+      btn.disabled = true; msgBox(msg, '', '');
+      api('POST', '/api/recruiting/applications/' + encodeURIComponent(app.id) + '/stage', { stage: sel.value, reason: reason.value, emailApplicant: mail.checked })
+        .then(function (r) { btn.disabled = false; if (!r.ok) return msgBox(msg, 'err', r.body.error || 'That did not save.'); state.flash = 'Moved.' + (mail.checked ? (r.body.emailed ? ' The applicant was emailed.' : ' The email did not send.') : ''); refresh(r.body.application); });
+    } }, 'Save Stage');
+    holder.appendChild(h('div', { className: 'sub' }, [h('label', {}, 'Move to'), sel, h('label', {}, 'Reason'), reason, mailRow, msg, btn]));
+  }
+
+  function renderDetail(app, next) {
+    var d = state.data, q = app.answers || {}, a = app.applicant || {};
+    var top = h('div', { className: 'card' });
+    var flash = h('div'); if (state.flash) { msgBox(flash, 'ok', state.flash); state.flash = null; }
+    var owner = teamSelect(app.ownerId);
+    owner.onchange = function () { api('POST', '/api/recruiting/applications/' + encodeURIComponent(app.id) + '/owner', { ownerId: owner.value }).then(function (r) { if (r.ok) refresh(r.body.application); }); };
+    top.appendChild(h('button', { className: 'btn ghost back', onclick: function () { layout.classList.remove('has-detail'); state.selected = null; history.replaceState(null, '', location.pathname); renderList(); } }, '← All applications'));
+    top.appendChild(h('div', { className: 'row' }, [h('h2', {}, app.name), stagePill(app.stage, app.stageLabel)]));
+    top.appendChild(h('div', { className: 'mut' }, [app.roleLabel + ' · ' + app.ref + ' · Applied ' + when(app.submittedAt)]));
+    top.appendChild(h('div', { className: 'mut', style: 'margin-top:4px' }, [
+      h('a', { href: 'mailto:' + a.email }, a.email), ' · ', h('a', { href: 'tel:' + String(a.cell || '').replace(/[^0-9+]/g, '') }, a.cell),
+      a.smsOk ? ' · OK to text' : ' · Has not agreed to texts'
+    ]));
+    top.appendChild(flash);
+    if (next && next.text) top.appendChild(h('div', { className: 'next' }, [h('strong', {}, 'Next step: '), next.text + (next.date ? ', ' + callWhen(next.date, next.time) + (next.time ? ' Eastern' : '') : '')]));
+    top.appendChild(h('div', { className: 'grid2' }, [h('div', {}, [h('label', {}, 'Who is working this application'), owner]), h('div')]));
+
+    // Flags
+    if (app.flags && app.flags.length) {
+      top.appendChild(section('Review flags', [h('ul', { className: 'flags' }, app.flags.map(function (f) { return h('li', { className: f.level }, f.text); })),
+        h('p', { className: 'mut', style: 'margin-top:6px' }, 'Flags are for a person to read. None of them closes an application on its own.')]));
+    }
+
+    // Resume
+    var rmsg = h('div');
+    var rkids = [];
+    if (app.resume) {
+      var rb = h('button', { className: 'btn ghost', onclick: function () { openResume(app, rb, rmsg); } }, 'Open Resume');
+      rkids.push(h('div', { className: 'mut' }, app.resume.fileName + ' · ' + Math.max(1, Math.round(app.resume.size / 1024)) + ' KB'), rb, rmsg);
+    } else rkids.push(h('div', { className: 'mut' }, app.resumeError || 'No resume was uploaded. The work history below is what they gave.'));
+    top.appendChild(section('Resume', rkids));
+
+    // Actions
+    var act = h('div');
+    var s = app.screening;
+    var open = d.stages.find(function (x) { return x.id === app.stage; }).open;
+    var buttons = h('div', { className: 'btns' });
+    var panel = h('div');
+    function show(fn) { return function () { clear(panel); fn(app, panel); }; }
+    if (open) {
+      if (s && s.status === 'scheduled') {
+        act.appendChild(h('div', { className: 'note' }, [
+          h('strong', {}, 'Screening call: '), callWhen(s.date, s.time) + ' Eastern, ' + s.minutes + ' min, ' + (s.method === 'video' ? 'video' : 'phone') + ', with ' + s.interviewerName + '.',
+          s.meetLink ? h('div', {}, [h('a', { href: s.meetLink, target: '_blank', rel: 'noopener' }, 'Open the Meet link')]) : null,
+          h('div', { className: 'mut' }, (s.emailedApplicant ? 'Applicant emailed.' : 'Applicant not emailed.') + ' ' + (s.calendar && s.calendar.invited ? 'Calendar invite sent.' : 'No calendar invite.')),
+          s.note ? h('div', { className: 'mut' }, 'Note: ' + s.note) : null
+        ]));
+        buttons.appendChild(h('button', { className: 'btn', onclick: show(outcomeForm) }, 'Record Call Outcome'));
+        buttons.appendChild(h('button', { className: 'btn ghost', onclick: show(bookForm) }, 'Move Call'));
+        buttons.appendChild(h('button', { className: 'btn ghost', onclick: show(cancelForm) }, 'Cancel Call'));
+      } else if (app.stage === 'new' || app.stage === 'reviewing') {
+        // Booking a screen is the next step only before one has happened. After
+        // the call, the candidate moves on (or closes) through Move or Close.
+        if (s && s.status === 'no_show') act.appendChild(h('div', { className: 'note' }, 'The last screening call (' + callWhen(s.date, s.time) + ') was not answered. Book another or close the application.'));
+        buttons.appendChild(h('button', { className: 'btn', onclick: show(bookForm) }, 'Book Screening Call'));
+      }
+    }
+    buttons.appendChild(h('button', { className: buttons.children.length ? 'btn ghost' : 'btn', onclick: show(stageForm) }, open ? 'Move or Close' : 'Reopen'));
+    if (app.stage === 'offer' || app.stage === 'hired') act.appendChild(h('div', { className: 'note', style: 'margin-top:8px' }, ['Send the offer letter from ', h('a', { href: '/onboarding' }, 'Staff Onboarding'), '. The SSN, date of birth and fingerprint check are collected there, not on the application.']));
+    act.appendChild(buttons); act.appendChild(panel);
+    top.appendChild(section('Actions', [act]));
+    detailEl.appendChild(top);
+
+    // The application itself
+    var appCard = h('div', { className: 'card' });
+    appCard.appendChild(h('h2', { style: 'font-size:22px' }, 'Application'));
+    appCard.appendChild(section('Contact', [kv([['Address', [a.streetAddress, [a.city, a.state].filter(Boolean).join(', '), a.zip].filter(Boolean).join(' ')], ['Previous address', a.prevAddress], ['Heard about us', [q.source, q.sourceOther].filter(Boolean).join(': ')]])]));
+    appCard.appendChild(section('Eligibility', [kv([['18 or older', q.adult], ['Authorized to work in the U.S.', q.workEligible], ['Essential functions, with or without accommodation', q.essentialFunctions], ['Reliable transportation', q.reliableTransport]])]));
+    appCard.appendChild(section('Availability', [kv([['Days', q.daysAvailable], ['Hours', q.hoursFrom || q.hoursTo ? (clock(q.hoursFrom) || '?') + ' to ' + (clock(q.hoursTo) || '?') : ''], ['Earliest start', ymdText(q.startDate)], ['Positions', q.positions]])]));
+    if (app.role === 'caregiver_student') appCard.appendChild(section('Student', [kv([['School', q.school], ['Program', q.program], ['Expected graduation', q.expectedGraduation]])]));
+    appCard.appendChild(section('Certification and skills', [kv([['Certification', q.certType], ['Number', q.certNumber], ['Expires', ymdText(q.certExpiration)], ['Other skills', q.otherLicenses]])]));
+    if ((q.education || []).length) appCard.appendChild(section('Education', q.education.map(function (e) { return h('div', { className: 'sub' }, kv([['School', e.school], ['Location', e.location], ['Dates', [e.from, e.to].filter(Boolean).join(' to ')], ['Graduated', e.graduated], ['Degree', e.degree]])); })));
+    appCard.appendChild(section('Work history', (q.workHistory || []).length ? q.workHistory.map(function (j) {
+      return h('div', { className: 'sub' }, [h('div', { className: 't', style: 'font-size:15px' }, [j.title, j.employer].filter(Boolean).join(' · ')), kv([['Dates', [j.from, j.to].filter(Boolean).join(' to ')], ['Hours a week', j.hours], ['Supervisor', j.supervisor], ['Phone', j.phone], ['May we contact', j.mayContact], ['Duties', j.duties], ['Reason for leaving', j.leftBecause]])]);
+    }) : [h('div', { className: 'mut' }, 'None entered.')]));
+    appCard.appendChild(section('References', (q.references || []).length ? q.references.map(function (r) { return h('div', { className: 'sub' }, kv([['Name', r.name], ['Relationship', r.relationship], ['Phone', r.phone], ['Email', r.email]])); }) : [h('div', { className: 'mut' }, 'None entered.')]));
+    appCard.appendChild(section('Criminal history (last five years)', [kv([['Violence', q.crimeViolence], ['Dishonesty, theft or fraud', q.crimeDishonesty], ['Sexual offense', q.crimeSexual], ['Distribution of controlled substances', q.crimeSubstances], ['Explanation', q.crimeExplain]])]));
+    appCard.appendChild(section('Signature', [kv([['Background check authorized', q.bgConsent ? 'Yes' : 'No'], ['Certified true and complete', q.certAck ? 'Yes' : 'No'], ['Signed', q.sigName], ['Date', ymdText(q.sigDate)]])]));
+    detailEl.appendChild(appCard);
+
+    // Screening record, notes, history
+    var log = h('div', { className: 'card' });
+    if (s && (s.status === 'done' || s.status === 'no_show')) {
+      log.appendChild(section('Screening call', [kv([['When', callWhen(s.date, s.time)], ['By', s.interviewerName], ['Outcome', (d.outcomes.find(function (o) { return o.id === (s.outcome || s.status); }) || {}).label || s.status], ['Rating', s.rating ? s.rating + ' of 5' : ''], ['Notes', s.notes]]),
+        s.answers ? kv(d.screenQuestions.map(function (sq) { return [sq.label, s.answers[sq.key]]; })) : null]));
+    }
+    var nt = h('textarea', { placeholder: 'Add a note (for example, left a voicemail)' });
+    var nmsg = h('div');
+    var nb = h('button', { className: 'btn ghost', onclick: function () {
+      nb.disabled = true;
+      api('POST', '/api/recruiting/applications/' + encodeURIComponent(app.id) + '/notes', { text: nt.value }).then(function (r) { nb.disabled = false; if (!r.ok) return msgBox(nmsg, 'err', r.body.error || 'That did not save.'); refresh(r.body.application); });
+    } }, 'Add Note');
+    log.appendChild(section('Notes', [h('div', { className: 'tl' }, (app.notes || []).slice().reverse().map(function (n) { return h('div', {}, [h('strong', {}, n.byName + ' · ' + when(n.at)), h('div', { style: 'white-space:pre-wrap' }, n.text)]); })), nt, nmsg, nb]));
+    log.appendChild(section('History', [h('div', { className: 'tl' }, (app.history || []).slice().reverse().map(function (x) {
+      var to = (d.stages.find(function (s2) { return s2.id === x.to; }) || {}).label || x.to;
+      return h('div', {}, [h('strong', {}, to), ' · ' + when(x.at) + ' · ' + (x.byName || ''), x.reason ? h('div', { className: 'mut' }, x.reason) : null]);
+    }))]));
+    if (app.sheet) log.appendChild(h('p', { className: 'mut', style: 'margin-top:10px' }, app.sheet.synced ? 'Recruiting Pipeline sheet updated ' + when(app.sheet.at) + '.' : 'The Recruiting Pipeline sheet could not be updated (' + app.sheet.error + '). The app is the record; the sheet will catch up on the next change.'));
+    detailEl.appendChild(log);
+  }
+
+  // ---------------------------------------------------------------- wiring
+  function setTab() { Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (x) { x.className = x.getAttribute('data-view') === state.view ? 'on' : ''; }); }
+  Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
+    b.onclick = function () { state.view = b.getAttribute('data-view'); state.stage = ''; setTab(); render(); };
+  });
+  document.getElementById('search').oninput = function (e) { state.q = e.target.value || ''; renderList(); };
+  load();
+})();
+</script>
+</body>
+</html>
