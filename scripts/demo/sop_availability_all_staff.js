@@ -70,6 +70,9 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   if (acc.status >= 300) throw new Error('accept: ' + JSON.stringify(acc.body));
   const stShift = await call('POST', '/api/scheduling/shifts', a.token, { staffRole: 'liaison', start: at(2, '14'), end: at(2, '21'), assignToCaregiverId: casey.id });
   if (stShift.status >= 300) throw new Error('staff shift: ' + JSON.stringify(stShift.body));
+  // An open (unassigned) caregiver shift: a personal calendar must never show it.
+  const openShift = await call('POST', '/api/scheduling/shifts', a.token, { clientId: pat.id, start: at(3, '14'), end: at(3, '18'), requiredLicenseLevel: 'any' });
+  if (openShift.status >= 300) throw new Error('open shift: ' + JSON.stringify(openShift.body));
 
   // OpenEMR is not reachable from this copy, so the clinical calendar read is
   // answered in the browser with made-up visits for the provider (id 7).
@@ -77,7 +80,9 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   jordan.openEmrProviderId = '7'; jordan.hasClinicalAccess = true; STORE.set('users', us2);
   const FAKE_VISITS = [
     { eid: '901', date: plus(1), startTime: '10:00', endTime: '11:00', title: 'Follow-up', patientName: 'Lee Sample', providerId: '7', status: '-', location: 'home' },
-    { eid: '902', date: plus(2), startTime: '13:30', endTime: '14:15', title: 'New Patient', patientName: 'Kim Sample', providerId: '7', status: '-', location: 'telehealth' }
+    { eid: '902', date: plus(2), startTime: '13:30', endTime: '14:15', title: 'New Patient', patientName: 'Kim Sample', providerId: '7', status: '-', location: 'telehealth' },
+    // Another provider's visit: Jordan's My Schedule must not show it.
+    { eid: '903', date: plus(1), startTime: '15:00', endTime: '16:00', title: 'Follow-up', patientName: 'Other Patient', providerId: '8', status: '-', location: 'home' }
   ];
   let fakeEmr = true;
 
@@ -125,6 +130,8 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   const schedBox = await pg.locator('#mg-schedule').boundingBox(); const availBox = await pg.locator('#mg-availability').boundingBox();
   expect(schedBox && availBox && schedBox.y < availBox.y, 'the schedule calendar sits above availability');
   expect(await pg.locator('#mg-schedule .gshift.offered').count() > 0, 'the offered office shift is on the liaison calendar');
+  expect(await pg.locator('#mg-schedule .gshift').count() === 1, 'liaison calendar shows only their own shift (not Tasha\'s, not the open one)');
+  expect(await pg.locator('#mg-schedule .gshift.open').count() === 0, 'no open-pool shifts on My Schedule');
   await pg.locator('#mg-schedule [data-tab="offers"]').click(); await pg.waitForTimeout(800);
   await shot('12_staff_offer', '#mg-schedule');
   await pg.locator('#mg-schedule button:has-text("Accept")').first().click(); await pg.waitForTimeout(1500);
@@ -173,6 +180,7 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   fakeEmr = true;
   await pg.reload(); await pg.waitForTimeout(2500);
   expect(await pg.locator('#mg-schedule .gshift.visit').count() === 2, 'provider calendar shows both clinical visits');
+  expect(await pg.locator('#mg-schedule .gshift:not(.visit)').count() === 0, 'provider calendar carries no caregiver or office shifts');
   await pg.locator(`#mg-schedule [data-day="${plus(1)}"]`).click(); await pg.waitForTimeout(600);
   expect(await pg.locator('#mg-schedule >> text=Lee Sample').count() > 0, 'visit detail names the patient');
   await shot('14_provider_my_schedule', '#mg-schedule');
@@ -185,6 +193,16 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
 
   // 4. The office: Staff Scheduling → Team calendar, then Availability.
   await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
+  // The admin manages the board, but My GFC → My Schedule is still their own
+  // calendar: none of the caregiver or liaison shifts belong to them.
+  await pg.goto(BASE + '/my#availability'); await pg.reload(); await pg.waitForTimeout(2500);
+  if (await pg.locator('#mg-schedule').count()) {
+    expect(await pg.locator('#mg-schedule .gshift').count() === 0, 'admin My Schedule shows none of the other staff\'s shifts');
+    await shot('16_admin_my_schedule_own_only', '#mg-schedule');
+    const availText = await pg.locator('#mg-availability').innerText();
+    expect(!/Casey Morgan|Tasha Reed|Riley Brooks|Jordan Ellis|Field visits Tuesday/.test(availText), 'admin My GFC availability lists none of the other staff\'s submissions');
+    await shot('18_admin_my_availability_own_only', '#mg-availability');
+  } else expect(false, 'admin has a My Schedule calendar');
   await pg.goto(BASE + '/scheduling'); await pg.waitForTimeout(3000);
   await pg.locator('button.tab:has-text("Team calendar")').click(); await pg.waitForTimeout(2000);
   const team = pg.locator('[data-team-calendar]');
@@ -247,6 +265,12 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   // shift card rather than the "Open Schedule" prompt.
   await pg.goto(BASE + '/caregiver'); await pg.waitForTimeout(3000);
   await pg.getByText('Schedule', { exact: true }).last().click(); await pg.waitForTimeout(2500);
+  // Tasha's calendar: her own confirmed shift only; the open shift and the
+  // liaison's office shift are not on it (owner, 2026-12-03).
+  expect(await pg.locator('.gshift').count() === 1, 'caregiver calendar shows only her own shift');
+  expect(await pg.locator('.gshift.open').count() === 0, 'caregiver calendar carries no open-pool shifts');
+  expect(await pg.locator('[data-tab="open"]:has-text("Open shifts (1)")').count() === 1, 'open work still listed on the Open shifts tab');
+  await shot('17_caregiver_calendar_own_only');
   const avTab = pg.locator('[data-tab="availability"]');
   if (await avTab.count()) {
     await avTab.first().click(); await pg.waitForTimeout(1200);

@@ -536,12 +536,17 @@ function StaffScheduleMount({ profile }) {
     // A clinician's visits are their own OpenEMR calendar. The route locks a
     // clinician to it; the provider id keeps an admin who also sees patients
     // on theirs rather than the whole practice's.
-    const loadVisits = (profile && profile.isClinician) ? async (from, to) => {
+    // An admin-team member with no provider mapping has no visits of their
+    // own, and the appointment read hands an admin the WHOLE practice when no
+    // provider is named (owner, 2026-12-03: My Schedule is only your own).
+    const ownVisits = !!(profile && profile.isClinician && (profile.visitProviderId || !profile.isAdmin));
+    const loadVisits = ownVisits ? async (from, to) => {
       const q = `from=${from}&to=${to}${profile.visitProviderId ? `&providerId=${encodeURIComponent(profile.visitProviderId)}` : ''}`;
       const res = await fetch(`/api/clinical/appointments?${q}`, { headers: { Authorization: `Bearer ${getToken()}` } });
       const data = await res.json().catch(() => null);
       if (!res.ok) { const e = new Error((data && data.error) || `Request failed (${res.status})`); e.code = data && data.code; throw e; }
-      return (data && data.appointments) || [];
+      const rows = (data && data.appointments) || [];
+      return profile.visitProviderId ? rows.filter(v => !v.providerId || String(v.providerId) === String(profile.visitProviderId)) : rows;
     } : null;
     lib.mount(id, { authToken: getToken(), onlyTabs: ['schedule', 'offers'], loadVisits });
     return () => lib.unmount(id);

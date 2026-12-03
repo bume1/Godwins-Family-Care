@@ -804,7 +804,7 @@ test('the Home card reflects the LIVE clock state, read from the shift board', (
     'and it says when the visit log is still owed, before they try to clock out');
 
   // The App is where the read happens.
-  assert.match(caregiverPageSrc, /api\('\/api\/scheduling\/shifts'\)/,
+  assert.match(caregiverPageSrc, /api\('\/api\/scheduling\/shifts\?mine=1'\)/,
     'the app refreshes the board alongside its own data');
   assert.match(caregiverPageSrc, /<ShiftCard clients=\{clients\} shifts=\{shifts\}/,
     'and hands it to the card');

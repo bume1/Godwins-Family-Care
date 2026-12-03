@@ -1659,12 +1659,18 @@ module.exports = function createSchedulingRoutes(deps) {
       // 2026-11-27). Their calendar shows confirmed, completed and open work;
       // a cancelled row is office history, and it stays on the board for the
       // office. Their hours are unaffected: time logs are their own read.
-      let mine = isScheduleManager(req.user) ? rows
+      // `mine=1` (owner, 2026-12-03): a personal calendar (My GFC, the
+      // caregiver app, the clinician's own schedule) asks for the signed-in
+      // person's own shifts even when that person manages the board. Without
+      // it an admin's My Schedule showed every caregiver's shifts.
+      const ownOnly = String(req.query.mine || '') === '1';
+      const asBoard = isScheduleManager(req.user) && !ownOnly;
+      let mine = asBoard ? rows
         : rows.filter(r => r && r.caregiver_id === req.user.id && r.status !== 'cancelled');
       if (req.query.status) mine = mine.filter(r => r.status === String(req.query.status));
       if (req.query.from) mine = mine.filter(r => String(r.start) >= String(req.query.from));
       if (req.query.to) mine = mine.filter(r => String(r.start) <= String(req.query.to));
-      if (isScheduleManager(req.user) && req.query.clientId) mine = mine.filter(r => r.client_id === String(req.query.clientId));
+      if (asBoard && req.query.clientId) mine = mine.filter(r => r.client_id === String(req.query.clientId));
       mine = mine.slice().sort((a, b) => String(a.start).localeCompare(String(b.start)));
 
       // Whether the visit log is already filed is a fact the clock-out gate
@@ -1682,7 +1688,7 @@ module.exports = function createSchedulingRoutes(deps) {
       // Capped at 500. A caregiver's calendar needs their newest shifts and
       // everything ahead, so their cap drops the OLDEST rows; the office board
       // keeps its existing order.
-      const capped = isScheduleManager(req.user) ? mine.slice(0, 500) : mine.slice(-500);
+      const capped = asBoard ? mine.slice(0, 500) : mine.slice(-500);
       const page = capped.map((r) => {
         const out = publicShift(r);
         out.visitLogFiled = sched.isStaffShift(r) ? null : r.status === 'in_progress'
@@ -1705,7 +1711,7 @@ module.exports = function createSchedulingRoutes(deps) {
         // "I cannot work this" on an offer would be refused at the API.
         out.changeRequestKinds = askable.ok ? sched.kindsFor(r.status) : [];
         // The office's own record of a hand-set status. Office-only.
-        if (isScheduleManager(req.user)) out.statusOverrides = r.status_overrides || [];
+        if (asBoard) out.statusOverrides = r.status_overrides || [];
         const open = sched.findOpenChangeRequest(changeRequests, r.id);
         out.openChangeRequest = open
           ? { id: open.id, kind: open.kind, status: open.status, requestedAt: open.requested_at }
