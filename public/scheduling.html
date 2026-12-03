@@ -326,7 +326,9 @@ const PostShift = ({ roster, onPosted, setErr, setOk }) => {
             A staff shift is for one role and goes to one person in it. RN, LMSW and LCSW shifts can be a client
             visit or office time. Providers are scheduled on the clinical calendar in the EHR, not here.
           </p>
-          <div className="grid">
+          {/* Role and person on their own row, in wider boxes, so the longest
+              role name ("Community Care Liaison") is not cut off. */}
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))' }}>
             <div>
               <label>Role</label>
               <select value={staffRole} onChange={e => { setStaffRole(e.target.value); setAssignTo(''); setClientId(''); }}>
@@ -340,7 +342,7 @@ const PostShift = ({ roster, onPosted, setErr, setOk }) => {
                 <option value="">— Choose —</option>
                 {roleStaff.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              {staffRole && roleStaff.length === 0 && <p className="sub" style={{ marginTop: 4 }}>Nobody with this role yet. Set the account type in User Management.</p>}
+              {staffRole && roleStaff.length === 0 && <p className="sub" style={{ marginTop: 4 }}>Nobody in this role can be scheduled yet. Set their account type in User Management. Contractors (1099) keep their own time and are not listed here.</p>}
             </div>
             {roleInfo && roleInfo.clientVisits && (
               <div>
@@ -351,6 +353,8 @@ const PostShift = ({ roster, onPosted, setErr, setOk }) => {
                 </select>
               </div>
             )}
+          </div>
+          <div className="grid" style={{ marginTop: 11 }}>
             <div><label>Date</label><input type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
             <div><label>Start</label><input type="time" value={start} onChange={e => setStart(e.target.value)} /></div>
             <div><label>End</label><input type="time" value={end} onChange={e => setEnd(e.target.value)} /></div>

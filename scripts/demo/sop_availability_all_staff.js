@@ -224,6 +224,28 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   for (const n of ['Tasha Reed', 'Casey Morgan', 'Jordan Ellis']) expect(await team.locator(`tbody th:has-text("${n}")`).count() > 0, `team calendar has a row for ${n}`);
   expect(await team.locator('.teamitem.visit').count() > 0, 'team calendar shows clinical visits');
   await shot('15_office_team_calendar', '[data-team-calendar]');
+  // Post a staff (office) shift through the form, not the API: a Community
+  // Care Liaison shift for Casey, and check it lands as an offer to her.
+  // (Riley is a 1099 contractor, so she is rightly not in the picker.)
+  await pg.locator('button.tab:has-text("Post a shift")').click(); await pg.waitForTimeout(1200);
+  const postCard = pg.locator('.card:has-text("Post a shift")').first();
+  await postCard.locator('button:has-text("Staff Shift")').click(); await pg.waitForTimeout(500);
+  await postCard.locator('label:has-text("Role") + select').selectOption({ label: 'Care Coordinator' }); await pg.waitForTimeout(400);
+  expect(/Nobody in this role can be scheduled yet/.test(await postCard.innerText()), 'a role with only contractors in it says nobody can be scheduled');
+  await postCard.locator('label:has-text("Role") + select').selectOption({ label: 'Community Care Liaison' }); await pg.waitForTimeout(400);
+  const caseyU = STORE.get('users').find(x => x.email === 'casey.morgan@example.com');
+  await postCard.locator('label:has-text("Who works it") + select').selectOption(caseyU.id); await pg.waitForTimeout(300);
+  await postCard.locator('input[type=date]').first().fill(plus(4));
+  await postCard.locator('input[type=time]').nth(0).fill('09:00');
+  await postCard.locator('input[type=time]').nth(1).fill('13:00');
+  await postCard.locator('h2').click();
+  await shot('21_office_post_staff_shift', '.card:has-text("Post a shift")');
+  const before = (STORE.get('shifts') || []).length;
+  await postCard.locator('button.gold').first().click(); await pg.waitForTimeout(2000);
+  const posted = (STORE.get('shifts') || []).slice(before);
+  const caseyShift = posted.find(s => (s.caregiver_id || s.caregiverId) === caseyU.id);
+  expect(!!caseyShift, 'staff shift for the liaison was posted from the form');
+  expect(caseyShift && caseyShift.status === 'assigned', 'it waits for her to accept, status ' + (caseyShift && caseyShift.status));
   await pg.locator('button:has-text("Availability")').first().click(); await pg.waitForTimeout(1500);
   const names = ['Tasha Reed', 'Jordan Ellis', 'Casey Morgan', 'Riley Brooks'];
   for (const n of names) expect(await pg.locator(`[data-avail-filters] ~ div >> text=${n}`).count() > 0 || await pg.locator(`text=${n}`).count() > 0, `office list shows ${n}`);
