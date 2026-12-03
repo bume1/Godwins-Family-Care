@@ -8246,7 +8246,12 @@
               Written under <b>{p.name}</b>{p.viaLicenseHolder ? ', the iPrescribe licence holder' : ''}. {requestOnly ? 'Your request' : 'It'} goes to their inbox, and they send it in iPrescribe.
             </p>
           )}
-          {!p.prescriberCredential && (
+          {requestOnly && !p.viaLicenseHolder && (
+            <p className="text-[11px] text-amber-800">
+              No prescriber is set for iPrescribe yet, so there is nobody to send this request to. An admin sets the licence holder under Coding Queue, Billing Settings.
+            </p>
+          )}
+          {!p.prescriberCredential && !(requestOnly && !p.viaLicenseHolder) && (
             <p className="text-[11px] text-amber-800">
               {p.isMe === false ? `${p.name || 'The prescriber'}'s` : 'Your'} prescriber credential (MD, DO, NP or PA) is not on file, so a prescription cannot be recorded.
               Georgia's scope rules differ by credential, so nothing is inferred — an admin sets it on the user record.
@@ -8308,7 +8313,7 @@
           )}
           <div className="flex justify-end">
             <button className="btn !py-1.5"
-              disabled={busy || !f.drug || !f.dose || !f.frequency || !f.quantity || !f.schedule || !p.prescriberCredential ||
+              disabled={busy || (requestOnly && !p.viaLicenseHolder) || !f.drug || !f.dose || !f.frequency || !f.quantity || !f.schedule || !p.prescriberCredential ||
                 (p.protocolRequired && !p.protocolOnFile) || controlledByOther ||
                 scheduleTwoBlocked || deaMissing || deaUncovered || (controlled && !f.pdmp.checked)}
               onClick={() => onSave(f)}>{busy ? 'Saving…' : requestOnly ? 'Send Request' : 'Save for iPrescribe'}</button>
