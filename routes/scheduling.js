@@ -152,6 +152,22 @@ module.exports = function createSchedulingRoutes(deps) {
   // is clinical work, not the scheduling office.
   const isAvailabilityRecorder = (u) => accountTypes.hasModule(u, 'caregiverScheduling');
 
+  // WHO READS EVERYONE'S AVAILABILITY (owner, 2026-12-03): the Super Admin and
+  // a manager, and only in the Scheduling app. A care coordinator still records
+  // a phoned-in change for somebody (the recorder rule above) but no longer
+  // reads the whole team's list. Read by account type, never by module: the
+  // module grid can hand Staff Scheduling to anyone, and this is about whose
+  // personal availability a person may see, not which screen they may open.
+  const isAvailabilityViewer = (u) => !!u && (u.role === ROLES.ADMIN ||
+    ['admin', 'manager'].includes(accountTypes.accountTypeOf(u)));
+  const requireAvailabilityViewer = (req, res, next) => {
+    if (isAvailabilityViewer(req.user)) return next();
+    return res.status(403).json({
+      error: 'Only the Super Admin or a manager sees the whole team\'s availability.',
+      code: 'AVAILABILITY_VIEW_ALL_ONLY'
+    });
+  };
+
   // MIDDLEWARE, not a check inside the handler, and that is deliberate. The
   // route sweep in test/scheduling.test.js proves every /api/scheduling route
   // carries a role guard by reading the route's own signature — gating inside
@@ -459,7 +475,8 @@ module.exports = function createSchedulingRoutes(deps) {
       // now asked for by name (`scope=all`, or one `caregiverId`), and only the
       // office may ask; anyone else asking still gets their own rows only.
       const rows = await readRows('caregiver_availability');
-      const wantsAll = officeWide && (req.query.scope === 'all' || !!req.query.caregiverId);
+      // Everyone else's rows: the Super Admin and a manager only (2026-12-03).
+      const wantsAll = isAvailabilityViewer(req.user) && (req.query.scope === 'all' || !!req.query.caregiverId);
       let mine = wantsAll ? rows : rows.filter(r => r && r.caregiver_id === req.user.id);
       if (wantsAll && req.query.caregiverId) {
         mine = mine.filter(r => r.caregiver_id === String(req.query.caregiverId));
@@ -512,7 +529,7 @@ module.exports = function createSchedulingRoutes(deps) {
           leadDays: sched.AVAILABILITY_LEAD_DAYS,
           changeLeadDays: sched.AVAILABILITY_CHANGE_LEAD_DAYS
         },
-        access: { recordForOthers: isAvailabilityRecorder(req.user) },
+        access: { recordForOthers: isAvailabilityRecorder(req.user), viewAll: isAvailabilityViewer(req.user) },
         // Whether this person keeps weekly planned hours beside it (contractors).
         plannedHours: { eligible: isContractorUser(req.user) }
       });
@@ -620,7 +637,7 @@ module.exports = function createSchedulingRoutes(deps) {
 
   // The office's read, on the Availability tab: every contractor with a plan
   // for this week or the next three.
-  router.get('/api/scheduling/planned-hours/office', authenticateToken, requireAvailabilityOffice, async (req, res) => {
+  router.get('/api/scheduling/planned-hours/office', authenticateToken, requireAvailabilityViewer, async (req, res) => {
     try {
       const weeks = plannedHours.weeksFrom(todayGa());
       const users = new Map(((await getUsers()) || []).filter(Boolean).map(u => [String(u.id), u]));
@@ -2489,8 +2506,15 @@ module.exports = function createSchedulingRoutes(deps) {
       const rows = await readRows('shift_change_requests');
       // A caregiver cannot widen this with a query parameter: the filter is the
       // manager's, and passing somebody else's id still returns your own rows.
-      let mine = isScheduleManager(req.user) ? rows : rows.filter(r => r && String(r.caregiver_id) === String(req.user.id));
-      if (isScheduleManager(req.user) && req.query.status) {
+      //
+      // `mine=1` asks for your OWN requests even as a manager (owner report,
+      // 2026-12-03). My GFC's "My requests" card is personal, and without it an
+      // admin opening their own schedule saw every caregiver's requests listed
+      // as theirs. The Scheduling app's office queue asks without it.
+      const ownOnly = String(req.query.mine || '') === '1';
+      const asOffice = isScheduleManager(req.user) && !ownOnly;
+      let mine = asOffice ? rows : rows.filter(r => r && String(r.caregiver_id) === String(req.user.id));
+      if (asOffice && req.query.status) {
         mine = mine.filter(r => r && r.status === String(req.query.status));
       }
       mine = mine.slice().sort((a, b) => String(b.requested_at || '').localeCompare(String(a.requested_at || '')));

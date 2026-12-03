@@ -74,6 +74,13 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   const openShift = await call('POST', '/api/scheduling/shifts', a.token, { clientId: pat.id, start: at(3, '14'), end: at(3, '18'), requiredLicenseLevel: 'any' });
   if (openShift.status >= 300) throw new Error('open shift: ' + JSON.stringify(openShift.body));
 
+  // A time-change request Tasha made that the admin approved (the owner's
+  // screenshot, 2026-12-03): it belongs on Tasha's card, never the admin's.
+  STORE.set('shift_change_requests', [{ id: 'cr-demo', shift_id: cgId, caregiver_id: tasha.id, caregiver_name: 'Tasha Reed',
+    kind: 'time_change', status: 'approved', reason: 'Doctor appointment that morning', client_name: 'Pat Sample',
+    shift_start_at_request: at(1, '14'), shift_end_at_request: at(1, '18'), proposed_start: at(1, '15'), proposed_end: at(1, '19'),
+    requested_at: new Date().toISOString(), decided_at: new Date().toISOString(), decided_by_name: 'GFC Admin' }]);
+
   // OpenEMR is not reachable from this copy, so the clinical calendar read is
   // answered in the browser with made-up visits for the provider (id 7).
   const jordan = us2.find(x => x.email === 'jordan.ellis@example.com');
@@ -199,6 +206,11 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   if (await pg.locator('#mg-schedule').count()) {
     expect(await pg.locator('#mg-schedule .gshift').count() === 0, 'admin My Schedule shows none of the other staff\'s shifts');
     await shot('16_admin_my_schedule_own_only', '#mg-schedule');
+    await pg.locator('#mg-schedule [data-act="cal-view"][data-view="list"]').first().click().catch(() => {});
+    await pg.waitForTimeout(800);
+    const schedText = await pg.locator('#mg-schedule').innerText();
+    expect(!/Doctor appointment that morning|Tasha Reed/.test(schedText), 'admin My Schedule lists none of the other staff\'s requests');
+    await shot('19_admin_my_requests_own_only', '#mg-schedule');
     const availText = await pg.locator('#mg-availability').innerText();
     expect(!/Casey Morgan|Tasha Reed|Riley Brooks|Jordan Ellis|Field visits Tuesday/.test(availText), 'admin My GFC availability lists none of the other staff\'s submissions');
     await shot('18_admin_my_availability_own_only', '#mg-availability');
@@ -238,6 +250,25 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   await pg.locator('[data-planned-hours]').scrollIntoViewIfNeeded();
   expect(await pg.locator('[data-planned-hours] >> text=Riley Brooks').count() > 0 && await pg.locator('[data-planned-hours] >> text=Jordan Ellis').count() > 0, 'office planned hours table lists both contractors');
   await shot('09_office_planned_hours', '[data-planned-hours]');
+
+  // 4b. A care coordinator in Scheduling: records a phoned-in change, but the
+  // whole team's availability is the Super Admin's and a manager's (2026-12-03).
+  await signIn('riley.brooks@example.com', 'DemoPass!2026');
+  await pg.goto(BASE + '/scheduling'); await pg.waitForTimeout(3000);
+  await pg.locator('button:has-text("Availability")').first().click(); await pg.waitForTimeout(1500);
+  expect(await pg.locator('.card:has-text("Submitted availability")').count() === 0, 'coordinator sees no team availability list');
+  expect(await pg.locator('[data-planned-hours]').count() === 0, 'coordinator sees no team planned hours');
+  expect(await pg.locator('.card:has-text("Team availability")').count() === 1, 'coordinator is told who sees the team list');
+  expect(await pg.locator('.card:has-text("Record a change for a staff member")').count() === 1, 'coordinator can still record a phoned-in change');
+  const coText = await pg.locator('body').innerText();
+  expect(!/Field visits Tuesday|Called in: adding Mondays/.test(coText), 'no one else\'s availability anywhere on the coordinator\'s page');
+  await shot('20_coordinator_availability_tab');
+  // And Tasha still sees her own request.
+  const tl2 = await login('tasha.reed@example.com', 'DemoPass!2026');
+  const own = await call('GET', '/api/scheduling/change-requests?mine=1', tl2.token);
+  expect(own.status === 200 && own.body.requests.length === 1 && own.body.requests[0].id === 'cr-demo', 'Tasha still sees her own request');
+  const adminOwn = await call('GET', '/api/scheduling/change-requests?mine=1', a.token);
+  expect(adminOwn.status === 200 && adminOwn.body.requests.length === 0, 'admin own requests list is empty');
 
   // 5. The liaison sees what the office recorded for them.
   await signIn('casey.morgan@example.com', 'DemoPass!2026');

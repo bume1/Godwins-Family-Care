@@ -1198,7 +1198,7 @@
       return Promise.all([
         api(state, '/api/scheduling/time-logs').catch(function () { return { timeLogs: [] }; }),
         api(state, '/api/scheduling/shifts?mine=1').catch(function () { return { shifts: [] }; }),
-        api(state, '/api/scheduling/change-requests').catch(function () { return { requests: [] }; })
+        api(state, '/api/scheduling/change-requests?mine=1').catch(function () { return { requests: [] }; })
       ]).then(function (r) {
         state.timeLogs = r[0].timeLogs || [];
         state.totalHours = r[0].totalHours;
@@ -1214,7 +1214,7 @@
       api(state, '/api/scheduling/shifts/open').catch(function () { return { shifts: [] }; }),
       api(state, '/api/scheduling/availability').catch(function () { return { availability: [] }; }),
       api(state, '/api/scheduling/time-logs').catch(function () { return { timeLogs: [] }; }),
-      api(state, '/api/scheduling/change-requests').catch(function () { return { requests: [] }; })
+      api(state, '/api/scheduling/change-requests?mine=1').catch(function () { return { requests: [] }; })
     ]).then(function (r) {
       var mine = r[0].shifts || [];
       state.mine = mine;
