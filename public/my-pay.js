@@ -19,7 +19,7 @@ const { useState, useEffect } = React;
   if (document.getElementById('mypay-styles')) return;
   const el = document.createElement('style');
   el.id = 'mypay-styles';
-  el.textContent = `.mp-form select,.mp-form input[type=date],.mp-form input[type=number],.mp-form input[type=password],.mp-form input[type=email]{width:100%;background:#fff;border:1px solid var(--edge2);border-radius:11px;padding:10px 12px;font:inherit;color:var(--ink)}
+  el.textContent = `.mp-form select,.mp-form input[type=date],.mp-form input[type=number],.mp-form input[type=password],.mp-form input[type=email],.mp-form input[type=tel]{width:100%;background:#fff;border:1px solid var(--edge2);border-radius:11px;padding:10px 12px;font:inherit;color:var(--ink)}
 .mp-form .mp-check{display:flex;gap:8px;align-items:flex-start;font-weight:500;color:var(--ink);margin:10px 0}
 .mp-form .mp-check input{margin-top:3px}
 .mp-grid{display:grid;gap:10px;grid-template-columns:1fr} @media(min-width:700px){.mp-grid{grid-template-columns:1fr 1fr}}
@@ -206,15 +206,25 @@ function FormBody({ which, data, form, set }) {
       )}
       {form.method === 'remitly' && (
         <div>
-          <p className="mg-note">GFC sends your pay through Remitly. The office adds you as a recipient once, using these details.</p>
+          <p className="mg-note">GFC sends your pay through Remitly. The office adds you as a recipient once, using these details. Remitly checks them against your ID, so type them exactly as they appear there.</p>
+          <label>Full name, exactly as on your ID</label><input name="remitlyName" type="text" value={form.remitlyName || ''} onChange={e => set({ ...form, remitlyName: e.target.value })} />
           <div className="mp-grid">
             <div><label>Country you receive it in</label><input name="remitlyCountry" type="text" value={form.remitlyCountry || ''} onChange={e => set({ ...form, remitlyCountry: e.target.value })} /></div>
             <div><label>How you receive it</label><select name="remitlyDelivery" value={form.remitlyDelivery || ''} onChange={e => set({ ...form, remitlyDelivery: e.target.value })}><option value="">Choose…</option><option value="bank">Bank deposit</option><option value="mobile_wallet">Mobile wallet</option><option value="cash_pickup">Cash pickup</option></select></div>
-            {form.remitlyDelivery !== 'cash_pickup' && <div><label>{form.remitlyDelivery === 'mobile_wallet' ? 'Wallet name (for example GCash)' : 'Bank name'}</label><input name="remitlyProvider" type="text" value={form.remitlyProvider || ''} onChange={e => set({ ...form, remitlyProvider: e.target.value })} /></div>}
+          </div>
+          <label>Home address (street, building, barangay)</label><input name="remitlyAddressLine" type="text" value={form.remitlyAddressLine || ''} onChange={e => set({ ...form, remitlyAddressLine: e.target.value })} />
+          <div className="mp-grid">
+            <div><label>City</label><input name="remitlyCity" type="text" value={form.remitlyCity || ''} onChange={e => set({ ...form, remitlyCity: e.target.value })} /></div>
+            <div><label>Province or state</label><input name="remitlyRegion" type="text" value={form.remitlyRegion || ''} onChange={e => set({ ...form, remitlyRegion: e.target.value })} /></div>
+            <div><label>Postal code</label><input name="remitlyPostal" type="text" value={form.remitlyPostal || ''} onChange={e => set({ ...form, remitlyPostal: e.target.value })} /></div>
             <div><label>Mobile number, with country code</label><input name="remitlyPhone" type="tel" value={form.remitlyPhone || ''} onChange={e => set({ ...form, remitlyPhone: e.target.value })} /></div>
           </div>
-          <label>Name on your ID (if different from your profile)</label><input name="remitlyName" type="text" value={form.remitlyName || ''} onChange={e => set({ ...form, remitlyName: e.target.value })} />
-          <p className="mg-note">Do not enter account numbers here. If the office needs them to add you in Remitly, they will ask you directly.</p>
+          <div className="mp-grid">
+            {form.remitlyDelivery !== 'cash_pickup' && <div><label>{form.remitlyDelivery === 'mobile_wallet' ? 'Wallet name (for example GCash)' : 'Bank name'}</label><input name="remitlyProvider" type="text" value={form.remitlyProvider || ''} onChange={e => set({ ...form, remitlyProvider: e.target.value })} /></div>}
+            {form.remitlyDelivery === 'bank' && <div><label>Account number</label><input name="remitlyAccount" type="password" autoComplete="off" value={form.remitlyAccount || ''} onChange={e => set({ ...form, remitlyAccount: e.target.value })} /></div>}
+          </div>
+          {form.remitlyDelivery === 'bank' && <p className="mg-note">No routing number is needed. Your account number is stored encrypted; only the last four show after you save.{form.hadAccountLast4 ? ` Type it again to keep it (on file now: ending ${form.hadAccountLast4}).` : ''}</p>}
+          {form.remitlyDelivery === 'mobile_wallet' && <p className="mg-note">Remitly sends to the wallet linked to the mobile number above.</p>}
         </div>
       )}
       {form.method === 'wise' && <div><label>Wise email</label><input name="wiseEmail" type="email" value={form.wiseEmail || ''} onChange={e => set({ ...form, wiseEmail: e.target.value })} /></div>}
@@ -302,6 +312,15 @@ function FormBody({ which, data, form, set }) {
   return null;
 }
 
+// Opening How You Are Paid again keeps a Remitly setup's details, and a new one
+// starts from the address on their W-8BEN. Never the account number.
+const payPrefill = (p) => {
+  const m = p.payMethod; const w = p.w8ben && p.w8ben.permanentAddress;
+  if (m && m.method === 'remitly') { const a = m.remitlyAddress || {};
+    return { method: 'remitly', remitlyDelivery: m.remitlyDelivery || '', remitlyCountry: m.remitlyCountry || '', remitlyProvider: m.remitlyProvider || '', remitlyPhone: m.remitlyPhone || '', remitlyName: m.remitlyName || (p.w8ben && p.w8ben.name) || '',
+      remitlyAddressLine: a.line || (w && w.line) || '', remitlyCity: a.city || (w && w.city) || '', remitlyRegion: a.region || '', remitlyPostal: a.postal || '', hadAccountLast4: m.accountLast4 || null }; }
+  return w ? { remitlyName: (p.w8ben && p.w8ben.name) || '', remitlyAddressLine: w.line || '', remitlyCity: w.city || '', remitlyCountry: w.country || '' } : {};
+};
 const ROUTE = { residence: 'tax-residence', w8ben: 'w8ben', w4: 'w4', g4: 'g4', statecert: 'state-cert', i9: 'i9', ssn: 'ssn', tin: 'tin', w9: 'w9', pay: 'pay-method', taxaddress: 'tax-address', edelivery: 'e-delivery' };
 // The signed official form, filled from your answers (owner, 2026-11-13).
 const FORM_PDF = { w4: 'w4', g4: 'g4', statecert: 'state', i9: 'i9', w9: 'w9', w8ben: 'w8ben' };
@@ -437,7 +456,7 @@ function PaySetup() {
   const p = data.profile;
   // Who entered the number (2026-11-15): theirs to update either way.
   const byOffice = (src) => src === 'office' ? ', added by the office' : '';
-  const detail = (k) => k === 'ssn' && p.ssnLast4 ? `On file, ending ${p.ssnLast4}${byOffice(p.ssnSource)}` : k === 'pay' && p.payMethod ? (p.payMethod.method === 'direct_deposit' ? `${p.payMethod.bankName || 'Bank'} ••••${p.payMethod.accountLast4}` : p.payMethod.method === 'check' ? 'Paper check' : p.payMethod.method === 'remitly' ? `Remitly · ${[p.payMethod.remitlyProvider, p.payMethod.remitlyCountry].filter(Boolean).join(', ')}` : p.payMethod.method === 'intl_wire' ? 'International wire' : 'Wise') : (k === 'w9' || k === 'tin') && p.tinLast4 ? `Taxpayer ID ending ${p.tinLast4}${byOffice(p.tinSource)}` : null;
+  const detail = (k) => k === 'ssn' && p.ssnLast4 ? `On file, ending ${p.ssnLast4}${byOffice(p.ssnSource)}` : k === 'pay' && p.payMethod ? (p.payMethod.method === 'direct_deposit' ? `${p.payMethod.bankName || 'Bank'} ••••${p.payMethod.accountLast4}` : p.payMethod.method === 'check' ? 'Paper check' : p.payMethod.method === 'remitly' ? (p.payMethod.needsUpdate ? 'Remitly · add your name on ID, address and account number' : `Remitly · ${[p.payMethod.remitlyProvider, p.payMethod.accountLast4 ? `••••${p.payMethod.accountLast4}` : null, p.payMethod.remitlyCountry].filter(Boolean).join(', ')}`) : p.payMethod.method === 'intl_wire' ? 'International wire' : 'Wise') : (k === 'w9' || k === 'tin') && p.tinLast4 ? `Taxpayer ID ending ${p.tinLast4}${byOffice(p.tinSource)}` : null;
   return (
     <div className="mp-form">
       <p className="mg-note" style={{ marginTop: 0 }}>What payroll needs to pay you and send your W-2 or 1099. Your other hiring paperwork is in onboarding.</p>
@@ -455,7 +474,7 @@ function PaySetup() {
               {/* A form signed on paper and put on file by the office (2026-11-15)
                   opens as that uploaded copy. */}
               {c.done && FORM_PDF[c.key] && (c.onFileDocumentId || !(c.key === 'i9' && p.i9 && p.i9.onFile && !p.i9.section1)) && <button className="mg-btn mg-ghost mg-sm" onClick={() => { setErr(''); downloadForm(c.key, setErr); }}>{c.onFileDocumentId ? 'Open Copy' : 'Download PDF'}</button>}
-              {!c.locked && <button className="mg-btn mg-ghost mg-sm" disabled={!data.secretsStorable && (c.key === 'ssn' || c.key === 'w9' || c.key === 'tin')} onClick={() => { setOpen(open === c.key ? null : c.key); setForm(c.key === 'residence' ? { residence: p.taxResidence || '' } : c.key === 'edelivery' ? { consented: !!(p.eDelivery && p.eDelivery.consented), disclosureVersion: data.options && data.options.eDelivery && data.options.eDelivery.version } : c.key === 'taxaddress' && p.taxAddress ? { ...p.taxAddress, zip: `${p.taxAddress.zip || ''}${p.taxAddress.zip4 || ''}` } : {}); setErr(''); }}>{c.done ? 'Update' : 'Start'}</button>}
+              {!c.locked && <button className="mg-btn mg-ghost mg-sm" disabled={!data.secretsStorable && (c.key === 'ssn' || c.key === 'w9' || c.key === 'tin')} onClick={() => { setOpen(open === c.key ? null : c.key); setForm(c.key === 'residence' ? { residence: p.taxResidence || '' } : c.key === 'edelivery' ? { consented: !!(p.eDelivery && p.eDelivery.consented), disclosureVersion: data.options && data.options.eDelivery && data.options.eDelivery.version } : c.key === 'pay' ? payPrefill(p) : c.key === 'taxaddress' && p.taxAddress ? { ...p.taxAddress, zip: `${p.taxAddress.zip || ''}${p.taxAddress.zip4 || ''}` } : {}); setErr(''); }}>{c.done ? 'Update' : 'Start'}</button>}
             </div>
           </div>
           {/* The form opens right under the item clicked (owner report,

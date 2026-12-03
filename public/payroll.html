@@ -857,6 +857,26 @@ const WisePay = ({ inv, reload, setErr }) => {
 // no API: the office opens Remitly, sends the money there, then records the
 // Remitly receipt number here, which marks the invoice paid.
 const PAID_VIA = { remitly: 'Remitly', pnc: 'Direct deposit (PNC)', wire: 'Wire', check: 'Check', wise: 'Wise' };
+// What Remitly asks for to add a recipient (owner, 2026-12-02): the name as on
+// their ID, their address, and for a bank deposit the account number. No
+// routing number: Remitly does not use one for the Philippines. The full
+// account number shows only through the logged reveal, for the Super Admin.
+const RemitlyRecipient = ({ userId, t, setErr }) => {
+  const [acct, setAcct] = useState('');
+  const reveal = () => post(`/api/payroll/admin/people/${enc(userId)}/reveal`, { field: 'account' }).then(r => setAcct(r.value)).catch(e => setErr(e.message));
+  const row = (label, v) => v ? <div><span className="text-stone-500">{label}:</span> {v} <Copy text={v} /></div> : null;
+  return (
+    <div className="mt-2 grid gap-0.5 text-[12.5px]" data-remitly-recipient>
+      {t.needsUpdate && <Warn>Their Remitly details are not complete. Ask them to update How You Are Paid in My GFC → Pay Setup before you send.</Warn>}
+      {row('Full name on ID', t.remitlyName)}
+      {row('Address', REMITLY_ADDR(t.remitlyAddress))}
+      {row('Country', t.remitlyCountry)}
+      {row(t.remitlyDelivery === 'mobile_wallet' ? 'Wallet' : 'Bank', t.remitlyProvider)}
+      {t.remitlyDelivery === 'bank' && t.accountLast4 && <div><span className="text-stone-500">Account number:</span> {acct || `••••${t.accountLast4}`} {acct ? <Copy text={acct} /> : <button className="underline" onClick={reveal}>show</button>}</div>}
+      {row('Mobile', t.remitlyPhone)}
+    </div>
+  );
+};
 const RemitlyPay = ({ inv, url, reload, setErr }) => {
   const [receipt, setReceipt] = useState(''); const [method, setMethod] = useState(inv.payTo && inv.payTo.method === 'direct_deposit' ? 'pnc' : 'remitly'); const [busy, setBusy] = useState(false);
   const save = () => { const r = receipt.trim(); if (!r) { setErr(method === 'remitly' ? 'Paste the Remitly receipt number first.' : 'Paste the confirmation number first.'); return; }
@@ -869,6 +889,7 @@ const RemitlyPay = ({ inv, url, reload, setErr }) => {
         : method === 'pnc' ? <span className="text-stone-500">Send {usd(inv.totalCents)} to {inv.name} by direct deposit in the PNC app, the same way as payroll, then record the PNC receipt number here.</span>
         : <span className="text-stone-500">Send {usd(inv.totalCents)} to {inv.name}, then record the confirmation number here.</span>}
       </div>
+      {method === 'remitly' && inv.payTo && inv.payTo.method === 'remitly' && <RemitlyRecipient userId={inv.userId} t={inv.payTo} setErr={setErr} />}
       <div className="flex flex-wrap items-center gap-2 mt-2">
         <select className="inp !w-52 !py-1" value={method} onChange={e => setMethod(e.target.value)} aria-label="Paid with">
           <option value="remitly">Remitly</option><option value="pnc">Direct deposit (PNC)</option><option value="wire">Wire</option><option value="check">Check</option>
@@ -883,7 +904,8 @@ const RemitlyPay = ({ inv, url, reload, setErr }) => {
 // Super Admin approve or send back; only the Super Admin pays. An invoice may
 // be an uploaded PDF or spreadsheet with its total instead of lines.
 const REMITLY_HOW = { bank: 'bank deposit', mobile_wallet: 'mobile wallet', cash_pickup: 'cash pickup' };
-const PAY_TO = (t) => !t ? '' : t.method === 'remitly' ? `Remitly · ${REMITLY_HOW[t.remitlyDelivery] || ''}${t.remitlyProvider ? ` (${t.remitlyProvider})` : ''}${t.remitlyCountry ? `, ${t.remitlyCountry}` : ''}${t.remitlyPhone ? ` · ${t.remitlyPhone}` : ''}${t.remitlyName ? ` · ID name ${t.remitlyName}` : ''}`
+const REMITLY_ADDR = (a) => !a ? '' : [a.line, a.city, a.region, a.postal].filter(Boolean).join(', ');
+const PAY_TO = (t) => !t ? '' : t.method === 'remitly' ? `Remitly · ${REMITLY_HOW[t.remitlyDelivery] || ''}${t.remitlyProvider ? ` (${t.remitlyProvider})` : ''}${t.accountLast4 ? ` ••••${t.accountLast4}` : ''}${t.remitlyCountry ? `, ${t.remitlyCountry}` : ''}${t.remitlyPhone ? ` · ${t.remitlyPhone}` : ''}${t.remitlyName ? ` · ID name ${t.remitlyName}` : ''}${t.remitlyAddress ? ` · ${REMITLY_ADDR(t.remitlyAddress)}` : ''}${t.needsUpdate ? ' · NEEDS UPDATE in Pay Setup' : ''}`
   : t.method === 'intl_wire' ? `International wire · ${t.bankName || ''}${t.bankCountry ? `, ${t.bankCountry}` : ''} · SWIFT ${t.swift || ''} · account ••••${t.accountLast4 || ''}`
   : t.method === 'wise' ? `Wise${t.wiseEmail ? ` · ${t.wiseEmail}` : ''}` : t.method === 'direct_deposit' ? `Direct deposit · ${t.bankName || 'Bank'} ••••${t.accountLast4 || ''}` : t.method === 'check' ? 'Paper check' : 'No pay method yet';
 const Contractors = ({ data, reload }) => {

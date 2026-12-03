@@ -153,20 +153,50 @@ test('a contractor abroad with a W-8BEN is left off the 1099s and listed apart',
   assert.equal(out.nec.length, 1, 'the builder itself is unchanged; the route filters');
 });
 
-test('Remitly: contractors save delivery details with no account numbers, employees cannot pick it', async () => {
+test('Remitly: name on ID, address and (bank deposit) an account number, sealed; no routing number; employees cannot pick it', async () => {
   const h = harness();
   h.store.set('payroll_profiles', {
     ana: { ...pp.defaultProfile({ id: 'ana', role: 'user' }), workerType: '1099' },
     cg1: { ...pp.defaultProfile({ id: 'cg1', role: 'vendor' }), workerType: 'W2' }
   });
-  assert.equal(pp.normalizePayMethod({ method: 'remitly', remitlyDelivery: 'bank', remitlyCountry: 'Philippines', remitlyPhone: '+63 917 555 0101' }).code, 'REMITLY_PROVIDER');
-  assert.equal(pp.normalizePayMethod({ method: 'remitly', remitlyDelivery: 'teleport', remitlyCountry: 'Philippines' }).code, 'REMITLY_DELIVERY');
-  assert.ok(!pp.normalizePayMethod({ method: 'remitly', remitlyDelivery: 'cash_pickup', remitlyCountry: 'Egypt', remitlyPhone: '+20 100 555 0101', remitlyName: 'Test Person' }).error, 'cash pickup needs no provider');
-  let r = await h.call('ana', 'PUT', '/api/my/pay-setup/pay-method', { method: 'remitly', remitlyDelivery: 'mobile_wallet', remitlyCountry: 'Philippines', remitlyProvider: 'GCash', remitlyPhone: '+63 917 555 0101', remitlyName: 'Ana Test', account: '123456789' });
+  const base = { method: 'remitly', remitlyCountry: 'Philippines', remitlyPhone: '+63 917 555 0101', remitlyName: 'Ana Maria Test', remitlyAddressLine: '12 Mabini St, Brgy San Isidro', remitlyCity: 'Quezon City', remitlyRegion: 'Metro Manila', remitlyPostal: '1100' };
+  assert.equal(pp.normalizePayMethod({ ...base, remitlyDelivery: 'bank', remitlyAccount: '001234567890' }).code, 'REMITLY_PROVIDER');
+  assert.equal(pp.normalizePayMethod({ ...base, remitlyDelivery: 'teleport' }).code, 'REMITLY_DELIVERY');
+  assert.equal(pp.normalizePayMethod({ ...base, remitlyDelivery: 'cash_pickup', remitlyName: '' }).code, 'REMITLY_NAME', 'the name on their ID is required');
+  assert.equal(pp.normalizePayMethod({ ...base, remitlyDelivery: 'cash_pickup', remitlyAddressLine: '' }).code, 'REMITLY_ADDRESS', 'their address is required');
+  assert.equal(pp.normalizePayMethod({ ...base, remitlyDelivery: 'bank', remitlyProvider: 'BDO' }).code, 'REMITLY_ACCOUNT', 'a bank deposit needs the account number');
+  const ok = pp.normalizePayMethod({ ...base, remitlyDelivery: 'bank', remitlyProvider: 'BDO', remitlyAccount: '0012 3456 7890', routing: '021000021' });
+  assert.ok(!ok.error, JSON.stringify(ok));
+  assert.equal(ok.account, '001234567890');
+  assert.ok(!('routing' in ok) && !JSON.stringify(ok.value).includes('021000021'), 'no routing number is asked or kept');
+  assert.ok(!pp.normalizePayMethod({ ...base, remitlyDelivery: 'cash_pickup', remitlyCountry: 'Egypt' }).error, 'cash pickup needs no provider or account');
+  assert.equal(pp.normalizePayMethod({ ...base, remitlyDelivery: 'mobile_wallet', remitlyProvider: 'GCash' }).account, null, 'a wallet needs no account number');
+
+  let r = await h.call('ana', 'PUT', '/api/my/pay-setup/pay-method', { ...base, remitlyDelivery: 'bank', remitlyProvider: 'BDO', remitlyAccount: '001234567890' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.profile.payMethod.method, 'remitly');
-  assert.equal(r.body.profile.payMethod.remitlyProvider, 'GCash');
-  assert.ok(!JSON.stringify(h.store.get('payroll_profiles')).includes('123456789'), 'no account number is stored');
-  r = await h.call('cg1', 'PUT', '/api/my/pay-setup/pay-method', { method: 'remitly', remitlyDelivery: 'bank', remitlyCountry: 'Philippines', remitlyProvider: 'BDO', remitlyPhone: '+63 917 555 0101' });
+  const pub = r.body.profile.payMethod;
+  assert.equal(pub.method, 'remitly');
+  assert.equal(pub.accountLast4, '7890');
+  assert.equal(pub.remitlyName, 'Ana Maria Test');
+  assert.equal(pub.remitlyAddress.city, 'Quezon City');
+  assert.equal(pub.needsUpdate, false);
+  assert.ok(!JSON.stringify(r.body).includes('001234567890'), 'the full number never goes back to a screen');
+  const stored = h.store.get('payroll_profiles').ana.payMethod;
+  assert.ok(stored.accountEnc && !JSON.stringify(h.store.get('payroll_profiles')).includes('001234567890'), 'stored sealed, never in the clear');
+  assert.equal(require('../payrollCrypto').open(stored.accountEnc, { PAYROLL_ENCRYPTION_KEY: 'a'.repeat(64) }), '001234567890');
+  assert.ok(r.body.profile.checklist.find(c => c.key === 'pay').done);
+
+  r = await h.call('cg1', 'PUT', '/api/my/pay-setup/pay-method', { ...base, remitlyDelivery: 'bank', remitlyProvider: 'BDO', remitlyAccount: '001234567890' });
   assert.equal(r.body.code, 'REMITLY_CONTRACTORS_ONLY');
+});
+
+test('Remitly: a setup saved before the name, address and account number were asked for is flagged, and blocks approval', () => {
+  const old = { method: 'remitly', remitlyDelivery: 'bank', remitlyCountry: 'Philippines', remitlyProvider: 'BDO', remitlyPhone: '+63 917 555 0101', remitlyName: null };
+  assert.equal(pp.remitlyIncomplete(old), true);
+  assert.equal(pp.remitlyIncomplete({ ...old, remitlyName: 'A', remitlyAddress: { line: 'x', city: 'y' } }), true, 'bank deposit still needs the account');
+  assert.equal(pp.remitlyIncomplete({ ...old, remitlyName: 'A', remitlyAddress: { line: 'x', city: 'y' }, accountEnc: 'p1.x' }), false);
+  assert.equal(pp.remitlyIncomplete({ ...old, remitlyDelivery: 'mobile_wallet', remitlyName: 'A', remitlyAddress: { line: 'x', city: 'y' } }), false);
+  const p = { ...pp.defaultProfile({ id: 'm', role: 'user' }), workerType: '1099', taxResidence: 'foreign', w8ben: { name: 'M' }, payMethod: old };
+  assert.ok(pp.missingForPay(p, { asContractor: true }).some(m => /Remitly details/.test(m)));
+  assert.equal(pp.publicProfile(p).payMethod.needsUpdate, true);
 });
