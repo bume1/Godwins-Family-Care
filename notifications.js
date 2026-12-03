@@ -2308,6 +2308,58 @@ function createNotifier(deps) {
     }
   }
 
+  // ---- Mia Desk (2026-12-02) ------------------------------------------------
+  // A staff request was answered. Says THAT it was answered and links to it;
+  // never the request or the answer, which may name a patient.
+  async function miaDeskAnswered({ user, requestId, answeredByName, ctaUrl, actorId }) {
+    try {
+      if (!user || !user.email) return { notified: 0, reason: 'no email address on file' };
+      return { notified: await send({
+        type: 'mia_desk_answered', user,
+        subject: 'Your Mia Desk request has an answer',
+        headline: 'You have an answer',
+        paragraphs: [`${answeredByName || 'The office'} answered a request you sent on the Mia Desk.`,
+          'Open My GFC to read it. Reply there if you need anything else.'],
+        ctaUrl, ctaLabel: 'Open the Mia Desk',
+        relatedEntityId: `desk:${requestId}:${distinctMoment()}`, relatedEntityType: 'mia_desk_request',
+        actorId, phi: false
+      }) ? 1 : 0 };
+    } catch (e) {
+      console.error('[DESK] answer notice failed (non-fatal):', e.message);
+      return { notified: 0, reason: e.message };
+    }
+  }
+
+  // The 7 AM / 5 PM digest to the Super Admin. On a BAA-covered transport it
+  // lists each open request by its summary line (which may name a patient);
+  // otherwise it gives counts only.
+  async function miaDeskDigest({ user, summary, slot, key, ctaUrl }) {
+    try {
+      if (!user || !user.email) return { notified: 0, reason: 'no email address on file' };
+      const detail = transportAllowsDetail();
+      const s = summary || { count: 0, urgent: 0, forOwner: 0, items: [] };
+      const head = `${s.count} open request${s.count === 1 ? '' : 's'}`
+        + (s.urgent ? `, ${s.urgent} urgent` : '') + (s.forOwner ? `, ${s.forOwner} for you` : '');
+      const age = (h) => (h < 1 ? 'just now' : h < 48 ? `${h}h waiting` : `${Math.round(h / 24)}d waiting`);
+      const lines = detail
+        ? s.items.slice(0, 25).map(i => `${i.urgencyLabel} · ${i.kindLabel} for ${i.forLabel} · ${i.requesterName}: ${i.subject} (${age(i.ageHours)})`)
+        : [];
+      return { notified: await send({
+        type: 'mia_desk_digest', user,
+        subject: `Mia Desk: ${head}`,
+        headline: slot === 'am' ? 'Good morning. Here is what staff are waiting on.' : 'End of day. Here is what is still waiting.',
+        paragraphs: [`${head}.`].concat(lines.length ? lines : ['Open the Mia Desk to see them.'])
+          .concat(s.items.length > 25 && detail ? [`And ${s.items.length - 25} more in the app.`] : []),
+        ctaUrl, ctaLabel: 'Open the Mia Desk',
+        relatedEntityId: `desk-digest:${key}`, relatedEntityType: 'mia_desk_digest',
+        phi: detail
+      }) ? 1 : 0 };
+    } catch (e) {
+      console.error('[DESK] digest failed (non-fatal):', e.message);
+      return { notified: 0, reason: e.message };
+    }
+  }
+
   // ---- B12. A document was shared to the portal --------------------------
   // Sharing makes a document readable by the patient. They were never told it
   // was there, so it sat unread behind a tab.
@@ -2361,7 +2413,9 @@ function createNotifier(deps) {
     shiftCancelled, caregiverVisitCancelled, shiftClaimDeclined, coverageRequested,
     timeLogChanged, carePlanAwaitingCoSign, carePlanAwaitingProviderCoSign,
     carePlanProviderCoSigned, referralStepTaken, abnormalResultWaiting,
-    paymentReceived, clinicalEnrollmentActivated, accountAccessChanged, documentSharedToPortal
+    paymentReceived, clinicalEnrollmentActivated, accountAccessChanged, documentSharedToPortal,
+    // the Mia Desk (2026-12-02)
+    miaDeskAnswered, miaDeskDigest
   };
 }
 

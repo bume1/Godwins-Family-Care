@@ -152,6 +152,12 @@ const COLLECTION_REGISTRY = Object.freeze([
   // Video check-in links (avatarCheckins.js, 2026-12-02). Hashed tokens, but
   // each row names a patient and whether they verified, so it is PHI.
   { key: 'avatar_checkins', phi: true, owner: 'avatar-checkin 12/2026' },
+  // The Mia Desk (2026-12-02): staff requests to the owner and the office.
+  // Free text that may name a patient, so PHI.
+  { key: 'mia_desk_requests', phi: true, owner: 'mia-desk 12/2026' },
+  { key: 'mia_desk_digests', phi: false, owner: 'mia-desk 12/2026', note: 'which 7 AM / 5 PM digest slots have gone (date:slot keys only)' },
+  { key: 'mia_desk_settings', phi: false, owner: 'mia-desk 12/2026', note: 'the Nuance API key, encrypted, plus its last 4 and who connected it' },
+  { key: 'mia_memory', phi: true, owner: 'mia-desk 12/2026', note: "what Mia remembers about each staff member (topics asked, notes on what they learned); patient-looking notes are refused, but held as PHI to be safe" },
   { key: 'caregiver_documents', phi: false, owner: '6+', note: 'employment paperwork (timesheets, certs) — pointers only, bytes in Drive' },
   // The caregiver welcome packet: their profile answers, their signature, and
   // the office's own onboarding checklist. NOT patient PHI — it is employment

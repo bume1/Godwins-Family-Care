@@ -880,12 +880,292 @@ function ManageAnnouncements({ onChanged }) {
   );
 }
 
+
+// ---- The Mia Desk (owner, 2026-12-02) ------------------------------------------
+// Staff send a question, an approval, a blocker or an FYI to Dr. Ume or the
+// office, and the answer comes back here. The admin team works the queue on
+// the same screen. Urgent requests text Dr. Ume; nothing in that text or in
+// any email carries the words typed here.
+const DESK_PILL = { open: 'mg-wait', answered: 'mg-ok', done: '' };
+function DeskThread({ r, canAnswer, isMine, onChanged }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const go = async (status) => {
+    setBusy(true); setErr('');
+    try { await call(`/api/my/desk/${r.id}/reply`, { method: 'POST', body: { text, status } }); setText(''); onChanged(); }
+    catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  return (
+    <div style={{ borderTop: '1px solid var(--edge)', paddingTop: 10, marginTop: 8 }}>
+      {r.details && <p style={{ whiteSpace: 'pre-wrap', margin: '0 0 8px' }}>{r.details}</p>}
+      {r.replies.map((x, i) => (
+        <div key={i} className="mg-note" style={{ background: x.fromOffice ? '#e7f4ee' : 'var(--wash)' }}>
+          <small><b>{x.byName}</b> · {fmtTime(x.at)}</small>
+          <p style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0' }}>{x.text}</p>
+        </div>
+      ))}
+      {err && <div className="mg-err">{err}</div>}
+      {r.status !== 'done' && (
+        <div>
+          <textarea rows={3} value={text} onChange={e => setText(e.target.value)} placeholder={canAnswer && !isMine ? 'Your answer' : 'Add a reply'}
+            style={{ width: '100%', fontFamily: 'inherit', fontSize: 15, padding: 10, borderRadius: 10, border: '1px solid var(--edge2)', margin: '6px 0' }} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="mg-btn mg-sm" disabled={busy || !text.trim()} onClick={() => go(null)}>{canAnswer && !isMine ? 'Send Answer' : 'Send Reply'}</button>
+            <button className="mg-btn mg-sm mg-ghost" disabled={busy} onClick={() => go('done')}>Mark Done</button>
+          </div>
+        </div>
+      )}
+      {r.status === 'done' && <button className="mg-btn mg-sm mg-ghost" disabled={busy} onClick={() => go('open')}>Reopen</button>}
+    </div>
+  );
+}
+function DeskRow({ r, canAnswer, isMine, onChanged, showWho }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mg-row" style={{ display: 'block' }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
+        <div className="mg-grow">
+          <b>{r.subject}</b>
+          <small>{r.source === 'mia' ? 'Via Mia · ' : ''}{r.kindLabel} for {r.forLabel}{showWho ? ` · from ${r.requesterName}` : ''} · {fmtTime(r.createdAt)}{r.replies.length ? ` · ${r.replies.length} repl${r.replies.length === 1 ? 'y' : 'ies'}` : ''}</small>
+        </div>
+        {r.urgency === 'urgent' && r.status !== 'done' && <span className="mg-pill mg-bad">Urgent</span>}
+        <span className={`mg-pill ${DESK_PILL[r.status] || ''}`}>{r.statusLabel}</span>
+      </div>
+      {open && <DeskThread r={r} canAnswer={canAnswer} isMine={isMine} onChanged={onChanged} />}
+    </div>
+  );
+}
+
+// Mia on video (Nuance Labs). Shown only when the server has a Nuance key.
+// The SDK is vendored (public/vendor) and loaded on the first tap, so no one
+// else pays for it. Mia hands a request to this page through send_to_desk,
+// and the page posts it to the desk exactly as a typed request.
+const NUANCE_SDK = '/vendor/nuance-js-sdk-0.42.0.js';
+const loadNuance = () => new Promise((resolve, reject) => {
+  if (window.NuanceSDK) return resolve(window.NuanceSDK);
+  const el = document.createElement('script');
+  el.src = NUANCE_SDK; el.async = true;
+  el.onload = () => (window.NuanceSDK ? resolve(window.NuanceSDK) : reject(new Error('Mia could not load.')));
+  el.onerror = () => reject(new Error('Mia could not load.'));
+  document.head.appendChild(el);
+});
+const MIA_END = { end_call: 'Mia ended the call.', content: 'The call ended because something in it broke Nuance\'s use policy.', age_check: 'The call ended.', time_limit: 'The call reached its time limit.' };
+function MiaCall({ onSent }) {
+  const [state, setState] = useState('idle');
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState('');
+  const [camOn, setCamOn] = useState(false);
+  const conv = React.useRef(null);
+  const videoRef = React.useRef(null);
+  const audioRef = React.useRef(null);
+  useEffect(() => () => { if (conv.current) conv.current.disconnect().catch(() => {}); }, []);
+  const start = async () => {
+    setErr(''); setNote(''); setState('connecting');
+    try {
+      const sdk = await loadNuance();
+      const c = sdk.createNuanceConversation({
+        token: async () => (await call('/api/my/desk/mia/session', { method: 'POST' })).token,
+        mediaDevices: { cameraEnabled: false },
+        maxSessionSeconds: 900
+      });
+      conv.current = c;
+      c.onChange((e) => {
+        if (e.type === 'tracks-changed') {
+          if (c.avatar.videoTrack && videoRef.current) c.avatar.videoTrack.attach(videoRef.current);
+          if (c.avatar.audioTrack && audioRef.current) c.avatar.audioTrack.attach(audioRef.current);
+        }
+        if (e.type === 'avatar-preparing') setNote('Mia is getting ready. This can take up to half a minute.');
+        if (e.type === 'avatar-presented') {
+          setState('live'); setNote('');
+          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant. Ask them to tap Turn Camera On so you can see them, as long as no patient or family member is in view. Then ask whether they want to learn how something works at GFC, or need something from Dr. Ume or the office. If you remember earlier calls with them, offer to pick up where you left off.' } }).catch(() => {});
+        }
+        if (e.type === 'session-ended') { setCamOn(false); setState('idle'); conv.current = null; setNote(MIA_END[e.reason] || 'The call ended.'); }
+      });
+      c.onToolCall(async (tc) => {
+        const a = tc.arguments || {};
+        // Her library of GFC's approved documents. The server already took the
+        // phone numbers and long digit runs out of the passages.
+        if (tc.name === 'look_up_gfc') {
+          try {
+            const out = await call(`/api/my/desk/mia/knowledge?q=${encodeURIComponent(String(a.question || '').slice(0, 300))}`);
+            return c.sendToolResult(tc.callId, { found: !!out.found, passages: out.passages || [] });
+          } catch (e) {
+            return c.sendToolResult(tc.callId, { error: { message: 'The documents could not be read right now.' } });
+          }
+        }
+        if (tc.name === 'remember_for_next_time') {
+          try {
+            await call('/api/my/desk/mia/memory', { method: 'POST', body: { topic: a.topic, note: a.note || '' } });
+            return c.sendToolResult(tc.callId, { ok: true });
+          } catch (e) {
+            return c.sendToolResult(tc.callId, { ok: false, reason: 'Not saved. Notes are about what was learned, never a patient.' });
+          }
+        }
+        if (tc.name !== 'send_to_desk') return c.sendToolResult(tc.callId, { error: { message: 'That is not something this desk can do.' } });
+        try {
+          const out = await call('/api/my/desk', { method: 'POST', body: { kind: a.kind, forWhom: a.for_whom, urgency: a.urgency, subject: a.summary, details: a.details || '', source: 'mia' } });
+          onSent && onSent();
+          // No numbers or ids go back: Nuance ends a call on a phone number in a result.
+          await c.sendToolResult(tc.callId, { ok: true, sent_to: out.request.forLabel, urgent_text_sent: !!out.alerted });
+        } catch (e) {
+          await c.sendToolResult(tc.callId, { error: { message: e.message || 'The desk did not take it.' } });
+        }
+      });
+      await c.connect();
+    } catch (e) {
+      setState('idle'); conv.current = null;
+      setErr(e && e.code === 'MIA_NOT_CONFIGURED' ? 'Mia is not switched on yet.' : (e && e.message) || 'Mia could not start. Type your request below instead.');
+    }
+  };
+  // The camera starts off and Mia asks for it (owner, 2026-12-02), so nobody is
+  // on camera by surprise, for example in a patient's home.
+  const toggleCamera = async () => {
+    const c = conv.current; if (!c) return;
+    try { if (camOn) await c.user.disableVideo(); else await c.user.enableVideo(); setCamOn(!camOn); }
+    catch (e) { setErr(camOn ? 'The camera did not turn off.' : 'The camera did not turn on. Check that the browser may use it.'); }
+  };
+  const stop = async () => { setCamOn(false); if (conv.current) { try { await conv.current.disconnect(); } catch (e) { /* already gone */ } } conv.current = null; setState('idle'); };
+  return (
+    <div>
+      {/* The video frame is always on screen (owner, 2026-12-02: staff should see
+          Mia when they open the link, not a form). Idle, it shows the button. */}
+      <div style={{ position: 'relative', background: '#0b2530', borderRadius: 14, overflow: 'hidden', maxWidth: 560, aspectRatio: '4 / 3', margin: '10px 0' }}>
+        <video ref={videoRef} autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover', display: state === 'live' ? 'block' : 'none' }} />
+        <audio ref={audioRef} autoPlay />
+        {state !== 'live' && (
+          <div data-mia-idle style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#f3ead8', textAlign: 'center', padding: 20 }}>
+            <i className="ti ti-user-circle" style={{ fontSize: 72, opacity: .85 }} />
+            <div style={{ fontSize: 18, fontWeight: 600 }}>{state === 'connecting' ? 'Connecting to Mia…' : 'Mia is ready when you are'}</div>
+            {state === 'idle' && <button className="mg-btn" onClick={start} style={{ background: '#c9a24a', color: '#0b2530', fontSize: 16, padding: '12px 22px' }}><i className="ti ti-video" />Talk to Mia</button>}
+          </div>
+        )}
+      </div>
+      <p className="mg-note" style={{ maxWidth: 560 }}>Mia is an AI assistant. Refer to a patient by their code in the app only, never by name or health details.</p>
+      {note && <p className="mg-note">{note}</p>}
+      {err && <div className="mg-err">{err}</div>}
+      {state === 'live' && <button className="mg-btn mg-ghost" style={{ marginRight: 8 }} onClick={toggleCamera}><i className={'ti ' + (camOn ? 'ti-video-off' : 'ti-video')} />{camOn ? 'Turn Camera Off' : 'Turn Camera On'}</button>}
+      {state !== 'idle' && <button className="mg-btn mg-warn" onClick={stop} disabled={state === 'ending'}><i className="ti ti-phone-off" />{state === 'connecting' ? 'Cancel' : 'Hang Up'}</button>}
+    </div>
+  );
+}
+// Super Admin only: connect Mia by pasting the Nuance API key. The server
+// checks it with Nuance first and stores it encrypted; the key never comes
+// back to the page, only its last four characters.
+function MiaConnect({ c, onChanged }) {
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async (body) => {
+    setBusy(true); setErr('');
+    try { await call('/api/my/desk/mia/connection', { method: 'PUT', body }); setKey(''); onChanged(); }
+    catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  if (c.connected) {
+    return (
+      <p className="mg-note" style={{ marginTop: 10 }}>
+        Mia is connected{c.source === 'app' && c.keyLast4 ? ` (Nuance key ending ${c.keyLast4})` : ' (key set on the server)'}.
+        {c.source === 'app' && <> <button className="mg-btn mg-warn" disabled={busy} onClick={() => { if (window.confirm('Disconnect Mia? Staff will only be able to type requests.')) save({ disconnect: true }); }}>Disconnect</button></>}
+        {err && <span className="mg-err" style={{ display: 'block' }}>{err}</span>}
+      </p>
+    );
+  }
+  return (
+    <Section title="Connect Mia" sub="Paste the API key from platform.nuancelabs.ai. The app checks it with Nuance and stores it encrypted. Only Super Admins see this.">
+      {err && <div className="mg-err">{err}</div>}
+      {!c.canSave && <p className="mg-note">The app cannot store secrets yet, so the key has to be set on the server instead.</p>}
+      <input type="password" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} placeholder="nk_…"
+        style={{ fontFamily: 'inherit', fontSize: 15, padding: '9px 10px', borderRadius: 10, border: '1px solid var(--edge2)', width: '100%', boxSizing: 'border-box' }} />
+      <button className="mg-btn" style={{ marginTop: 10 }} disabled={busy || !key.trim() || !c.canSave} onClick={() => save({ key: key.trim() })}>{busy ? 'Checking with Nuance…' : 'Connect Mia'}</button>
+    </Section>
+  );
+}
+
+function MiaDesk({ profile }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
+  const [busy, setBusy] = useState(false);
+  const blank = { kind: 'question', forWhom: 'owner', urgency: 'today', subject: '', details: '' };
+  const [f, setF] = useState(blank);
+  const load = useCallback(() => call('/api/my/desk').then(setD).catch(e => setErr(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const send = async () => {
+    setBusy(true); setErr(''); setOk('');
+    try {
+      const out = await call('/api/my/desk', { method: 'POST', body: f });
+      setF(blank);
+      setOk(f.urgency === 'urgent'
+        ? (out.alerted ? 'Sent. Dr. Ume was texted that an urgent request is waiting.' : 'Sent, and marked urgent. The text alert did not go out, so it will be in the next digest.')
+        : 'Sent. You will get an email when there is an answer.');
+      load();
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  if (!d) return <Section>{err ? <div className="mg-err">{err}</div> : <p className="mg-note">Loading…</p>}</Section>;
+  const o = d.options;
+  const sel = (key, map) => (
+    <select value={f[key]} onChange={e => setF({ ...f, [key]: e.target.value })}
+      style={{ fontFamily: 'inherit', fontSize: 15, padding: '9px 10px', borderRadius: 10, border: '1px solid var(--edge2)', background: '#fff', width: '100%' }}>
+      {Object.entries(map).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+    </select>
+  );
+  const lab = { display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--mut)', margin: '8px 0 4px' };
+  const myOpen = d.mine.filter(r => r.status !== 'done');
+  const myDone = d.mine.filter(r => r.status === 'done');
+  return (
+    <div>
+      {err && <div className="mg-err">{err}</div>}
+      {/* Mia's face comes first (owner, 2026-12-02); typing stays as the backup. */}
+      {d.mia && d.mia.connection && !d.mia.connection.connected && <MiaConnect c={d.mia.connection} onChanged={load} />}
+      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need from Dr. Ume or the office. Mia sends it to the desk, the same as typing it."><MiaCall onSent={load} />{d.mia.connection && <MiaConnect c={d.mia.connection} onChanged={load} />}</Section>}
+      {d.canAnswer && d.inbox && (
+        <Section title={`Waiting on the Office (${d.inbox.open.length})`} sub="Every request still waiting on an answer, most urgent first, then the one waiting longest. Answer here and the person is emailed that an answer is waiting.">
+          {d.inbox.open.length ? d.inbox.open.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={String(r.requesterId) === String(profile.id)} onChanged={load} showWho />)
+            : <p className="mg-note">Nothing is waiting. Every request has been answered.</p>}
+          {d.inbox.answered.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--navy)' }}>Answered, waiting on the person who asked ({d.inbox.answered.length})</summary>
+            {d.inbox.answered.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={String(r.requesterId) === String(profile.id)} onChanged={load} showWho />)}</details>}
+          {d.inbox.done.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--navy)' }}>Recently done ({d.inbox.done.length})</summary>
+            {d.inbox.done.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={false} onChanged={load} showWho />)}</details>}
+        </Section>
+      )}
+      <Section title={d.mia && d.mia.available ? 'Or Type a Request' : 'Send a Request'} sub="A quick way to get an answer, an approval or help from Dr. Ume or the office, without waiting to catch someone.">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
+          <label><span style={lab}>What is it</span>{sel('kind', o.kinds)}</label>
+          <label><span style={lab}>For</span>{sel('forWhom', o.for)}</label>
+          <label><span style={lab}>How soon</span>{sel('urgency', o.urgency)}</label>
+        </div>
+        <label><span style={lab}>In a few words</span>
+          <input value={f.subject} maxLength={140} onChange={e => setF({ ...f, subject: e.target.value })} placeholder="For example: Approve Friday's supply order"
+            style={{ width: '100%', fontFamily: 'inherit', fontSize: 15, padding: 10, borderRadius: 10, border: '1px solid var(--edge2)' }} /></label>
+        <label><span style={lab}>Details (optional)</span>
+          <textarea rows={4} value={f.details} onChange={e => setF({ ...f, details: e.target.value })}
+            style={{ width: '100%', fontFamily: 'inherit', fontSize: 15, padding: 10, borderRadius: 10, border: '1px solid var(--edge2)' }} /></label>
+        {f.urgency === 'urgent' && <p className="mg-note">Urgent texts Dr. Ume right away. Use it when work is stopped until you hear back.</p>}
+        {ok && <p className="mg-note" style={{ background: '#e7f4ee', color: 'var(--green)' }}>{ok}</p>}
+        <div style={{ marginTop: 10 }}><button className="mg-btn" disabled={busy || f.subject.trim().length < 3} onClick={send}><i className="ti ti-send" />Send Request</button></div>
+      </Section>
+      <Section title="My Requests" sub="What you sent and the answers. Open one to reply or mark it done.">
+        {myOpen.length ? myOpen.map(r => <DeskRow key={r.id} r={r} canAnswer={d.canAnswer} isMine onChanged={load} />)
+          : <p className="mg-note">You have nothing waiting.</p>}
+        {myDone.length > 0 && <details style={{ marginTop: 10 }}><summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--navy)' }}>Done ({myDone.length})</summary>
+          {myDone.map(r => <DeskRow key={r.id} r={r} canAnswer={d.canAnswer} isMine onChanged={load} />)}</details>}
+      </Section>
+    </div>
+  );
+}
+
 // ---- What every staff member has ---------------------------------------------------
 const STAFF_SECTIONS = [
   // The staff welcome packet (owner, 2026-11-09): not for caregivers, whose
   // welcome packet is in the caregiver app.
   { id: 'welcome', label: 'Welcome Packet', icon: 'ti-confetti', short: 'Welcome', notCaregiver: true, subtitle: 'How to reach you, your emergency contact, your availability, and how you like to learn.' },
   // Caregivers read announcements in their Feed, so the section is not theirs.
+  // The Mia Desk (owner, 2026-12-02). Not for caregivers yet: their app has its
+  // own tab list, and the desk joins it as its own step.
+  { id: 'desk', label: 'Mia Desk', icon: 'ti-message-chatbot', short: 'Mia', notCaregiver: true, subtitle: 'Get an answer, an approval or help from Dr. Ume or the office.' },
   { id: 'announcements', label: 'Announcements', icon: 'ti-speakerphone', short: 'News', notCaregiver: true, subtitle: 'News and app updates from the office.' },
   { id: 'onboarding', label: 'Onboarding', icon: 'ti-route', subtitle: 'Your checklist, uploads and training.' },
   { id: 'documents', label: 'My Documents', icon: 'ti-file-text', short: 'Documents', subtitle: 'What you signed, and every file on record for you.' },
@@ -955,6 +1235,7 @@ function useStaffData() {
 function StaffTiles({ data, go, only, extra }) {
   const { docs, signed, policies, folders, stubs } = data;
   const all = [
+    { id: 'desk', el: <Tile key="desk" icon="ti-message-chatbot" title="Mia Desk" sub="Ask Dr. Ume or the office" onClick={() => go('desk')} /> },
     { id: 'onboarding', el: <Tile key="onboarding" icon="ti-route" title="Onboarding" sub="Your checklist and training" onClick={() => go('onboarding')} /> },
     { id: 'documents', el: <Tile key="documents" icon="ti-file-text" title="My Documents" sub={docs && signed ? `${signed.length} signed · ${docs.length} on file` : 'What you signed and sent'} onClick={() => go('documents')} /> },
     { id: 'policies', el: <Tile key="policies" icon="ti-book" title="Policies" sub={policies && policies.some(p => p.signed && !p.signed.current) ? 'A policy was updated' : 'The current version of each policy'} onClick={() => go('policies')} /> },
@@ -974,6 +1255,7 @@ function StaffTiles({ data, go, only, extra }) {
 function StaffView({ view, data }) {
   const { profile, onboarding, docs, signed, policies, stubs, folders, hours, setErr, loadFolders } = data;
   if (view === 'onboarding') return <Section><OnboardingSummary onboarding={onboarding} /></Section>;
+  if (view === 'desk' && !profile.isCaregiver) return <MiaDesk profile={profile} />;
   if (view === 'welcome' && !profile.isCaregiver) {
     const UI = window.GFCWelcomePacketUI;
     return <Section>{UI ? <UI.StaffWelcomePacket onDone={() => { if (data.reloadProfile) data.reloadProfile(); }} /> : <p className="mg-note">Loading…</p>}</Section>;
