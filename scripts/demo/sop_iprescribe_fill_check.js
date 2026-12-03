@@ -81,7 +81,9 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     pg.on('pageerror', e => { problems.push('PAGEERR ' + e.message); console.log('PAGEERR', e.message); });
     pg.on('dialog', d => d.accept());
   };
-  const shot = async (name, loc) => { await pg.waitForTimeout(700); await (loc || pg).screenshot({ path: path.join(OUT, `${name}.png`) }); console.log('SHOT', name); };
+  // The demo has no OpenEMR, so hide its setup banner; it is not part of this workflow.
+  const hideSetupBanner = () => pg.evaluate(() => { for (const b of document.querySelectorAll('b')) if (/^OpenEMR is not configured/.test(b.textContent)) { const w = b.closest('div.bg-amber-50'); if (w) w.style.display = 'none'; } });
+  const shot = async (name, loc) => { await pg.waitForTimeout(700); await hideSetupBanner(); await (loc || pg).screenshot({ path: path.join(OUT, `${name}.png`) }); console.log('SHOT', name); };
   const signIn = async (email, w, h) => {
     await fresh(w, h);
     await pg.goto(BASE + '/login'); await pg.fill('input[autocomplete=username]', email); await pg.fill('input[type=password]', 'DemoPass!2026'); await pg.click('button[type=submit]'); await pg.waitForTimeout(2500);
