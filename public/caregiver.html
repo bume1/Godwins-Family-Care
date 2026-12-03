@@ -2195,7 +2195,7 @@ const App = () => {
       api('/api/caregiver/visit-logs').catch(() => ({ visitLogs: [] })),
       api('/api/caregiver/escalations').catch(() => ({ escalations: [] })),
       api('/api/caregiver/feed').catch(() => ({ items: [] })),
-      api('/api/scheduling/shifts').catch(() => ({ shifts: [] }))
+      api('/api/scheduling/shifts?mine=1').catch(() => ({ shifts: [] }))
     ]);
     setClients(c.clients || []);
     setVisitLogs(v.visitLogs || []);

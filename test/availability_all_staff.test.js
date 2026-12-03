@@ -170,7 +170,7 @@ test('My GFC → My Schedule: the calendar on top, availability beneath, clinica
   assert.ok(cal > 0 && av > cal, 'the schedule calendar sits above the availability form');
   assert.match(src, /label: 'My Schedule'/);
   assert.match(src, /onlyTabs: \['schedule', 'offers'\], loadVisits/);
-  assert.match(src, /profile\.isClinician\) \? async/, 'only a clinician gets a visit loader');
+  assert.match(src, /ownVisits = !!\(profile && profile.isClinician/, 'only a clinician gets a visit loader');
   assert.match(src, /\/api\/clinical\/appointments\?/);
   // Shifts moved out of Hours & Pay; the plain clock stays there.
   const comp = read('public/components/caregiver-schedule.js');
@@ -189,4 +189,32 @@ test('the office has a team calendar: shifts and each clinician\'s visits, one r
   assert.match(page, /api\(`\/api\/clinical\/appointments\?from=\$\{weekStart\}&to=\$\{weekEnd\}`\)/);
   assert.match(page, /EMR_NOT_CONNECTED/, 'a failed visit read is said, never an empty week');
   assert.ok(!/TEAM_ON = \[[^\]]*'cancelled'/.test(page), 'a cancelled shift is not "on"');
+});
+
+test('mine=1: a schedule manager reads only their OWN shifts on a personal calendar (owner, 2026-12-03)', async () => {
+  const { app, db } = harness();
+  await db.set('shifts', [
+    { id: 's1', caregiver_id: 'cg', status: 'confirmed', start: plus(1) + 'T14:00:00.000Z', end: plus(1) + 'T18:00:00.000Z', client_id: 'cl' },
+    { id: 's2', caregiver_id: 'li', status: 'assigned', start: plus(2) + 'T14:00:00.000Z', end: plus(2) + 'T18:00:00.000Z', staff_role: 'liaison' },
+    { id: 's3', caregiver_id: null, status: 'open', start: plus(3) + 'T14:00:00.000Z', end: plus(3) + 'T18:00:00.000Z', client_id: 'cl' },
+    { id: 's4', caregiver_id: 'adm', status: 'cancelled', start: plus(4) + 'T14:00:00.000Z', end: plus(4) + 'T18:00:00.000Z', staff_role: 'office' }
+  ]);
+  const board = await call(app, 'GET', '/api/scheduling/shifts', 'adm');
+  assert.equal(board.body.shifts.length, 4, 'the office board still reads every shift');
+  const own = await call(app, 'GET', '/api/scheduling/shifts?mine=1', 'adm');
+  assert.deepEqual(own.body.shifts.map(s => s.id), [], 'an admin with nothing assigned sees nothing on My Schedule');
+  const cg = await call(app, 'GET', '/api/scheduling/shifts?mine=1', 'cg');
+  assert.deepEqual(cg.body.shifts.map(s => s.id), ['s1']);
+  const li = await call(app, 'GET', '/api/scheduling/shifts?mine=1', 'li');
+  assert.deepEqual(li.body.shifts.map(s => s.id), ['s2']);
+});
+
+test('every personal calendar asks for mine=1, and My Schedule drops the open pool', () => {
+  const comp = read('public/components/caregiver-schedule.js');
+  assert.ok(!/api\(state, '\/api\/scheduling\/shifts'\)/.test(comp), 'the component never reads the whole board');
+  const cal = comp.slice(comp.indexOf('function calEntries'), comp.indexOf('function dayKey'));
+  assert.ok(!/state\.open/.test(cal), 'the calendar never draws the open pool');
+  assert.ok(!/api\('\/api\/scheduling\/shifts'\)/.test(read('public/caregiver.html')), 'caregiver app home reads only its own shifts');
+  const my = read('public/my-gfc.js');
+  assert.match(my, /profile\.visitProviderId \|\| !profile\.isAdmin/, 'an unmapped admin never loads the whole practice calendar');
 });

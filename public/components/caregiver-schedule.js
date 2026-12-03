@@ -401,17 +401,14 @@
   // server already leaves them out of a caregiver's list; this is the second
   // lock, so a cancelled row that somehow arrives still never renders.
   //
-  // `open` is the open pool as the server filtered it for this caregiver, and
-  // only the shifts they can actually claim. One their licence does not cover
-  // stays greyed on the Open shifts tab with its reason; on a calendar it
-  // would only read as work they could pick up.
+  // The open pool is NOT here either (owner, 2026-12-03): the calendar shows
+  // only this person's own shifts. Open work lives on the Open shifts tab.
   var CAL_KINDS = [
     { id: 'confirmed', label: 'Confirmed' },
     { id: 'in_progress', label: 'In progress' },
     { id: 'completed', label: 'Completed' },
     { id: 'offered', label: 'Offered to you' },
     { id: 'claimed', label: 'Claimed, awaiting approval' },
-    { id: 'open', label: 'Open, you can claim' },
     { id: 'visit', label: 'Clinical visit' }
   ];
   // The kinds this person can actually have. A caregiver has no clinical
@@ -419,24 +416,21 @@
   function calKinds(state) {
     return CAL_KINDS.filter(function (k) { return k.id !== 'visit' || state.withVisits; });
   }
-  function calKind(s, fromPool) {
+  function calKind(s) {
     if (!s || s.status === 'cancelled') return null;
-    if (fromPool) return s.status === 'open' && s.claimable !== false ? 'open' : null;
     if (s.status === 'assigned') return 'offered';
     if (s.status === 'claimed' || s.status === 'confirmed' || s.status === 'in_progress' || s.status === 'completed') return s.status;
     return null;
   }
   function calEntries(state) {
     var out = [];
-    var seen = {};
-    (state.mine || []).forEach(function (s) {
-      var k = calKind(s, false);
-      if (k) { out.push({ shift: s, kind: k }); seen[s.id] = true; }
+        (state.mine || []).forEach(function (s) {
+      var k = calKind(s);
+      if (k) out.push({ shift: s, kind: k });
     });
-    (state.open || []).forEach(function (s) {
-      var k = calKind(s, true);
-      if (k && !seen[s.id]) out.push({ shift: s, kind: k });
-    });
+    // The calendar is the person's OWN schedule (owner, 2026-12-03): only
+    // shifts assigned to them, offered to them, or claimed by them. Open
+    // shifts stay on the Open shifts tab, never on the calendar.
     if (state.withVisits) (state.visits || []).forEach(function (v) { out.push({ shift: v, kind: 'visit' }); });
     return out;
   }
@@ -1203,7 +1197,7 @@
     if (state.staffOnly) {
       return Promise.all([
         api(state, '/api/scheduling/time-logs').catch(function () { return { timeLogs: [] }; }),
-        api(state, '/api/scheduling/shifts').catch(function () { return { shifts: [] }; }),
+        api(state, '/api/scheduling/shifts?mine=1').catch(function () { return { shifts: [] }; }),
         api(state, '/api/scheduling/change-requests').catch(function () { return { requests: [] }; })
       ]).then(function (r) {
         state.timeLogs = r[0].timeLogs || [];
@@ -1216,7 +1210,7 @@
       });
     }
     return Promise.all([
-      api(state, '/api/scheduling/shifts').catch(function () { return { shifts: [] }; }),
+      api(state, '/api/scheduling/shifts?mine=1').catch(function () { return { shifts: [] }; }),
       api(state, '/api/scheduling/shifts/open').catch(function () { return { shifts: [] }; }),
       api(state, '/api/scheduling/availability').catch(function () { return { availability: [] }; }),
       api(state, '/api/scheduling/time-logs').catch(function () { return { timeLogs: [] }; }),
