@@ -199,6 +199,9 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   if (await pg.locator('#mg-schedule').count()) {
     expect(await pg.locator('#mg-schedule .gshift').count() === 0, 'admin My Schedule shows none of the other staff\'s shifts');
     await shot('16_admin_my_schedule_own_only', '#mg-schedule');
+    const availText = await pg.locator('#mg-availability').innerText();
+    expect(!/Casey Morgan|Tasha Reed|Riley Brooks|Jordan Ellis|Field visits Tuesday/.test(availText), 'admin My GFC availability lists none of the other staff\'s submissions');
+    await shot('18_admin_my_availability_own_only', '#mg-availability');
   } else expect(false, 'admin has a My Schedule calendar');
   await pg.goto(BASE + '/scheduling'); await pg.waitForTimeout(3000);
   await pg.locator('button.tab:has-text("Team calendar")').click(); await pg.waitForTimeout(2000);

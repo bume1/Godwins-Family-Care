@@ -218,3 +218,17 @@ test('every personal calendar asks for mine=1, and My Schedule drops the open po
   const my = read('public/my-gfc.js');
   assert.match(my, /profile\.visitProviderId \|\| !profile\.isAdmin/, 'an unmapped admin never loads the whole practice calendar');
 });
+
+test('My GFC availability is own-only for everyone, the admin included; the office list asks by name (owner, 2026-12-03)', async () => {
+  const { app } = harness();
+  assert.equal((await call(app, 'POST', '/api/scheduling/availability', 'cg', AVAIL)).status < 300, true);
+  assert.equal((await call(app, 'POST', '/api/scheduling/availability', 'li', AVAIL)).status < 300, true);
+  const admOwn = await call(app, 'GET', '/api/scheduling/availability', 'adm');
+  assert.deepEqual(admOwn.body.availability, [], 'an admin\'s own card shows nobody else\'s rows');
+  const cgOwn = await call(app, 'GET', '/api/scheduling/availability', 'cg');
+  assert.deepEqual(cgOwn.body.availability.map(r => r.caregiverId || r.caregiver_id), ['cg']);
+  const office = await call(app, 'GET', '/api/scheduling/availability?scope=all', 'adm');
+  assert.equal(office.body.availability.length, 2, 'the office list still sees everyone');
+  const cgAll = await call(app, 'GET', '/api/scheduling/availability?scope=all', 'cg');
+  assert.equal(cgAll.body.availability.length, 1, 'a caregiver asking for all still gets only their own');
+});
