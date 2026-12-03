@@ -4,7 +4,7 @@ Owner: "When an account is deactivated for a patient or client, it should hide t
 
 ## The rule (`deactivated.js`)
 - Deactivated means `accountStatus === 'inactive'`, for staff, patients and family contacts alike.
-- Only an active Super Admin (`role: 'admin'`) is sent deactivated people, and only on the three lists below, where the page shows them in a collapsed "Deactivated" section at the bottom.
+- Only an active Super Admin or Manager (owner chose "Super Admin and Managers", Dec 3 2026; a care coordinator does not count) (`role: 'admin'`) is sent deactivated people, and only on the three lists below, where the page shows them in a collapsed "Deactivated" section at the bottom.
 - Every picker, directory and search leaves them out, for the Super Admin too.
 
 ## Lists

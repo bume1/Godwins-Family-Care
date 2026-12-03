@@ -32,6 +32,7 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     ['Jordan Ellis', 'jordan.ellis@example.com', 'provider', true],
     ['Riley Brooks', 'riley.brooks@example.com', 'manager', true],
     ['Tasha Reed', 'tasha.reed@example.com', 'caregiver', true],
+    ['Casey Ward', 'casey.ward@example.com', 'coordinator', true],
     ['Sam Porter', 'sam.porter@example.com', 'rn', false],
     ['Morgan Hale', 'morgan.hale@example.com', 'caregiver', false]
   ];
@@ -82,7 +83,12 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   const au = await call('GET', '/api/users', a.token);
   expect(names(au.body).includes('Sam Porter'), 'Super Admin: user list includes the deactivated RN (page lists them apart)');
   const ru = await call('GET', '/api/users', riley.token);
-  expect(ru.status === 200 && !names(ru.body).some(n => ['Sam Porter', 'Morgan Hale', 'Lee Sample', 'Dana Sample', 'Chris Sample'].includes(n)), 'Manager: user list has no deactivated people');
+  expect(ru.status === 200 && names(ru.body).includes('Morgan Hale'), 'Manager: user list includes deactivated people (page lists them apart)');
+  const casey = await login('casey.ward@example.com', PW);
+  const cu = await call('GET', '/api/users', casey.token);
+  expect(cu.status === 200 && !names(cu.body).some(n => ['Sam Porter', 'Morgan Hale', 'Lee Sample', 'Dana Sample', 'Chris Sample'].includes(n)), 'Care coordinator: user list has no deactivated people');
+  const ce = await call('GET', '/api/gfc/admin/enrollment/list', casey.token);
+  expect(ce.status !== 200 || (!names(ce.body.clients).includes('Dana Sample') && ce.body.deactivated === undefined), 'Care coordinator: client list has no deactivated clients');
   const ap = await call('GET', '/api/clinical/patients', a.token);
   expect(names(ap.body.patients).includes('Pat Sample') && !names(ap.body.patients).includes('Lee Sample'), 'Super Admin: working patient list leaves Lee out');
   expect(names(ap.body.deactivatedPatients).includes('Lee Sample'), 'Super Admin: Lee is in deactivatedPatients');
@@ -94,7 +100,11 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   expect(!names(ae.body.clients).includes('Dana Sample') && names(ae.body.deactivated).includes('Dana Sample'), 'Super Admin: client list moves Dana to deactivated');
   expect(ae.body.counts.all === 2, 'Super Admin: chip counts leave deactivated clients out');
   const re = await call('GET', '/api/gfc/admin/enrollment/list', riley.token);
-  expect(re.status === 200 && !names(re.body.clients).includes('Dana Sample') && re.body.deactivated === undefined, 'Manager: client list has no deactivated clients');
+  expect(re.status === 200 && !names(re.body.clients).includes('Dana Sample') && names(re.body.deactivated).includes('Dana Sample'), 'Manager: client list moves Dana to deactivated');
+  const morgan = by('morgan.hale@example.com');
+  const r1 = await call('PUT', `/api/users/${morgan.id}`, riley.token, { accountStatus: 'active' });
+  const r2 = await call('PUT', `/api/users/${morgan.id}`, riley.token, { accountStatus: 'inactive' });
+  expect(r1.status === 200 && r2.status === 200, 'Manager can reactivate (and deactivate again) a caregiver');
   // Pickers and search
   const gone = ['Sam Porter', 'Morgan Hale', 'Lee Sample', 'Dana Sample', 'Chris Sample'];
   const none = (list) => !names(list).some(n => gone.includes(n));
@@ -176,16 +186,27 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   // Manager
   await signIn('riley.brooks@example.com', PW);
   await pg.goto(BASE + '/admin?view=users'); await pg.waitForTimeout(3000);
+  await pg.waitForSelector('[data-testid=deactivated-users]', { timeout: 10000 }).catch(() => {});
   const t5 = await text();
-  expect(!/Deactivated/.test(t5) && !/Sam Porter|Morgan Hale/.test(t5), 'Manager user list has no deactivated section or names');
+  expect(/Deactivated staff \(1\)/.test(t5) && !/Morgan Hale/.test(t5), 'Manager user list shows "Deactivated staff (1)", collapsed');
+  await pg.click('[data-testid=deactivated-users] button'); await pg.waitForTimeout(500);
+  expect(/Morgan Hale/.test(await text()), 'Manager can expand Deactivated staff');
   await shot('05_manager_users', true);
   await pg.goto(BASE + '/clients'); await pg.waitForTimeout(3000);
   const t6 = await text();
-  expect(!/Deactivated clients/.test(t6) && !/Dana Sample|Lee Sample/.test(t6), 'Manager client list has no deactivated clients');
+  expect(/Deactivated clients \(2\)/.test(t6) && !/Dana Sample/.test(t6), 'Manager client list shows "Deactivated clients (2)", collapsed');
+  await pg.click('[data-testid=deactivated-clients] button'); await pg.waitForTimeout(500);
   await shot('06_manager_clients', true);
 
   await pg.goto(BASE + '/clients?tab=family'); await pg.waitForTimeout(2500);
-  expect(!/Chris Sample|Deactivated family/.test(await text()), 'Manager family list hides the deactivated contact');
+  expect((await pg.locator('[data-testid=deactivated-family]').count()) === 1, 'Manager family list lists the deactivated contact apart');
+
+  // Care coordinator
+  await signIn('casey.ward@example.com', PW);
+  await pg.goto(BASE + '/clients'); await pg.waitForTimeout(3000);
+  const t8 = await text();
+  expect(!/Deactivated/.test(t8) && !/Dana Sample|Lee Sample/.test(t8), 'Care coordinator client list has no deactivated section or names');
+  await shot('08_coordinator_clients', true);
 
   // Provider
   await signIn('jordan.ellis@example.com', PW);

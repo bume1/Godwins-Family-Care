@@ -9,10 +9,10 @@
 // THE RULE, in one place:
 //   * A person (staff, patient, family contact) is deactivated when their
 //     account is set to inactive (accountStatus 'inactive').
-//   * The Super Admin sees deactivated people, but only in a separate
+//   * The Super Admin and Managers see deactivated people, but only in a separate
 //     "Deactivated" list at the bottom of the Patients, Clients and Users
 //     lists. Every list a page uses for work (pickers, directories, search,
-//     care team choices) leaves them out for the Super Admin too.
+//     care team choices) leaves them out for them too.
 //   * Everyone else on staff never sees them: lists, pickers and search all
 //     leave them out.
 //
@@ -23,12 +23,18 @@
 // Pure: no I/O. server.js, the routes and the tests call these.
 // ============================================================================
 
+const accountTypes = require('./accountTypes');
+
 const isDeactivated = (u) => !!u && u.accountStatus === 'inactive';
 const isActive = (u) => !!u && !isDeactivated(u);
 
-// Only an active Super Admin sees the Deactivated lists.
+// Only an active Super Admin or Manager sees the Deactivated lists (owner,
+// 2026-12-03). A care coordinator is stored with isManager too, so the
+// account type decides, never the flag.
 function canSeeDeactivated(viewer) {
-  return !!viewer && viewer.role === 'admin' && !isDeactivated(viewer);
+  if (!viewer || isDeactivated(viewer)) return false;
+  if (viewer.role === 'admin') return true;
+  return accountTypes.accountTypeOf(viewer) === accountTypes.TYPES.MANAGER;
 }
 
 // Drop deactivated people from a list.

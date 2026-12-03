@@ -11259,7 +11259,7 @@
         <div className="card overflow-hidden mt-4" data-testid="deactivated-patients">
           <button type="button" className="w-full flex items-center justify-between px-5 py-3 text-left" onClick={() => setOpen(o => !o)} aria-expanded={open}>
             <span className="font-semibold text-stone-700"><i className={`ti ti-chevron-${open ? 'down' : 'right'} mr-1.5`} />Deactivated patients ({rows.length})</span>
-            <span className="text-[12px] text-stone-500">Only the Super Admin sees these</span>
+            <span className="text-[12px] text-stone-500">Only Super Admins and managers see these</span>
           </button>
           {open && (
             <div className="border-t border-stone-100">

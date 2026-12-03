@@ -1008,7 +1008,7 @@
           <div className="card overflow-hidden mt-4" data-testid="deactivated-family">
             <button type="button" className="w-full flex items-center justify-between px-4 py-3 text-left" onClick={() => setShowDeactivated(o => !o)} aria-expanded={showDeactivated}>
               <span className="font-semibold text-gray-700">{showDeactivated ? '▾' : '▸'} Deactivated family contacts ({gone.length})</span>
-              <span className="text-xs text-gray-500">Only the Super Admin sees these</span>
+              <span className="text-xs text-gray-500">Only Super Admins and managers see these</span>
             </button>
             {showDeactivated && <div className="overflow-x-auto border-t"><table className="list w-full"><tbody>{gone.map(famRow)}</tbody></table></div>}
           </div>

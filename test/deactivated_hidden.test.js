@@ -13,14 +13,17 @@ const d = require('../deactivated');
 
 const admin = { id: 'a', role: 'admin' };
 const manager = { id: 'm', role: 'user', accountType: 'manager', isManager: true };
+const coordinator = { id: 'c', role: 'user', accountType: 'coordinator', isManager: true };
 const provider = { id: 'p', role: 'user', accountType: 'provider', clinicalRole: 'provider' };
 const on = { id: '1', name: 'On', accountStatus: 'active' };
 const legacy = { id: '2', name: 'No status' };
 const off = { id: '3', name: 'Off', accountStatus: 'inactive' };
 
-test('only an active Super Admin sees deactivated people', () => {
+test('only an active Super Admin or Manager sees deactivated people', () => {
   assert.equal(d.canSeeDeactivated(admin), true);
-  assert.equal(d.canSeeDeactivated(manager), false);
+  assert.equal(d.canSeeDeactivated(manager), true);
+  assert.equal(d.canSeeDeactivated({ ...manager, accountStatus: 'inactive' }), false);
+  assert.equal(d.canSeeDeactivated(coordinator), false, 'a care coordinator carries isManager but is not a manager');
   assert.equal(d.canSeeDeactivated(provider), false);
   assert.equal(d.canSeeDeactivated({ ...admin, accountStatus: 'inactive' }), false);
   assert.equal(d.canSeeDeactivated(null), false);
@@ -32,18 +35,21 @@ test('a record with no status is active; inactive is deactivated', () => {
   assert.deepStrictEqual(d.activeOnly([on, legacy, off, null]).map(u => u.id), ['1', '2']);
 });
 
-test('split keeps the working list clean for everyone and hands the rest to the Super Admin only', () => {
+test('split keeps the working list clean for everyone and hands the rest to the Super Admin and Managers only', () => {
   const a = d.split(admin, [on, off, legacy]);
   assert.deepStrictEqual(a.active.map(u => u.id), ['1', '2']);
   assert.deepStrictEqual(a.deactivated.map(u => u.id), ['3']);
   const m = d.split(manager, [on, off, legacy]);
-  assert.deepStrictEqual(m.active.map(u => u.id), ['1', '2']);
-  assert.deepStrictEqual(m.deactivated, []);
+  assert.deepStrictEqual(m.deactivated.map(u => u.id), ['3']);
+  const c = d.split(coordinator, [on, off, legacy]);
+  assert.deepStrictEqual(c.active.map(u => u.id), ['1', '2']);
+  assert.deepStrictEqual(c.deactivated, []);
 });
 
-test('visibleTo gives the Super Admin everyone and anyone else active people only', () => {
+test('visibleTo gives the Super Admin and Managers everyone and anyone else active people only', () => {
   assert.deepStrictEqual(d.visibleTo(admin, [on, off]).map(u => u.id), ['1', '3']);
-  assert.deepStrictEqual(d.visibleTo(manager, [on, off]).map(u => u.id), ['1']);
+  assert.deepStrictEqual(d.visibleTo(manager, [on, off]).map(u => u.id), ['1', '3']);
+  assert.deepStrictEqual(d.visibleTo(coordinator, [on, off]).map(u => u.id), ['1']);
   assert.deepStrictEqual(d.visibleTo(provider, [on, off]).map(u => u.id), ['1']);
 });
 
@@ -58,11 +64,11 @@ const routeBody = (src, marker) => {
   const j = src.indexOf('\n});', i); return src.slice(i, j > i ? j : i + 4000);
 };
 
-test('the user list sends deactivated people to the Super Admin only', () => {
+test('the user list sends deactivated people to the Super Admin and Managers only', () => {
   assert.match(routeBody(server, "app.get('/api/users',"), /deactivated\.visibleTo\(req\.user,/);
 });
 
-test('the patient and client lists split off deactivated people and only the Super Admin gets them back', () => {
+test('the patient and client lists split off deactivated people and only the Super Admin and Managers get them back', () => {
   const pts = routeBody(server, "app.get('/api/clinical/patients',");
   assert.match(pts, /deactivated\.split\(req\.user,/);
   assert.match(pts, /if \(deactivated\.canSeeDeactivated\(req\.user\)\)[\s\S]*deactivatedPatients/);
