@@ -250,6 +250,12 @@ const IME = link('ime', 'Independent Medical Examinations', '/ime', 'Exam-day ve
 // facility outreach, follow-ups and sales scripts. The Community Care Liaison
 // is its main user; the Super Admin and managers have it as well.
 const SALES = link('sales', 'Sales Portal', '/sales', 'Prospecting, partner and facility outreach, follow-ups and sales scripts');
+// The Care Management Program (owner, 2026-12-03): how GFC runs CCM, APCM,
+// RPM and BHI, the code and claim rules, and KaiCare. A reference page for
+// the office (Super Admin, managers, care coordinators); a Super Admin can
+// grant it to a clinician who makes care management calls. It will change as
+// the KaiCare integration lands.
+const CCM = link('ccm', 'Care Management Program', '/ccm', 'CCM, APCM, RPM and BHI: enrollment, monthly cycle, code and claim rules, KaiCare');
 const BILLING = link('billing', 'Billing', '/billing', 'Claims waiting on billing, patient statements, copays and home care hours');
 // Payroll is the Super Admin's alone (its routes are requireAdmin). It had no
 // tile, so the only way in was typing /payroll (owner report, 2026-11-13).
@@ -297,6 +303,7 @@ const MODULES = Object.freeze([
   { id: 'sales', area: 'growth', link: SALES },
   { id: 'clinical', area: 'clinical', link: CLINICAL, grantNote: 'View only. Writing notes, orders and prescriptions follows their clinical license.' },
   { id: 'ime', area: 'clinical', link: IME, grantNote: 'The exam-day list. The AI case review stays with examiners.' },
+  { id: 'ccm', area: 'clinical', link: CCM, grantNote: 'Read only. The program reference for anyone making care management calls.' },
   { id: 'billing', area: 'billing', link: BILLING },
   { id: 'payroll', area: 'billing', link: PAYROLL, grantNote: 'Prepare only. Approving a run and full bank numbers stay with the Super Admin.' },
   { id: 'admin', area: 'adminCompliance', link: ADMIN_HUB, locked: 'Super Admin only. It holds User Management and this grid.' },
@@ -328,6 +335,8 @@ function moduleDefault(u, id) {
     case 'clinical': return clinician || type === TYPES.COORDINATOR ||
       (type === TYPES.MANAGER && managerAccessOf(u) !== 'none' && !!u.clinicalRole);
     case 'ime': return office || clinician;
+    // Managers, care coordinators and above (owner, 2026-12-03).
+    case 'ccm': return office;
     // Admin (above), managers and the Community Care Liaison (owner,
     // 2026-11-23). A care coordinator or anyone else gets it as a grant.
     case 'sales': return type === TYPES.MANAGER || type === TYPES.LIAISON;

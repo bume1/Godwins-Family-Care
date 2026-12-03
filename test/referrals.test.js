@@ -108,7 +108,10 @@ test('working an order through: an RN or provider on anything, social work on a 
   }
   const status = sliceBetween(SERVER, "app.post('/api/clinical/orders/:orderId/status'", 'catch (error)');
   assert.match(status, /requireOrderCoordinator/);
-  assert.match(status, /refuseUnlessCoordinator\(req, res, rows\[idx\]\)/);
+  // Cancelling is the clinician's decision: the status route asks canCancelOrder,
+  // which a care coordinator does not pass.
+  assert.match(status, /if \(!clinicalRoles\.canCancelOrder\(req\.user, rows\[idx\]\)\)/);
+  assert.match(status, /clinicalRoles\.cancelRefusal\(req\.user, rows\[idx\]\)/);
 });
 
 // ── 2. Case managers are LMSW ────────────────────────────────────────────────
@@ -450,7 +453,7 @@ test('the page offers accept, complete and cancel only where the server says so'
   const view = sliceBetween(SERVER, 'const orderForViewer = (o, user) => {', '\n};\n');
   assert.match(view, /acceptOrComplete: !!to && !!user && String\(to\.id\) === String\(user\.id\)/);
   assert.match(view, /coordinate: !internal && clinicalRoles\.canCoordinateOrder\(user, o\)/);
-  assert.match(view, /cancel: clinicalRoles\.canCoordinateOrder\(user, o\) &&/);
+  assert.match(view, /cancel: clinicalRoles\.canCancelOrder\(user, o\) &&/);
   assert.match(PAGE_CODE, /const mine = !!\(order\.can && order\.can\.acceptOrComplete\);/);
   assert.match(PAGE_CODE, /if \(!\(order\.can && order\.can\.cancel\) \|\| !onCancel\) return null;/);
   assert.match(PAGE_CODE, /disabled=\{busy \|\| !reason\.trim\(\)\}/, 'Confirm Cancel waits for a reason');

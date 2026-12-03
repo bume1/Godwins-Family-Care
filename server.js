@@ -98,6 +98,7 @@ const impersonation = require('./impersonation');      // "View as" for the Supe
 const familyLinks = require('./familyLinks');        // a family account linked to several patients, POA per patient (owner, 2026-10-20)
 const standingOrders = require('./standingOrders');   // signed, versioned, expiring protocols (4.8 Scope C)
 const clinicalInbox = require('./clinicalInbox');     // what is waiting on a clinician (4.9)
+const draftOrders = require('./draftOrders');       // orders a coordinator drafts and a clinician signs (2026-12-03)
 const chartComms = require('./chartCommunications'); // calls and messages into the chart (2026-10-19)
 const clinicalTasks = require('./clinicalTasks');
 const clinicalNotes = require('./clinicalNotes');     // the shared, versioned clinical note (2026-09-27)
@@ -11880,7 +11881,12 @@ app.get('/api/clinical/patients/:clientId/medrec', authenticateToken, requireCli
     res.json({
       familyReported: client.medications || [],
       emrOk,
-      view: clinicalRepo.buildMedRecView(client.medications || [], emrMeds)
+      view: clinicalRepo.buildMedRecView(client.medications || [], emrMeds),
+      // A reconciliation the care coordinator prepared, waiting for an RN or a
+      // provider to confirm it (owner, 2026-12-03). The page lays its
+      // decisions over the rows; nothing is written until they save.
+      prepared: client.medRecPrepared || null,
+      lastReconciled: client.medRecLast || null
     });
   } catch (error) {
     console.error('Clinical medrec error:', error);
@@ -11957,14 +11963,80 @@ app.post('/api/clinical/patients/:clientId/medrec', authenticateToken, requireCl
       const link = sentRx.get(key) || priorLink.get(key) || null;
       return { ...r, reconciledAt: changeAt, ...(link ? { emrPrescriptionId: link } : {}) };
     });
-    users[idx].medRecLast = { at: changeAt, byId: req.user.id, byName: req.user.name };
+    // Confirming a prepared reconciliation closes it, and the record says whose
+    // preparation the clinician confirmed.
+    const prepared = users[idx].medRecPrepared || null;
+    users[idx].medRecLast = { at: changeAt, byId: req.user.id, byName: req.user.name,
+      ...(prepared ? { preparedById: prepared.preparedBy && prepared.preparedBy.id, preparedByName: prepared.preparedBy && prepared.preparedBy.name, preparedAt: prepared.preparedAt } : {}) };
+    delete users[idx].medRecPrepared;
     await db.set('users', users);
     invalidateUsersCache();
-    await logActivity(req.user.id, req.user.name || req.user.email, 'med_reconciliation', 'client', client.id, { rows: resolved.rows.length, emrWrites: emrResults.length, changes: changeRows.map(c => c.action) });
+    await logActivity(req.user.id, req.user.name || req.user.email, 'med_reconciliation', 'client', client.id, { rows: resolved.rows.length, emrWrites: emrResults.length, changes: changeRows.map(c => c.action), confirmedPreparedBy: prepared && prepared.preparedBy ? prepared.preparedBy.id : null });
     const portalChart = await refreshPortalChartAfterEdit(req, users[idx], 'medrec');
     res.json({ message: 'Medications reconciled', medications: users[idx].medications, emrResults, portalChart });
   } catch (error) {
     console.error('Clinical medrec save error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── A prepared reconciliation (owner, 2026-12-03) ─────────────────────────
+// The care coordinator is GFC's interim MedRec lead until a consulting
+// pharmacist is in place. He works the list (keep, add, stop) and saves it
+// for an RN or a provider to confirm. Nothing reaches OpenEMR or the app's
+// medication list from here: confirming is the existing reconciliation route,
+// under the confirming clinician's own sign-in, which then clears this.
+const MED_REC_PREPARED_NOTE_MAX = 1000;
+app.post('/api/clinical/patients/:clientId/medrec/prepare', authenticateToken, requireClinicalDocumenter, requireCapability(clinicalRoles.CAPABILITIES.MED_REC_PREPARE), async (req, res) => {
+  try {
+    const { users, idx, client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    if (await refuseOutsideCareTeam(req, res, client.id)) return;
+    const decisions = (req.body || {}).decisions;
+    // The same check the confirming save runs, so a preparation the clinician
+    // cannot save is refused now rather than on their screen.
+    const resolved = clinicalRepo.applyMedRecResolution(decisions);
+    if (resolved.error) return res.status(400).json({ error: resolved.error });
+    const at = new Date().toISOString();
+    users[idx].medRecPrepared = {
+      decisions: decisions.map(d => ({
+        action: d.action, emrUuid: d.emrUuid ? String(d.emrUuid).slice(0, 80) : null,
+        med: Object.fromEntries(['name', 'title', 'dose', 'route', 'frequency', 'prescriber', 'pharmacy']
+          .filter(k => d.med[k] != null && d.med[k] !== '').map(k => [k, String(d.med[k]).slice(0, 200)]))
+      })),
+      note: String((req.body || {}).note || '').trim().slice(0, MED_REC_PREPARED_NOTE_MAX) || null,
+      preparedBy: { id: String(req.user.id), name: req.user.name || req.user.email || null },
+      preparedAt: at
+    };
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'med_reconciliation_prepared', 'client', client.id, {
+      rows: decisions.length, changes: decisions.filter(d => d.action !== 'keep').map(d => d.action)
+    });
+    res.json({ message: 'Saved for an RN or a provider to confirm. Nothing is written to OpenEMR until they do.', prepared: users[idx].medRecPrepared });
+  } catch (error) {
+    console.error('Med rec prepare error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+app.delete('/api/clinical/patients/:clientId/medrec/prepare', authenticateToken, requireClinicalDocumenter, async (req, res) => {
+  try {
+    const { users, idx, client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    if (await refuseOutsideCareTeam(req, res, client.id)) return;
+    const prepared = client.medRecPrepared;
+    if (!prepared) return res.status(404).json({ error: 'There is no prepared reconciliation on this chart.', code: 'MEDREC_NOT_PREPARED' });
+    const mine = prepared.preparedBy && String(prepared.preparedBy.id) === String(req.user.id);
+    if (!mine && !clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.MED_REC)) {
+      return res.status(403).json({ error: 'Only the person who prepared it, an RN or a provider can discard it.', code: 'MEDREC_DISCARD_NOT_PERMITTED' });
+    }
+    delete users[idx].medRecPrepared;
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'med_reconciliation_prepared_discarded', 'client', client.id, { preparedById: prepared.preparedBy && prepared.preparedBy.id });
+    res.json({ message: 'The prepared reconciliation was discarded.' });
+  } catch (error) {
+    console.error('Med rec discard error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -16201,8 +16273,12 @@ const rxFormContext = async (req, settings, clientId) => {
 };
 
 // ── Prescriptions: entered once here, sent in iPrescribe (owner, 2026-11-30) ──
-// Who may enter one: a prescriber (PRESCRIBE) or an RN entering a REQUEST
-// (RX_REQUEST). rxTransmission.decideEntry answers under whose authority.
+// Who may enter one: a prescriber (PRESCRIBE) or an RN or the care
+// coordinator (owner, 2026-12-03) entering a REQUEST (RX_REQUEST). A request
+// is a draft prescription: nothing reaches a pharmacy or OpenEMR until the
+// prescriber of record sends it in iPrescribe and marks it sent. The entry
+// routes take the documenter gate so the coordinator, who is not licensed,
+// reaches requireRxEntry at all. rxTransmission.decideEntry answers under whose authority.
 const requireRxEntry = (req, res, next) => {
   if (clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.PRESCRIBE) ||
       clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.RX_REQUEST)) return next();
@@ -16278,7 +16354,7 @@ const saveNewPrescription = async (req, rx) => {
   }
 };
 
-app.post('/api/clinical/patients/:clientId/encounters/:euuid/prescriptions', authenticateToken, requireClinicalWrite, requireRxEntry, async (req, res) => {
+app.post('/api/clinical/patients/:clientId/encounters/:euuid/prescriptions', authenticateToken, requireClinicalDocumenter, requireRxEntry, async (req, res) => {
   try {
     // THE SCOPE CHECK RUNS BEFORE THE ENCOUNTER IS RESOLVED (4.10): it depends
     // on the prescriber and the drug, not the patient, so a refusal names the
@@ -16305,7 +16381,7 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/prescriptions', aut
 // A refill or a change WITHOUT a visit (owner, 2026-11-30). An RN takes the
 // call, enters the request, and the licence holder sends it. Not a new
 // prescription: starting a medicine is a visit decision.
-app.post('/api/clinical/patients/:clientId/prescriptions', authenticateToken, requireClinicalWrite, requireRxEntry, async (req, res) => {
+app.post('/api/clinical/patients/:clientId/prescriptions', authenticateToken, requireClinicalDocumenter, requireRxEntry, async (req, res) => {
   try {
     const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
     if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
@@ -16591,8 +16667,11 @@ app.get('/api/clinical/patients/:clientId/referral-targets', authenticateToken, 
     res.json({
       internal: team,
       external: referralDirectory.listForForm(rows),
-      canReferInternal: clinicalRoles.canRefer(req.user, orderReq.INTERNAL),
-      canReferExternal: clinicalRoles.canRefer(req.user, orderReq.EXTERNAL),
+      // A care coordinator DRAFTS a referral for a clinician to sign (owner,
+      // 2026-12-03), so the form offers both lists; the signer's own scope is
+      // checked when the draft is saved and again when it is signed.
+      canReferInternal: clinicalRoles.canRefer(req.user, orderReq.INTERNAL) || clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.DRAFT_ORDER),
+      canReferExternal: clinicalRoles.canRefer(req.user, orderReq.EXTERNAL) || clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.DRAFT_ORDER),
       canEditProviders: clinicalRoles.canEditOrderDestination(req.user)
     });
   } catch (error) {
@@ -16664,7 +16743,8 @@ app.put('/api/clinical/referral-providers/:id', authenticateToken, requireProvid
 // the order is loaded, so the two cannot disagree about a lab.
 const requireOrderCoordinator = (req, res, next) => {
   if (clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.ORDER_STATUS_ADVANCE) ||
-      clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.REFERRAL_COORDINATION)) return next();
+      clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.REFERRAL_COORDINATION) ||
+      clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.ORDER_COORDINATION)) return next();
   return res.status(403).json(clinicalRoles.refusalFor(req.user, clinicalRoles.CAPABILITIES.ORDER_STATUS_ADVANCE));
 };
 // An order as THIS viewer may act on it: the server answers which buttons the
@@ -16676,7 +16756,9 @@ const orderForViewer = (o, user) => {
     ...orderReq.publicOrder(o),
     can: {
       coordinate: !internal && clinicalRoles.canCoordinateOrder(user, o),
-      cancel: clinicalRoles.canCoordinateOrder(user, o) &&
+      // Cancelling is a clinical decision, so a care coordinator who works the
+      // order through is not offered it (owner, 2026-12-03).
+      cancel: clinicalRoles.canCancelOrder(user, o) &&
         (clinicalRepo.transitionsFor(o)[o.status] || []).includes('cancelled'),
       acceptOrComplete: !!to && !!user && String(to.id) === String(user.id) && ['ordered', 'accepted'].includes(o.status)
     }
@@ -16770,6 +16852,35 @@ const canPlaceOrders = (user) => {
 // process; the stored key covers everything after the first save lands.
 const orderSubmitsInFlight = new Set();
 
+// Today's orders-only visit for this patient, reused or opened under the
+// caller's own OpenEMR sign-in. Shared by the route and by signing a draft
+// order that names no visit (draftOrders.js).
+const openOrdersOnlyVisit = async (req, client) => {
+  const today = practiceToday();
+  const [rows0, attestations] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
+  const existing = todaysOrdersOnlyVisit(rows0, attestations, client.id, today);
+  if (existing) return { encounterUuid: existing.encounterUuid, reused: true, warnings: [] };
+  const emr = openemr.forActor(req.user);
+  const actor = actorFromReq(req);
+  const made = await createAppEncounter({ emr, client, req, actor, visit: null, reasonFor: () => ORDERS_ONLY_REASON, date: today });
+  if (!made.encounterUuid) return { status: 502, error: 'OpenEMR did not return an encounter id, so no visit was opened.', code: 'EMR_NO_ENCOUNTER_ID' };
+  const payer = await getPayerCredentialing();
+  const record = clinicalRepo.buildEncounterBillingRecord({
+    id: uuidv4(), clientId: client.id, puuid: client.openEmrPatientId, encounterUuid: made.encounterUuid, encounterEid: made.enc.eid,
+    reason: ORDERS_ONLY_REASON, date: today, actor, billingNpi: payer.billing_npi_used, narrativeNoteSid: null, visit: made.place.visit
+  });
+  record.ordersOnly = true;
+  record.posMissingReason = made.place.posCode ? null : (made.place.billingWarning || made.place.error || 'No place of service could be derived.');
+  // Read fresh: the OpenEMR call above is long enough for another save to land.
+  const rows = await loadRows('encounter_billing');
+  rows.push(record);
+  await db.set('encounter_billing', rows);
+  await logActivity(req.user.id, req.user.name || req.user.email, 'orders_only_visit_created', 'client', client.id, {
+    encounterUuid: made.encounterUuid, date: today
+  });
+  return { encounterUuid: made.encounterUuid, reused: false, warnings: made.warnings };
+};
+
 app.post('/api/clinical/patients/:clientId/encounters/orders-only', authenticateToken, requireClinicalWrite, async (req, res) => {
   try {
     if (!canPlaceOrders(req.user)) {
@@ -16778,31 +16889,11 @@ app.post('/api/clinical/patients/:clientId/encounters/orders-only', authenticate
     const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
     if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found', code: wrongLine ? 'NOT_CLINICAL_LINE' : 'CLIENT_NOT_FOUND' });
     if (!client.openEmrPatientId) return res.status(409).json({ error: 'Link this client to an OpenEMR patient first', code: 'EMR_NOT_LINKED' });
-    const today = practiceToday();
-    const [rows0, attestations] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
-    const existing = todaysOrdersOnlyVisit(rows0, attestations, client.id, today);
-    if (existing) {
-      return res.json({ message: "Using today's orders-only visit.", encounterUuid: existing.encounterUuid, reused: true, warnings: [] });
-    }
-    const emr = openemr.forActor(req.user);
-    const actor = actorFromReq(req);
-    const made = await createAppEncounter({ emr, client, req, actor, visit: null, reasonFor: () => ORDERS_ONLY_REASON, date: today });
-    if (!made.encounterUuid) return res.status(502).json({ error: 'OpenEMR did not return an encounter id, so no visit was opened.', code: 'EMR_NO_ENCOUNTER_ID' });
-    const payer = await getPayerCredentialing();
-    const record = clinicalRepo.buildEncounterBillingRecord({
-      id: uuidv4(), clientId: client.id, puuid: client.openEmrPatientId, encounterUuid: made.encounterUuid, encounterEid: made.enc.eid,
-      reason: ORDERS_ONLY_REASON, date: today, actor, billingNpi: payer.billing_npi_used, narrativeNoteSid: null, visit: made.place.visit
-    });
-    record.ordersOnly = true;
-    record.posMissingReason = made.place.posCode ? null : (made.place.billingWarning || made.place.error || 'No place of service could be derived.');
-    // Read fresh: the OpenEMR call above is long enough for another save to land.
-    const rows = await loadRows('encounter_billing');
-    rows.push(record);
-    await db.set('encounter_billing', rows);
-    await logActivity(req.user.id, req.user.name || req.user.email, 'orders_only_visit_created', 'client', client.id, {
-      encounterUuid: made.encounterUuid, date: today
-    });
-    res.json({ message: 'Opened an orders-only visit for today.', encounterUuid: made.encounterUuid, reused: false, warnings: made.warnings });
+    const opened = await openOrdersOnlyVisit(req, client);
+    if (opened.error) return res.status(opened.status).json({ error: opened.error, code: opened.code });
+    res.json(opened.reused
+      ? { message: "Using today's orders-only visit.", encounterUuid: opened.encounterUuid, reused: true, warnings: [] }
+      : { message: 'Opened an orders-only visit for today.', encounterUuid: opened.encounterUuid, reused: false, warnings: opened.warnings });
   } catch (error) {
     console.error('Orders-only visit error:', error);
     const f = clinicalRepo.emrFailureResponse(error) ||
@@ -16820,7 +16911,8 @@ app.post('/api/clinical/patients/:clientId/encounters/orders-only', authenticate
 // the open coding queue) reads it the same way, and it is No Charge, so it
 // never waits in Awaiting Billing. The OpenEMR copy is the structured note's
 // attestation block, soft-fail: a failed EMR write never voids the signature.
-app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authenticateToken, requireClinicalWrite, async (req, res) => {
+let signOrdersOnlyHandler; // assigned in the registration below, so it can be invoked directly
+app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authenticateToken, requireClinicalWrite, signOrdersOnlyHandler = async (req, res) => {
   try {
     if (!clinicalRoles.canSignOrdersOnly(req.user)) {
       return res.status(403).json({ error: 'A licensed clinician signs orders. A care coordinator prepares them, and read-only staff cannot sign.', code: 'ORDERS_SIGN_NOT_PERMITTED' });
@@ -16878,7 +16970,11 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authe
   }
 });
 
-app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authenticateToken, requireClinicalWrite, async (req, res) => {
+// The order route's handler is named so a signed DRAFT order (draftOrders.js)
+// is placed through exactly this code, under the signer's own sign-in, rather
+// than a second copy of "what placing an order checks".
+let placeOrderHandler; // assigned in the registration below, so it can be invoked directly
+app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authenticateToken, requireClinicalWrite, placeOrderHandler = async (req, res) => {
   let inFlightKey = null;
   try {
     // ── DIRECT AUTHORITY IS CHECKED FIRST, for the same reason the Schedule II
@@ -17220,6 +17316,317 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
     if (inFlightKey) orderSubmitsInFlight.delete(inFlightKey);
   }
 });
+
+// ══════════════════════════════════════════════════════════════════════════
+// DRAFT ORDERS: prepared by a care coordinator, signed by a clinician
+// (owner, 2026-12-03). See draftOrders.js. A draft lives in `draft_orders`,
+// never in `clinical_orders`, so no requisition, fax, overdue list, result
+// match or OpenEMR copy can see it. Signing places it through placeOrderHandler
+// under the signer's own sign-in, so every rule a placed order meets is met by
+// the signer at the moment they sign.
+// ══════════════════════════════════════════════════════════════════════════
+
+// Run a route handler for a request this server builds itself, as the person
+// in `user`, and read back what it answered. Used to place a signed draft
+// through the real order route rather than a copy of it.
+const invokeHandler = (handler, { user, params, body, path: reqPath }) => new Promise((resolve, reject) => {
+  let statusCode = 200;
+  const fakeReq = { user, params: params || {}, body: body || {}, query: {}, headers: {}, method: 'POST', path: reqPath || '/internal', ip: null, get: () => undefined };
+  const fakeRes = {
+    status(code) { statusCode = code; return fakeRes; },
+    json(payload) { resolve({ status: statusCode, body: payload }); return fakeRes; },
+    send(payload) { resolve({ status: statusCode, body: payload }); return fakeRes; },
+    set() { return fakeRes; }, setHeader() { return fakeRes; }
+  };
+  Promise.resolve(handler(fakeReq, fakeRes)).catch(reject);
+});
+
+const requireDraftOrderAuthor = (req, res, next) => {
+  if (clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.DRAFT_ORDER)) return next();
+  return res.status(403).json(clinicalRoles.refusalFor(req.user, clinicalRoles.CAPABILITIES.DRAFT_ORDER));
+};
+
+// Who a draft can wait on: active clinicians who could place it. Served to the
+// form so it only offers someone the route will accept.
+const draftSignersFor = (users, client) => {
+  const assigned = new Set(((client && client.careTeam && client.careTeam.assignedFNPs) || []).map(String));
+  return (users || [])
+    // An NPI on file, because an ordering clinician without one cannot be
+    // named on a requisition; that also keeps office admins (who resolve to
+    // provider) off the list unless they are a real ordering clinician.
+    .filter(u => u && u.accountStatus !== 'inactive' && u.role !== config.ROLES.CLIENT &&
+      /^\d{10}$/.test(String(u.npi || '').trim()) &&
+      clinicalRoles.can(u, clinicalRoles.CAPABILITIES.ORDER_DIRECT))
+    .map(u => ({ id: String(u.id), name: u.name || u.email || 'Unnamed', onCareTeam: assigned.has(String(u.id)),
+      canReferInternal: clinicalRoles.canRefer(u, orderReq.INTERNAL), canReferExternal: clinicalRoles.canRefer(u, orderReq.EXTERNAL) }))
+    .sort((a, b) => (b.onCareTeam - a.onCareTeam) || a.name.localeCompare(b.name));
+};
+
+// The open visit a draft is attached to, if one is named. A signed or deleted
+// visit cannot take a draft: the clinician opens an orders-only visit instead.
+const openVisitForDraft = (records, attestations, clientId, encounterUuid) => {
+  if (!encounterUuid) return { record: null };
+  const record = findBillingRecord(records, encounterUuid);
+  if (!record || String(record.clientId) !== String(clientId)) return { error: 'That visit is not on this chart.', code: 'DRAFT_VISIT_UNKNOWN', status: 400 };
+  if (String(record.noteStatus || '') === clinicalNotes.NOTE_STATUS.VOIDED) return { error: 'That visit was deleted. Choose another or leave the visit blank.', code: 'DRAFT_VISIT_VOIDED', status: 409 };
+  if ((attestations || []).some(a => a && a.encounterUuid === record.encounterUuid && a.signedAt)) {
+    return { error: 'That visit is signed. Leave the visit blank and the clinician signs it onto an orders-only visit.', code: 'DRAFT_VISIT_SIGNED', status: 409 };
+  }
+  return { record };
+};
+
+// Build the order the way the route will, as the signer, without saving it,
+// so a draft that the route would refuse is refused when it is drafted rather
+// than when the clinician tries to sign it.
+const dryBuildDraft = async ({ payload, client, signer, record }) => {
+  const added = Array.isArray(payload.addDiagnoses) ? payload.addDiagnoses.filter(Boolean) : [];
+  let diagnoses = (record && record.diagnoses) || [];
+  if (added.length) {
+    const merged = clinicalRepo.mergeOrderDiagnoses(diagnoses, added);
+    if (merged.error) return { error: merged.error, code: merged.code };
+    diagnoses = merged.diagnoses;
+  }
+  const args = {
+    id: 'draft-check', clientId: client.id, puuid: client.openEmrPatientId, encounterUuid: (record && record.encounterUuid) || 'pending',
+    input: payload, actor: actorFromReq({ user: signer }), encounterDiagnoses: diagnoses
+  };
+  const type = String(payload.orderType || '');
+  if (type === orderReq.REFERRAL) {
+    const dest = orderReq.referralDestinationOf(payload);
+    let assignee = null; let provider = null;
+    if (dest === orderReq.INTERNAL) {
+      const u = (await getUsers()).find(x => x && String(x.id) === String(payload.assigneeId || ''));
+      if (!u || !clinicalRoles.isReferralTarget(u)) return { error: 'Choose someone on the clinical team to refer to. That person is not an active, licensed team member.', code: 'REFERRAL_BAD_ASSIGNEE' };
+      assignee = { id: u.id, name: u.name || u.email, role: u.role, clinicalRole: clinicalRoles.resolveClinicalRole(u), roleLabel: referralRoleLabel(u) };
+    } else if (String(payload.referralProviderId || '').trim()) {
+      provider = (await loadRows('referral_providers')).find(e => e && e.id === String(payload.referralProviderId) && e.active !== false) || null;
+      if (!provider) return { error: 'That saved provider is no longer on the list. Choose another, or add them as new.', code: 'REFERRAL_PROVIDER_NOT_FOUND' };
+    }
+    return orderReq.buildReferral({ ...args, assignee, provider });
+  }
+  if (type === orderReq.DME) return orderReq.buildDmeOrder({ ...args, client });
+  return clinicalRepo.buildOrder(args);
+};
+
+const draftNotice = async (user, { subject, body }, relatedId) => {
+  if (!user || !user.email || user.accountStatus === 'inactive') return;
+  try {
+    await queueNotification('draft_order', user.id, user.email, user.name || user.email, {
+      subject, heading: subject, body, ctaLabel: 'Open Inbox', ctaUrl: appLinks.PATHS.CLINICAL_INBOX
+    }, { relatedEntityId: relatedId });
+  } catch (e) { console.error('[DRAFT ORDER] notice failed (non-fatal):', e.message); }
+};
+
+// Validate a create or an edit. Returns { payload, signer, record } or { status, error, code }.
+const validateDraftInput = async (req, client, existing) => {
+  const body = req.body || {};
+  const sp = draftOrders.sanitizePayload(body.payload !== undefined ? body.payload : (existing && existing.payload));
+  if (sp.error) return { status: 400, error: sp.error, code: sp.code };
+  const users = await getUsers();
+  const signerId = body.signerId !== undefined ? String(body.signerId || '') : (existing && existing.signer && existing.signer.id) || '';
+  const signer = users.find(u => u && String(u.id) === signerId) || null;
+  if (!signer) return { status: 400, error: 'Choose the clinician who will sign this order.', code: 'DRAFT_NO_SIGNER' };
+  if (!clinicalRoles.canSignDraftOrder(signer, { payload: sp.payload })) {
+    return { status: 400, error: `${signer.name || 'That person'} cannot place this kind of order, so they cannot sign it. Choose a clinician who can.`, code: 'DRAFT_SIGNER_NOT_ELIGIBLE' };
+  }
+  const euuid = body.encounterUuid !== undefined ? (String(body.encounterUuid || '').trim() || null) : (existing ? existing.encounterUuid : null);
+  const [records, attestations] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
+  const visit = openVisitForDraft(records, attestations, client.id, euuid);
+  if (visit.error) return { status: visit.status, error: visit.error, code: visit.code };
+  const built = await dryBuildDraft({ payload: sp.payload, client, signer, record: visit.record });
+  if (built.error) {
+    const dxMsg = built.code === 'ORDER_NO_DIAGNOSIS' || built.code === 'ORDER_DX_UNKNOWN'
+      ? 'Link the order to at least one diagnosis. Pick one with + Add Diagnosis if the visit has none.' : built.error;
+    return { status: 400, error: dxMsg, code: built.code };
+  }
+  return { payload: sp.payload, signer, encounterUuid: euuid };
+};
+
+app.get('/api/clinical/patients/:clientId/draft-orders', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    if (await refuseOutsideCareTeam(req, res, client.id)) return;
+    const rows = (await loadRows('draft_orders')).filter(d => d && String(d.clientId) === String(client.id));
+    const users = await getUsers();
+    res.json({
+      drafts: rows.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).map(d => draftOrders.forViewer(d, req.user)),
+      canDraft: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.DRAFT_ORDER),
+      signers: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.DRAFT_ORDER) ? draftSignersFor(users, client) : []
+    });
+  } catch (error) {
+    console.error('Draft order list error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+app.post('/api/clinical/patients/:clientId/draft-orders', authenticateToken, requireClinicalDocumenter, requireDraftOrderAuthor, async (req, res) => {
+  try {
+    const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found', code: wrongLine ? 'NOT_CLINICAL_LINE' : 'CLIENT_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, client.id)) return;
+    const v = await validateDraftInput(req, client, null);
+    if (v.error) return res.status(v.status).json({ error: v.error, code: v.code });
+    const draft = draftOrders.buildDraft({ id: uuidv4(), clientId: client.id, payload: v.payload, encounterUuid: v.encounterUuid, signer: v.signer, actor: req.user, note: (req.body || {}).note });
+    const rows = await loadRows('draft_orders');
+    rows.push(draft);
+    await db.set('draft_orders', rows);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'draft_order_created', 'client', client.id, {
+      draftId: draft.id, orderType: draft.orderType, signerId: draft.signer.id, encounterUuid: draft.encounterUuid
+    });
+    if (String(v.signer.id) !== String(req.user.id)) {
+      await draftNotice(v.signer, { subject: 'A draft order is waiting for your signature', body: 'The care coordinator prepared an order for you to review and sign. Nothing is sent until you sign it. Open your clinical inbox to see it.' }, draft.id);
+    }
+    res.json({ message: `Draft saved. It waits for ${v.signer.name || 'the clinician'} to sign. Nothing is sent until they do.`, draft: draftOrders.forViewer(draft, req.user) });
+  } catch (error) {
+    console.error('Draft order create error:', error);
+    res.status(500).json({ error: `The draft did not save: ${error.message}`, code: 'DRAFT_SAVE_FAILED' });
+  }
+});
+
+// Edit (and, for a returned draft, resubmit), or withdraw. The coordinator's own.
+app.put('/api/clinical/draft-orders/:draftId', authenticateToken, requireClinicalDocumenter, requireDraftOrderAuthor, async (req, res) => {
+  try {
+    const rows = await loadRows('draft_orders');
+    const idx = rows.findIndex(d => d && d.id === req.params.draftId);
+    if (idx === -1) return res.status(404).json({ error: 'Draft not found', code: 'DRAFT_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
+    const body = req.body || {};
+    if (body.action === 'withdraw') {
+      const w = draftOrders.applyWithdraw({ draft: rows[idx], actor: req.user, reason: body.reason });
+      if (w.error) return res.status(w.status).json({ error: w.error, code: w.code });
+      rows[idx] = w.draft;
+      await db.set('draft_orders', rows);
+      await logActivity(req.user.id, req.user.name || req.user.email, 'draft_order_withdrawn', 'client', w.draft.clientId, { draftId: w.draft.id });
+      return res.json({ message: 'Draft withdrawn.', draft: draftOrders.forViewer(w.draft, req.user) });
+    }
+    if (!draftOrders.isPreparer(rows[idx], req.user)) {
+      return res.status(403).json({ error: 'Only the person who drafted this order can change it. The signing clinician can return it with a note.', code: 'DRAFT_NOT_PREPARER' });
+    }
+    const { client } = await loadClinicalClient(rows[idx].clientId);
+    if (!client) return res.status(404).json({ error: 'Client not found', code: 'CLIENT_NOT_FOUND' });
+    const v = await validateDraftInput(req, client, rows[idx]);
+    if (v.error) return res.status(v.status).json({ error: v.error, code: v.code });
+    const e = draftOrders.applyEdit({ draft: rows[idx], actor: req.user, payload: v.payload, encounterUuid: v.encounterUuid, signer: v.signer, note: body.note });
+    if (e.error) return res.status(e.status).json({ error: e.error, code: e.code });
+    const fresh = await loadRows('draft_orders');
+    const fi = fresh.findIndex(d => d && d.id === e.draft.id);
+    fresh[fi] = e.draft;
+    await db.set('draft_orders', fresh);
+    await logActivity(req.user.id, req.user.name || req.user.email, e.resubmitted ? 'draft_order_resubmitted' : 'draft_order_edited', 'client', e.draft.clientId, { draftId: e.draft.id, signerId: e.draft.signer.id });
+    if (e.resubmitted && String(v.signer.id) !== String(req.user.id)) {
+      await draftNotice(v.signer, { subject: 'A draft order is back for your signature', body: 'The care coordinator updated an order you returned. Nothing is sent until you sign it. Open your clinical inbox to see it.' }, e.draft.id);
+    }
+    res.json({ message: e.resubmitted ? `Resubmitted to ${e.draft.signer.name || 'the clinician'}.` : 'Draft updated.', draft: draftOrders.forViewer(e.draft, req.user) });
+  } catch (error) {
+    console.error('Draft order edit error:', error);
+    res.status(500).json({ error: `The draft did not save: ${error.message}`, code: 'DRAFT_SAVE_FAILED' });
+  }
+});
+
+app.post('/api/clinical/draft-orders/:draftId/return', authenticateToken, requireClinicalWrite, async (req, res) => {
+  try {
+    const rows = await loadRows('draft_orders');
+    const idx = rows.findIndex(d => d && d.id === req.params.draftId);
+    if (idx === -1) return res.status(404).json({ error: 'Draft not found', code: 'DRAFT_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
+    const r = draftOrders.applyReturn({ draft: rows[idx], actor: req.user, reason: (req.body || {}).reason });
+    if (r.error) return res.status(r.status).json({ error: r.error, code: r.code });
+    rows[idx] = r.draft;
+    await db.set('draft_orders', rows);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'draft_order_returned', 'client', r.draft.clientId, { draftId: r.draft.id });
+    const preparer = (await getUsers()).find(u => u && r.draft.preparedBy && String(u.id) === String(r.draft.preparedBy.id));
+    await draftNotice(preparer, { subject: 'A draft order was returned to you', body: 'A clinician returned an order you drafted, with a note on what to change. Open your clinical inbox to see it.' }, r.draft.id);
+    res.json({ message: 'Returned to the coordinator with your note.', draft: draftOrders.forViewer(r.draft, req.user) });
+  } catch (error) {
+    console.error('Draft order return error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+const draftSignsInFlight = new Set();
+app.post('/api/clinical/draft-orders/:draftId/sign', authenticateToken, requireClinicalWrite, async (req, res) => {
+  const draftId = String(req.params.draftId);
+  if (draftSignsInFlight.has(draftId)) return res.status(409).json({ error: 'This draft is already being signed. Wait a moment, then refresh.', code: 'DRAFT_SIGN_IN_FLIGHT' });
+  draftSignsInFlight.add(draftId);
+  try {
+    const rows = await loadRows('draft_orders');
+    const draft = rows.find(d => d && d.id === draftId) || null;
+    if (!draft) return res.status(404).json({ error: 'Draft not found', code: 'DRAFT_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, draft.clientId)) return;
+    const body = req.body || {};
+    // The signer may correct the draft as they sign it. What they sign is then
+    // checked as theirs, the same as any order they place.
+    let payload = draft.payload;
+    if (body.payload !== undefined) {
+      const sp = draftOrders.sanitizePayload(body.payload);
+      if (sp.error) return res.status(400).json({ error: sp.error, code: sp.code });
+      payload = sp.payload;
+    }
+    const check = draftOrders.checkSign({ draft: { ...draft, payload }, actor: req.user });
+    if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
+    if (body.attest !== true) return res.status(400).json({ error: 'Confirm the statement to sign the order.', code: 'SIGN_NO_ATTEST' });
+    const { client, wrongLine } = await loadClinicalClient(draft.clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
+    if (!client.openEmrPatientId) return res.status(409).json({ error: 'Link this client to an OpenEMR patient first', code: 'EMR_NOT_LINKED' });
+    // WHICH VISIT: the one the coordinator named while it is still open, else
+    // today's orders-only visit, opened under the signer's own sign-in.
+    const [records, attestations] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
+    let encounterUuid = null; let usedOrdersOnly = false; const warnings = [];
+    const named = openVisitForDraft(records, attestations, client.id, draft.encounterUuid);
+    if (named.record) encounterUuid = named.record.encounterUuid;
+    else {
+      if (draft.encounterUuid) warnings.push('The visit this draft named is signed or deleted now, so the order was placed on today\'s orders-only visit.');
+      const opened = await openOrdersOnlyVisit(req, client);
+      if (opened.error) return res.status(opened.status).json({ error: opened.error, code: opened.code });
+      encounterUuid = opened.encounterUuid; usedOrdersOnly = true;
+      warnings.push(...(opened.warnings || []));
+    }
+    const placed = await invokeHandler(placeOrderHandler, {
+      user: req.user, path: `/api/clinical/patients/${client.id}/encounters/${encounterUuid}/orders`,
+      params: { clientId: client.id, euuid: encounterUuid },
+      body: { ...payload, idempotencyKey: `draft:${draft.id}`,
+        ...(body.enrollmentAcknowledgment ? { enrollmentAcknowledgment: body.enrollmentAcknowledgment } : {}) }
+    });
+    if (placed.status >= 400) return res.status(placed.status).json({ ...(placed.body || {}), draftNotSigned: true });
+    const order = placed.body && placed.body.order;
+    warnings.push(...((placed.body && placed.body.warnings) || []));
+    // An orders-only visit that now holds only this signer's own orders is
+    // closed with this signature, so signing a draft is one step, not two.
+    let visitClosed = false;
+    if (usedOrdersOnly && body.closeVisit !== false) {
+      const live = (await loadRows('clinical_orders')).filter(o => o && o.encounterUuid === encounterUuid && String(o.status || '') !== 'cancelled');
+      if (live.length && live.every(o => o.orderingClinician && String(o.orderingClinician.id) === String(req.user.id))) {
+        const closed = await invokeHandler(signOrdersOnlyHandler, {
+          user: req.user, path: `/api/clinical/patients/${client.id}/encounters/${encounterUuid}/sign-orders`,
+          params: { clientId: client.id, euuid: encounterUuid }, body: { attest: true }
+        });
+        if (closed.status < 400) visitClosed = true;
+        else warnings.push(`The order is placed. The orders-only visit is still open: ${(closed.body && closed.body.error) || 'it did not close'}. Sign it from the chart's Orders tab.`);
+      }
+    }
+    const fresh = await loadRows('draft_orders');
+    const fi = fresh.findIndex(d => d && d.id === draft.id);
+    const signed = draftOrders.applySigned({ draft: fresh[fi], actor: req.user, order, encounterUuid, payload });
+    fresh[fi] = signed;
+    await db.set('draft_orders', fresh);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'draft_order_signed', 'client', client.id, {
+      draftId: draft.id, orderId: signed.placedOrderId, orderReference: signed.placedOrderReference,
+      encounterUuid, preparedById: draft.preparedBy && draft.preparedBy.id, edited: payload !== draft.payload, visitClosed
+    });
+    res.json({
+      message: `Signed and placed${signed.placedOrderReference ? ` (${signed.placedOrderReference})` : ''}.${visitClosed ? ' The orders-only visit is closed.' : ''} The coordinator can now send it.`,
+      draft: draftOrders.forViewer(signed, req.user), order, warnings, visitClosed
+    });
+  } catch (error) {
+    console.error('Draft order sign error:', error);
+    const f = clinicalRepo.emrFailureResponse(error) ||
+      { status: 500, body: { error: `The order was not signed: ${error.message}`, code: 'DRAFT_SIGN_FAILED' } };
+    res.status(f.status).json(f.body);
+  } finally {
+    draftSignsInFlight.delete(draftId);
+  }
+});
 // Status advance is an operational step (sent / resulted / cancelled), so it
 // stays allowed after the encounter is closed; every step is who/when-stamped.
 app.post('/api/clinical/orders/:orderId/status', authenticateToken, requireClinicalWrite, requireOrderCoordinator, async (req, res) => {
@@ -17228,7 +17635,11 @@ app.post('/api/clinical/orders/:orderId/status', authenticateToken, requireClini
     const idx = rows.findIndex(o => o && o.id === req.params.orderId);
     if (idx === -1) return res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
     if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
-    if (refuseUnlessCoordinator(req, res, rows[idx])) return;
+    // The only status this route still moves is cancelled, and cancelling is
+    // the clinician's call (canCancelOrder), not the coordinator's.
+    if (!clinicalRoles.canCancelOrder(req.user, rows[idx])) {
+      return res.status(403).json(clinicalRoles.cancelRefusal(req.user, rows[idx]));
+    }
     const next = clinicalRepo.advanceOrderStatus(rows[idx], String((req.body || {}).status || ''), actorFromReq(req), (req.body || {}).note);
     if (next.error) return res.status(next.code === 'ORDER_BAD_TRANSITION' ? 409 : 400).json({ error: next.error, code: next.code });
     rows[idx] = next.order;
@@ -17298,6 +17709,8 @@ app.get('/api/clinical/patients/:clientId/orders', authenticateToken, requireCli
           // something, once the patient is in OpenEMR.
           canCreateOrdersOnly: canPlaceOrders(req.user) && !!client.openEmrPatientId,
           canAddDiagnoses: clinicalRoles.canClinicalWrite(req.user),
+          // A care coordinator drafts orders for a clinician to sign (2026-12-03).
+          canDraft: clinicalRoles.can(req.user, C.DRAFT_ORDER),
           todaysOrdersOnly: await (async () => {
             const [recs, atts] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
             const t = todaysOrdersOnlyVisit(recs, atts, client.id, practiceToday());
@@ -17371,7 +17784,9 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
     // document nobody can send. Refused by name, pointing at the fix.
     if (orderReq.isAgencyPending(order)) {
       return res.status(409).json({
-        error: 'The receiving agency is not confirmed yet, so there is no requisition to send. Add the agency and fax with Update destination first.',
+        error: order.orderType === 'imaging'
+          ? 'No imaging centre is chosen yet, so there is no requisition to send. Add the centre and its fax with Add Imaging Centre first.'
+          : 'The receiving agency is not confirmed yet, so there is no requisition to send. Add the agency and fax with Update destination first.',
         code: 'ORDER_AGENCY_PENDING'
       });
     }
@@ -17469,7 +17884,10 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
 // the order had gone; this records WHERE it went, to WHICH number, on WHAT
 // channel, by WHOM and WHEN — which, when the recipient is a fax number, IS the
 // disclosure record.
-app.post('/api/clinical/orders/:orderId/sent', authenticateToken, requireClinicalWrite,
+// A care coordinator records sends, appointments and results too (owner,
+// 2026-12-03), so these three name requireClinicalDocumenter and then ask the
+// per-order question; a case manager or read-only user is still refused.
+app.post('/api/clinical/orders/:orderId/sent', authenticateToken, requireClinicalDocumenter,
   requireOrderCoordinator, async (req, res) => {
   try {
     const found = await loadOrderForActor(req.params.orderId, res, req);
@@ -17551,26 +17969,28 @@ app.put('/api/clinical/orders/:orderId/destination', authenticateToken, requireO
   }
 });
 
-// ── POST …/orders/:orderId/scheduled — a referral's appointment ───────────
+// ── POST …/orders/:orderId/scheduled — a referral's or a study's appointment ─
 // The state a lab order has no equivalent of. Without it a referral sits at
-// "sent" for six weeks with nothing saying an appointment exists.
-app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireClinicalWrite,
+// "sent" for six weeks with nothing saying an appointment exists. An imaging
+// study is booked the same way (owner, 2026-12-03).
+app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireClinicalDocumenter,
   requireOrderCoordinator, async (req, res) => {
   try {
     const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     if (refuseUnlessCoordinator(req, res, order)) return;
-    const applied = orderReq.applyReferralScheduled({
-      order, appointmentDate: (req.body || {}).appointmentDate, actor: actorFromReq(req)
+    const applied = orderReq.applyScheduled({
+      order, appointmentDate: (req.body || {}).appointmentDate, appointmentTime: (req.body || {}).appointmentTime, actor: actorFromReq(req)
     });
     if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
     rows[idx] = applied.order;
     await db.set('clinical_orders', rows);
-    await logActivity(req.user.id, req.user.name || req.user.email, 'referral_scheduled', 'client', client.id, {
-      orderId: order.id, orderReference: order.orderReference, appointmentDate: applied.order.referral.appointmentDate
+    const bucket = applied.order.orderType === 'imaging' ? applied.order.imaging : applied.order.referral;
+    await logActivity(req.user.id, req.user.name || req.user.email, applied.order.orderType === 'imaging' ? 'imaging_scheduled' : 'referral_scheduled', 'client', client.id, {
+      orderId: order.id, orderReference: order.orderReference, appointmentDate: bucket.appointmentDate
     });
-    res.json({ message: `Referral scheduled for ${applied.order.referral.appointmentDate}`, order: applied.order });
+    res.json({ message: `${applied.order.orderType === 'imaging' ? 'Imaging' : 'Referral'} scheduled for ${bucket.appointmentDate}${bucket.appointmentTime ? ` at ${bucket.appointmentTime}` : ''}`, order: orderForViewer(applied.order, req.user) });
   } catch (error) {
     console.error('Referral schedule error:', error);
     res.status(500).json({ error: 'Server error' });
@@ -17720,7 +18140,7 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }) => 
 };
 
 // Attach a result to an order.
-app.post('/api/clinical/orders/:orderId/result', authenticateToken, requireClinicalWrite, uploadLimiter,
+app.post('/api/clinical/orders/:orderId/result', authenticateToken, requireClinicalDocumenter, uploadLimiter,
   upload.single('file'), async (req, res) => {
   try {
     const found = await loadOrderForActor(req.params.orderId, res, req);
@@ -17861,7 +18281,9 @@ app.get('/api/clinical/orders/:orderId/files/:fileId', authenticateToken, requir
 // inbox: a second place for documents nobody opens is how a discharge summary
 // goes unread. `orderReference` is tried FIRST, because the reference is printed
 // on every requisition for exactly this.
-app.post('/api/clinical/patients/:clientId/results', authenticateToken, requireClinicalWrite, uploadLimiter,
+// A care coordinator files what comes in on the fax line too (owner,
+// 2026-12-03). Reviewing it stays with a clinician (the acknowledge route).
+app.post('/api/clinical/patients/:clientId/results', authenticateToken, requireClinicalDocumenter, uploadLimiter,
   upload.single('file'), async (req, res) => {
   try {
     const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
@@ -17938,6 +18360,42 @@ app.get('/api/clinical/results/inbox', authenticateToken, requireClinicalRead, a
 // Abnormal and critical need the ACKNOWLEDGE_ABNORMAL_RESULT capability AND a
 // follow-up note saying what is being done. Any provider may acknowledge a
 // normal one, or the inbox is one nobody but a provider can ever empty.
+// ── Telling the patient about a REVIEWED result (owner, 2026-12-03) ──────────
+// When the ordering clinician cannot, the care coordinator may share a result
+// with the patient, but only after a clinician has reviewed it, and he gives
+// no clinical advice: anything about what it means for their care goes back
+// to their provider. This records that it was shared, how and by whom. It
+// changes nothing about the result, its review or what the portal shows.
+const RESULT_SHARE_METHODS = Object.freeze({ phone: 'Phone call', video: 'Video call', in_person: 'In person', portal_message: 'Portal message' });
+app.post('/api/clinical/results/:resultId/shared', authenticateToken, requireClinicalDocumenter, requireCapability(clinicalRoles.CAPABILITIES.RESULT_SHARE), async (req, res) => {
+  try {
+    const rows = await loadRows('clinical_results');
+    const idx = rows.findIndex(r => r && r.id === req.params.resultId);
+    if (idx === -1) return res.status(404).json({ error: 'Result not found', code: 'RESULT_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
+    if (!rows[idx].acknowledgedAt) {
+      return res.status(409).json({ error: 'A clinician reviews a result before it is shared with the patient. This one has not been reviewed yet.', code: 'RESULT_NOT_REVIEWED' });
+    }
+    const body = req.body || {};
+    const method = String(body.method || '');
+    if (!RESULT_SHARE_METHODS[method]) return res.status(400).json({ error: 'Say how it was shared: phone, video, in person or portal message.', code: 'RESULT_SHARE_METHOD' });
+    const entry = {
+      id: uuidv4(), at: new Date().toISOString(), method, methodLabel: RESULT_SHARE_METHODS[method],
+      note: String(body.note || '').trim().slice(0, 1000) || null,
+      by: { id: String(req.user.id), name: req.user.name || req.user.email || null, clinicalRole: clinicalRoles.resolveClinicalRole(req.user) }
+    };
+    const fresh = await loadRows('clinical_results');
+    const fi = fresh.findIndex(r => r && r.id === req.params.resultId);
+    fresh[fi] = { ...fresh[fi], sharedWithPatient: [...(fresh[fi].sharedWithPatient || []), entry] };
+    await db.set('clinical_results', fresh);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'result_shared_with_patient', 'client', fresh[fi].clientId, { resultId: fresh[fi].id, method });
+    res.json({ message: `Recorded: shared with the patient by ${entry.methodLabel.toLowerCase()}.`, result: fresh[fi] });
+  } catch (error) {
+    console.error('Result share error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 app.post('/api/clinical/results/:resultId/acknowledge', authenticateToken, requireClinicalWrite, async (req, res) => {
   try {
     const results = await loadRows('clinical_results');
@@ -18016,7 +18474,9 @@ app.get('/api/clinical/orders/overdue', authenticateToken, requireClinicalRead, 
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
       .map(o => ({
         id: o.id, clientId: o.clientId, clientName: nameOf(o.clientId), orderReference: o.orderReference,
-        specialty: (o.referral || {}).specialty || null, priority: o.priority,
+        orderType: o.orderType,
+        // An imaging order waiting on a centre names its studies instead.
+        specialty: (o.referral || {}).specialty || (o.orderType === 'imaging' ? `Imaging: ${(o.tests || []).join(', ')}` : null), priority: o.priority,
         createdAt: o.createdAt, orderingClinician: o.orderingClinician || null, encounterUuid: o.encounterUuid || null
       }));
     res.json({
@@ -22457,7 +22917,11 @@ app.get('/api/clinical/inbox', authenticateToken, requireClinicalRead, async (re
       encounterRecords: records, attestations, orders,
       carePlanClients, visitLogs, patientNames, now: new Date().toISOString(),
       calls, canDocumentCall: canDocumentCall(req.user), clinicianNamesFor,
-      prescriptions: (await loadRows('prescriptions')).filter(inScope)
+      prescriptions: (await loadRows('prescriptions')).filter(inScope),
+      draftOrders: (await loadRows('draft_orders')).filter(inScope),
+      medRecPrepared: clients.filter(c => c && c.medRecPrepared && c.medRecPrepared.preparedAt)
+        .map(c => ({ clientId: String(c.id), preparedAt: c.medRecPrepared.preparedAt, preparedBy: c.medRecPrepared.preparedBy,
+          count: (c.medRecPrepared.decisions || []).length }))
     });
     res.json(built);
   } catch (error) {
@@ -35088,6 +35552,31 @@ app.get('/account', (req, res) => {
 // exists that could.
 app.get('/audit', (req, res) => {
   res.sendFile(__dirname + '/public/audit.html');
+});
+
+// The Care Management Program (owner, 2026-12-03): the CCM, APCM, RPM and BHI
+// program reference, for managers, care coordinators and the Super Admin (a
+// Super Admin can grant the module to a clinician). Shell is public and holds
+// nothing; the program itself lives outside public/ in ccm-program/ and only
+// GET /api/ccm/program serves it, behind the module gate.
+const CCM_PROGRAM_FILE = path.join(__dirname, 'ccm-program', 'program.html');
+const requireCcmReader = (req, res, next) => {
+  const u = req.user;
+  if (u && u.accountStatus !== 'inactive' && (u.role === config.ROLES.ADMIN || accountTypes.hasModule(u, 'ccm'))) return next();
+  return res.status(403).json({ error: 'The Care Management Program is for managers, care coordinators and the Super Admin.', code: 'CCM_READER_ONLY' });
+};
+app.get('/ccm', (req, res) => {
+  res.sendFile(__dirname + '/public/ccm.html');
+});
+app.get('/api/ccm/program', authenticateToken, requireCcmReader, async (req, res) => {
+  try {
+    const html = await fs.readFile(CCM_PROGRAM_FILE, 'utf8');
+    res.set('Cache-Control', 'no-store');
+    res.json({ html });
+  } catch (e) {
+    console.error('CCM program read failed:', e.message);
+    res.status(500).json({ error: 'The program page could not be loaded.', code: 'CCM_PROGRAM_UNAVAILABLE' });
+  }
 });
 
 // The Sales Portal (owner, 2026-11-23), moved off the public website. Shell

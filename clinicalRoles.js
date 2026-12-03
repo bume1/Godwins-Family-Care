@@ -89,7 +89,20 @@ const CAPABILITIES = Object.freeze({
   REFER_INTERNAL: 'referInternal',             // refer to someone on GFC's own clinical team
   REFER_EXTERNAL: 'referExternal',             // refer out to another practice (provider, LCSW)
   REFERRAL_COORDINATION: 'referralCoordination', // fax, schedule, file the consult note, cancel a referral
-  BEHAVIORAL_DIAGNOSIS: 'behavioralDiagnosis'  // add a mental health (ICD-10 F) diagnosis to the problem list
+  // Owner, 2026-12-03: a care coordinator moves every OUTSIDE order through
+  // (fax it, record the appointment, file the result that comes back) without
+  // being licensed to place, cancel or acknowledge one. See canCoordinateOrder
+  // and canCancelOrder.
+  ORDER_COORDINATION: 'orderCoordination',
+  BEHAVIORAL_DIAGNOSIS: 'behavioralDiagnosis',  // add a mental health (ICD-10 F) diagnosis to the problem list
+  // Owner, 2026-12-03 (Dr. Eldeeb, Clinical Care Coordinator): he prepares the
+  // clinical work a licensed clinician then signs. A DRAFT order is nothing
+  // until a clinician with ordering authority signs it (canSignDraftOrder); a
+  // PREPARED reconciliation is nothing until an RN or a provider confirms it;
+  // and he may tell a patient about a result once a clinician has reviewed it.
+  DRAFT_ORDER: 'draftOrder',                   // prepare an order for a clinician to sign
+  MED_REC_PREPARE: 'medRecPrepare',            // prepare a reconciliation for an RN or provider to confirm
+  RESULT_SHARE: 'resultShare'                  // record that a REVIEWED result was shared with the patient
 });
 
 // role → the capabilities it carries. Anything absent is refused: the matrix
@@ -102,13 +115,13 @@ const ROLE_CAPABILITIES = Object.freeze({
     'scheduling', 'orderStatusAdvance', 'prescribe', 'orderDirect', 'orderStanding',
     'selectServiceCodes', 'signBillableEncounter', 'acknowledgeAbnormalResult',
     'authorStandingOrder', 'referInternal', 'referExternal', 'referralCoordination',
-    'rxFillCheck'
+    'rxFillCheck', 'resultShare'
   ]),
   rn: Object.freeze([
     'chartRead', 'vitalsWrite', 'nursingNote', 'screeningInstrument',
     'carePlanAuthor', 'carePlanSign', 'medRec', 'problemListWrite', 'documentUpload',
     'scheduling', 'orderStatusAdvance', 'orderStanding', 'referInternal', 'referralCoordination',
-    'rxRequest', 'rxFillCheck'
+    'rxRequest', 'rxFillCheck', 'resultShare'
   ]),
   // LCSW (owner, 2026-10-12): assesses, diagnoses and treats behavioural and
   // mental health conditions, practises independently, bills in their own
@@ -138,9 +151,14 @@ const ROLE_CAPABILITIES = Object.freeze({
   // clinician co-signs it (evaluateCarePlanSignature).
   coordinator: Object.freeze([
     'chartRead', 'vitalsWrite', 'nursingNote', 'behavioralNote', 'screeningInstrument',
-    'documentUpload', 'scheduling', 'carePlanAuthor',
-    // Owner, 2026-12-03: the coordinator supports medication reconciliation
-    // in the interim and checks sent prescriptions in iPrescribe (view-only
+    'documentUpload', 'scheduling', 'carePlanAuthor', 'orderCoordination',
+    // Owner, 2026-12-03: drafts orders and prescription requests for a
+    // clinician to sign, prepares medication reconciliation (interim MedRec
+    // lead until a consulting pharmacist is in place), and tells the patient
+    // about a result once a clinician has reviewed it. Each is a preparation:
+    // nothing reaches OpenEMR, a pharmacy or an outside party on his say alone.
+    'draftOrder', 'rxRequest', 'medRecPrepare', 'resultShare',
+    // Owner, 2026-12-03: checks sent prescriptions in iPrescribe (view-only
     // staff account). Recording what he saw is not prescribing.
     'rxFillCheck'
   ])
@@ -165,6 +183,7 @@ const CAPABILITY_REASONS = Object.freeze({
   referInternal: 'Referring a patient to a colleague requires a clinical licence.',
   referExternal: 'Referring a patient to an outside practice is limited to a provider or an LCSW. An LMSW refers within the team.',
   referralCoordination: 'Working a referral through requires a clinical licence.',
+  orderCoordination: 'Faxing an order, recording its appointment and filing its result is done by a care coordinator, an RN or a provider.',
   behavioralDiagnosis: 'Adding a diagnosis to the problem list is limited to an RN, a provider, or an LCSW for mental health diagnoses.',
   carePlanSign: 'Signing a care plan requires a clinical licence.',
   carePlanAuthor: 'Authoring a care plan requires a clinical licence.',
@@ -172,7 +191,10 @@ const CAPABILITY_REASONS = Object.freeze({
   scheduling: 'Scheduling requires a clinical licence.',
   screeningInstrument: 'Administering a screening instrument requires a clinical licence.',
   chartRead: 'Reading a chart requires clinical access.',
-  rxFillCheck: 'Checking a prescription in iPrescribe is done by the care coordinator, an RN or a provider.'
+  rxFillCheck: 'Checking a prescription in iPrescribe is done by the care coordinator, an RN or a provider.',
+  draftOrder: 'Drafting an order for a clinician to sign is the care coordinator\'s job. A licensed clinician places orders directly.',
+  medRecPrepare: 'Preparing a reconciliation for review is the care coordinator\'s job. An RN or a provider reconciles directly.',
+  resultShare: 'Recording that a result was shared with the patient is limited to a provider, an RN or the care coordinator.'
 });
 
 // ---- Resolving a user's role --------------------------------------------
@@ -376,6 +398,18 @@ const canCoSignNote = (user) => LICENSED_CLINICAL_ROLES.includes(resolveClinical
 // not: a coordinator prepares and a licensed clinician signs, the same rule the
 // note's own signature follows.
 const canSignOrdersOnly = (user) => LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user));
+// A DRAFT ORDER (owner, 2026-12-03) is signed by someone who could have placed
+// that same order on their own authority: a provider for a lab, imaging or
+// equipment order, and for a referral whoever canRefer answers for where it
+// goes. Signing places it, so the signer becomes the ordering clinician of
+// record. Never under a standing order: a draft is not executed by protocol.
+const canSignDraftOrder = (user, draft) => {
+  if (!user || user.accountStatus === 'inactive' || !draft) return false;
+  if (!LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user))) return false;
+  const p = draft.payload || {};
+  if (String(p.orderType || '') === 'referral') return canRefer(user, p.destination === 'internal' ? 'internal' : 'external');
+  return can(user, CAPABILITIES.ORDER_DIRECT);
+};
 // BILLING (owner, 2026-09-29): after a clinician signs, the codes, the modifiers
 // and the place of service belong to billing, and billing submits the claim.
 // Until a dedicated billing role exists (B-series `hasBillingAccess`), billing
@@ -396,9 +430,11 @@ const canSubmitBilling = (user) => !!user && user.accountStatus !== 'inactive' &
 // everywhere else, and this one predicate is the only door that lets them
 // touch an order — and only its destination fields (orderRequisitions).
 // Admin, a manager, a case manager, or any licensed clinical role.
+// A care coordinator holds this door too (owner, 2026-12-03): calling around for
+// the imaging centre or the agency is the coordinator's job.
 const canEditOrderDestination = (user) => !!user && user.accountStatus !== 'inactive' &&
   (user.role === 'admin' || user.role === 'caseManager' || user.isManager === true ||
-    LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user)));
+    LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user)) || isCoordinator(user));
 
 // ---- Patient to-dos (owner, 2026-10-13) ----------------------------------
 // Who may write, complete and be assigned a patient to-do: the same people who
@@ -434,16 +470,37 @@ const problemRefusal = (user, icd10) => ({
 // coordinates referrals (LCSW, LMSW) does them on a REFERRAL, which is what
 // case management is; a lab, imaging, procedure or DME order stays with the
 // RN and the provider.
+//
+// A CARE COORDINATOR (owner, 2026-12-03) works every OUTSIDE order through:
+// fax it, record the appointment, file the result. Those steps carry no
+// clinical decision. Cancelling one does (is the test still needed?), so it is
+// NOT theirs: canCancelOrder below. A coordinator who thinks an order should
+// stop sends the clinician a to-do. An internal referral is worked by the
+// colleague it went to, never by a coordinator.
 const isReferral = (order) => !!order && order.orderType === 'referral';
-const canCoordinateOrder = (user, order) => {
+const isInternalReferralOrder = (order) => isReferral(order) && ((order.referral || {}).destination === 'internal');
+const canCancelOrder = (user, order) => {
   if (!order) return false;
   if (can(user, CAPABILITIES.ORDER_STATUS_ADVANCE)) return true;
   return isReferral(order) && can(user, CAPABILITIES.REFERRAL_COORDINATION);
 };
+const canCoordinateOrder = (user, order) => {
+  if (!order) return false;
+  if (canCancelOrder(user, order)) return true;
+  return can(user, CAPABILITIES.ORDER_COORDINATION) && !isInternalReferralOrder(order);
+};
+const cancelRefusal = (user, order) => ({
+  error: isCoordinator(user)
+    ? 'Cancelling an order is a clinical decision. Send the ordering clinician a to-do saying why it should stop.'
+    : coordinationRefusal(user, order).error,
+  code: 'CLINICAL_CREDENTIAL',
+  capability: CAPABILITIES.ORDER_STATUS_ADVANCE,
+  clinicalRole: resolveClinicalRole(user)
+});
 const coordinationRefusal = (user, order) => ({
   error: isReferral(order)
     ? CAPABILITY_REASONS.referralCoordination
-    : 'Working a lab, imaging, procedure or equipment order through is limited to an RN or a provider. Social work coordinates referrals.',
+    : 'Working a lab, imaging, procedure or equipment order through is limited to a care coordinator, an RN or a provider. Social work coordinates referrals.',
   code: 'CLINICAL_CREDENTIAL',
   capability: isReferral(order) ? CAPABILITIES.REFERRAL_COORDINATION : CAPABILITIES.ORDER_STATUS_ADVANCE,
   clinicalRole: resolveClinicalRole(user)
@@ -758,6 +815,7 @@ module.exports = {
   CO_SIGN_ROLES,
   canCoSignEncounter,
   canSignOrdersOnly,
+  canSignDraftOrder,
   canCoSignNote,
   canSubmitBilling,
   canEditOrderDestination,
@@ -766,7 +824,9 @@ module.exports = {
   canAddProblem,
   problemRefusal,
   canCoordinateOrder,
+  canCancelOrder,
   coordinationRefusal,
+  cancelRefusal,
   REFERRAL_DESTINATIONS,
   canRefer,
   referralRefusal,

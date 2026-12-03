@@ -35,7 +35,11 @@ const KINDS = Object.freeze({
   PHONE_CALL: 'phone_call',
   RX_TO_SEND: 'rx_to_send',
   RX_TO_CHECK: 'rx_to_check',
-  RX_FILL_PROBLEM: 'rx_fill_problem'
+  RX_FILL_PROBLEM: 'rx_fill_problem',
+  // Owner, 2026-12-03: what the care coordinator prepares for a clinician.
+  DRAFT_ORDER_TO_SIGN: 'draft_order_to_sign',
+  DRAFT_ORDER_RETURNED: 'draft_order_returned',
+  MED_REC_PREPARED: 'med_rec_prepared'
 });
 
 const KIND_LABELS = Object.freeze({
@@ -50,7 +54,10 @@ const KIND_LABELS = Object.freeze({
   [KINDS.PHONE_CALL]: 'Phone call to document',
   [KINDS.RX_TO_SEND]: 'Prescription to send in iPrescribe',
   [KINDS.RX_TO_CHECK]: 'Sent prescription to check in iPrescribe',
-  [KINDS.RX_FILL_PROBLEM]: 'Prescription problem to fix in iPrescribe'
+  [KINDS.RX_FILL_PROBLEM]: 'Prescription problem to fix in iPrescribe',
+  [KINDS.DRAFT_ORDER_TO_SIGN]: 'Draft order to sign',
+  [KINDS.DRAFT_ORDER_RETURNED]: 'Draft order returned to you',
+  [KINDS.MED_REC_PREPARED]: 'Medication reconciliation to confirm'
 });
 
 const iso = (v) => {
@@ -107,7 +114,7 @@ const item = (o) => ({
 
 const buildInbox = ({
   viewer, encounterRecords, attestations, orders, carePlanClients, visitLogs, patientNames, now,
-  calls, canDocumentCall, clinicianNamesFor, prescriptions
+  calls, canDocumentCall, clinicianNamesFor, prescriptions, draftOrders, medRecPrepared
 } = {}) => {
   const at = iso(now) || new Date().toISOString();
   const v = viewerAbilities(viewer);
@@ -353,6 +360,52 @@ const buildInbox = ({
         detail: `${what}${fc ? ` · resolved by ${(fc.by && fc.by.name) || 'the prescriber'}: ${fc.note || ''}` : ` · sent by ${(r.sentBy && r.sentBy.name) || holder.name || 'the prescriber'}`}`
       }));
     }
+  }
+
+  // 11. A draft order the care coordinator prepared (owner, 2026-12-03). It
+  //     waits on the clinician it names; anyone who could place that order may
+  //     sign it (clinicalRoles.canSignDraftOrder), so cover works. A RETURNED
+  //     draft waits on the coordinator who wrote it.
+  for (const d of (draftOrders || [])) {
+    if (!d) continue;
+    if (d.status === 'awaiting_signature') {
+      const signer = d.signer || {};
+      const mine = !!v.id && String(v.id) === String(signer.id);
+      items.push(item({
+        kind: KINDS.DRAFT_ORDER_TO_SIGN, status: d.orderType || null,
+        id: d.id, clientId: d.clientId, patientName: nameOf(d.clientId), encounterUuid: null,
+        at: d.updatedAt || d.preparedAt,
+        // On "Waiting on me" for the clinician it names. Anyone else who could
+        // sign it covers from the chart's Orders tab.
+        actionable: mine && clinicalRoles.canSignDraftOrder(viewer, d),
+        waitingOn: mine ? 'you' : (signer.name || 'a clinician'),
+        detail: `${d.summary || 'Order'} · drafted by ${(d.preparedBy && d.preparedBy.name) || 'the coordinator'}`
+      }));
+    } else if (d.status === 'returned') {
+      const prep = d.preparedBy || {};
+      const mine = !!v.id && String(v.id) === String(prep.id);
+      items.push(item({
+        kind: KINDS.DRAFT_ORDER_RETURNED, status: d.orderType || null,
+        id: d.id, clientId: d.clientId, patientName: nameOf(d.clientId), encounterUuid: null,
+        at: (d.returned && d.returned.at) || d.updatedAt,
+        actionable: mine,
+        waitingOn: mine ? 'you' : (prep.name || 'the coordinator'),
+        detail: `${d.summary || 'Order'} · ${(d.returned && d.returned.by && d.returned.by.name) || 'A clinician'}: ${(d.returned && d.returned.reason) || ''}`
+      }));
+    }
+  }
+
+  // 12. A reconciliation the coordinator prepared, waiting for an RN or a
+  //     provider to confirm it (owner, 2026-12-03). Anyone who reconciles may.
+  for (const m of (medRecPrepared || [])) {
+    if (!m || !m.clientId) continue;
+    const canConfirm = clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.MED_REC);
+    items.push(item({
+      kind: KINDS.MED_REC_PREPARED, id: `medrec:${m.clientId}`, clientId: m.clientId, patientName: nameOf(m.clientId),
+      at: m.preparedAt, actionable: canConfirm,
+      waitingOn: canConfirm ? 'you' : 'an RN or a provider',
+      detail: `${m.count || 0} medication${m.count === 1 ? '' : 's'} · prepared by ${(m.preparedBy && m.preparedBy.name) || 'the coordinator'}`
+    }));
   }
 
   // Overdue first, then oldest first: the thing that has been waiting longest

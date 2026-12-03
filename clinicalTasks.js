@@ -31,6 +31,9 @@ const CATEGORIES = Object.freeze([
   { value: 'paperwork', label: 'Paperwork' },
   { value: 'coordination', label: 'Care coordination' },
   { value: 'clinical', label: 'Clinical' },
+  // A refill, change or question for the prescriber, raised by someone who
+  // cannot write a prescription themselves (owner, 2026-12-03).
+  { value: 'rx_request', label: 'Prescription request' },
   { value: 'other', label: 'Other' }
 ]);
 const CATEGORY_VALUES = CATEGORIES.map(c => c.value);

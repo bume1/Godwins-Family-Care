@@ -105,13 +105,22 @@ test('the note and calendar routes admit a coordinator; the licensed acts do not
   ]) assert.match(routeLine(r), /requireClinicalDocumenter/, r);
   for (const r of [
     "app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign'",
-    "app.post('/api/clinical/patients/:clientId/encounters/:euuid/prescriptions'",
     "app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders'",
     "app.post('/api/clinical/patients/:clientId/encounters/:euuid/addenda'"
   ]) {
     const l = routeLine(r);
     assert.doesNotMatch(l, /requireClinicalDocumenter/, r);
     assert.match(l, /requireClinicalWrite/, r);
+  }
+  // Prescription ENTRY admits the coordinator (owner, 2026-12-03: he enters
+  // prescription orders), but only as a REQUEST: requireRxEntry still decides
+  // record vs request, and a request is sent by the prescriber in iPrescribe.
+  for (const r of [
+    "app.post('/api/clinical/patients/:clientId/encounters/:euuid/prescriptions'",
+    "app.post('/api/clinical/patients/:clientId/prescriptions'"
+  ]) {
+    const l = routeLine(r);
+    assert.match(l, /requireClinicalDocumenter, requireRxEntry/, r);
   }
   const mw = serverCode.slice(serverCode.indexOf('const requireClinicalDocumenter ='), serverCode.indexOf('const requireClinicalWrite ='));
   assert.match(mw, /clinicalRoles\.canDocumentClinically\(req\.user\)/);

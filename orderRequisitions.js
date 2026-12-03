@@ -6,7 +6,8 @@
 // did not exist as order types at all, and a result had nowhere to land.
 //
 // THE TRANSMISSION MODEL IS AN OWNER DECISION AND IT IS NOT NEGOTIABLE IN CODE:
-// GFC has no e-fax integration. A human faxes, from the Doximity app on a phone.
+// GFC has no e-fax integration. A human faxes, from RingRx (owner, 2026-12-03;
+// Doximity before that).
 // So the app GENERATES and A PERSON TRANSMITS — it never calls a fax API and it
 // never claims a fax was sent. What it does is produce a fax-ready PDF and then
 // record the send WITH PROVENANCE when the clinician confirms it.
@@ -67,20 +68,58 @@ const notForInternal = (order, what) => isInternalReferral(order)
 
 const URGENCIES = Object.freeze(['routine', 'urgent', 'stat']);
 
+// ---- An imaging study's life (owner, 2026-12-03) ------------------------
+// Faxed to an imaging centre, the centre books the patient, the report comes
+// back. A lab has no appointment; a study does, so it gets 'scheduled'. The
+// centre often books by phone before the order is faxed, so 'scheduled' is
+// reachable from 'ordered' too.
+const IMAGING = 'imaging';
+const IMAGING_TRANSITIONS = Object.freeze({
+  ordered: ['sent', 'scheduled', 'resulted', 'cancelled'],
+  sent: ['scheduled', 'resulted', 'cancelled'],
+  scheduled: ['resulted', 'cancelled'],
+  resulted: [],
+  cancelled: []
+});
+// The imaging centre on a new order. Optional at ordering: a blank fax means
+// the centre is not chosen yet (facilityPending), and nothing can be faxed
+// until somebody adds it. A typed fax must be a real one.
+const buildImagingDestination = (input) => {
+  const i = input || {};
+  const src = (i.imaging && typeof i.imaging === 'object') ? i.imaging : i;
+  const rawFax = String(src.facilityFax == null ? '' : src.facilityFax).trim();
+  const facilityFax = rawFax ? normalizeFax(rawFax) : null;
+  if (rawFax && !facilityFax) {
+    return { error: 'The imaging centre fax must be a valid 10-digit number, or leave it blank until the centre is chosen', code: 'IMAGING_BAD_FACILITY_FAX' };
+  }
+  return {
+    imaging: {
+      facilityName: clean(src.facilityName, 160) || null,
+      facilityFax,
+      facilityPhone: clean(src.facilityPhone, 40) || null,
+      facilityPending: !facilityFax,
+      appointmentDate: null,
+      appointmentTime: null
+    }
+  };
+};
+
 // ---- How an order is transmitted ----------------------------------------
 // The seam for a future e-fax integration. `doximity` is today's answer; the
 // others exist because a referral does genuinely sometimes go by portal, by
 // phone or handed to the patient, and recording "doximity" for one of those
 // would be a false provenance record on a PHI disclosure.
-const SEND_CHANNELS = Object.freeze(['doximity', 'efax', 'portal', 'phone', 'hand']);
-const DEFAULT_SEND_CHANNEL = 'doximity';
+// RingRx is GFC's fax line (owner, 2026-12-03). Doximity stays in the list so
+// sends recorded before the switch keep their true channel.
+const SEND_CHANNELS = Object.freeze(['ringrx', 'doximity', 'efax', 'portal', 'phone', 'hand']);
+const DEFAULT_SEND_CHANNEL = 'ringrx';
 // Which channels carry a fax number. Declared here rather than inline in the
 // send builder AND again in the form: a portal submission has no fax number and
 // inventing one would put a false number on a disclosure record, so the two
 // halves must not be able to disagree about which is which.
-const FAX_SEND_CHANNELS = Object.freeze(['doximity', 'efax']);
+const FAX_SEND_CHANNELS = Object.freeze(['ringrx', 'doximity', 'efax']);
 const SEND_CHANNEL_LABELS = Object.freeze({
-  doximity: 'Doximity fax', efax: 'e-fax', portal: 'Payer / provider portal',
+  ringrx: 'RingRx fax', doximity: 'Doximity fax', efax: 'e-fax', portal: 'Payer / provider portal',
   phone: 'Read over the phone', hand: 'Handed to the patient'
 });
 
@@ -713,12 +752,14 @@ const defaultRecipientName = (order) => {
     return r.receivingPractice || r.receivingProvider || r.specialty || '';
   }
   if (order.orderType === DME) return (order.dme || {}).supplierName || '';
+  if (order.orderType === IMAGING) return (order.imaging || {}).facilityName || '';
   return '';
 };
 const defaultRecipientFax = (order) => {
   if (!order) return '';
   if (order.orderType === REFERRAL) return (order.referral || {}).receivingFax || '';
   if (order.orderType === DME) return (order.dme || {}).supplierFax || '';
+  if (order.orderType === IMAGING) return (order.imaging || {}).facilityFax || '';
   return '';
 };
 
@@ -726,9 +767,15 @@ const defaultRecipientFax = (order) => {
 // A cancelled or completed order is refused — "sent" after the fact is not a
 // correction, it is a different event, and a resend of a live order is the
 // thing this supports.
-// An order recorded before the agency was known. Only a referral can be.
-const isAgencyPending = (order) => !!order && order.orderType === REFERRAL &&
-  !!(order.referral || {}).agencyPending && !(order.referral || {}).receivingFax;
+// An order recorded before the place it goes was known: a referral before the
+// agency is confirmed, or an imaging order before the imaging centre is chosen
+// (owner, 2026-12-03). Nothing can be faxed while it is pending.
+const isAgencyPending = (order) => {
+  if (!order) return false;
+  if (order.orderType === REFERRAL) return !!(order.referral || {}).agencyPending && !(order.referral || {}).receivingFax;
+  if (order.orderType === IMAGING) return !!(order.imaging || {}).facilityPending && !(order.imaging || {}).facilityFax;
+  return false;
+};
 const SENDABLE_STATUSES = Object.freeze(['ordered', 'sent', 'scheduled']);
 const applySend = ({ order, input, actor, at }) => {
   if (!order) return { error: 'Order not found', code: 'ORDER_NOT_FOUND', status: 404 };
@@ -739,7 +786,9 @@ const applySend = ({ order, input, actor, at }) => {
   }
   if (isAgencyPending(order) && FAX_SEND_CHANNELS.includes(String((input || {}).channel || DEFAULT_SEND_CHANNEL))) {
     return {
-      error: 'The receiving agency is not confirmed yet, so there is no fax number to send to. Use Update destination to add the agency and fax first.',
+      error: order.orderType === IMAGING
+        ? 'No imaging centre is chosen yet, so there is no fax number to send to. Add the centre and its fax first.'
+        : 'The receiving agency is not confirmed yet, so there is no fax number to send to. Use Update destination to add the agency and fax first.',
       code: 'ORDER_AGENCY_PENDING', status: 409
     };
   }
@@ -747,17 +796,20 @@ const applySend = ({ order, input, actor, at }) => {
   if (built.error) return { ...built, status: 400 };
   const now = at || new Date().toISOString();
   const resend = (order.sends || []).length > 0;
+  // A re-send of an order already SCHEDULED keeps the appointment: the centre
+  // asked for the order again, it did not un-book the visit.
+  const status = order.status === 'scheduled' ? 'scheduled' : 'sent';
   return {
     order: {
       ...order,
-      status: 'sent',
+      status,
       sends: [...(order.sends || []), built.send],
       lastSentAt: built.send.sentAt,
       // A send recorded after a destination change is the re-send that change
       // was waiting for.
       resendNeeded: false,
       statusHistory: [...(order.statusHistory || []), {
-        status: 'sent', at: now, by: { id: (actor && actor.id) || null, name: (actor && actor.name) || null },
+        status, at: now, by: { id: (actor && actor.id) || null, name: (actor && actor.name) || null },
         note: `${resend ? 'Re-sent' : 'Sent'} by ${built.send.channelLabel} to ${built.send.recipientName}${built.send.recipientFax ? ` at ${formatFax(built.send.recipientFax)}` : ''}`
       }],
       updatedAt: now
@@ -770,32 +822,46 @@ const applySend = ({ order, input, actor, at }) => {
 // A referral's appointment date, recorded when the specialist's office calls
 // back. This is the state a lab order has no equivalent of, and the reason a
 // referral has its own transitions.
-const applyReferralScheduled = ({ order, appointmentDate, actor, at }) => {
+// An imaging study is scheduled too (owner, 2026-12-03): the imaging centre
+// books the patient, and until that date is on the order nobody can tell a
+// study waiting for its appointment from one nobody called about.
+const SCHEDULABLE = Object.freeze({ [REFERRAL]: 'referral', imaging: 'imaging' });
+const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const applyScheduled = ({ order, appointmentDate, appointmentTime, actor, at }) => {
   if (!order) return { error: 'Order not found', code: 'ORDER_NOT_FOUND', status: 404 };
-  if (order.orderType !== REFERRAL) {
-    return { error: 'Only a referral is scheduled', code: 'ORDER_NOT_REFERRAL', status: 400 };
+  const bucket = SCHEDULABLE[String(order.orderType)];
+  if (!bucket) {
+    return { error: 'Only a referral or an imaging study is scheduled', code: 'ORDER_NOT_SCHEDULABLE', status: 400 };
   }
   const internal = notForInternal(order, 'schedule with an outside office');
   if (internal) return internal;
-  if (!(REFERRAL_TRANSITIONS[order.status] || []).includes('scheduled')) {
-    return { error: `A referral that is "${order.status}" cannot be marked scheduled.`, code: 'ORDER_BAD_TRANSITION', status: 409 };
+  const transitions = order.orderType === REFERRAL ? REFERRAL_TRANSITIONS : IMAGING_TRANSITIONS;
+  // Rescheduling a scheduled order is allowed: the office moved the appointment.
+  if (order.status !== 'scheduled' && !(transitions[order.status] || []).includes('scheduled')) {
+    return { error: `${order.orderType === REFERRAL ? 'A referral' : 'An imaging order'} that is "${order.status}" cannot be marked scheduled.`, code: 'ORDER_BAD_TRANSITION', status: 409 };
   }
   if (!isYmd(appointmentDate)) {
     return { error: 'An appointment date (YYYY-MM-DD) is required', code: 'REFERRAL_NO_APPOINTMENT_DATE', status: 400 };
   }
+  const time = appointmentTime == null || appointmentTime === '' ? null : String(appointmentTime).slice(0, 5);
+  if (time !== null && !HM_RE.test(time)) {
+    return { error: 'The appointment time must be a time of day (HH:MM).', code: 'ORDER_BAD_APPOINTMENT_TIME', status: 400 };
+  }
   const now = at || new Date().toISOString();
+  const rescheduled = order.status === 'scheduled';
   return {
     order: {
       ...order, status: 'scheduled',
-      referral: { ...(order.referral || {}), appointmentDate: String(appointmentDate) },
+      [bucket]: { ...(order[bucket] || {}), appointmentDate: String(appointmentDate), appointmentTime: time },
       statusHistory: [...(order.statusHistory || []), {
         status: 'scheduled', at: now, by: { id: (actor && actor.id) || null, name: (actor && actor.name) || null },
-        note: `Appointment ${appointmentDate}`
+        note: `${rescheduled ? 'Rescheduled to' : 'Appointment'} ${appointmentDate}${time ? ` ${time}` : ''}`
       }],
       updatedAt: now
     }
   };
 };
+const applyReferralScheduled = applyScheduled;
 
 // ---- Updating where an order goes ---------------------------------------
 // THE AGENCY IS OFTEN CONFIRMED AFTER THE ORDER IS PLACED. A referral or a
@@ -809,7 +875,7 @@ const applyReferralScheduled = ({ order, appointmentDate, actor, at }) => {
 // hold this one door. The clinical content — diagnoses, reason, clinical summary,
 // item, quantity, the ordering clinician — is not on it, and a body that names
 // one is REFUSED BY NAME rather than having the key dropped, because a silent
-// drop reads as "saved". A type absent from the table (labs, imaging) has no
+// drop reads as "saved". A type absent from the table (labs) has no
 // destination to edit, so a new order type is not editable until somebody
 // declares its fields here.
 const DESTINATION_FIELDS = Object.freeze({
@@ -828,6 +894,17 @@ const DESTINATION_FIELDS = Object.freeze({
       { key: 'supplierName', label: 'Supplier name', max: 160, required: true, missingCode: 'DME_NO_SUPPLIER' },
       { key: 'supplierFax', label: 'Supplier fax', fax: true, required: true, badFaxCode: 'DME_BAD_SUPPLIER_FAX' },
       { key: 'supplierPhone', label: 'Supplier phone', max: 40 }
+    ])
+  }),
+  // Owner, 2026-12-03: imaging goes to an imaging centre, chosen after the
+  // order by whoever books the study.
+  imaging: Object.freeze({
+    bucket: 'imaging',
+    pendingKey: 'facilityPending',
+    fields: Object.freeze([
+      { key: 'facilityName', label: 'Imaging centre', max: 160 },
+      { key: 'facilityFax', label: 'Imaging centre fax', fax: true, required: true, badFaxCode: 'IMAGING_BAD_FACILITY_FAX' },
+      { key: 'facilityPhone', label: 'Imaging centre phone', max: 40 }
     ])
   })
 });
@@ -910,7 +987,8 @@ const applyDestinationEdit = ({ order, input, actor, at }) => {
     };
   }
   // A valid fax on a pending order IS the agency being confirmed.
-  if (pending && next.receivingFax) next.agencyPending = false;
+  const pendingKey = spec.pendingKey || 'agencyPending';
+  if (pending && next[faxField.key]) next[pendingKey] = false;
   const now = at || new Date().toISOString();
   const by = {
     id: (actor && actor.id) || null, name: (actor && actor.name) || null,
@@ -1176,7 +1254,8 @@ module.exports = {
   SWO_ELEMENTS, swoGaps, F2F_MONTHS, f2fWindowStart,
   ENROLLMENT_STATUSES, ENROLLMENT_LABELS, ENROLLMENT_OK, ENROLLMENT_GATED_TYPES,
   normalizeMedicareEnrollment, isMedicarePatient, checkOrderingEnrollment,
-  buildSendRecord, applySend, applyReferralScheduled,
+  buildSendRecord, applySend, applyReferralScheduled, applyScheduled,
+  IMAGING, IMAGING_TRANSITIONS, buildImagingDestination,
   isAgencyPending, DESTINATION_FIELDS, DESTINATION_EDITABLE_STATUSES, destinationFieldsFor, destinationFormFields, applyDestinationEdit,
   defaultRecipientName, defaultRecipientFax,
   OVERDUE_DAYS, overdueThresholdFor, isAwaitingResult, overdueAgeDays, isOverdue, buildOverdueList,
