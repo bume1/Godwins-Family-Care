@@ -35626,7 +35626,13 @@ app.get('/sales/doc/:id', requireSalesTicket, async (req, res) => {
       const feed = await salesEmailFeed.templates(req.query.drafts === '1' ? 'all' : 'Active');
       return res.type('html').send(salesPortal.renderEmails(feed, req.salesTicket));
     }
-    const html = salesPortal.renderDoc(req.params.id, req.salesTicket, { baseUrl: await getAppBaseUrl() });
+    // The map and the task board name the sales team from the app's own users.
+    const team = ['map', 'tasks'].includes(req.params.id)
+      ? salesPortal.salesTeam(await getUsers(), u => u.role === config.ROLES.ADMIN || accountTypes.hasModule(u, 'sales'))
+      : null;
+    // The person signed in is picked by default (the ticket names them).
+    const me = team ? salesPortal.firstNameOf((await getUsers()).find(u => u.id === salesPortal.readTicket(JWT_SECRET, req.salesTicket).uid)) : '';
+    const html = salesPortal.renderDoc(req.params.id, req.salesTicket, { baseUrl: await getAppBaseUrl(), team, me });
     if (html == null) return res.status(404).type('html').send('<p style="font-family:system-ui,sans-serif;padding:24px">No such Sales Portal page.</p>');
     return res.type('html').send(html);
   } catch (e) {

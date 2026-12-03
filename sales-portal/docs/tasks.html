@@ -94,9 +94,6 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')close();});
     <div class="subt">Every follow-up with a name on it. Ticking Done closes it everywhere: here, Notion, and the sales calendar.</div>
     <div class="chips" id="tk-chips">
       <span class="chip on" data-who="">All</span>
-      <span class="chip" data-who="Jasleen">Jasleen</span>
-      <span class="chip" data-who="Kate">Kate</span>
-      <span class="chip" data-who="Bianca">Bianca</span>
       <span class="pmeta" id="tk-count">&nbsp;</span>
     </div>
     <div class="board">
@@ -104,7 +101,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')close();});
       <div class="tk-add">
         <input type="text" id="nt-title" placeholder="New task..." maxlength="200">
         <input type="date" id="nt-due">
-        <select id="nt-owner"><option>Jasleen</option><option>Kate</option><option>Bianca</option></select>
+        <select id="nt-owner"></select>
         <button id="nt-add">Add</button>
       </div>
     </div>
@@ -129,6 +126,20 @@ function ccCall(body,tries){ tries=(tries==null)?5:tries; body.token=CC_TOKEN;
     }
     return j; }); }
 var TASKS=[], WHO='', showDone=false;
+/* Owners come from the app: everyone active with the Sales Portal. Anyone who
+   still owns a task keeps a chip, so older tasks stay filterable. */
+var TEAM=(window.GFC_SALES_TEAM&&window.GFC_SALES_TEAM.length)?window.GFC_SALES_TEAM.slice():['Bianca'];
+function buildOwners(){
+  var names=TEAM.slice(); TASKS.forEach(function(t){ if(t.owner && names.indexOf(t.owner)<0) names.push(t.owner); });
+  var box=document.getElementById('tk-chips'), count=document.getElementById('tk-count');
+  Array.prototype.slice.call(box.querySelectorAll('.chip[data-who]:not([data-who=""])')).forEach(function(c){ box.removeChild(c); });
+  names.forEach(function(n){ var c=document.createElement('span'); c.className='chip'+(WHO===n?' on':''); c.setAttribute('data-who',n); c.textContent=n; box.insertBefore(c,count); });
+  var sel=document.getElementById('nt-owner'), cur=sel.value; sel.innerHTML='';
+  TEAM.forEach(function(n){ var o=document.createElement('option'); o.textContent=n; sel.appendChild(o); });
+  var me=window.GFC_SALES_ME||'';
+  if(TEAM.indexOf(cur)>=0) sel.value=cur; else if(TEAM.indexOf(me)>=0) sel.value=me;
+}
+buildOwners();
 function bucketOf(t){ var td=todayStr(); if(t.done) return 'done'; if(t.due<td) return 'overdue'; if(t.due===td) return 'today'; return 'upcoming'; }
 function fmtDue(d){ if(!/^\d{4}-\d{2}-\d{2}$/.test(d||'')) return d||''; var p=d.split('-'); return parseInt(p[1],10)+'/'+parseInt(p[2],10); }
 function taskRow(t,b){
@@ -156,7 +167,7 @@ function renderTasks(){
 function loadTasks(){
   return ccCall({action:'task_list'}).then(function(res){
     if(!res||!res.ok) throw new Error((res&&res.error)||'no response');
-    TASKS=res.tasks||[]; renderTasks();
+    TASKS=res.tasks||[]; buildOwners(); renderTasks();
   }).catch(function(e){ document.getElementById('tk-list').innerHTML='<div class="pempty err">'+(/busy/i.test(e.message)?'The board is busy syncing. Give it a minute and hit refresh.':'Tasks unavailable: '+esc(e.message))+'</div>'; });
 }
 document.getElementById('tk-chips').addEventListener('click',function(ev){
