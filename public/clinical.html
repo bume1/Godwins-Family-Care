@@ -395,6 +395,7 @@
       patientRx: (id) => authedFetch(`/api/clinical/patients/${id}/prescriptions`),
       addRxNoVisit: (id, body) => authedFetch(`/api/clinical/patients/${id}/prescriptions`, { method: 'POST', body: JSON.stringify(body) }),
       rxCopy: (rxId) => authedFetch(`/api/clinical/prescriptions/${encodeURIComponent(rxId)}/copy`),
+      rxFillCheck: (rxId, body) => authedFetch(`/api/clinical/prescriptions/${encodeURIComponent(rxId)}/fill-check`, { method: 'POST', body: JSON.stringify(body) }),
       markRx: (rxId, body) => authedFetch(`/api/clinical/prescriptions/${encodeURIComponent(rxId)}/transmission`, { method: 'POST', body: JSON.stringify(body) }),
       rxSettings: () => authedFetch('/api/clinical/settings'),
       setLicenseHolder: (id) => authedFetch('/api/clinical/settings', { method: 'PUT', body: JSON.stringify({ iprescribeLicenseHolderId: id || null }) }),
@@ -1729,6 +1730,8 @@
       internal_referral: 'ti-arrow-forward-up',
       phone_call: 'ti-phone',
       rx_to_send: 'ti-prescription',
+      rx_to_check: 'ti-list-check',
+      rx_fill_problem: 'ti-alert-triangle',
       draft_order_to_sign: 'ti-file-pencil',
       draft_order_returned: 'ti-arrow-back-up',
       med_rec_prepared: 'ti-pill'
@@ -1739,7 +1742,7 @@
     const INBOX_GROUPS = [
       ['all', 'All', null],
       ['cosign', 'Co-Sign', ['encounter_co_sign', 'care_plan_co_sign']],
-      ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned', 'rx_to_send', 'draft_order_to_sign', 'draft_order_returned', 'med_rec_prepared']],
+      ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned', 'rx_to_send', 'draft_order_to_sign', 'draft_order_returned', 'med_rec_prepared', 'rx_to_check', 'rx_fill_problem']],
       ['other', 'Other', 'rest']
     ];
     const inboxGroupOf = (kind) => {
@@ -1793,7 +1796,7 @@
         if (i.kind === 'care_plan_co_sign' && i.noChart) { window.location.href = `/clinical?carePlan=${encodeURIComponent(i.clientId)}`; return; }
         if (i.kind === 'draft_order_to_sign' || i.kind === 'draft_order_returned') return onOpenChart(i.clientId, { tab: 'orders' });
         if (i.kind === 'med_rec_prepared') return onOpenChart(i.clientId, { tab: 'medications' });
-        return onOpenChart(i.clientId, i.kind === 'care_plan_co_sign' ? { tab: 'careplan' } : i.kind === 'internal_referral' ? { tab: 'referrals' } : i.kind === 'rx_to_send' ? { tab: 'medications' } : undefined);
+        return onOpenChart(i.clientId, i.kind === 'care_plan_co_sign' ? { tab: 'careplan' } : i.kind === 'internal_referral' ? { tab: 'referrals' } : (i.kind === 'rx_to_send' || i.kind === 'rx_to_check' || i.kind === 'rx_fill_problem') ? { tab: 'medications' } : undefined);
       };
       const referralStep = (i, fn) => {
         setRowBusy(i.id); setRowErr({});
@@ -1838,7 +1841,7 @@
           {shown.length > 0 && (
             <div className="card overflow-hidden">
               {shown.map(i => (
-                <div key={`${i.kind}:${i.id}`} className={`flex flex-wrap sm:flex-nowrap items-center gap-3 px-4 py-3.5 border-b border-stone-100 last:border-0 ${i.overdue ? 'bg-red-50/40' : ''}`}>
+                <div key={`${i.kind}:${i.id}`} className={`flex flex-wrap ${sendingRx === i.id || completing === i.id ? '' : 'sm:flex-nowrap'} items-center gap-3 px-4 py-3.5 border-b border-stone-100 last:border-0 ${i.overdue ? 'bg-red-50/40' : ''}`}>
                   <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${i.overdue ? 'bg-red-50 text-red-600' : 'bg-[#F6EFE2] text-[#9A7430]'}`}>
                     <i className={`ti ${INBOX_ICONS[i.kind] || 'ti-inbox'} text-[20px]`} />
                   </div>
@@ -1873,6 +1876,10 @@
                         <button className="btn !py-1 !px-2.5 text-[12px] whitespace-nowrap" onClick={() => setSendingRx(i.id)}>
                           <i className="ti ti-prescription" />{i.actionable ? 'Send in iPrescribe' : 'View'}</button>
                       )}
+                      {(i.kind === 'rx_to_check' || i.kind === 'rx_fill_problem') && sendingRx !== i.id && (
+                        <button className="btn !py-1 !px-2.5 text-[12px] whitespace-nowrap" onClick={() => setSendingRx(i.id)}>
+                          <i className="ti ti-list-check" />{i.kind === 'rx_to_check' ? 'Check in iPrescribe' : (i.actionable ? 'Fix Problem' : 'View')}</button>
+                      )}
                       {i.kind === 'phone_call' && i.actionable && (
                         <button className="btn !py-1 !px-2.5 text-[12px] whitespace-nowrap" disabled={rowBusy === i.id} onClick={() => documentCall(i)}>
                           <i className="ti ti-file-pencil" />{i.status === 'started' ? 'Resume Note' : 'Document Call'}</button>
@@ -1890,6 +1897,12 @@
                   {i.kind === 'rx_to_send' && sendingRx === i.id && (
                     <div className="w-full sm:pl-14">
                       <RxSendPanel rxId={i.id} onDone={() => { setSendingRx(null); load(); }} />
+                      <div className="flex justify-end mt-1"><button className="btn ghost !py-1 !px-2.5 text-[12px]" onClick={() => setSendingRx(null)}>Close</button></div>
+                    </div>
+                  )}
+                  {(i.kind === 'rx_to_check' || i.kind === 'rx_fill_problem') && sendingRx === i.id && (
+                    <div className="w-full sm:pl-14">
+                      <RxFillCheckLoader rxId={i.id} onDone={() => { setSendingRx(null); load(); }} />
                       <div className="flex justify-end mt-1"><button className="btn ghost !py-1 !px-2.5 text-[12px]" onClick={() => setSendingRx(null)}>Close</button></div>
                     </div>
                   )}
@@ -2410,6 +2423,7 @@
                 {r.transmission === 'pending' && (open === r.id
                   ? <RxSendPanel rxId={r.id} onDone={() => { setOpen(null); load(); onChanged && onChanged(); }} />
                   : <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px] mt-1" onClick={() => setOpen(r.id)}>{r.canMark ? 'Send in iPrescribe' : 'View for iPrescribe'}</button>)}
+                <RxFillCheck rx={r} meId={d.me && d.me.id} labels={d.fillCheckLabels} problems={d.fillProblems} problemLabels={d.fillProblemLabels} onDone={() => { load(); onChanged && onChanged(); }} />
               </div>
             ))}
           </div>
@@ -8045,6 +8059,100 @@
       try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
       return Promise.resolve();
     };
+    // ── 2026-12-03: the fill check ─────────────────────────────────────────
+    // After "Sent in iPrescribe", the care coordinator looks the prescription up
+    // in iPrescribe (view-only staff account) and records what he saw. A problem
+    // goes to the prescriber of record, who fixes it and marks it resolved; a
+    // resolved one comes back to be checked once more.
+    const FILL_STYLE = { unchecked: 'bg-stone-100 text-stone-500', correct: 'bg-emerald-50 text-emerald-700', problem: 'bg-red-50 text-red-700', resolved: 'bg-sky-50 text-sky-700' };
+    const RxFillCheck = ({ rx, meId, labels, problems, problemLabels, onDone }) => {
+      const canCheck = useCan('rxFillCheck');
+      const [mode, setMode] = useState(null); // 'problem' | 'resolve'
+      const [problem, setProblem] = useState('');
+      const [note, setNote] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState('');
+      if (!rx || rx.transmission !== 'sent') return null;
+      const fc = rx.fillCheck || null;
+      const state = fc ? fc.result : 'unchecked';
+      const L = labels || {};
+      const isPrescriber = !!meId && !!rx.prescriber && String(rx.prescriber.id) === String(meId);
+      const send = (body) => {
+        setBusy(true); setErr('');
+        api.rxFillCheck(rx.id, body).then(r => { setMode(null); setProblem(''); setNote(''); onDone && onDone(r); })
+          .catch(e => setErr(e.message)).finally(() => setBusy(false));
+      };
+      const when = fc && fc.at ? new Date(fc.at).toLocaleDateString() : '';
+      return (
+        <div className="mt-1 text-[11.5px]">
+          <span className={`chip ${FILL_STYLE[state] || FILL_STYLE.unchecked}`}>{L[state] || state}</span>
+          {fc && <span className="text-stone-500 ml-1.5">{(fc.by && fc.by.name) || ''}{when ? `, ${when}` : ''}</span>}
+          {fc && fc.result === 'problem' && <div className="text-red-700 mt-0.5">{(problemLabels || {})[fc.problem] || fc.problem}: {fc.note}</div>}
+          {fc && fc.result === 'resolved' && fc.note && <div className="text-stone-600 mt-0.5">Fixed: {fc.note}</div>}
+          {!mode && (
+            <div className="flex flex-wrap gap-1.5 mt-1">
+              {canCheck && state !== 'correct' && <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px]" disabled={busy}
+                onClick={() => { if (window.confirm('Confirm you looked this prescription up in iPrescribe and it matches what is shown here.')) send({ result: 'correct' }); }}>
+                <i className="ti ti-circle-check" />Checked: Correct</button>}
+              {canCheck && state !== 'problem' && <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px]" disabled={busy} onClick={() => setMode('problem')}>
+                <i className="ti ti-alert-triangle" />Report a Problem</button>}
+              {isPrescriber && state === 'problem' && <button type="button" className="btn ghost !py-1 !px-2 text-[11.5px]" disabled={busy} onClick={() => setMode('resolve')}>
+                <i className="ti ti-tool" />Mark Resolved</button>}
+            </div>
+          )}
+          {mode === 'problem' && (
+            <div className="grid gap-2 mt-1.5 p-2.5 rounded border border-stone-200 bg-stone-50">
+              <Field label="What is wrong?">
+                <select className="inp" value={problem} onChange={e => setProblem(e.target.value)}>
+                  <option value="">Choose…</option>
+                  {(problems || []).map(k => <option key={k} value={k}>{(problemLabels || {})[k] || k}</option>)}
+                </select>
+              </Field>
+              <Field label="What you saw in iPrescribe (required)"><textarea className="inp" rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. iPrescribe shows 30 tablets; the app says 90." /></Field>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn ghost !py-1.5 text-[12.5px]" onClick={() => setMode(null)}>Back</button>
+                <button type="button" className="btn !py-1.5 text-[12.5px]" disabled={busy || !problem || !note.trim()} onClick={() => send({ result: 'problem', problem, note: note.trim() })}>
+                  {busy ? 'Saving…' : 'Send to Prescriber'}</button>
+              </div>
+            </div>
+          )}
+          {mode === 'resolve' && (
+            <div className="grid gap-2 mt-1.5 p-2.5 rounded border border-stone-200 bg-stone-50">
+              <Field label="What did you do? (required)"><textarea className="inp" rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Cancelled and resent with 90 tablets." /></Field>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn ghost !py-1.5 text-[12.5px]" onClick={() => setMode(null)}>Back</button>
+                <button type="button" className="btn !py-1.5 text-[12.5px]" disabled={busy || !note.trim()} onClick={() => send({ result: 'resolved', note: note.trim() })}>
+                  {busy ? 'Saving…' : 'Mark Resolved'}</button>
+              </div>
+            </div>
+          )}
+          {err && <p className="text-red-600 mt-1">{err}</p>}
+        </div>
+      );
+    };
+    // The inbox row carries no prescription; this reads it, then offers the check.
+    const RxFillCheckLoader = ({ rxId, onDone }) => {
+      const [d, setD] = useState(null);
+      const [err, setErr] = useState('');
+      const load = () => api.rxCopy(rxId).then(r => { setD(r); setErr(''); }).catch(e => setErr(e.message));
+      useEffect(() => { load(); }, [rxId]);
+      if (err) return <p className="text-[11.5px] text-red-600">{err}</p>;
+      if (!d) return <p className="text-[11.5px] text-stone-500">Loading…</p>;
+      const rx = d.prescription;
+      return (
+        <div className="grid gap-1.5 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50 w-full">
+          <div className="text-[12px] text-stone-600">Look this up in iPrescribe for <b>{(d.patient && d.patient.name) || 'this patient'}</b>{d.patient && d.patient.dob ? ` (DOB ${d.patient.dob})` : ''} and compare it with what was sent.</div>
+          {d.fields.filter(f => f.key !== 'patientAllergies').map(f => (
+            <div key={f.key} className="py-0.5 border-b border-stone-200 last:border-0">
+              <span className="text-[10.5px] uppercase tracking-wide text-stone-400 mr-2">{f.label}</span>
+              <span className="text-[12.5px] text-stone-800">{f.value || '—'}</span>
+            </div>
+          ))}
+          <div className="text-[11.5px] text-stone-500">Sent by {(rx.sentBy && rx.sentBy.name) || (rx.prescriber && rx.prescriber.name) || 'the prescriber'}{rx.sentAt ? ` on ${new Date(rx.sentAt).toLocaleDateString()}` : ''}</div>
+          <RxFillCheck rx={rx} meId={d.me && d.me.id} labels={d.fillCheckLabels} problems={d.fillProblems} problemLabels={d.fillProblemLabels} onDone={() => { onDone && onDone(); }} />
+        </div>
+      );
+    };
     const RxSendPanel = ({ rxId, onDone }) => {
       const [d, setD] = useState(null);
       const [err, setErr] = useState('');
@@ -10656,6 +10764,7 @@
                             {r.prescriber && d.me && r.prescriber.id === d.me.id ? 'Send in iPrescribe' : 'View for iPrescribe'}</button>
                     )}
                     {r.transmission === 'not_sent' && <div className="text-[11px] text-stone-500">Not sent: {r.notSentReason}{r.notSentNote ? ` (${r.notSentNote})` : ''}</div>}
+                    <RxFillCheck rx={r} meId={d.me && d.me.id} labels={d.fillCheckLabels} problems={d.fillProblems} problemLabels={d.fillProblemLabels} onDone={() => { load(); onChanged && onChanged(); }} />
                   </div>
                 ))}
                 {!locked && !canEnterRx && <p className="text-[11px] text-stone-400 mt-2">Prescribing is a provider's — your credential can read what was prescribed but not add to it.</p>}

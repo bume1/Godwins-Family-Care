@@ -34,6 +34,8 @@ const KINDS = Object.freeze({
   INTERNAL_REFERRAL: 'internal_referral',
   PHONE_CALL: 'phone_call',
   RX_TO_SEND: 'rx_to_send',
+  RX_TO_CHECK: 'rx_to_check',
+  RX_FILL_PROBLEM: 'rx_fill_problem',
   // Owner, 2026-12-03: what the care coordinator prepares for a clinician.
   DRAFT_ORDER_TO_SIGN: 'draft_order_to_sign',
   DRAFT_ORDER_RETURNED: 'draft_order_returned',
@@ -51,6 +53,8 @@ const KIND_LABELS = Object.freeze({
   [KINDS.INTERNAL_REFERRAL]: 'Referral from the team',
   [KINDS.PHONE_CALL]: 'Phone call to document',
   [KINDS.RX_TO_SEND]: 'Prescription to send in iPrescribe',
+  [KINDS.RX_TO_CHECK]: 'Sent prescription to check in iPrescribe',
+  [KINDS.RX_FILL_PROBLEM]: 'Prescription problem to fix in iPrescribe',
   [KINDS.DRAFT_ORDER_TO_SIGN]: 'Draft order to sign',
   [KINDS.DRAFT_ORDER_RETURNED]: 'Draft order returned to you',
   [KINDS.MED_REC_PREPARED]: 'Medication reconciliation to confirm'
@@ -78,7 +82,10 @@ const viewerAbilities = (viewer) => ({
   canReviewNotes: clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.NURSING_NOTE),
   canSignBillable: clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.SIGN_BILLABLE_ENCOUNTER),
   canSignOrdersOnly: clinicalRoles.canSignOrdersOnly(viewer),
-  canSubmitBilling: clinicalRoles.canSubmitBilling(viewer)
+  canSubmitBilling: clinicalRoles.canSubmitBilling(viewer),
+  // 2026-12-03: the fill check is the care coordinator's list. Providers and
+  // RNs may check too, but it is not put in front of them as work.
+  checksFills: clinicalRoles.isCoordinator(viewer) && clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.RX_FILL_CHECK)
 });
 
 // A co-signature cannot be self-issued — the route refuses it (CO_SIGN_SELF).
@@ -327,7 +334,35 @@ const buildInbox = ({
     }));
   }
 
-  // 10. A draft order the care coordinator prepared (owner, 2026-12-03). It
+  // 10. A sent prescription nobody has checked in iPrescribe yet, and a
+  //     problem the check found (owner, 2026-12-03). The check waits on the
+  //     care coordinator; a problem waits on the prescriber of record by name,
+  //     the only person who can fix it in iPrescribe.
+  for (const r of (prescriptions || [])) {
+    if (!r || r.transmission !== 'sent') continue;
+    const what = [r.drug, r.strength, r.dose].filter(Boolean).join(' ');
+    const fc = r.fillCheck || null;
+    const holder = r.prescriber || {};
+    if (fc && fc.result === 'problem') {
+      const mine = !!v.id && !!holder.id && String(v.id) === String(holder.id);
+      items.push(item({
+        kind: KINDS.RX_FILL_PROBLEM, status: fc.problem || 'problem',
+        id: r.id, clientId: r.clientId, patientName: nameOf(r.clientId),
+        at: fc.at, actionable: mine,
+        waitingOn: mine ? 'you' : (holder.name || 'the prescriber'),
+        detail: `${what}: ${fc.note || ''}${fc.by && fc.by.name ? ` · found by ${fc.by.name}` : ''}`
+      }));
+    } else if ((!fc || fc.result === 'resolved') && v.checksFills) {
+      items.push(item({
+        kind: KINDS.RX_TO_CHECK, status: fc ? 'recheck' : 'new',
+        id: r.id, clientId: r.clientId, patientName: nameOf(r.clientId),
+        at: (fc && fc.at) || r.sentAt || r.createdAt, actionable: true, waitingOn: 'you',
+        detail: `${what}${fc ? ` · resolved by ${(fc.by && fc.by.name) || 'the prescriber'}: ${fc.note || ''}` : ` · sent by ${(r.sentBy && r.sentBy.name) || holder.name || 'the prescriber'}`}`
+      }));
+    }
+  }
+
+  // 11. A draft order the care coordinator prepared (owner, 2026-12-03). It
   //     waits on the clinician it names; anyone who could place that order may
   //     sign it (clinicalRoles.canSignDraftOrder), so cover works. A RETURNED
   //     draft waits on the coordinator who wrote it.
@@ -360,7 +395,7 @@ const buildInbox = ({
     }
   }
 
-  // 11. A reconciliation the coordinator prepared, waiting for an RN or a
+  // 12. A reconciliation the coordinator prepared, waiting for an RN or a
   //     provider to confirm it (owner, 2026-12-03). Anyone who reconciles may.
   for (const m of (medRecPrepared || [])) {
     if (!m || !m.clientId) continue;
