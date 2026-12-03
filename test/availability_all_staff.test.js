@@ -232,3 +232,50 @@ test('My GFC availability is own-only for everyone, the admin included; the offi
   const cgAll = await call(app, 'GET', '/api/scheduling/availability?scope=all', 'cg');
   assert.equal(cgAll.body.availability.length, 1, 'a caregiver asking for all still gets only their own');
 });
+
+// "Availability of other team members is visible in other people's view. It
+// needs to be unique to the user account and only super admin / manager /
+// admin able to see all in the scheduling app" (owner, 2026-12-03).
+test('only the Super Admin and a manager read everyone\'s availability; a coordinator records but sees their own', async () => {
+  const users = USERS.concat([
+    { id: 'mgr', email: 'm@g.test', name: 'Mo Manager', role: 'user', accountType: 'manager', isManager: true },
+    { id: 'co', email: 'o@g.test', name: 'Cora Coordinator', role: 'user', accountType: 'coordinator', isManager: true }
+  ]);
+  const { app } = harness(users);
+  await call(app, 'POST', '/api/scheduling/availability', 'cg', AVAIL);
+  await call(app, 'POST', '/api/scheduling/availability', 'li', AVAIL);
+  const mgr = await call(app, 'GET', '/api/scheduling/availability?scope=all', 'mgr');
+  assert.equal(mgr.body.availability.length, 2);
+  assert.equal(mgr.body.access.viewAll, true);
+  const co = await call(app, 'GET', '/api/scheduling/availability?scope=all', 'co');
+  assert.equal(co.status, 200);
+  assert.deepEqual(co.body.availability, [], 'a coordinator asking for all gets only their own');
+  assert.equal(co.body.access.viewAll, false);
+  assert.equal(co.body.access.recordForOthers, true, 'a coordinator still records a phoned-in change');
+  const byId = await call(app, 'GET', '/api/scheduling/availability?caregiverId=cg', 'co');
+  assert.deepEqual(byId.body.availability, [], 'nor by naming one person');
+  const rec = await call(app, 'POST', '/api/scheduling/availability', 'co', Object.assign({ caregiverId: 'cg' }, AVAIL));
+  assert.ok(rec.status < 300, 'recording for somebody still works');
+  assert.equal((await call(app, 'GET', '/api/scheduling/planned-hours/office', 'co')).status, 403);
+  assert.equal((await call(app, 'GET', '/api/scheduling/planned-hours/office', 'mgr')).status, 200);
+  assert.equal((await call(app, 'GET', '/api/scheduling/planned-hours/office', 'adm')).status, 200);
+  const html = read('public/scheduling.html');
+  assert.match(html, /shownTab === 'availability' && canViewAllAvail && \(/, 'the team list renders only for viewAll');
+  assert.match(html, /canViewAllAvail && plannedView/, 'the planned hours table too');
+});
+
+test('My GFC "My requests" is own-only for a manager; the office queue still sees all', async () => {
+  const { app, db } = harness();
+  await db.set('shift_change_requests', [
+    { id: 'r1', caregiver_id: 'cg', shift_id: 's1', kind: 'time_change', status: 'approved', requested_at: '2026-11-30T10:00:00Z', reason: 'x' },
+    { id: 'r2', caregiver_id: 'adm', shift_id: 's2', kind: 'drop', status: 'pending', requested_at: '2026-12-01T10:00:00Z', reason: 'y' }
+  ]);
+  const own = await call(app, 'GET', '/api/scheduling/change-requests?mine=1', 'adm');
+  assert.deepEqual(own.body.requests.map(r => r.id), ['r2'], 'nobody else\'s request on the admin\'s own card');
+  const office = await call(app, 'GET', '/api/scheduling/change-requests', 'adm');
+  assert.equal(office.body.requests.length, 2);
+  const cg = await call(app, 'GET', '/api/scheduling/change-requests', 'cg');
+  assert.deepEqual(cg.body.requests.map(r => r.id), ['r1']);
+  const comp = read('public/components/caregiver-schedule.js');
+  assert.ok(!/api\(state, '\/api\/scheduling\/change-requests'\)/.test(comp), 'the personal card always asks for mine=1');
+});

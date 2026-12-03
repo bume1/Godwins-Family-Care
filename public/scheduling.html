@@ -1446,6 +1446,9 @@ const App = () => {
   // printed "at least 30 days" as a literal for a month after the rule moved.
   const [availRules, setAvailRules] = useState(null);
   const [canRecordAvail, setCanRecordAvail] = useState(false);
+  // Everyone's availability: the Super Admin and a manager only (2026-12-03).
+  // The server decides it; this only stops the page showing an empty list.
+  const [canViewAllAvail, setCanViewAllAvail] = useState(false);
   const [availRoster, setAvailRoster] = useState([]);
   const [rec, setRec] = useState({ caregiverId: '', effectiveFrom: '', day: 'Mon', start: '09:00', end: '17:00', note: '' });
   // Availability comes from every staff member (owner, 2026-12-02), so the
@@ -1526,6 +1529,7 @@ const App = () => {
     setAvailability(a.availability || []);
     setAvailRules(a.rules || null);
     setCanRecordAvail(!!(a.access && a.access.recordForOthers));
+    setCanViewAllAvail(!!(a.access && a.access.viewAll));
     setTimeLogs(t.timeLogs || []);
     setTotals({ hours: t.totalHours });
     setChangeRequests(c.requests || []);
@@ -2046,7 +2050,14 @@ const App = () => {
           </div>
         )}
 
-        {shownTab === 'availability' && (
+        {shownTab === 'availability' && !canViewAllAvail && (
+          <div className="card">
+            <h2>Team availability</h2>
+            <p className="sub">Only the Super Admin or a manager sees the whole team's availability. You can still record a change somebody phones in above, and your own availability is in My GFC.</p>
+          </div>
+        )}
+
+        {shownTab === 'availability' && canViewAllAvail && (
           <div className="card">
             <h2>Submitted availability</h2>
             <p className="sub">
@@ -2127,7 +2138,7 @@ const App = () => {
         {/* Contractors' planned hours by week (owner, 2026-12-02). Moved here
             from Payroll: it is planning information and belongs beside
             availability. Pay never reads it. */}
-        {shownTab === 'availability' && plannedView && (
+        {shownTab === 'availability' && canViewAllAvail && plannedView && (
           <div className="card" data-planned-hours>
             <h2>Planned hours by week</h2>
             <p className="sub">Contractors' estimates for this week and the next three, beside their availability above.</p>
