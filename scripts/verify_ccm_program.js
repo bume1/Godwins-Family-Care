@@ -77,6 +77,17 @@ const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${na
     await page.waitForTimeout(2500);
     const y = await page.evaluate(() => document.getElementById('bhi').getBoundingClientRect().top);
     ok('a #bhi link lands on that section', y >= 0 && y < 200, String(y));
+    // The page is long, so a back-to-top button appears once you scroll down.
+    const shown = await page.$eval('#toTop', b => b.classList.contains('show') && getComputedStyle(b).visibility === 'visible');
+    ok('back-to-top button shows once scrolled down', shown);
+    const box = await page.$eval('#toTop', b => { const r = b.getBoundingClientRect(); return { r: innerWidth - r.right, b: innerHeight - r.bottom }; });
+    ok('back-to-top sits at the bottom right', box.r >= 0 && box.r < 40 && box.b >= 0 && box.b < 40, JSON.stringify(box));
+    await page.click('#toTop');
+    await page.waitForTimeout(2500);
+    ok('back-to-top returns to the top', await page.evaluate(() => window.scrollY) < 5, String(await page.evaluate(() => window.scrollY)));
+    ok('at the top the button hides again', !(await page.$eval('#toTop', b => b.classList.contains('show'))));
+    const consent = await page.$eval('#ccm', e => e.textContent);
+    ok('Marjorie owns program consents', /Obtains and records every program consent/.test(consent) && !/Bethel, Kelvin or Courtney/.test(consent));
     if (OUT) { fs.mkdirSync(OUT, { recursive: true }); await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: path.join(OUT, 'ccm-coordinator.png') }); }
     await asUser(tokens.provider);
     await page.goto(env.BASE + '/ccm');
@@ -90,6 +101,9 @@ const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${na
     await page.waitForSelector('#codes', { timeout: 15000 });
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok('phone width: no sideways page scroll', wide <= 1, String(wide));
+    await page.evaluate(() => window.scrollTo(0, 4000)); await page.waitForTimeout(400);
+    const pbox = await page.$eval('#toTop', b => { const r = b.getBoundingClientRect(); return { show: b.classList.contains('show'), r: innerWidth - r.right, b: innerHeight - r.bottom }; });
+    ok('phone width: back-to-top shows at the bottom right', pbox.show && pbox.r >= 0 && pbox.r < 30 && pbox.b >= 0 && pbox.b < 30, JSON.stringify(pbox));
     if (OUT) await page.screenshot({ path: path.join(OUT, 'ccm-manager-phone.png') });
     ok('no page errors', errs.length === 0, errs.join('; '));
   } catch (e) { fails.push('browser'); console.log('FAIL  browser — ' + e.message); }

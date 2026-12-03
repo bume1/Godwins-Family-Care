@@ -139,5 +139,29 @@ html{scroll-behavior:smooth;scroll-padding-top:56px}
   }).catch(function () { state('The program page could not be loaded. Check your connection and try again.'); });
 })();
 </script>
+<style>
+.to-top{position:fixed;right:20px;bottom:20px;z-index:9000;width:46px;height:46px;border-radius:50%;border:1px solid var(--line);background:var(--teal);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 6px 18px rgba(3,61,80,.28);opacity:0;visibility:hidden;transform:translateY(8px);transition:opacity .2s,transform .2s,visibility .2s}
+.to-top.show{opacity:1;visibility:visible;transform:none}
+.to-top:hover{background:var(--ink)}
+.to-top:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.to-top svg{width:20px;height:20px}
+@media (max-width:600px){.to-top{right:16px;bottom:16px;width:42px;height:42px}}
+@media print{.to-top{display:none}}
+</style>
+<button type="button" class="to-top" id="toTop" aria-label="Back to top" title="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
+<script>
+(function () {
+  var b = document.getElementById('toTop');
+  if (!b) return;
+  function sync() { b.classList.toggle('show', window.scrollY > 600); }
+  window.addEventListener('scroll', sync, { passive: true });
+  sync();
+  b.addEventListener('click', function () {
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  });
+})();
+</script>
 </body>
 </html>
