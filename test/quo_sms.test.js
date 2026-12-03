@@ -303,9 +303,12 @@ test('sendText refuses to send without a named line', async () => {
   assert.equal(called, false);
 });
 
-test('a reply on the main line is not a Care Team reply', async () => {
+// Owner, 2026-12-03: a patient texting the Main line is a patient texting us,
+// so both GFC lines are read (textHandoff.js). Replies still leave from the
+// Care Team line only, which is the second assertion.
+test('texts on either GFC line are read; replies still leave from the Care Team line', async () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'messaging.js'), 'utf8');
-  assert.match(src, /if \(ev\.officePhone !== quoSms\.careTeamNumber\(\)\) return \{ outcome: 'other_line' \};/);
+  assert.match(src, /if \(!quoSms\.gfcLines\(\)\.includes\(ev\.officePhone\)\) return \{ outcome: 'other_line' \};/);
   assert.match(src, /smsClient\.sendText\(\{ to: row\.to, content: row\.content, from: quoSms\.careTeamNumber\(\) \}\)/);
 });
 
