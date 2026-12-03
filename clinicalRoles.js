@@ -75,6 +75,7 @@ const CAPABILITIES = Object.freeze({
   SCHEDULING: 'scheduling',
   ORDER_STATUS_ADVANCE: 'orderStatusAdvance',  // sent / resulted
   PRESCRIBE: 'prescribe',
+  RX_FILL_CHECK: 'rxFillCheck',                // check in iPrescribe that a sent prescription matches and reached the pharmacy (owner, 2026-12-03)
   RX_REQUEST: 'rxRequest',                     // enter a non-controlled prescription REQUEST for the iPrescribe licence holder to send (owner, 2026-11-30: RNs only)
   ORDER_DIRECT: 'orderDirect',                 // place an order on own authority
   ORDER_STANDING: 'orderStanding',             // place an order under a standing order
@@ -100,13 +101,14 @@ const ROLE_CAPABILITIES = Object.freeze({
     'carePlanAuthor', 'carePlanSign', 'medRec', 'problemListWrite', 'documentUpload',
     'scheduling', 'orderStatusAdvance', 'prescribe', 'orderDirect', 'orderStanding',
     'selectServiceCodes', 'signBillableEncounter', 'acknowledgeAbnormalResult',
-    'authorStandingOrder', 'referInternal', 'referExternal', 'referralCoordination'
+    'authorStandingOrder', 'referInternal', 'referExternal', 'referralCoordination',
+    'rxFillCheck'
   ]),
   rn: Object.freeze([
     'chartRead', 'vitalsWrite', 'nursingNote', 'screeningInstrument',
     'carePlanAuthor', 'carePlanSign', 'medRec', 'problemListWrite', 'documentUpload',
     'scheduling', 'orderStatusAdvance', 'orderStanding', 'referInternal', 'referralCoordination',
-    'rxRequest'
+    'rxRequest', 'rxFillCheck'
   ]),
   // LCSW (owner, 2026-10-12): assesses, diagnoses and treats behavioural and
   // mental health conditions, practises independently, bills in their own
@@ -136,7 +138,11 @@ const ROLE_CAPABILITIES = Object.freeze({
   // clinician co-signs it (evaluateCarePlanSignature).
   coordinator: Object.freeze([
     'chartRead', 'vitalsWrite', 'nursingNote', 'behavioralNote', 'screeningInstrument',
-    'documentUpload', 'scheduling', 'carePlanAuthor'
+    'documentUpload', 'scheduling', 'carePlanAuthor',
+    // Owner, 2026-12-03: the coordinator supports medication reconciliation
+    // in the interim and checks sent prescriptions in iPrescribe (view-only
+    // staff account). Recording what he saw is not prescribing.
+    'rxFillCheck'
   ])
 });
 
@@ -165,7 +171,8 @@ const CAPABILITY_REASONS = Object.freeze({
   documentUpload: 'Uploading a document requires a clinical licence.',
   scheduling: 'Scheduling requires a clinical licence.',
   screeningInstrument: 'Administering a screening instrument requires a clinical licence.',
-  chartRead: 'Reading a chart requires clinical access.'
+  chartRead: 'Reading a chart requires clinical access.',
+  rxFillCheck: 'Checking a prescription in iPrescribe is done by the care coordinator, an RN or a provider.'
 });
 
 // ---- Resolving a user's role --------------------------------------------

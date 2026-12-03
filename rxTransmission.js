@@ -228,10 +228,85 @@ const copyFields = (rx, { allergies } = {}) => {
 
 const isPending = (rx) => !!rx && rx.transmission === PENDING;
 
+// ---- The fill check (owner, 2026-12-03) ------------------------------------
+// "Sent in iPrescribe" is the prescriber saying they sent it. The fill check is
+// a second person confirming, in iPrescribe, that what went out matches what
+// was entered here and that the pharmacy has it. The care coordinator (Dr.
+// Eldeeb, interim medication reconciliation lead until a consultant pharmacist
+// joins) holds a free iPrescribe staff account for this: he can see what was
+// sent, he cannot send. The app still never reads iPrescribe; this is a person
+// recording what they saw, stamped with who and when.
+//
+//   correct  — checked in iPrescribe, it matches and the pharmacy has it.
+//   problem  — something differs or failed. Needs a reason and a note, and it
+//              becomes a to-do for the prescriber of record.
+//   resolved — the prescriber fixed it (resent, corrected, called the pharmacy).
+// A prescription can be checked again; every check is kept in fillCheckHistory.
+const FILL_CORRECT = 'correct';
+const FILL_PROBLEM = 'problem';
+const FILL_RESOLVED = 'resolved';
+const FILL_CHECK_STATES = Object.freeze([FILL_CORRECT, FILL_PROBLEM, FILL_RESOLVED]);
+const FILL_CHECK_LABELS = Object.freeze({
+  unchecked: 'Not checked in iPrescribe yet',
+  [FILL_CORRECT]: 'Checked in iPrescribe: correct',
+  [FILL_PROBLEM]: 'Problem found in iPrescribe',
+  [FILL_RESOLVED]: 'Problem resolved'
+});
+const FILL_PROBLEMS = Object.freeze(['not_in_iprescribe', 'transmission_failed', 'details_differ', 'pharmacy_issue', 'other']);
+const FILL_PROBLEM_LABELS = Object.freeze({
+  not_in_iprescribe: 'Not found in iPrescribe',
+  transmission_failed: 'iPrescribe shows it failed or was not received',
+  details_differ: 'Drug, dose, quantity or directions differ from the app',
+  pharmacy_issue: 'Wrong pharmacy, or the pharmacy raised a problem',
+  other: 'Other'
+});
+
+const fillCheckState = (rx) => (rx && rx.fillCheck && FILL_CHECK_STATES.includes(rx.fillCheck.result)) ? rx.fillCheck.result : 'unchecked';
+
+// `canCheck` is the viewer's rxFillCheck capability, asked of clinicalRoles by
+// the caller. Returns { rx } or { error, code, status }.
+const applyFillCheck = ({ rx, result, problem, note, actor, canCheck, at }) => {
+  if (!rx) return { error: 'Prescription not found', code: 'RX_NOT_FOUND', status: 404 };
+  if (rx.transmission !== SENT) {
+    return { error: 'Only a prescription marked "Sent in iPrescribe" can be checked.', code: 'RX_FILL_NOT_SENT', status: 409 };
+  }
+  if (!actor) return { error: 'Sign in again.', code: 'RX_FILL_NO_ACTOR', status: 401 };
+  const when = at || new Date().toISOString();
+  const by = { id: actor.id, name: actor.name || actor.email || null };
+  const text = clean(note, 500);
+  const current = fillCheckState(rx);
+  let entry;
+  if (result === FILL_CORRECT || result === FILL_PROBLEM) {
+    if (!canCheck) return { error: 'Checking a prescription in iPrescribe is done by the care coordinator, an RN or a provider.', code: 'RX_FILL_NOT_PERMITTED', status: 403 };
+    if (result === FILL_PROBLEM) {
+      if (!FILL_PROBLEMS.includes(problem)) return { error: `Pick what is wrong: one of ${FILL_PROBLEMS.join(', ')}`, code: 'RX_FILL_PROBLEM_REASON', status: 400 };
+      if (!text) return { error: 'Say what you saw in iPrescribe, so the prescriber can fix it.', code: 'RX_FILL_PROBLEM_NOTE', status: 400 };
+    }
+    entry = { result, problem: result === FILL_PROBLEM ? problem : null, note: text || null, at: when, by };
+  } else if (result === FILL_RESOLVED) {
+    if (current !== FILL_PROBLEM) return { error: 'There is no open problem on this prescription.', code: 'RX_FILL_NO_PROBLEM', status: 409 };
+    const holderId = rx.prescriber && rx.prescriber.id;
+    if (!holderId || String(actor.id) !== String(holderId)) {
+      return { error: `Only ${(rx.prescriber && rx.prescriber.name) || 'the prescriber of record'} can resolve this, because they are the one who fixes it in iPrescribe.`, code: 'RX_FILL_NOT_PRESCRIBER', status: 403 };
+    }
+    if (!text) return { error: 'Say what you did (for example, resent it or called the pharmacy).', code: 'RX_FILL_RESOLVE_NOTE', status: 400 };
+    entry = { result, problem: rx.fillCheck.problem || null, note: text, at: when, by };
+  } else {
+    return { error: 'Result must be "correct", "problem" or "resolved"', code: 'RX_FILL_BAD_RESULT', status: 400 };
+  }
+  return { rx: { ...rx, fillCheck: entry, fillCheckHistory: [...(rx.fillCheckHistory || []), entry] } };
+};
+
+// Still to be checked: sent, and never checked. A problem that was resolved
+// goes back to the checker to confirm the fix.
+const needsFillCheck = (rx) => !!rx && rx.transmission === SENT && (fillCheckState(rx) === 'unchecked' || fillCheckState(rx) === FILL_RESOLVED);
+
 module.exports = {
   PENDING, SENT, NOT_SENT, LEGACY, TRANSMISSION_STATES, TRANSMISSION_LABELS,
   NOT_SENT_REASONS, NOT_SENT_REASON_LABELS,
   DOSAGE_FORMS, QUANTITY_UNITS, PHARMACIST_NOTE_MAX, DAYS_SUPPLY_MAX,
   normalizeRxDetails, resolveLicenseHolder, decideEntry, applyTransmission,
-  medsAfterSend, copyFields, isPending, nameKey
+  medsAfterSend, copyFields, isPending, nameKey,
+  FILL_CORRECT, FILL_PROBLEM, FILL_RESOLVED, FILL_CHECK_STATES, FILL_CHECK_LABELS,
+  FILL_PROBLEMS, FILL_PROBLEM_LABELS, fillCheckState, applyFillCheck, needsFillCheck
 };

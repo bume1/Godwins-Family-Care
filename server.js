@@ -15993,6 +15993,7 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       avsRecipientTypes: AVS_RECIPIENT_TYPES, avsRecipientLabels: AVS_RECIPIENT_LABELS,
       rxKindLabels: clinicalRepo.RX_KIND_LABELS,
       rxTransmissionLabels: rxTransmission.TRANSMISSION_LABELS,
+      fillCheckLabels: rxTransmission.FILL_CHECK_LABELS, fillProblems: rxTransmission.FILL_PROBLEMS, fillProblemLabels: rxTransmission.FILL_PROBLEM_LABELS,
       // ── Session 4.10 ── every vocabulary is SERVED, never restated in the
       // page. A form that names its own options drifts from the validator that
       // refuses one it did not offer, silently — the rule the competency catalog
@@ -16333,6 +16334,8 @@ app.get('/api/clinical/patients/:clientId/prescriptions', authenticateToken, req
     res.json({
       prescriptions: rows.slice(0, 100).map(r => ({ ...r, canMark: rxTransmission.isPending(r) && r.prescriber && String(r.prescriber.id) === String(req.user.id) })),
       transmissionLabels: rxTransmission.TRANSMISSION_LABELS,
+      fillCheckLabels: rxTransmission.FILL_CHECK_LABELS, fillProblems: rxTransmission.FILL_PROBLEMS, fillProblemLabels: rxTransmission.FILL_PROBLEM_LABELS,
+      me: { id: req.user.id },
       rxRoutes: clinicalRepo.RX_ROUTES, rxKinds: clinicalRepo.RX_KINDS, rxKindLabels: clinicalRepo.RX_KIND_LABELS,
       rxSchedules: controlled.SCHEDULES, rxScheduleLabels: controlled.SCHEDULE_LABELS,
       ...(await rxFormContext(req, null, client.id))
@@ -16361,6 +16364,8 @@ app.get('/api/clinical/prescriptions/:rxId/copy', authenticateToken, requireClin
       patient: { name: client.name || null, dob: intake.dob || client.dob || null },
       fields: rxTransmission.copyFields(rx, { allergies: allergyText }),
       canMark: rxTransmission.isPending(rx) && rx.prescriber && String(rx.prescriber.id) === String(req.user.id),
+      me: { id: req.user.id },
+      fillCheckLabels: rxTransmission.FILL_CHECK_LABELS, fillProblems: rxTransmission.FILL_PROBLEMS, fillProblemLabels: rxTransmission.FILL_PROBLEM_LABELS,
       notSentReasons: rxTransmission.NOT_SENT_REASONS, notSentReasonLabels: rxTransmission.NOT_SENT_REASON_LABELS
     });
   } catch (error) {
@@ -16425,6 +16430,38 @@ app.post('/api/clinical/prescriptions/:rxId/transmission', authenticateToken, re
     res.json({ message: rx.transmission === rxTransmission.SENT ? 'Marked sent in iPrescribe' : 'Marked not sent', prescription: rx, medications, warnings });
   } catch (error) {
     console.error('Rx transmission error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// The fill check (owner, 2026-12-03). After "Sent in iPrescribe", the care
+// coordinator (or an RN or provider) looks the prescription up in iPrescribe
+// and records what they saw: correct, or a problem the prescriber must fix.
+// The prescriber of record marks a problem resolved. See rxTransmission.applyFillCheck.
+app.post('/api/clinical/prescriptions/:rxId/fill-check', authenticateToken, requireClinicalDocumenter, async (req, res) => {
+  try {
+    const rows = await loadRows('prescriptions');
+    const idx = rows.findIndex(r => r && r.id === req.params.rxId);
+    if (idx === -1) return res.status(404).json({ error: 'Prescription not found', code: 'RX_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
+    const body = req.body || {};
+    const applied = rxTransmission.applyFillCheck({
+      rx: rows[idx], result: body.result, problem: body.problem, note: body.note, actor: req.user,
+      canCheck: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.RX_FILL_CHECK)
+    });
+    if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
+    rows[idx] = applied.rx;
+    await db.set('prescriptions', rows);
+    const fc = applied.rx.fillCheck;
+    await logActivity(req.user.id, req.user.name || req.user.email, `prescription_fill_${fc.result}`, 'client', applied.rx.clientId, {
+      prescriptionId: applied.rx.id, drug: applied.rx.drug, problem: fc.problem || null
+    });
+    const message = fc.result === rxTransmission.FILL_CORRECT ? 'Recorded: checked in iPrescribe and correct.'
+      : fc.result === rxTransmission.FILL_PROBLEM ? `Problem recorded. It is now on ${(applied.rx.prescriber && applied.rx.prescriber.name) || 'the prescriber'}'s list to fix.`
+      : 'Marked resolved. It goes back to be checked once more.';
+    res.json({ message, prescription: applied.rx });
+  } catch (error) {
+    console.error('Rx fill check error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });
