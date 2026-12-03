@@ -979,7 +979,7 @@ function MiaCall({ onSent }) {
         if (e.type === 'avatar-preparing') setNote('Mia is getting ready. This can take up to half a minute.');
         if (e.type === 'avatar-presented') {
           setState('live'); setNote('');
-          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant. Ask them to tap Turn Camera On so you can see them, as long as no patient or family member is in view. Then ask whether they want to learn how something works at GFC, or need something from Dr. Ume or the office. If you remember earlier calls with them, offer to pick up where you left off.' } }).catch(() => {});
+          c.sendInterfaceEvent({ type: 'response.create', response: { instructions: 'Greet the staff member by saying you are Mia, the AI desk assistant. Ask them to tap Turn Camera On so you can see them, as long as no patient or family member is in view. Then ask whether they want to learn how something works at GFC, or need something from the GFC team. If you remember earlier calls with them, offer to pick up where you left off.' } }).catch(() => {});
         }
         if (e.type === 'session-ended') { setCamOn(false); setState('idle'); conv.current = null; setNote(MIA_END[e.reason] || 'The call ended.'); }
       });
@@ -1120,7 +1120,7 @@ function MiaDesk({ profile }) {
       {err && <div className="mg-err">{err}</div>}
       {/* Mia's face comes first (owner, 2026-12-02); typing stays as the backup. */}
       {d.mia && d.mia.connection && !d.mia.connection.connected && <MiaConnect c={d.mia.connection} onChanged={load} />}
-      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need from Dr. Ume or the office. Mia sends it to the desk, the same as typing it."><MiaCall onSent={load} />{d.mia.connection && <MiaConnect c={d.mia.connection} onChanged={load} />}</Section>}
+      {d.mia && d.mia.available && <Section title="Talk to Mia" sub="Say what you need from the GFC team. Mia sends it to the desk, the same as typing it."><MiaCall onSent={load} />{d.mia.connection && <MiaConnect c={d.mia.connection} onChanged={load} />}</Section>}
       {d.canAnswer && d.inbox && (
         <Section title={`Waiting on the Office (${d.inbox.open.length})`} sub="Every request still waiting on an answer, most urgent first, then the one waiting longest. Answer here and the person is emailed that an answer is waiting.">
           {d.inbox.open.length ? d.inbox.open.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={String(r.requesterId) === String(profile.id)} onChanged={load} showWho />)
@@ -1131,7 +1131,7 @@ function MiaDesk({ profile }) {
             {d.inbox.done.map(r => <DeskRow key={r.id} r={r} canAnswer isMine={false} onChanged={load} showWho />)}</details>}
         </Section>
       )}
-      <Section title={d.mia && d.mia.available ? 'Or Type a Request' : 'Send a Request'} sub="A quick way to get an answer, an approval or help from Dr. Ume or the office, without waiting to catch someone.">
+      <Section title={d.mia && d.mia.available ? 'Or Type a Request' : 'Send a Request'} sub="A quick way to get an answer or help from the GFC team, without waiting to catch someone.">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 10 }}>
           <label><span style={lab}>What is it</span>{sel('kind', o.kinds)}</label>
           <label><span style={lab}>For</span>{sel('forWhom', o.for)}</label>
@@ -1165,7 +1165,7 @@ const STAFF_SECTIONS = [
   // Caregivers read announcements in their Feed, so the section is not theirs.
   // The Mia Desk (owner, 2026-12-02). Not for caregivers yet: their app has its
   // own tab list, and the desk joins it as its own step.
-  { id: 'desk', label: 'Mia Desk', icon: 'ti-message-chatbot', short: 'Mia', notCaregiver: true, subtitle: 'Get an answer, an approval or help from Dr. Ume or the office.' },
+  { id: 'desk', label: 'Mia Desk', icon: 'ti-message-chatbot', short: 'Mia', notCaregiver: true, subtitle: 'Get an answer or help from the GFC team.' },
   { id: 'announcements', label: 'Announcements', icon: 'ti-speakerphone', short: 'News', notCaregiver: true, subtitle: 'News and app updates from the office.' },
   { id: 'onboarding', label: 'Onboarding', icon: 'ti-route', subtitle: 'Your checklist, uploads and training.' },
   { id: 'documents', label: 'My Documents', icon: 'ti-file-text', short: 'Documents', subtitle: 'What you signed, and every file on record for you.' },
@@ -1235,7 +1235,7 @@ function useStaffData() {
 function StaffTiles({ data, go, only, extra }) {
   const { docs, signed, policies, folders, stubs } = data;
   const all = [
-    { id: 'desk', el: <Tile key="desk" icon="ti-message-chatbot" title="Mia Desk" sub="Ask Dr. Ume or the office" onClick={() => go('desk')} /> },
+    { id: 'desk', el: <Tile key="desk" icon="ti-message-chatbot" title="Mia Desk" sub="Ask the GFC team" onClick={() => go('desk')} /> },
     { id: 'onboarding', el: <Tile key="onboarding" icon="ti-route" title="Onboarding" sub="Your checklist and training" onClick={() => go('onboarding')} /> },
     { id: 'documents', el: <Tile key="documents" icon="ti-file-text" title="My Documents" sub={docs && signed ? `${signed.length} signed · ${docs.length} on file` : 'What you signed and sent'} onClick={() => go('documents')} /> },
     { id: 'policies', el: <Tile key="policies" icon="ti-book" title="Policies" sub={policies && policies.some(p => p.signed && !p.signed.current) ? 'A policy was updated' : 'The current version of each policy'} onClick={() => go('policies')} /> },
