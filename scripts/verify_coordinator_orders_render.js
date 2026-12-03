@@ -76,7 +76,7 @@ const forViewer = (o, viewer) => ({
   }
 });
 
-const run = async (viewer, label, scenario) => {
+const run = async (viewer, label, scenario, opts = {}) => {
   const posted = [];
   const srv = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
@@ -96,10 +96,18 @@ const run = async (viewer, label, scenario) => {
   await new Promise(r => srv.listen(0, r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: Number(process.env.GFC_SHOT_SCALE) || 1 });
   const pageErrors = [];
   page.on('pageerror', e => pageErrors.push(String(e) + (process.env.GFC_PROBE_DEBUG ? e.stack : '')));
   const apis = []; page.on('request', r => { if (r.url().includes('/api/')) apis.push(r.url()); });
+  // Tabler icons, when a local copy of the npm package is given (GFC_TABLER_DIR
+  // = its dist folder); without one the icons are simply blank.
+  if (process.env.GFC_TABLER_DIR) await page.route('**/@tabler/icons-webfont@*/dist/**', (route) => {
+    const rel = new URL(route.request().url()).pathname.split('/dist/')[1];
+    const f = path.join(process.env.GFC_TABLER_DIR, rel);
+    if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 200, contentType: rel.endsWith('.css') ? 'text/css' : 'font/woff2', body: fs.readFileSync(f) });
+  });
   await page.route('**/api/**', async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -133,6 +141,13 @@ const run = async (viewer, label, scenario) => {
     if (p.endsWith('/prescriptions')) return json({ prescriptions: [], transmissionLabels: {}, rxRoutes: [], rxKinds: [], rxKindLabels: {}, rxSchedules: [], rxScheduleLabels: {},
       prescriber: { id: PROVIDER.id, name: PROVIDER.name, isMe: viewer.id === PROVIDER.id, viaLicenseHolder: true } });
     if (p.endsWith('/my-day')) return json({ date: '2026-12-03', visits: [], totals: { visits: 0, miles: null }, calendar: { ok: true }, unsignedEarlier: [], openTasks: [] });
+    if (p === '/api/clinical/orders/overdue') return json({
+      orders: [{ id: 'o-lab9', clientId: PATIENT.id, clientName: PATIENT.name, orderType: 'lab', orderReference: 'GFC-ORD-K7MWQX', tests: ['CBC', 'CMP'],
+        sentAt: '2026-11-20T15:00:00.000Z', recipientName: 'Quest Diagnostics', recipientFax: '4045550177', ageDays: 13, thresholdDays: 7,
+        orderingClinician: { name: PROVIDER.name } }],
+      agencyPending: [{ id: 'o-img', clientId: PATIENT.id, clientName: PATIENT.name, orderReference: 'GFC-ORD-H4TNRP', orderType: 'imaging',
+        specialty: 'Imaging: X-ray lumbar spine 2 views', createdAt: '2026-12-02T14:00:00.000Z', orderingClinician: { name: PROVIDER.name } }],
+      thresholds: orderReq.OVERDUE_DAYS });
     if (p === '/api/clinical/inbox') return json({ items: [], counts: { total: 0, actionable: 0, overdue: 0 } });
     if (p === '/api/clinical/digest') return json({ pending: [], upcoming: [], upcomingDays: 7, calendar: { ok: true }, counts: { pending: 0, upcoming: 0, overdue: 0 } });
     return json({});
@@ -140,12 +155,14 @@ const run = async (viewer, label, scenario) => {
   await page.addInitScript((u) => { try { localStorage.setItem('admin_token', 'probe'); localStorage.setItem('admin_user', JSON.stringify(u)); } catch (e) { /* empty */ } }, viewer);
   console.log(`\n${label}`);
   try {
-    await page.goto(`${base}/clinical`, { waitUntil: 'networkidle' });
+    await page.goto(`${base}/clinical${opts.hash || ''}`, { waitUntil: 'networkidle' });
+    if (opts.noChart) { await scenario(page, posted); } else {
     await page.locator('button:has-text("Patients"), a:has-text("Patients")').first().click();
     await page.waitForTimeout(300);
     await page.locator(`text=${PATIENT.name}`).first().click();
     await page.waitForTimeout(500);
     await scenario(page, posted);
+    }
   } catch (e) {
     console.log('   body:', (await page.locator('body').innerText().catch(() => '')).slice(0, 2500));
     fails.push(`scenario threw (${label}): ${e.message.split('\n')[0]}`);
@@ -232,6 +249,29 @@ const openOrder = async (page, title) => {
     const t = posted.find(x => x.path === '/api/clinical/tasks');
     ok('D3 it posts an rx_request to-do to the licence holder', !!t && t.body.category === 'rx_request' && t.body.assigneeId === PROVIDER.id && /Refill: Lisinopril/.test(t.body.title), JSON.stringify(t));
     ok('D4 and says who it went to', /Sent to Bethel Godwins as a to-do/.test(await page.locator('body').innerText()));
+  });
+
+  await run(COORD, 'G. a care coordinator works the overdue list', async (page) => {
+    await page.waitForSelector('text=Sent, Never Answered', { timeout: 15000 });
+    const body = await page.locator('body').innerText();
+    ok('G1 the imaging order waits on a centre, named by its study', /Waiting on an Agency or Imaging Centre \(1\)/.test(body) && /X-ray lumbar spine/.test(body) && /Add Imaging Centre/.test(body));
+    ok('G2 the overdue lab names who it went to and the number', /Quest Diagnostics/.test(body) && /\(404\) 555-0177/.test(body));
+    await shot(page, '8-overdue');
+  }, { hash: '#overdue', noChart: true });
+
+  await run(COORD, 'H. a care coordinator records a fax', async (page, posted) => {
+    await openOrder(page, 'CBC with differential');
+    await page.locator('button:text-is("Mark Faxed")').first().click();
+    await page.waitForTimeout(200);
+    const body = await page.locator('body').innerText();
+    ok('H1 the form says it records, not sends, and names RingRx', /fax it from RingRx, then record it here/.test(body) && /does not send anything/.test(body));
+    await page.locator('label:has-text("Sent to") input, :text("Sent to") + input').first().fill('Quest Diagnostics').catch(() => {});
+    await page.locator('label:has-text("Fax number it went to") input, :text("Fax number it went to") + input').first().fill('404-555-0177').catch(() => {});
+    await shot(page, '9-mark-faxed');
+    await page.locator('button:text-is("Record Send")').first().click();
+    await page.waitForTimeout(300);
+    const r = posted.find(x => x.path === '/api/clinical/orders/o-lab/sent');
+    ok('H2 Record Send posts RingRx, the recipient and the fax', !!r && r.body.channel === 'ringrx' && /Quest/.test(r.body.recipientName) && /4045550177|404-555-0177/.test(r.body.recipientFax), JSON.stringify(r));
   });
 
   await run(RN, 'E. an RN on the same order', async (page) => {

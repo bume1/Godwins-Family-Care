@@ -2580,7 +2580,8 @@
         // The pending flags are shown as the amber chip, never as a raw "Yes".
         .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending')
         .map(([k, v]) => {
-          const label = k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
+          const label = ({ facilityName: 'Imaging Centre', facilityFax: 'Imaging Centre Fax', facilityPhone: 'Imaging Centre Phone' })[k]
+            || k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
           const digits = String(v).replace(/\D/g, '');
           const shown = typeof v === 'boolean' ? (v ? 'Yes' : 'No')
             : /(Fax|Phone)$/.test(k) && digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
@@ -8451,7 +8452,7 @@
                 {order.status === 'scheduled' ? 'Reschedule' : 'Mark Scheduled'}
               </button>}
             {order.status === 'scheduled' && destBucket.appointmentDate &&
-              <span className="chip bg-sky-50 text-sky-800 border border-sky-200"><i className="ti ti-calendar" /> {fmtDate(destBucket.appointmentDate)}{destBucket.appointmentTime ? ` ${destBucket.appointmentTime}` : ''}</span>}
+              <span className="chip bg-sky-50 text-sky-800 border border-sky-200"><i className="ti ti-calendar" /> {fmtDate(destBucket.appointmentDate)}{destBucket.appointmentTime ? ` at ${fmtDueTime(destBucket.appointmentTime)}` : ''}</span>}
             {canAdvance && !['cancelled', 'resulted', 'completed'].includes(order.status) &&
               <button className="chip border bg-white text-primary border-stone-200" onClick={() => setMode(mode === 'result' ? '' : 'result')}>
                 {order.orderType === 'referral' ? 'Attach Consult Note' : 'Attach Result'}
