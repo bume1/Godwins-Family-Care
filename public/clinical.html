@@ -11249,7 +11249,38 @@
       );
     };
 
-    const PatientsView = ({ patients, err, q, setQ, onClearSearch, onRetry, onOpen, isAdmin, careTeamScoped, canEndEmergency, emergencyHours, onEmergencyGranted }) => {
+    // Deactivated patients (owner, 2026-12-03): the Super Admin alone is sent
+    // them, and they sit in a collapsed list under the roster. Closed by
+    // default so the working list reads the same as everyone else's.
+    const DeactivatedPatients = ({ rows, onOpen }) => {
+      const [open, setOpen] = useState(false);
+      if (!Array.isArray(rows) || rows.length === 0) return null;
+      return (
+        <div className="card overflow-hidden mt-4" data-testid="deactivated-patients">
+          <button type="button" className="w-full flex items-center justify-between px-5 py-3 text-left" onClick={() => setOpen(o => !o)} aria-expanded={open}>
+            <span className="font-semibold text-stone-700"><i className={`ti ti-chevron-${open ? 'down' : 'right'} mr-1.5`} />Deactivated patients ({rows.length})</span>
+            <span className="text-[12px] text-stone-500">Only the Super Admin sees these</span>
+          </button>
+          {open && (
+            <div className="border-t border-stone-100">
+              {rows.map(p => (
+                <button key={p.id} type="button" className="cw-row w-full text-left flex items-center gap-3 px-5 py-3 border-b border-stone-100 last:border-0 opacity-75"
+                  onClick={() => onOpen(p)}>
+                  <div className="cw-avatar w-9 h-9 text-[12.5px]">{initials(p.name)}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-stone-700 truncate">{p.name}</div>
+                    <div className="text-[12px] text-stone-500">{p.dob ? fmtDate(p.dob) : 'No date of birth'}{p.careTierLabel ? ` • ${p.careTierLabel}` : ''}</div>
+                  </div>
+                  <span className="pill bg-stone-100 text-stone-600">Deactivated</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    const PatientsView = ({ patients, deactivatedPatients, err, q, setQ, onClearSearch, onRetry, onOpen, isAdmin, careTeamScoped, canEndEmergency, emergencyHours, onEmergencyGranted }) => {
       const [tab, setTab] = useState('all');
       const recent = readRecent();
       const rows = tab === 'recent'
@@ -11355,6 +11386,7 @@
               </>
             )}
           </div>
+          {tab === 'all' && <DeactivatedPatients rows={deactivatedPatients} onOpen={onOpen} />}
           {careTeamScoped && <EmergencyAccessCard hours={emergencyHours} onGranted={onEmergencyGranted} />}
           {canEndEmergency && <EmergencyAccessInUse />}
         </div>
@@ -11648,9 +11680,10 @@
       const [hpApptEid, setHpApptEid] = useState(null); // H&P opened from an appointment
       const [encTarget, setEncTarget] = useState(null); // encounter to open on the Encounters tab (4.4)
 
+      const [deactivatedPatients, setDeactivatedPatients] = useState([]);
       const loadPatients = useCallback(() => {
         if (!getToken()) return;
-        api.patients(q).then(r => { setPatients(r.patients); setErr(''); })
+        api.patients(q).then(r => { setPatients(r.patients); setDeactivatedPatients(r.deactivatedPatients || []); setErr(''); })
           .catch(e => {
             if (e.code === 'AUTH') setUser(null);
             else setErr(e.message);
@@ -11938,8 +11971,8 @@
             )}
             {view === 'schedule' && user && user.hasClinicalAccess && <MyAvailability />}
             {view === 'charts' && !sel && (
-              <PatientsView patients={patients} err={err} q={q} setQ={setQ} onRetry={loadPatients}
-                onClearSearch={() => api.patients('').then(r => setPatients(r.patients)).catch(e => setErr(e.message))}
+              <PatientsView patients={patients} deactivatedPatients={deactivatedPatients} err={err} q={q} setQ={setQ} onRetry={loadPatients}
+                onClearSearch={() => api.patients('').then(r => { setPatients(r.patients); setDeactivatedPatients(r.deactivatedPatients || []); }).catch(e => setErr(e.message))}
                 onOpen={(p) => openPatient(p)} isAdmin={user.role === 'admin'}
                 careTeamScoped={!!access.careTeamScoped} canEndEmergency={!!access.canEndEmergencyAccess} emergencyHours={access.emergencyAccessHours}
                 onEmergencyGranted={(p) => { loadPatients(); openPatient(p); }} />

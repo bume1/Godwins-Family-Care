@@ -723,7 +723,7 @@ function ManageClientAnnouncements({ canPost }) {
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => Promise.all([
     call('/api/announcements').then(setRows).catch(e => setErr(e.message)),
-    call('/api/users').then(u => setClients((u || []).filter(x => x && x.role === 'client'))).catch(() => setClients([]))
+    call('/api/users').then(u => setClients((u || []).filter(x => x && x.role === 'client' && x.accountStatus !== 'inactive'))).catch(() => setClients([]))
   ]), []);
   useEffect(() => { load(); }, [load]);
   const post = async () => {

@@ -18,6 +18,7 @@
 'use strict';
 
 const express = require('express');
+const deactivated = require('../deactivated');   // deactivated people are hidden (owner, 2026-12-03)
 const multer = require('multer');
 const packetSync = require('../onboarding/packetSync');
 const T = require('../onboarding/track');
@@ -968,7 +969,8 @@ module.exports = function createOnboardingRoutes(deps) {
     const lib = await libraryRows();
     const ready = await readyCheck();
     const ovr = await itemOverrides();
-    const people = rows.map(rec => {
+    // Someone deactivated leaves the onboarding board (owner, 2026-12-03); the record is kept.
+    const people = rows.filter(rec => !deactivated.isDeactivated(users.find(x => String(x.id) === String(rec.userId)))).map(rec => {
       const u = users.find(x => String(x.id) === String(rec.userId)) || {};
       const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, packets[rec.userId]), record: rec, today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: packets[rec.userId].rows, customTasks: custom,
         libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr });

@@ -20,6 +20,7 @@
 // ============================================================================
 
 const express = require('express');
+const deactivated = require('../deactivated');   // deactivated people are hidden (owner, 2026-12-03)
 const links = require('../appLinks');   // where each person actually goes
 const cg = require('../caregiverRepository');
 const accountTypes = require('../accountTypes');
@@ -696,7 +697,7 @@ module.exports = function createWelcomePacketRoutes(deps) {
     try {
       const users = await getUsers();
       const out = [];
-      for (const caregiver of users.filter(cg.isCaregiver)) out.push(await queueRowFor(caregiver));
+      for (const caregiver of users.filter(u => cg.isCaregiver(u) && deactivated.isActive(u))) out.push(await queueRowFor(caregiver));
       res.json({ caregivers: out, ...officeMeta() });
     } catch (error) {
       console.error('Welcome packet queue error:', error);
