@@ -450,7 +450,7 @@ test('C7: results reach no client or family surface in this session', () => {
   assert.ok(routeLines.length >= 3);
   for (const l of routeLines) {
     assert.match(l, /\/api\/clinical\//, `a results route must live under /api/clinical: ${l.trim()}`);
-    assert.match(l, /requireClinical(Read|Write)/, `and be clinically gated: ${l.trim()}`);
+    assert.match(l, /requireClinical(Read|Write|Documenter)/, `and be clinically gated: ${l.trim()}`);
   }
   // And the portal page does not mention them.
   assert.ok(!/clinical_results|resultsInbox/.test(read('public/portal.html')));

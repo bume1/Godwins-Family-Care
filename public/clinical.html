@@ -420,7 +420,7 @@
       // reach them any other way, and neither can a curl.
       updateOrderDestination: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/destination`, { method: 'PUT', body: JSON.stringify(body) }),
       markOrderSent: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/sent`, { method: 'POST', body: JSON.stringify(body) }),
-      markReferralScheduled: (orderId, appointmentDate) => authedFetch(`/api/clinical/orders/${orderId}/scheduled`, { method: 'POST', body: JSON.stringify({ appointmentDate }) }),
+      markReferralScheduled: (orderId, appointmentDate, appointmentTime) => authedFetch(`/api/clinical/orders/${orderId}/scheduled`, { method: 'POST', body: JSON.stringify({ appointmentDate, appointmentTime: appointmentTime || null }) }),
       addOrderNote: (orderId, text) => authedFetch(`/api/clinical/orders/${orderId}/notes`, { method: 'POST', body: JSON.stringify({ text }) }),
       addOrderFile: (orderId, formData) => authedUpload(`/api/clinical/orders/${orderId}/files`, formData),
       orderFileUrl: (orderId, fileId) => `/api/clinical/orders/${orderId}/files/${fileId}?token=${encodeURIComponent(getToken() || '')}`,
@@ -431,7 +431,7 @@
       overdueOrders: () => authedFetch('/api/clinical/orders/overdue'),
       // THE REQUISITION IS OPENED, NOT FETCHED. On a phone it must land in the
       // browser's PDF viewer so the SHARE SHEET is one tap away — that is the
-      // whole workflow: generate, share to Doximity, send. The token rides as a
+      // whole workflow: generate, share to RingRx, send. The token rides as a
       // query parameter here because a navigation carries no Authorization
       // header (the enrollment-downloads lesson, PR #103) and `authenticateToken`
       // accepts `?token=` for exactly this case.
@@ -2306,6 +2306,46 @@
       );
     };
 
+    // ── 2026-12-03: a care coordinator cannot enter a prescription, but the
+    // calls asking for one come to them. "Ask Prescriber" turns the call into
+    // a to-do for the licence holder, who writes it (or answers it) themselves.
+    // The coordinator never chooses a drug or a dose on anyone's behalf.
+    const RX_ASK_KINDS = [['refill', 'Refill'], ['change', 'Dose or instructions change'], ['new', 'New medication'], ['question', 'Question about a medication']];
+    const AskPrescriberForm = ({ patient, prescriber, onDone }) => {
+      const [f, setF] = useState({ kind: 'refill', medication: '', details: '', priority: 'routine' });
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState('');
+      if (!prescriber || !prescriber.viaLicenseHolder || !prescriber.id) {
+        return <p className="text-[12px] text-amber-800 mb-2">No prescriber is set for iPrescribe yet, so there is nobody to send this to. An admin sets the licence holder under Coding Queue, Billing Settings.</p>;
+      }
+      const label = (RX_ASK_KINDS.find(k => k[0] === f.kind) || [])[1];
+      const send = async () => {
+        setBusy(true); setErr('');
+        try {
+          await api.createTask({
+            clientId: patient.id, assigneeId: prescriber.id, category: 'rx_request', priority: f.priority,
+            title: `${label}: ${f.medication.trim()}`.slice(0, 200),
+            detail: f.details.trim()
+          });
+          onDone(`Sent to ${prescriber.name || 'the prescriber'} as a to-do. They write the prescription in iPrescribe, or answer you on the to-do.`);
+        } catch (e) { setErr(e.message || 'That did not send.'); }
+        finally { setBusy(false); }
+      };
+      return (
+        <div className="grid gap-2 p-2.5 mb-3 rounded border border-stone-200 bg-stone-50">
+          <p className="text-[11.5px] text-stone-600">Goes to {prescriber.name || 'the prescriber'} as a to-do. Write what the patient, family or pharmacy asked for. Do not promise a refill; the prescriber decides.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <Field label="Request"><select className="inp" value={f.kind} onChange={e => setF({ ...f, kind: e.target.value })}>{RX_ASK_KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+            <Field label="Medication"><input className="inp" value={f.medication} onChange={e => setF({ ...f, medication: e.target.value })} placeholder="e.g. Lisinopril 10 mg" /></Field>
+            <Field label="Priority"><select className="inp" value={f.priority} onChange={e => setF({ ...f, priority: e.target.value })}><option value="routine">Routine</option><option value="soon">Soon</option><option value="urgent">Urgent</option></select></Field>
+          </div>
+          <Field label="Details (who asked, pharmacy, pills left, symptoms)"><textarea className="inp" rows={3} value={f.details} onChange={e => setF({ ...f, details: e.target.value })} /></Field>
+          {err && <p className="text-[11.5px] text-red-600">{err}</p>}
+          <div className="flex justify-end"><button type="button" className="btn !py-1.5" disabled={busy || !f.medication.trim() || !f.details.trim()} onClick={send}>{busy ? 'Sending…' : 'Send to Prescriber'}</button></div>
+        </div>
+      );
+    };
+
     // ── 2026-11-30: every prescription on the chart, and a refill or change
     // without a visit. A new medicine is written at a visit (the server says so).
     const PrescriptionsPanel = ({ patient, onChanged }) => {
@@ -2317,6 +2357,9 @@
       const [msg, setMsg] = useState(null);
       const canPrescribe = useCan('prescribe');
       const canEnterRx = canPrescribe || useCan('rxRequest');
+      const access = useContext(AccessContext);
+      const canAsk = !canEnterRx && !!access.canManageTasks;
+      const [asking, setAsking] = useState(false);
       const load = () => api.patientRx(patient.id).then(r => { setD(r); setErr(''); }).catch(e => setErr(e.message));
       useEffect(() => { load(); }, [patient.id]);
       const save = (f) => {
@@ -2332,9 +2375,11 @@
         <div className="card mb-4">
           <div className="card-h"><h2>Prescriptions</h2>
             {canEnterRx && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => setShowForm(v => !v)}>{showForm ? 'Close' : canPrescribe ? '+ Refill or Change' : '+ Refill Request'}</button>}
+            {canAsk && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => setAsking(v => !v)}>{asking ? 'Close' : 'Ask Prescriber'}</button>}
           </div>
           <div className="p-4 text-sm">
             {msg && <p className={`text-[12px] mb-2 ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</p>}
+            {canAsk && asking && <AskPrescriberForm patient={patient} prescriber={d.prescriber} onDone={(text) => { setAsking(false); setMsg({ ok: true, text }); }} />}
             {showForm && <RxForm routes={d.rxRoutes} kinds={['refill', 'change']} kindLabels={d.rxKindLabels} schedules={d.rxSchedules} scheduleLabels={d.rxScheduleLabels}
               prescriber={d.prescriber} dosageForms={d.rxDosageForms} quantityUnits={d.rxQuantityUnits} noteMax={d.rxPharmacistNoteMax} lastPharmacy={d.rxLastPharmacy}
               requestOnly={!canPrescribe} busy={busy} onSave={save} />}
@@ -2477,6 +2522,7 @@
                     {o.afterSigning && <span className="chip bg-amber-50 text-amber-800">Added After Signing</span>}
                     {signedOn.has(o.encounterUuid) && <span className="chip bg-emerald-50 text-emerald-800">Orders Signed</span>}
                     {o.orderType === 'referral' && o.referral && o.referral.agencyPending && !o.referral.receivingFax && <span className="chip bg-amber-50 text-amber-800">NEEDS AGENCY</span>}
+                    {o.orderType === 'imaging' && o.imaging && o.imaging.facilityPending && !o.imaging.facilityFax && <span className="chip bg-amber-50 text-amber-800">NEEDS IMAGING CENTRE</span>}
                     <span className="chip bg-primary-50 text-primary">{String(o.status || '').toUpperCase()}</span>
                   </span>
                 </div>
@@ -2529,10 +2575,21 @@
         catch (e) { setErr(e.message || 'That did not go through.'); return null; }
         finally { setBusy(''); }
       };
-      const bucket = order.orderType === 'referral' ? (order.referral || {}) : order.orderType === 'dme' ? (order.dme || {}) : {};
+      const bucket = order.orderType === 'referral' ? (order.referral || {}) : order.orderType === 'dme' ? (order.dme || {}) : order.orderType === 'imaging' ? (order.imaging || {}) : {};
       const facts = Object.entries(bucket)
-        .filter(([, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object')
-        .map(([k, v]) => [k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()), typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v)]);
+        // The pending flags are shown as the amber chip, never as a raw "Yes".
+        .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending')
+        .map(([k, v]) => {
+          const label = ({ facilityName: 'Imaging Centre', facilityFax: 'Imaging Centre Fax', facilityPhone: 'Imaging Centre Phone' })[k]
+            || k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
+          const digits = String(v).replace(/\D/g, '');
+          const shown = typeof v === 'boolean' ? (v ? 'Yes' : 'No')
+            : /(Fax|Phone)$/.test(k) && digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
+            : /Date$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? fmtDate(v)
+            : /Time$/.test(k) && /^\d{2}:\d{2}$/.test(String(v)) ? (() => { const [h, m] = String(v).split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; })()
+            : String(v);
+          return [label, shown];
+        });
       const dx = (order.diagnosisCodes || []).map(d => (typeof d === 'string' ? d : (d && (d.code || d.icd10)) || '')).filter(Boolean);
       return (
         <div className="space-y-3">
@@ -2561,7 +2618,7 @@
                 onAccept={() => run('act', () => api.acceptReferral(order.id))}
                 onComplete={(note) => run('act', () => api.completeReferral(order.id, note))}
                 onSent={(body) => run('act', () => api.markOrderSent(order.id, body))}
-                onScheduled={(date) => run('act', () => api.markReferralScheduled(order.id, date))}
+                onScheduled={(date, time) => run('act', () => api.markReferralScheduled(order.id, date, time))}
                 onResult={(r) => {
                   const fd = new FormData();
                   fd.append('file', r.file);
@@ -8153,6 +8210,19 @@
               </Field>
             )
             : <Field label="Tests / studies (one per line)"><textarea className="inp" rows={2} value={f.tests} onChange={e => setF({ ...f, tests: e.target.value })} /></Field>}
+          {f.orderType === 'imaging' && (
+            <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
+              <p className="text-[11px] text-stone-600">Imaging centre. Leave the fax blank if it is not confirmed yet; the order is saved as waiting on an imaging centre and a coordinator adds it later.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Field label="Imaging centre"><input className="inp" value={f.facilityName || ''} onChange={e => setF({ ...f, facilityName: e.target.value })} /></Field>
+                <Field label="Fax">
+                  <input className="inp" inputMode="tel" value={f.facilityFax || ''} onChange={e => setF({ ...f, facilityFax: e.target.value })} />
+                  {f.facilityFax && !faxOk(f.facilityFax) && <p className="text-[11px] text-amber-700 mt-1">Ten digits.</p>}
+                </Field>
+                <Field label="Phone"><input className="inp" inputMode="tel" value={f.facilityPhone || ''} onChange={e => setF({ ...f, facilityPhone: e.target.value })} /></Field>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">Linked dx:
             {diagnoses.length === 0 && <span className="text-amber-700">{diagnosesLocked ? 'this visit was signed with no diagnoses, so no order can be added to it' : canAddDx ? 'add a diagnosis for this order' : 'add a diagnosis to the visit and save the coding first'}</span>}
             {diagnoses.map(d => (
@@ -8193,7 +8263,7 @@
                   ? (f.orderType === 'referral'
                     ? !referralReady
                     : (!f.itemDescription || !f.quantity || !f.supplierName || !f.lengthOfNeed || !faxOk(f.supplierFax) || (f.requiresF2F && !f.faceToFaceDate)))
-                  : !f.tests.trim())}
+                  : (!f.tests.trim() || (f.orderType === 'imaging' && !!f.facilityFax && !faxOk(f.facilityFax))))}
               onClick={() => {
                 const base = isDoc ? f : { ...f, tests: f.tests.split('\n').map(s => s.trim()).filter(Boolean) };
                 const adding = newDx.filter(n => isNewDx(n.code) && f.diagnosisCodes.includes(n.code));
@@ -8207,11 +8277,11 @@
       );
     };
 
-    // ── Session 4.10: the hand-off to Doximity, and the evidence it leaves ──
+    // ── Session 4.10: the hand-off to RingRx, and the evidence it leaves ──
     //
     // THE APP GENERATES. A PERSON TRANSMITS. This row is the whole workflow:
     // open the requisition (it lands in the phone's PDF viewer, one tap from the
-    // share sheet), fax it from Doximity, then come back and say it went — which
+    // share sheet), fax it from RingRx, then come back and say it went — which
     // is what "Mark as faxed" records, with the number and the channel.
     // ── Cancel Order (owner, 2026-10-12) ───────────────────────────────────
     // A cancel needs a reason, and the server says per order whether this
@@ -8297,24 +8367,33 @@
       const [mode, setMode] = useState('');
       const canEditDestination = useCanEditOrderDestination();
       // Recording a send, a scheduled date or a result advances the order. The
-      // server answers per order (order.can.coordinate): an RN or a provider on
-      // any order, social work on a referral. Before it has, fall back to the
-      // capability. Offering the button to anyone else is offering a 403.
-      const canAdvanceAny = useCan('orderStatusAdvance');
+      // server answers per order (order.can.coordinate): an RN, a provider or a
+      // care coordinator on any outside order, social work on a referral. Before
+      // it has, fall back to the capability. Offering the button to anyone else
+      // is offering a 403.
+      const canAdvanceAny = useCan('orderStatusAdvance') || useCan('orderCoordination');
       const canAdvance = order.can ? !!order.can.coordinate : canAdvanceAny;
       // The fields for this order's type are the SERVER's list; a type it does
       // not list (a lab) has no destination to edit and gets no button.
       const destFields = (destinationFields && destinationFields[order.orderType]) || null;
-      const destBucket = order.orderType === 'referral' ? (order.referral || {}) : (order.dme || {});
+      const destBucket = order.orderType === 'referral' ? (order.referral || {}) : order.orderType === 'imaging' ? (order.imaging || {}) : (order.dme || {});
+      const isImaging = order.orderType === 'imaging';
       const destStart = () => Object.fromEntries((destFields || []).map(f => [f.key, destBucket[f.key] || '']));
       const [dest, setDest] = useState(destStart);
       const [destReason, setDestReason] = useState('');
       const alreadySent = (order.sends || []).length > 0;
       const faxField = (destFields || []).find(f => f.fax);
       const faxChanging = !!faxField && faxOk(dest[faxField.key]) && String(dest[faxField.key]).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '') !== String(destBucket[faxField.key] || '');
-      // A referral placed before the agency was known may be saved without the fax
-      // yet; every other order still needs a valid one.
-      const agencyPending = !!(order.referral && order.referral.agencyPending && !order.referral.receivingFax);
+      // A referral placed before the agency was known, or an imaging order before
+      // the centre is chosen, may be saved without the fax yet; every other order
+      // still needs a valid one.
+      const agencyPending = !!(order.referral && order.referral.agencyPending && !order.referral.receivingFax) ||
+        !!(isImaging && order.imaging && order.imaging.facilityPending && !order.imaging.facilityFax);
+      const pendingWhat = isImaging ? 'imaging centre' : 'agency';
+      const sendTo = () => ({
+        name: (order.referral && (order.referral.receivingPractice || order.referral.receivingProvider || order.referral.specialty)) || (order.dme && order.dme.supplierName) || (order.imaging && order.imaging.facilityName) || '',
+        fax: (order.referral && order.referral.receivingFax) || (order.dme && order.dme.supplierFax) || (order.imaging && order.imaging.facilityFax) || ''
+      });
       const destValid = !!destFields && destFields.every(f => f.fax ? (faxOk(dest[f.key]) || (agencyPending && !String(dest[f.key] || '').trim())) : (!f.required || String(dest[f.key] || '').trim()));
       const lastDest = (order.destinationHistory || []).slice(-1)[0] || null;
       const [send, setSend] = useState({
@@ -8322,12 +8401,15 @@
         // fax number are both the server's answer — this form restating either
         // would let it offer an option the validator refuses, silently.
         channel: defaultChannel || '',
-        recipientName: (order.referral && (order.referral.receivingPractice || order.referral.receivingProvider || order.referral.specialty)) || (order.dme && order.dme.supplierName) || '',
-        recipientFax: (order.referral && order.referral.receivingFax) || (order.dme && order.dme.supplierFax) || '',
+        recipientName: sendTo().name,
+        recipientFax: sendTo().fax,
         note: ''
       });
       const [appt, setAppt] = useState('');
-      const [res, setRes] = useState({ interpretation: 'normal', resultDate: todayYmd(), performedBy: '', summary: '', file: null });
+      const [apptTime, setApptTime] = useState('');
+      // No interpretation is pre-picked: whoever files the result reads the
+      // report's own flags and chooses, so "normal" is never filed by default.
+      const [res, setRes] = useState({ interpretation: '', resultDate: todayYmd(), performedBy: '', summary: '', file: null });
       const isFax = (faxChannels || []).includes(send.channel);
       const sends = order.sends || [];
       // Every hook is above this line, so the early return keeps hook order.
@@ -8340,8 +8422,8 @@
             <div className="text-[11.5px] text-stone-600 mb-1">Cancelled {fmtTs(order.cancelledAt)}{order.cancelledBy && order.cancelledBy.name ? ` by ${order.cancelledBy.name}` : ''}: {order.cancelReason}</div>
           )}
           <div className="flex flex-wrap gap-1.5">
-            {agencyPending && <span className="chip bg-amber-50 text-amber-800 border border-amber-200">Needs agency</span>}
-            {agencyPending && <span className="chip border bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed" title="Add the receiving agency and fax first, then the requisition can be opened."><i className="ti ti-file-text" /> Open Requisition</span>}
+            {agencyPending && <span className="chip bg-amber-50 text-amber-800 border border-amber-200">{isImaging ? 'Needs imaging centre' : 'Needs agency'}</span>}
+            {agencyPending && <span className="chip border bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed" title={`Add the ${pendingWhat} and its fax first, then the requisition can be opened.`}><i className="ti ti-file-text" /> Open Requisition</span>}
             {!agencyPending && <a className="chip border bg-white text-primary border-stone-200" href={api.requisitionUrl(order.id)} target="_blank" rel="noopener noreferrer">
               <i className="ti ti-file-text" /> Open Requisition
             </a>}
@@ -8352,8 +8434,8 @@
                 // to the number the order carries NOW.
                 if (mode !== 'send') setSend(s => ({
                   ...s,
-                  recipientName: (order.referral && (order.referral.receivingPractice || order.referral.receivingProvider || order.referral.specialty)) || (order.dme && order.dme.supplierName) || s.recipientName,
-                  recipientFax: (order.referral && order.referral.receivingFax) || (order.dme && order.dme.supplierFax) || s.recipientFax
+                  recipientName: sendTo().name || s.recipientName,
+                  recipientFax: sendTo().fax || s.recipientFax
                 }));
                 setMode(mode === 'send' ? '' : 'send');
               }}>
@@ -8361,12 +8443,16 @@
               </button>}
             {canEditDestination && destFields && (editableStatuses || []).includes(order.status) &&
               <button className="chip border bg-white text-primary border-stone-200" onClick={() => { if (mode !== 'dest') { setDest(destStart()); setDestReason(''); } setMode(mode === 'dest' ? '' : 'dest'); }}>
-                {agencyPending ? 'Add Agency & Fax' : 'Update Destination'}
+                {agencyPending ? (isImaging ? 'Add Imaging Centre' : 'Add Agency & Fax') : (isImaging ? 'Update Imaging Centre' : 'Update Destination')}
               </button>}
             {agencyPending && !canEditDestination &&
-              <span className="text-[11px] text-stone-500">Waiting for the office to confirm the agency.</span>}
-            {canAdvance && order.orderType === 'referral' && ['sent'].includes(order.status) &&
-              <button className="chip border bg-white text-primary border-stone-200" onClick={() => setMode(mode === 'appt' ? '' : 'appt')}>Mark Scheduled</button>}
+              <span className="text-[11px] text-stone-500">Waiting for the office to confirm the {pendingWhat}.</span>}
+            {canAdvance && ((order.orderType === 'referral' && ['sent'].includes(order.status)) || (isImaging && ['ordered', 'sent', 'scheduled'].includes(order.status))) &&
+              <button className="chip border bg-white text-primary border-stone-200" onClick={() => { if (mode !== 'appt') { setAppt(destBucket.appointmentDate || ''); setApptTime(destBucket.appointmentTime || ''); } setMode(mode === 'appt' ? '' : 'appt'); }}>
+                {order.status === 'scheduled' ? 'Reschedule' : 'Mark Scheduled'}
+              </button>}
+            {order.status === 'scheduled' && destBucket.appointmentDate &&
+              <span className="chip bg-sky-50 text-sky-800 border border-sky-200"><i className="ti ti-calendar" /> {fmtDate(destBucket.appointmentDate)}{destBucket.appointmentTime ? ` at ${fmtDueTime(destBucket.appointmentTime)}` : ''}</span>}
             {canAdvance && !['cancelled', 'resulted', 'completed'].includes(order.status) &&
               <button className="chip border bg-white text-primary border-stone-200" onClick={() => setMode(mode === 'result' ? '' : 'result')}>
                 {order.orderType === 'referral' ? 'Attach Consult Note' : 'Attach Result'}
@@ -8425,7 +8511,7 @@
           {mode === 'send' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
               <p className="text-[11px] text-stone-600">
-                Open the requisition, fax it from Doximity, then record it here. This does not send anything — it records that you did.
+                Open the requisition, fax it from RingRx, then record it here. This does not send anything. It records that you did.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Channel">
@@ -8451,8 +8537,11 @@
 
           {mode === 'appt' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <Field label="Appointment date the specialist's office gave"><input className="inp" type="date" value={appt} onChange={e => setAppt(e.target.value)} /></Field>
-              <div className="flex justify-end"><button className="btn !py-1.5" disabled={busy || !appt} onClick={() => onScheduled(appt).then(r => { if (r) setMode(''); })}>Save</button></div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Field label={isImaging ? 'Appointment date the imaging centre gave' : "Appointment date the specialist's office gave"}><input className="inp" type="date" value={appt} onChange={e => setAppt(e.target.value)} /></Field>
+                <Field label="Time (optional)"><input className="inp" type="time" value={apptTime} onChange={e => setApptTime(e.target.value)} /></Field>
+              </div>
+              <div className="flex justify-end"><button className="btn !py-1.5" disabled={busy || !appt} onClick={() => onScheduled(appt, apptTime).then(r => { if (r) setMode(''); })}>Save Appointment</button></div>
             </div>
           )}
 
@@ -8466,8 +8555,9 @@
                 <input className="inp" type="file" accept="application/pdf,image/jpeg,image/png" onChange={e => setRes({ ...res, file: e.target.files[0] || null })} />
               </Field>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                <Field label="Interpretation">
+                <Field label="Interpretation (as flagged on the report)">
                   <select className="inp" value={res.interpretation} onChange={e => setRes({ ...res, interpretation: e.target.value })}>
+                    <option value="">Choose…</option>
                     {(interpretations || ['normal', 'abnormal', 'critical']).map(i => <option key={i} value={i}>{i}</option>)}
                   </select>
                 </Field>
@@ -8475,9 +8565,10 @@
                 <Field label="Performing lab / facility"><input className="inp" value={res.performedBy} onChange={e => setRes({ ...res, performedBy: e.target.value })} /></Field>
               </div>
               <Field label="Short summary"><input className="inp" value={res.summary} onChange={e => setRes({ ...res, summary: e.target.value })} /></Field>
+              <p className="text-[11px] text-stone-600">If any value on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. A clinician reviews every result.</p>
               {res.interpretation === 'critical' && <p className="text-[11px] text-amber-800">A critical result notifies the ordering clinician immediately. The notice carries no patient or clinical detail.</p>}
               <div className="flex justify-end">
-                <button className="btn !py-1.5" disabled={busy || !res.file || !res.performedBy || !res.summary}
+                <button className="btn !py-1.5" disabled={busy || !res.file || !res.interpretation || !res.performedBy || !res.summary}
                   onClick={() => onResult(res).then(r => { if (r) setMode(''); })}>{busy ? 'Filing…' : 'File Result'}</button>
               </div>
             </div>
@@ -8903,16 +8994,16 @@
         <div className="p-4 lg:p-7 max-w-4xl">
           {waitingAgency.length > 0 && (
             <div className="mb-5">
-              <h2 className="serif text-[21px] font-semibold text-primary mb-2">Waiting on an Agency ({waitingAgency.length})</h2>
+              <h2 className="serif text-[21px] font-semibold text-primary mb-2">Waiting on an Agency or Imaging Centre ({waitingAgency.length})</h2>
               <div className="card overflow-hidden">
                 {waitingAgency.map(o => (
                   <div key={o.id} className="flex items-start gap-3 px-4 py-3.5 border-b border-stone-100 last:border-0">
                     <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 bg-amber-50 text-amber-700"><i className="ti ti-send text-[20px]" /></div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[14px] font-semibold text-primary">Referral{o.specialty ? ` · ${o.specialty}` : ''}</div>
+                      <div className="text-[14px] font-semibold text-primary">{o.orderType === 'imaging' ? (o.specialty || 'Imaging') : `Referral${o.specialty ? ` · ${o.specialty}` : ''}`}</div>
                       <div className="text-[12.5px] text-stone-600">{o.clientName || o.clientId}{o.orderReference ? ` · ${o.orderReference}` : ''}</div>
                       <div className="text-[12px] text-stone-500 mt-0.5">
-                        Placed {fmtTs(o.createdAt)}{o.orderingClinician && o.orderingClinician.name ? ` by ${o.orderingClinician.name}` : ''}. No agency or fax yet, so nothing can be sent. Use Add Agency &amp; Fax on the order.
+                        Placed {fmtTs(o.createdAt)}{o.orderingClinician && o.orderingClinician.name ? ` by ${o.orderingClinician.name}` : ''}. {o.orderType === 'imaging' ? 'No imaging centre or fax yet, so nothing can be sent. Use Add Imaging Centre on the order.' : 'No agency or fax yet, so nothing can be sent. Use Add Agency & Fax on the order.'}
                       </div>
                     </div>
                     {openBtn(o)}
@@ -9686,7 +9777,7 @@
     };
 
     // Who a signed visit's after-visit summary was given to. The app records it;
-    // a person hands it over (or faxes it from Doximity). Served vocabularies.
+    // a person hands it over (or faxes it from RingRx). Served vocabularies.
     const AvsGivenLog = ({ d, busy, onRecord }) => {
       const canRecord = useCanEditOrderDestination();
       const [open, setOpen] = useState(false);
@@ -10247,7 +10338,7 @@
                       onAccept={() => run(`o${o.id}`, () => api.acceptReferral(o.id))}
                       onComplete={(note) => run(`o${o.id}`, () => api.completeReferral(o.id, note))}
                       onSent={(body) => run(`o${o.id}`, () => api.markOrderSent(o.id, body))}
-                      onScheduled={(date) => run(`o${o.id}`, () => api.markReferralScheduled(o.id, date))}
+                      onScheduled={(date, time) => run(`o${o.id}`, () => api.markReferralScheduled(o.id, date, time))}
                       onResult={(r) => {
                         const fd = new FormData();
                         fd.append('file', r.file);
@@ -10270,7 +10361,7 @@
                     })).then(onOk(() => { setShowOrder(false); setOrderEnrollmentWarning(null); }))} />}
                 {!locked && !canOrderDirect && canOrderStanding && <Hint className="mt-2">You place orders under a signed standing order. Pick the protocol, then the test it permits. A referral needs no protocol.</Hint>}
                 {!locked && !canOrderDirect && !canOrderStanding && canRefer && <Hint className="mt-2">You can refer this patient{canReferExternal ? '' : ' to someone on the team'}. Tests and equipment are ordered by a provider.</Hint>}
-                <Hint className="mt-2">The app generates; a person transmits. Open the requisition, fax it from Doximity, then record the send here — that is what moves an order to sent. Attaching the result is what moves it to resulted. Both still work after the encounter is signed.</Hint>
+                <Hint className="mt-2">The app generates; a person transmits. Open the requisition, fax it from RingRx, then record the send here — that is what moves an order to sent. Attaching the result is what moves it to resulted. Both still work after the encounter is signed.</Hint>
               </div>
             </div>
           </div>}

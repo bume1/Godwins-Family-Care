@@ -2268,6 +2268,8 @@ const transitionsFor = (order) => {
   // An internal referral (to someone on the team) has its own lifecycle:
   // assigned, accepted, completed. orderRequisitions answers which applies.
   if (order && order.orderType === 'referral') return require('./orderRequisitions').transitionsForReferral(order);
+  // An imaging study is booked by the imaging centre (owner, 2026-12-03).
+  if (order && order.orderType === 'imaging') return require('./orderRequisitions').IMAGING_TRANSITIONS;
   return ORDER_TRANSITIONS;
 };
 
@@ -2309,11 +2311,20 @@ const buildOrder = ({ id, clientId, puuid, encounterUuid, input, actor, encounte
   if (!diagnosisCodes.length) return { error: 'Link the order to at least one encounter diagnosis', code: 'ORDER_NO_DIAGNOSIS' };
   const unknown = diagnosisCodes.filter(c => !dxCodes.has(c));
   if (unknown.length) return { error: `${unknown.join(', ')} is not a diagnosis on this encounter — add it to the encounter first`, code: 'ORDER_DX_UNKNOWN' };
+  // Imaging names the centre it goes to (owner, 2026-12-03), or leaves it
+  // pending for whoever books the study.
+  let imaging = null;
+  if (i.orderType === 'imaging') {
+    const dest = require('./orderRequisitions').buildImagingDestination(i);
+    if (dest.error) return dest;
+    imaging = dest.imaging;
+  }
   const now = at || new Date().toISOString();
   return {
     order: {
       id, clientId, puuid, encounterUuid: String(encounterUuid),
       orderType: i.orderType, tests, priority, diagnosisCodes,
+      ...(imaging ? { imaging } : {}),
       // 4.10: the reference printed on the requisition. It is how an inbound fax
       // finds its way back to this order, so it is minted with the order rather
       // than at print time — a reference that changes between two printings
