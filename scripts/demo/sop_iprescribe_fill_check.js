@@ -119,9 +119,9 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   const tok = (await login('riley.brooks@example.com', 'DemoPass!2026')).token;
   const refused = await call('POST', '/api/clinical/prescriptions/rx-demo-1/fill-check', tok, { result: 'resolved', note: 'x' });
   expect(refused.status === 403, `coordinator cannot resolve (got ${refused.status})`);
-  // ...and still cannot prescribe.
-  const noRx = await call('POST', `/api/clinical/patients/${pat.id}/prescriptions`, tok, { kind: 'refill', drug: 'X' });
-  expect(noRx.status === 403, `coordinator still cannot enter a prescription here (got ${noRx.status})`);
+  // ...and cannot mark a prescription sent (only the prescriber sends, in iPrescribe).
+  const noSend = await call('POST', '/api/clinical/prescriptions/rx-demo-1/transmission', tok, { status: 'sent' });
+  expect(noSend.status === 403, `coordinator cannot mark a prescription sent (got ${noSend.status})`);
 
   // 4. The prescriber sees it, fixes it in iPrescribe and marks it resolved.
   await signIn('jordan.ellis@example.com');
