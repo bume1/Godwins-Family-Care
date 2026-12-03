@@ -88,6 +88,11 @@ const CAPABILITIES = Object.freeze({
   REFER_INTERNAL: 'referInternal',             // refer to someone on GFC's own clinical team
   REFER_EXTERNAL: 'referExternal',             // refer out to another practice (provider, LCSW)
   REFERRAL_COORDINATION: 'referralCoordination', // fax, schedule, file the consult note, cancel a referral
+  // Owner, 2026-12-03: a care coordinator moves every OUTSIDE order through
+  // (fax it, record the appointment, file the result that comes back) without
+  // being licensed to place, cancel or acknowledge one. See canCoordinateOrder
+  // and canCancelOrder.
+  ORDER_COORDINATION: 'orderCoordination',
   BEHAVIORAL_DIAGNOSIS: 'behavioralDiagnosis'  // add a mental health (ICD-10 F) diagnosis to the problem list
 });
 
@@ -136,7 +141,7 @@ const ROLE_CAPABILITIES = Object.freeze({
   // clinician co-signs it (evaluateCarePlanSignature).
   coordinator: Object.freeze([
     'chartRead', 'vitalsWrite', 'nursingNote', 'behavioralNote', 'screeningInstrument',
-    'documentUpload', 'scheduling', 'carePlanAuthor'
+    'documentUpload', 'scheduling', 'carePlanAuthor', 'orderCoordination'
   ])
 });
 
@@ -159,6 +164,7 @@ const CAPABILITY_REASONS = Object.freeze({
   referInternal: 'Referring a patient to a colleague requires a clinical licence.',
   referExternal: 'Referring a patient to an outside practice is limited to a provider or an LCSW. An LMSW refers within the team.',
   referralCoordination: 'Working a referral through requires a clinical licence.',
+  orderCoordination: 'Faxing an order, recording its appointment and filing its result is done by a care coordinator, an RN or a provider.',
   behavioralDiagnosis: 'Adding a diagnosis to the problem list is limited to an RN, a provider, or an LCSW for mental health diagnoses.',
   carePlanSign: 'Signing a care plan requires a clinical licence.',
   carePlanAuthor: 'Authoring a care plan requires a clinical licence.',
@@ -389,9 +395,11 @@ const canSubmitBilling = (user) => !!user && user.accountStatus !== 'inactive' &
 // everywhere else, and this one predicate is the only door that lets them
 // touch an order — and only its destination fields (orderRequisitions).
 // Admin, a manager, a case manager, or any licensed clinical role.
+// A care coordinator holds this door too (owner, 2026-12-03): calling around for
+// the imaging centre or the agency is the coordinator's job.
 const canEditOrderDestination = (user) => !!user && user.accountStatus !== 'inactive' &&
   (user.role === 'admin' || user.role === 'caseManager' || user.isManager === true ||
-    LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user)));
+    LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user)) || isCoordinator(user));
 
 // ---- Patient to-dos (owner, 2026-10-13) ----------------------------------
 // Who may write, complete and be assigned a patient to-do: the same people who
@@ -427,16 +435,37 @@ const problemRefusal = (user, icd10) => ({
 // coordinates referrals (LCSW, LMSW) does them on a REFERRAL, which is what
 // case management is; a lab, imaging, procedure or DME order stays with the
 // RN and the provider.
+//
+// A CARE COORDINATOR (owner, 2026-12-03) works every OUTSIDE order through:
+// fax it, record the appointment, file the result. Those steps carry no
+// clinical decision. Cancelling one does (is the test still needed?), so it is
+// NOT theirs: canCancelOrder below. A coordinator who thinks an order should
+// stop sends the clinician a to-do. An internal referral is worked by the
+// colleague it went to, never by a coordinator.
 const isReferral = (order) => !!order && order.orderType === 'referral';
-const canCoordinateOrder = (user, order) => {
+const isInternalReferralOrder = (order) => isReferral(order) && ((order.referral || {}).destination === 'internal');
+const canCancelOrder = (user, order) => {
   if (!order) return false;
   if (can(user, CAPABILITIES.ORDER_STATUS_ADVANCE)) return true;
   return isReferral(order) && can(user, CAPABILITIES.REFERRAL_COORDINATION);
 };
+const canCoordinateOrder = (user, order) => {
+  if (!order) return false;
+  if (canCancelOrder(user, order)) return true;
+  return can(user, CAPABILITIES.ORDER_COORDINATION) && !isInternalReferralOrder(order);
+};
+const cancelRefusal = (user, order) => ({
+  error: isCoordinator(user)
+    ? 'Cancelling an order is a clinical decision. Send the ordering clinician a to-do saying why it should stop.'
+    : coordinationRefusal(user, order).error,
+  code: 'CLINICAL_CREDENTIAL',
+  capability: CAPABILITIES.ORDER_STATUS_ADVANCE,
+  clinicalRole: resolveClinicalRole(user)
+});
 const coordinationRefusal = (user, order) => ({
   error: isReferral(order)
     ? CAPABILITY_REASONS.referralCoordination
-    : 'Working a lab, imaging, procedure or equipment order through is limited to an RN or a provider. Social work coordinates referrals.',
+    : 'Working a lab, imaging, procedure or equipment order through is limited to a care coordinator, an RN or a provider. Social work coordinates referrals.',
   code: 'CLINICAL_CREDENTIAL',
   capability: isReferral(order) ? CAPABILITIES.REFERRAL_COORDINATION : CAPABILITIES.ORDER_STATUS_ADVANCE,
   clinicalRole: resolveClinicalRole(user)
@@ -759,7 +788,9 @@ module.exports = {
   canAddProblem,
   problemRefusal,
   canCoordinateOrder,
+  canCancelOrder,
   coordinationRefusal,
+  cancelRefusal,
   REFERRAL_DESTINATIONS,
   canRefer,
   referralRefusal,

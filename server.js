@@ -16627,7 +16627,8 @@ app.put('/api/clinical/referral-providers/:id', authenticateToken, requireProvid
 // the order is loaded, so the two cannot disagree about a lab.
 const requireOrderCoordinator = (req, res, next) => {
   if (clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.ORDER_STATUS_ADVANCE) ||
-      clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.REFERRAL_COORDINATION)) return next();
+      clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.REFERRAL_COORDINATION) ||
+      clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.ORDER_COORDINATION)) return next();
   return res.status(403).json(clinicalRoles.refusalFor(req.user, clinicalRoles.CAPABILITIES.ORDER_STATUS_ADVANCE));
 };
 // An order as THIS viewer may act on it: the server answers which buttons the
@@ -16639,7 +16640,9 @@ const orderForViewer = (o, user) => {
     ...orderReq.publicOrder(o),
     can: {
       coordinate: !internal && clinicalRoles.canCoordinateOrder(user, o),
-      cancel: clinicalRoles.canCoordinateOrder(user, o) &&
+      // Cancelling is a clinical decision, so a care coordinator who works the
+      // order through is not offered it (owner, 2026-12-03).
+      cancel: clinicalRoles.canCancelOrder(user, o) &&
         (clinicalRepo.transitionsFor(o)[o.status] || []).includes('cancelled'),
       acceptOrComplete: !!to && !!user && String(to.id) === String(user.id) && ['ordered', 'accepted'].includes(o.status)
     }
@@ -17191,7 +17194,11 @@ app.post('/api/clinical/orders/:orderId/status', authenticateToken, requireClini
     const idx = rows.findIndex(o => o && o.id === req.params.orderId);
     if (idx === -1) return res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
     if (await refuseOutsideCareTeam(req, res, rows[idx].clientId)) return;
-    if (refuseUnlessCoordinator(req, res, rows[idx])) return;
+    // The only status this route still moves is cancelled, and cancelling is
+    // the clinician's call (canCancelOrder), not the coordinator's.
+    if (!clinicalRoles.canCancelOrder(req.user, rows[idx])) {
+      return res.status(403).json(clinicalRoles.cancelRefusal(req.user, rows[idx]));
+    }
     const next = clinicalRepo.advanceOrderStatus(rows[idx], String((req.body || {}).status || ''), actorFromReq(req), (req.body || {}).note);
     if (next.error) return res.status(next.code === 'ORDER_BAD_TRANSITION' ? 409 : 400).json({ error: next.error, code: next.code });
     rows[idx] = next.order;
@@ -17334,7 +17341,9 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
     // document nobody can send. Refused by name, pointing at the fix.
     if (orderReq.isAgencyPending(order)) {
       return res.status(409).json({
-        error: 'The receiving agency is not confirmed yet, so there is no requisition to send. Add the agency and fax with Update destination first.',
+        error: order.orderType === 'imaging'
+          ? 'No imaging centre is chosen yet, so there is no requisition to send. Add the centre and its fax with Add Imaging Centre first.'
+          : 'The receiving agency is not confirmed yet, so there is no requisition to send. Add the agency and fax with Update destination first.',
         code: 'ORDER_AGENCY_PENDING'
       });
     }
@@ -17432,7 +17441,10 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
 // the order had gone; this records WHERE it went, to WHICH number, on WHAT
 // channel, by WHOM and WHEN — which, when the recipient is a fax number, IS the
 // disclosure record.
-app.post('/api/clinical/orders/:orderId/sent', authenticateToken, requireClinicalWrite,
+// A care coordinator records sends, appointments and results too (owner,
+// 2026-12-03), so these three name requireClinicalDocumenter and then ask the
+// per-order question; a case manager or read-only user is still refused.
+app.post('/api/clinical/orders/:orderId/sent', authenticateToken, requireClinicalDocumenter,
   requireOrderCoordinator, async (req, res) => {
   try {
     const found = await loadOrderForActor(req.params.orderId, res, req);
@@ -17514,26 +17526,28 @@ app.put('/api/clinical/orders/:orderId/destination', authenticateToken, requireO
   }
 });
 
-// ── POST …/orders/:orderId/scheduled — a referral's appointment ───────────
+// ── POST …/orders/:orderId/scheduled — a referral's or a study's appointment ─
 // The state a lab order has no equivalent of. Without it a referral sits at
-// "sent" for six weeks with nothing saying an appointment exists.
-app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireClinicalWrite,
+// "sent" for six weeks with nothing saying an appointment exists. An imaging
+// study is booked the same way (owner, 2026-12-03).
+app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireClinicalDocumenter,
   requireOrderCoordinator, async (req, res) => {
   try {
     const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
     if (refuseUnlessCoordinator(req, res, order)) return;
-    const applied = orderReq.applyReferralScheduled({
-      order, appointmentDate: (req.body || {}).appointmentDate, actor: actorFromReq(req)
+    const applied = orderReq.applyScheduled({
+      order, appointmentDate: (req.body || {}).appointmentDate, appointmentTime: (req.body || {}).appointmentTime, actor: actorFromReq(req)
     });
     if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
     rows[idx] = applied.order;
     await db.set('clinical_orders', rows);
-    await logActivity(req.user.id, req.user.name || req.user.email, 'referral_scheduled', 'client', client.id, {
-      orderId: order.id, orderReference: order.orderReference, appointmentDate: applied.order.referral.appointmentDate
+    const bucket = applied.order.orderType === 'imaging' ? applied.order.imaging : applied.order.referral;
+    await logActivity(req.user.id, req.user.name || req.user.email, applied.order.orderType === 'imaging' ? 'imaging_scheduled' : 'referral_scheduled', 'client', client.id, {
+      orderId: order.id, orderReference: order.orderReference, appointmentDate: bucket.appointmentDate
     });
-    res.json({ message: `Referral scheduled for ${applied.order.referral.appointmentDate}`, order: applied.order });
+    res.json({ message: `${applied.order.orderType === 'imaging' ? 'Imaging' : 'Referral'} scheduled for ${bucket.appointmentDate}${bucket.appointmentTime ? ` at ${bucket.appointmentTime}` : ''}`, order: orderForViewer(applied.order, req.user) });
   } catch (error) {
     console.error('Referral schedule error:', error);
     res.status(500).json({ error: 'Server error' });
@@ -17683,7 +17697,7 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }) => 
 };
 
 // Attach a result to an order.
-app.post('/api/clinical/orders/:orderId/result', authenticateToken, requireClinicalWrite, uploadLimiter,
+app.post('/api/clinical/orders/:orderId/result', authenticateToken, requireClinicalDocumenter, uploadLimiter,
   upload.single('file'), async (req, res) => {
   try {
     const found = await loadOrderForActor(req.params.orderId, res, req);
@@ -17824,7 +17838,9 @@ app.get('/api/clinical/orders/:orderId/files/:fileId', authenticateToken, requir
 // inbox: a second place for documents nobody opens is how a discharge summary
 // goes unread. `orderReference` is tried FIRST, because the reference is printed
 // on every requisition for exactly this.
-app.post('/api/clinical/patients/:clientId/results', authenticateToken, requireClinicalWrite, uploadLimiter,
+// A care coordinator files what comes in on the fax line too (owner,
+// 2026-12-03). Reviewing it stays with a clinician (the acknowledge route).
+app.post('/api/clinical/patients/:clientId/results', authenticateToken, requireClinicalDocumenter, uploadLimiter,
   upload.single('file'), async (req, res) => {
   try {
     const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
@@ -17979,7 +17995,9 @@ app.get('/api/clinical/orders/overdue', authenticateToken, requireClinicalRead, 
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
       .map(o => ({
         id: o.id, clientId: o.clientId, clientName: nameOf(o.clientId), orderReference: o.orderReference,
-        specialty: (o.referral || {}).specialty || null, priority: o.priority,
+        orderType: o.orderType,
+        // An imaging order waiting on a centre names its studies instead.
+        specialty: (o.referral || {}).specialty || (o.orderType === 'imaging' ? `Imaging: ${(o.tests || []).join(', ')}` : null), priority: o.priority,
         createdAt: o.createdAt, orderingClinician: o.orderingClinician || null, encounterUuid: o.encounterUuid || null
       }));
     res.json({

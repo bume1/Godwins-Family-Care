@@ -2134,6 +2134,15 @@ async function generateRequisitionPDF(d) {
         }
         y += 4;
         pair('Priority', urgency.toUpperCase());
+        // Where the study is done (owner, 2026-12-03). Printed so the centre
+        // that receives the fax can see it is theirs.
+        if (orderType === 'imaging' && order.imaging && (order.imaging.facilityName || order.imaging.facilityFax)) {
+          const im = order.imaging;
+          heading('Imaging centre');
+          twoUp({ label: 'Centre', value: im.facilityName, bold: true }, { label: 'Fax', value: reqFmtFax(im.facilityFax), id: true });
+          if (im.facilityPhone) pair('Phone', im.facilityPhone);
+          if (im.appointmentDate) pair('Appointment', [im.appointmentDate, im.appointmentTime].filter(Boolean).join(' '), { id: true });
+        }
       }
 
       if (order.notes) { heading('Notes'); para(order.notes); }

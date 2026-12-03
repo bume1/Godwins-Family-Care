@@ -362,7 +362,10 @@ test('no other order write is opened to a case manager', () => {
   for (const p of ["orders/:orderId/sent'", "orders/:orderId/scheduled'", "orders/:orderId/status'", "orders/:orderId/result'"]) {
     const i = SERVER.indexOf(`app.post('/api/clinical/${p}`);
     assert.ok(i > 0, p);
-    assert.match(SERVER.slice(i, i + 220), /requireClinicalWrite/, `${p} must stay behind requireClinicalWrite`);
+    // A readOnly case manager is still refused: the documenter gate admits
+    // licensed writers and care coordinators only, and each route then asks
+    // the order itself (refuseUnlessCoordinator / canCancelOrder).
+    assert.match(SERVER.slice(i, i + 220), /requireClinical(Write|Documenter)/, `${p} must stay behind a clinical write gate`);
   }
 });
 

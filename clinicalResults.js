@@ -163,9 +163,10 @@ const buildResult = ({ id, clientId, puuid, order, input, actor, file, at }) => 
         emrFiled: !!file.emrFiled,
         emrError: file.emrError ? clean(file.emrError, 300) : null
       },
-      // How it arrived. `doximity_inbox` is today's answer; the enum is the seam.
-      receivedVia: ['doximity_inbox', 'efax', 'portal', 'mail', 'hand'].includes(String(i.receivedVia || ''))
-        ? String(i.receivedVia) : 'doximity_inbox',
+      // How it arrived. RingRx is GFC's fax line (owner, 2026-12-03);
+      // `doximity_inbox` stays so older rows keep their true channel.
+      receivedVia: ['ringrx_inbox', 'doximity_inbox', 'efax', 'portal', 'mail', 'hand'].includes(String(i.receivedVia || ''))
+        ? String(i.receivedVia) : 'ringrx_inbox',
       receivedAt: now,
       receivedBy: { id: (actor && actor.id) || null, name: (actor && actor.name) || null },
       routeTo: routeToFor(order),

@@ -674,8 +674,8 @@ test('A7: an order can be RE-SENT, and each send is its own row — never an ove
 });
 
 test('A7: the channel is an ENUM — the seam for an e-fax integration that is not built', () => {
-  assert.deepEqual(orderReq.SEND_CHANNELS, ['doximity', 'efax', 'portal', 'phone', 'hand']);
-  assert.equal(orderReq.DEFAULT_SEND_CHANNEL, 'doximity');
+  assert.deepEqual(orderReq.SEND_CHANNELS, ['ringrx', 'doximity', 'efax', 'portal', 'phone', 'hand']);
+  assert.equal(orderReq.DEFAULT_SEND_CHANNEL, 'ringrx', 'GFC faxes from RingRx (owner, 2026-12-01)');
   // NO FAX API ANYWHERE. The app generates; a person transmits.
   const src = CODE(read('orderRequisitions.js')) + CODE(read('clinicalResults.js'));
   assert.ok(!/efax\.|faxApi|sendFax\(|twilio|phaxio|srfax/i.test(src),
@@ -702,7 +702,7 @@ test("A7: a referral's appointment date is required to mark it scheduled", () =>
   assert.equal(scheduled.referral.appointmentDate, '2026-10-08');
   // A lab order has no such state, and asking for one is refused rather than
   // quietly writing a referral field onto it.
-  assert.equal(orderReq.applyReferralScheduled({ order: LAB_ORDER(), actor: PROVIDER, appointmentDate: '2026-10-08' }).code, 'ORDER_NOT_REFERRAL');
+  assert.equal(orderReq.applyReferralScheduled({ order: LAB_ORDER(), actor: PROVIDER, appointmentDate: '2026-10-08' }).code, 'ORDER_NOT_SCHEDULABLE');
 });
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -932,6 +932,6 @@ test('build: the requisition route is a clinical READ, and the send is a WRITE',
   // A case manager may open a requisition — they read charts. They may not
   // record that one was faxed, because that is a disclosure record.
   assert.match(SERVER_CODE, /requisition\.pdf', authenticateToken, requireClinicalRead/);
-  assert.match(SERVER_CODE, /orders\/:orderId\/sent', authenticateToken, requireClinicalWrite/);
+  assert.match(SERVER_CODE, /orders\/:orderId\/sent', authenticateToken, requireClinicalDocumenter/);
   assert.match(SERVER_CODE, /orders\/overdue', authenticateToken, requireClinicalRead/);
 });
