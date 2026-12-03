@@ -35517,6 +35517,31 @@ app.get('/audit', (req, res) => {
   res.sendFile(__dirname + '/public/audit.html');
 });
 
+// The Care Management Program (owner, 2026-12-03): the CCM, APCM, RPM and BHI
+// program reference, for managers, care coordinators and the Super Admin (a
+// Super Admin can grant the module to a clinician). Shell is public and holds
+// nothing; the program itself lives outside public/ in ccm-program/ and only
+// GET /api/ccm/program serves it, behind the module gate.
+const CCM_PROGRAM_FILE = path.join(__dirname, 'ccm-program', 'program.html');
+const requireCcmReader = (req, res, next) => {
+  const u = req.user;
+  if (u && u.accountStatus !== 'inactive' && (u.role === config.ROLES.ADMIN || accountTypes.hasModule(u, 'ccm'))) return next();
+  return res.status(403).json({ error: 'The Care Management Program is for managers, care coordinators and the Super Admin.', code: 'CCM_READER_ONLY' });
+};
+app.get('/ccm', (req, res) => {
+  res.sendFile(__dirname + '/public/ccm.html');
+});
+app.get('/api/ccm/program', authenticateToken, requireCcmReader, async (req, res) => {
+  try {
+    const html = await fs.readFile(CCM_PROGRAM_FILE, 'utf8');
+    res.set('Cache-Control', 'no-store');
+    res.json({ html });
+  } catch (e) {
+    console.error('CCM program read failed:', e.message);
+    res.status(500).json({ error: 'The program page could not be loaded.', code: 'CCM_PROGRAM_UNAVAILABLE' });
+  }
+});
+
 // The Sales Portal (owner, 2026-11-23), moved off the public website. Shell
 // is public; GET /api/sales/portal is requireSalesPortal.
 app.get('/sales', (req, res) => {

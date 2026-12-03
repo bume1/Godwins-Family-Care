@@ -78,7 +78,10 @@ const NON_PHI_PREFIXES = Object.freeze([
   // The Portal Hub's area list: which screens an account may open, no PHI.
   '/api/staff',
   // The Sales Portal's scripts and links: outreach material, no client records.
-  '/api/sales'
+  '/api/sales',
+  // The Care Management Program reference (2026-12-03): program design and
+  // billing rules, no patient records.
+  '/api/ccm'
 ]);
 const isPhiPath = (p) => PHI_PREFIXES.some(pre => p === pre || p.startsWith(pre + '/'));
 

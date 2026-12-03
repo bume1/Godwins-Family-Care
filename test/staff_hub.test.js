@@ -13,7 +13,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/[^\n]*/g, '$1').replace(/<!--[\s\S]*?-->/g, '');
 
 const STAFF_PAGES = ['admin-hub', 'admin-enrollment', 'scheduling', 'caregivers', 'clinical', 'billing',
-  'messages', 'onboarding', 'audit', 'my', 'ime', 'incidents'];
+  'messages', 'onboarding', 'audit', 'my', 'ime', 'incidents', 'ccm'];
 
 test('every staff page carries the shared staff bar exactly once', () => {
   for (const p of STAFF_PAGES) {
@@ -105,7 +105,7 @@ test('Independent Medical Examinations is its own area under Clinical (owner, 20
   }
   // A manager with no clinical access still runs exam day.
   const none = at.hubAreasFor(at.fieldsFor('manager', { managerClinicalAccess: 'none' })).find(a => a.id === 'clinical');
-  assert.deepEqual(none.links.map(l => l.id), ['ime']);
+  assert.deepEqual(none.links.map(l => l.id), ['ime', 'ccm']);
 });
 
 test('the exam-day list moved from the Admin Hub into the IME area', () => {
