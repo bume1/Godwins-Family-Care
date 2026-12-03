@@ -1715,7 +1715,14 @@ module.exports = function createOnboardingRoutes(deps) {
 
         // ONE EMAIL A DAY, and never an empty one: a daily email that says
         // "nothing to do" is how a daily email stops being read.
-        if (her && her.email && digest.total > 0) {
+        // NOT WHILE HER ACCESS IS HELD (2026-12-02, found walking Kathryn's
+        // offer end to end). Until she signs every agreement and the office
+        // releases My GFC, the link in this email opens a page she cannot
+        // reach, and the list leads with the agreements she is signing right
+        // now. The offer email and the access-ready email are what she hears
+        // in that window; the digest starts the morning after release.
+        const held = her && require('../staffOffers').accessHeld(her);
+        if (her && her.email && digest.total > 0 && !held) {
           const out = await n.staffOnboardingDigest({
             user: her, digest, ctaUrl: myUrl, dedupeId: N.digestKey(rec.userId, todayYmd)
           });

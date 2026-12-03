@@ -71,7 +71,7 @@ function App() {
   const current = sections.find(s => s.id === view);
   if (!current) { setView('home'); return null; }
   // A liaison's home IS this page, so there is nowhere to go back to.
-  const home = profile.isLiaison ? null : profile.isClinician ? { href: '/clinical', label: 'Clinical Workspace' } : { href: '/login', label: 'Portal Hub' };
+  const home = profile.isLiaison ? null : (profile.isClinician && profile.clinicalOpen !== false) ? { href: '/clinical', label: 'Clinical Workspace' } : { href: '/login', label: 'Portal Hub' };
   const signOut = () => { try { localStorage.clear(); } catch (e) { /* private mode */ } window.location.replace('/login'); };
   // The phone menu fits five; everything else is a tile on Home.
   const phoneTabs = sections.filter(s => !['account', 'onboarding'].includes(s.id)).slice(0, 5);

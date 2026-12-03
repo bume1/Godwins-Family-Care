@@ -170,7 +170,7 @@ test('an offer of several documents is signed only when the last one is', () => 
 test('while pending, every document of the offer can be opened and signed, and nothing else', () => {
   const o = SO.sentState(null, { docs: [{ sendId: 'a1' }, { sendId: 'a2' }], title: 'Offer' });
   const u = { offer: o };
-  for (const id of ['a1', 'a2']) for (const x of ['file', 'preview', 'sign']) assert.strictEqual(SO.pathAllowedWhilePending(`/api/my/document-sends/${id}/${x}`, u), true, `${id}/${x}`);
+  for (const id of ['a1', 'a2']) for (const x of ['file', 'fields', 'preview', 'sign']) assert.strictEqual(SO.pathAllowedWhilePending(`/api/my/document-sends/${id}/${x}`, u), true, `${id}/${x}`);
   assert.strictEqual(SO.pathAllowedWhilePending('/api/my/document-sends/zz/sign', u), false);
 });
 

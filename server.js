@@ -2712,7 +2712,12 @@ const authenticateToken = async (req, res, next) => {
         clinicalRole: clinicalRoles.resolveClinicalRole(freshUser),
         // The Modules grid (owner, 2026-11-13): grants and removals, read fresh
         // so a change applies on the next request. accountTypes.hasModule reads it.
-        moduleAccess: accountTypes.moduleAccessOf(freshUser)
+        moduleAccess: accountTypes.moduleAccessOf(freshUser),
+        // Only the modules an office has not released yet (guided access,
+        // 2026-12-02), so hasModule and the clinical role read the hold on
+        // every request. The offer itself stays off the request.
+        offer: (freshUser.offer && Array.isArray(freshUser.offer.heldModules) && freshUser.offer.heldModules.length)
+          ? { heldModules: freshUser.offer.heldModules.map(String) } : null
       };
       // ...and the legacy boolean is DERIVED from that role, so a stale stored
       // flag cannot widen someone the enum has narrowed.

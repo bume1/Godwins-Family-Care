@@ -110,6 +110,8 @@ function blankGeometry(item, which) {
  * people: { hireName, officeNames: [names of the office's signatories] }
  * Returns [{ id, page, kind, party, label, context, x, y, w }].
  */
+const PLAIN_DATE = /^(?:date|dated|date signed|signature date|signed on|effective date|date of (?:this )?(?:letter|agreement|offer|document))?$/i;
+
 async function detectFields(pdfBytes, people = {}) {
   const pages = await readLines(pdfBytes);
   const hireName = people.hireName || '';
@@ -156,6 +158,13 @@ async function detectFields(pdfBytes, people = {}) {
         const before = bi ? '' : line.items.filter(x => x.x < item.x).map(x => x.str).join(' ');
         const label = (before + ' ' + item.str.slice(prevEnd, bl.index)).replace(/\s+/g, ' ').trim().replace(/[\s:|]+$/, '');
         const kind = kindOf(label);
+        // A date line that names something ("License expiration date",
+        // "Date of birth", "Training completed on date") is a date the signer
+        // TYPES, never today's date stamped in (2026-12-02: a licence expiry
+        // filled with the signing date would be a false statement in a
+        // signed record). Only a plain "Date" / "Dated" / "Date signed" is
+        // stamped with the day it is signed or sent.
+        const typedDate = kind === 'date' && !PLAIN_DATE.test(label);
         const g = blankGeometry(item, bl);
         let party = 'unknown'; let context = '';
         const block = blockOf(i);
@@ -189,15 +198,16 @@ async function detectFields(pdfBytes, people = {}) {
             if (/\b(clinician|employee|personnel|examiner|contractor|new hire|staff member)\b/i.test(sigLabel)) party = 'hire';
             else if (/\b(gfc|company|employer|supervisor)\b/i.test(sigLabel)) party = 'office';
           }
-        } else if (kind === 'date') {
-          // A date with no signature above it is the document's own date.
+        } else if (kind === 'date' && !typedDate) {
+          // A plain "Date: ____" with no signature above it is the
+          // document's own date.
           party = 'send'; context = 'Date of the document';
         }
         // Clear space above the line, so a signature can rise into it without
         // running over the text above (a "Supervisor" heading, a clause).
         const above = lines[i - 1];
         const room = above ? Math.round((above.y - line.y - Math.max(...above.items.map(x => x.h || 10)) * 0.25) * 10) / 10 : 40;
-        fields.push({ id: `p${pg.page}-${Math.round(g.y)}-${Math.round(g.x)}`, page: pg.page, kind, party, label: label || 'Signature line', context, x: g.x, y: g.y, w: g.w, room });
+        fields.push(Object.assign({ id: `p${pg.page}-${Math.round(g.y)}-${Math.round(g.x)}`, page: pg.page, kind, party, label: label || 'Signature line', context, x: g.x, y: g.y, w: g.w, room }, typedDate ? { entry: true } : {}));
         });
       }
     });
@@ -226,20 +236,42 @@ function signerOnlyPlan(fields, { version } = {}) {
 }
 
 // The free-text lines the signer types themselves, for the signing screen.
+// A named date ("License expiration date") is one of them, entered with a
+// date picker; a plain signing date is stamped, never typed.
+const isTypedLine = (f) => f.kind === 'text' || (f.kind === 'date' && f.entry === true);
 function signerInputs(fields) {
-  return (fields || []).filter(f => f.party === 'hire' && f.kind === 'text' && (f.value == null || f.value === ''))
-    .map(f => ({ id: f.id, label: f.label || 'Entry', page: f.page }));
+  return (fields || []).filter(f => f.party === 'hire' && isTypedLine(f) && (f.value == null || f.value === ''))
+    .map(f => ({ id: f.id, label: f.label || 'Entry', page: f.page, type: f.kind === 'date' ? 'date' : 'text' }));
+}
+
+// "2027-06-30" from a date picker, as "June 30, 2027". Read as a calendar
+// date, never an instant, so no time zone can move it a day.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function typedDateLabel(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || '').trim());
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (y < 1900 || y > 2200 || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
+  return `${MONTHS[mo - 1]} ${d}, ${y}`;
 }
 
 // Checks what the signer typed: every input answered, nothing else kept.
 function cleanValues(fields, raw) {
   const out = {}; const missing = [];
   const given = raw && typeof raw === 'object' ? raw : {};
+  const invalid = [];
   for (const inp of signerInputs(fields)) {
     const v = String(given[inp.id] == null ? '' : given[inp.id]).replace(/\s+/g, ' ').trim().slice(0, 80);
-    if (!v) missing.push(inp.label); else out[inp.id] = v;
+    if (!v) { missing.push(inp.label); continue; }
+    if (inp.type === 'date') {
+      // Already formatted (a preview round trip) or a picker value.
+      const label = typedDateLabel(v) || (/^[A-Z][a-z]+ \d{1,2}, \d{4}$/.test(v) && MONTHS.includes(v.split(' ')[0]) ? v : null);
+      if (!label) { invalid.push(inp.label); continue; }
+      out[inp.id] = label;
+    } else out[inp.id] = v;
   }
-  return { values: out, missing };
+  return { values: out, missing, invalid };
 }
 
 // What the office is shown, counted.
@@ -300,6 +332,10 @@ async function stampFields(docOrBytes, fields, party, values = {}) {
       const room = Number.isFinite(f.room) ? f.room - 3 : 18; const maxH = Math.max(10, Math.min(f.kind === 'initials' ? 14 : 22, room)); const maxW = Math.max(40, Math.min(f.w - 8, f.kind === 'initials' ? 60 : 170));
       const scale = Math.min(maxH / sigImg.height, maxW / sigImg.width);
       page.drawImage(sigImg, { x, y: f.y - 1, width: sigImg.width * scale, height: sigImg.height * scale });
+    } else if (f.kind === 'date' && f.entry === true && party === 'hire') {
+      // A named date the signer entered. Never today's date in its place.
+      const v = f.value != null && f.value !== '' ? f.value : (values.fieldValues || {})[f.id];
+      if (v) text(String(v).slice(0, 80));
     } else if (f.kind === 'date') { if (values.dateLabel) text(values.dateLabel); }
     else if (f.kind === 'name') { if (values.name) text(values.name); }
     else if (f.kind === 'title') { if (values.title) text(values.title); }
@@ -318,4 +354,4 @@ async function stampFields(docOrBytes, fields, party, values = {}) {
 // "December 2, 2026", in Georgia.
 const dateLabel = (iso) => new Date(iso || Date.now()).toLocaleDateString('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'long', day: 'numeric' });
 
-module.exports = { PARTIES, KINDS, trimSignature, nameTokens, mentions, readLines, detectFields, applyPlan, summarize, stampFields, dateLabel, signerOnlyPlan, signerInputs, cleanValues };
+module.exports = { PARTIES, KINDS, trimSignature, nameTokens, mentions, readLines, detectFields, applyPlan, summarize, stampFields, dateLabel, signerOnlyPlan, signerInputs, cleanValues, typedDateLabel };

@@ -54,7 +54,7 @@ test('cleanValues names what is missing and keeps only real inputs', () => {
   const fields = [{ id: 'c', kind: 'text', party: 'hire', label: 'Training completed on', page: 1 }];
   assert.deepStrictEqual(AF.cleanValues(fields, {}).missing, ['Training completed on']);
   const ok = AF.cleanValues(fields, { c: '  Nov 30,   2026 ', zz: 'injected' });
-  assert.deepStrictEqual(ok, { values: { c: 'Nov 30, 2026' }, missing: [] });
+  assert.deepStrictEqual(ok, { values: { c: 'Nov 30, 2026' }, missing: [], invalid: [] });
 });
 
 test("a free-text line gets what was typed, never the signer's name", async () => {
@@ -112,4 +112,55 @@ test('a signature never rises into the text above its line', async () => {
   }
   assert.ok(heights[0] <= tight.room, `the Supervisor line's signature stays under its heading (${heights[0]} <= ${tight.room})`);
   assert.ok(heights[1] >= 20, `an open line gets a full-size signature (${heights[1]})`);
+});
+
+// ---- Named dates and typed lines (2026-12-02, walked as a new hire) ----
+const { PDFDocument: PD2, StandardFonts: SF2 } = require('pdf-lib');
+const formPdf = async () => {
+  const d = await PD2.create(); const p = d.addPage([612, 792]); const f = await d.embedFont(SF2.TimesRoman);
+  ['Date: ____________________', '', 'License Number: ______________________', 'License Expiration Date: ______________________', '', '',
+   'CLINICIAN', 'Signature: ______________________________', 'Printed Name: Kathryn Strickland', 'Date: ______________________________']
+    .forEach((t, i) => p.drawText(t, { x: 72, y: 720 - i * 22, size: 11, font: f }));
+  return Buffer.from(await d.save());
+};
+
+test('a named date is typed by the signer; only a plain Date is stamped', async () => {
+  const AFm = require('../onboarding/agreementFields');
+  const found = await AFm.detectFields(await formPdf(), { hireName: 'Kathryn Strickland', officeNames: [] });
+  const exp = found.find(f => /expiration/i.test(f.label));
+  assert.equal(exp.kind, 'date'); assert.equal(exp.entry, true);
+  assert.notEqual(exp.party, 'send', 'a licence expiry is never filled with the date the document is sent');
+  const docDate = found.find(f => f.label === 'Date' && f.party === 'send'); assert.ok(docDate && !docDate.entry);
+  const sigDate = found.find(f => f.label === 'Date' && f.party === 'hire'); assert.ok(sigDate && !sigDate.entry);
+  const placed = found.map(f => (f.party === 'unknown' ? Object.assign({}, f, { party: 'hire' }) : f));
+  const inputs = AFm.signerInputs(placed);
+  assert.deepEqual(inputs.map(i => [i.label, i.type]), [['License Number', 'text'], ['License Expiration Date', 'date']]);
+});
+
+test('a typed date is checked and written as a calendar date, never shifted', () => {
+  const AFm = require('../onboarding/agreementFields');
+  assert.equal(AFm.typedDateLabel('2027-06-30'), 'June 30, 2027');
+  assert.equal(AFm.typedDateLabel('2027-02-30'), null);
+  assert.equal(AFm.typedDateLabel('next week'), null);
+  const fields = [{ id: 'e', party: 'hire', kind: 'date', entry: true, label: 'License Expiration Date' }];
+  assert.deepEqual(AFm.cleanValues(fields, { e: '2027-01-01' }).values, { e: 'January 1, 2027' });
+  assert.deepEqual(AFm.cleanValues(fields, { e: 'soon' }).invalid, ['License Expiration Date']);
+});
+
+test('the signed copy carries the typed date on a named line, not the signing date', async () => {
+  const AFm = require('../onboarding/agreementFields');
+  const pdf = await formPdf();
+  const found = (await AFm.detectFields(pdf, { hireName: 'Kathryn Strickland', officeNames: [] })).map(f => (f.party === 'unknown' ? Object.assign({}, f, { party: 'hire' }) : f));
+  const exp = found.find(f => /expiration/i.test(f.label));
+  const out = await AFm.stampFields(pdf, found, 'hire', { dateLabel: 'December 2, 2026', name: 'Kathryn Strickland', fieldValues: { [exp.id]: 'June 30, 2027' } });
+  const lines = await AFm.readLines(out);
+  const text = lines.map(p => p.text).join('\n');
+  assert.match(text, /June 30, 2027/);
+  assert.equal((text.match(/December 2, 2026/g) || []).length, 1, 'only the signature-block date carries the signing date');
+});
+
+test('a new hire with a pending offer can load the lines they type', () => {
+  const SOm = require('../staffOffers');
+  const u = { offer: { status: 'sent', everSigned: false, sendId: 's1' } };
+  assert.equal(SOm.pathAllowedWhilePending('/api/my/document-sends/s1/fields', u), true);
 });

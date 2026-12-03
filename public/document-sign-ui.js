@@ -36,7 +36,7 @@ const { useState, useEffect, useCallback } = React;
 .ds-pill.ds-ok{background:#e7f4ee;color:var(--ok)} .ds-pill.ds-wait{background:#FBF1DC;color:#6b5121}
 .ds-box{border:1px solid var(--e);border-radius:14px;padding:14px;margin:8px 0 12px;background:#fff}
 .ds label.ds-l{display:block;font-size:13px;font-weight:600;color:var(--m);margin:12px 0 5px}
-.ds input[type=text],.ds textarea,.ds select{width:100%;background:#fff;border:1px solid var(--e);border-radius:10px;padding:10px 12px;font:inherit;color:#1a2a32}
+.ds input[type=text],.ds input[type=date],.ds textarea,.ds select{width:100%;background:#fff;border:1px solid var(--e);border-radius:10px;padding:10px 12px;font:inherit;color:#1a2a32}
 .ds .ds-check{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:8px 0;font-weight:500;color:#1a2a32}
 .ds .ds-check input{width:auto;margin-top:3px}
 .ds-note{background:var(--w);border:1px solid #ECE4D6;border-radius:12px;padding:11px 13px;color:var(--m);font-size:14px;margin:6px 0}
@@ -212,7 +212,7 @@ function SignWorkspace({ doc, onDone, onCancel }) {
           {signing && inputs.map(i => (
             <div key={i.id}>
               <label className="ds-l">{i.label} (page {i.page})</label>
-              <input type="text" value={vals[i.id] || ''} maxLength={80} onFocus={toAdded} onChange={e => setVals(Object.assign({}, vals, { [i.id]: e.target.value }))} />
+              <input type={i.type === 'date' ? 'date' : 'text'} value={vals[i.id] || ''} maxLength={80} onFocus={toAdded} onChange={e => setVals(Object.assign({}, vals, { [i.id]: e.target.value }))} />
             </div>
           ))}
           {signing && (

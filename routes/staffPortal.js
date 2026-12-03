@@ -289,6 +289,11 @@ module.exports = function createStaffPortalRoutes(deps) {
       isLiaison: type === 'liaison',
       employmentType: req.user.employmentType || null,
       isClinician: ['provider', 'rn', 'lcsw', 'lmsw'].includes(type) || !!req.user.hasClinicalAccess,
+      // Whether the Clinical Workspace is open to them NOW. A new hire whose
+      // office released My GFC but is still holding the clinical module
+      // (guided access, 2026-12-02) is a clinician who cannot open it yet,
+      // so My GFC must not offer a link that lands on a refusal.
+      clinicalOpen: accountTypes.hasModule(req.user, 'clinical'),
       // My Schedule reads this person's own OpenEMR calendar beside their
       // shifts (owner, 2026-12-02). The provider id names WHOSE calendar, so an
       // admin who is also a provider reads theirs rather than the practice's.
@@ -729,6 +734,7 @@ module.exports = function createStaffPortalRoutes(deps) {
   const policyFields = (doc, built, me) => cached(`policy:${built.sourceSha256}:${me.userId}`, async () =>
     AF.signerOnlyPlan(await AF.detectFields(built.bytes, { hireName: me.name, officeNames: officeNamesOf(await getUsers()) }), { version: doc.version }));
   const valuesRefusal = (res, missing) => res.status(400).json({ error: `Fill in ${missing.map(m => `"${m}"`).join(' and ')} before you sign.`, code: 'FIELD_VALUES_REQUIRED', missing });
+  const dateRefusal = (res, invalid) => res.status(400).json({ error: `Enter a real date for ${invalid.map(m => `"${m}"`).join(' and ')}.`, code: 'FIELD_DATE_INVALID', invalid });
   const chapterOf = async (userId) => {
     const r = ((await db.get('onboarding_records')) || []).find(x => String(x.userId) === String(userId));
     return (r && r.inputs && r.inputs.chapter) || null;
@@ -934,6 +940,7 @@ module.exports = function createStaffPortalRoutes(deps) {
     const fields = await sendFields(s, original, me);
     const typed = AF.cleanValues(fields, b.fieldValues);
     if (s.action === 'sign' && typed.missing.length) return valuesRefusal(res, typed.missing);
+    if (s.action === 'sign' && typed.invalid.length) return dateRefusal(res, typed.invalid);
     const signedAt = nowIso();
     const ipHash = hashIp(req);
     const built = await signedDocument.buildSignedCopy(original, {
@@ -1166,6 +1173,7 @@ module.exports = function createStaffPortalRoutes(deps) {
     const fields = await policyFields(doc, built, await personOf(req.user));
     const typed = AF.cleanValues(fields, b.fieldValues);
     if (p.action === 'sign' && typed.missing.length) return valuesRefusal(res, typed.missing);
+    if (p.action === 'sign' && typed.invalid.length) return dateRefusal(res, typed.invalid);
     const signedAt = nowIso();
     const ipHash = hashIp(req);
     const copy = await signedDocument.buildSignedCopy(built.bytes, {
