@@ -98,11 +98,15 @@ test('the visit picker marks an orders-only visit', () => {
 });
 
 // ---- the route, build-enforced ---------------------------------------------
-const OO_ROUTE = routeBody("app.post('/api/clinical/patients/:clientId/encounters/orders-only'");
+// 2026-12-03: the open-or-reuse half moved into openOrdersOnlyVisit, which a
+// signed draft order (draftOrders.js) also calls, so the route and the draft
+// sign open a visit the same way. Read both as one.
+const OO_ROUTE = routeBody("app.post('/api/clinical/patients/:clientId/encounters/orders-only'") +
+  fnBody(SERVER, 'const openOrdersOnlyVisit = async (req, client) => {', '\n};\n');
 test('route: only someone who may place orders opens one, and one per patient per day', () => {
   assert.match(OO_ROUTE, /requireClinicalWrite/);
   assert.match(OO_ROUTE, /if \(!canPlaceOrders\(req\.user\)\)/);
-  assert.match(OO_ROUTE, /const existing = todaysOrdersOnlyVisit\(rows0, attestations, client\.id, today\);\s*if \(existing\) \{/);
+  assert.match(OO_ROUTE, /const existing = todaysOrdersOnlyVisit\(rows0, attestations, client\.id, today\);\s*if \(existing\) (\{|return \{ encounterUuid: existing\.encounterUuid, reused: true)/);
   assert.match(OO_ROUTE, /record\.ordersOnly = true;/);
   assert.match(OO_ROUTE, /await createAppEncounter\(/);
   assert.match(OO_ROUTE, /clinicalRepo\.emrFailureResponse\(error\)/);
