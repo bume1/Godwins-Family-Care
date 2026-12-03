@@ -40,6 +40,9 @@ const familyLinks = require('../familyLinks');   // POA is per patient; one fami
 const quoSms = require('../quoSms');   // Care Team messages by text (owner, 2026-10-15)
 const phoneLogin = require('../phoneLogin');   // phone sign-in: update notices by text (owner, 2026-11-18)
 const chartComms = require('../chartCommunications');   // calls into the chart (owner, 2026-10-19)
+const textHandoff = require('../textHandoff');   // patient texts handed to the right coordinator (owner, 2026-12-03)
+const clinicalRoles = require('../clinicalRoles');
+const clinicalTasks = require('../clinicalTasks');
 
 module.exports = function createMessagingRoutes(deps) {
   const { db, config, logActivity, queueNotification, getUsers, authenticateToken, uuidv4,
@@ -1295,8 +1298,10 @@ module.exports = function createMessagingRoutes(deps) {
     if (evt && /^call\./.test(String(evt.type || ''))) return handleQuoCall(evt);
     const ev = quoSms.readEvent(evt);
     if (!ev || !ev.id) return { outcome: 'ignored' };
-    // Care Team replies come back to the Care Team line only.
-    if (ev.officePhone !== quoSms.careTeamNumber()) return { outcome: 'other_line' };
+    // Both GFC lines (owner, 2026-12-03): a patient who texts the Main line is
+    // as much a patient texting us as one on the Care Team line. Replies still
+    // go out from the Care Team line.
+    if (!quoSms.gfcLines().includes(ev.officePhone)) return { outcome: 'other_line' };
 
     const events = await readRows('sms_events');
     const key = `${ev.direction}:${ev.id}`;
@@ -1333,7 +1338,10 @@ module.exports = function createMessagingRoutes(deps) {
         return record(kw === 'stop' ? 'opted_out' : 'opted_in', { changed });
       }
       const who = await resolveTextReply(ev.patientPhone, users);
-      if (!who.hit) return record(who.outcome);
+      if (!who.hit) {
+        const handoff = await handOffPatientText(ev, users, null);
+        return record(who.outcome, { handoff: handoff.outcome });
+      }
       const { user, client, isPoa } = who.hit;
       // They texted us, so the care team's replies go back by text too, unless
       // they ever turned texts off (quoSms.optInFromIncomingText).
@@ -1351,7 +1359,10 @@ module.exports = function createMessagingRoutes(deps) {
       let thread = await careTeamThreadFor(user, client, isPoa);
       if (!thread) {
         const made = await newCareTeamThread({ user, client, isPoa, sender, at: ev.at });
-        if (made.refused) return record('no_care_team', { clientId: client.id });
+        if (made.refused) {
+          const handoff = await handOffPatientText(ev, users, who.hit);
+          return record('no_care_team', { clientId: client.id, handoff: handoff.outcome });
+        }
         thread = made.thread;
       }
       const message = {
@@ -1365,7 +1376,8 @@ module.exports = function createMessagingRoutes(deps) {
       await logActivity(user.id, sender.fromName, 'message_sent', 'message', message.id,
         { threadId: thread.id, channel: 'care_team', clientId: client.id, role: sender.fromRole, actingFor: sender.actingFor, via: 'sms' });
       await notifyThread(saved, message, user.id);
-      return record('recorded', { clientId: client.id, threadId: thread.id, messageId: message.id });
+      const handoff = await handOffPatientText(ev, users, who.hit);
+      return record('recorded', { clientId: client.id, threadId: thread.id, messageId: message.id, handoff: handoff.outcome });
     }
 
     // Outgoing: one of our own sends, or a reply typed in the Quo app.
@@ -1396,6 +1408,151 @@ module.exports = function createMessagingRoutes(deps) {
     await notifyThread(saved, message, null, { skipClientSide: true });
     return record('recorded_office_text', { clientId: client.id, threadId: thread.id, messageId: message.id });
   }
+
+  // ==========================================================================
+  // Patient texts handed to the right coordinator, the moment they land
+  // (owner, 2026-12-03). The sorting and the wording are textHandoff.js; this
+  // is who receives it, the to-do, the text, and the record.
+  //
+  //  - Who receives each kind is the admin setting `text_handoff_settings`
+  //    (Notifications → Settings). Unset, nothing is sent and the row says so.
+  //  - A number that belongs to staff or to a veteran on the IME roster is not
+  //    a patient texting us: a coordinator replying to a handoff, or a veteran
+  //    answering the check-in text, never makes a handoff of its own.
+  //  - Texts in a row from one patient join the open handoff (two hours), so
+  //    the coordinator gets one text per conversation, not one per message.
+  //    An urgent text never joins a routine one: it always texts.
+  //  - Best-effort. A failure here never fails the webhook; the message is
+  //    already in the patient's thread.
+  // ==========================================================================
+  const HANDOFF_SETTINGS = 'text_handoff_settings';
+  const HANDOFFS = 'text_handoffs';
+  const HANDOFF_ACTOR = Object.freeze({ id: 'quo_text_handoff', name: 'Patient text (Quo)' });
+  const staffPhone = (u) => quoSms.toE164(u && u.phone) || quoSms.toE164(u && u.loginPhone);
+  async function isKnownNonPatient(phone, users) {
+    const want = quoSms.toE164(phone);
+    if (!want) return false;
+    if ((users || []).some(u => u && u.role !== ROLES.CLIENT && u.role !== ROLES.FAMILY && staffPhone(u) === want)) return true;
+    const roster = await readRows('veteran_roster');
+    return roster.some(r => r && (quoSms.toE164(r.phone) === want || quoSms.toE164(r.arrivalPhone) === want));
+  }
+  async function handOffPatientText(ev, users, hit) {
+    try {
+      if (!hit && await isKnownNonPatient(ev.patientPhone, users)) return { outcome: 'not_a_patient' };
+      const sort = textHandoff.classify(ev.body);
+      const settings = (await db.get(HANDOFF_SETTINGS)) || {};
+      const to = textHandoff.recipientFor(sort.route, settings, users, clinicalRoles.canManageTasks);
+      const line = ev.officePhone === quoSms.careTeamNumber() ? 'care_team' : 'main';
+      const client = hit ? hit.client : null;
+      const poaName = hit && hit.isPoa ? (hit.user.name || null) : null;
+      const at = nowIso();
+      const base = { id: uuidv4(), at, quo_message_id: ev.id, clientId: client ? String(client.id) : null,
+        phone: ev.patientPhone, line, route: sort.route, reason: sort.reason, urgent: sort.urgent };
+      const list = await readRows(HANDOFFS);
+      if (!to) {
+        list.push({ ...base, outcome: 'no_recipient', assigneeId: null });
+        await db.set(HANDOFFS, list);
+        console.error(`[HANDOFF] a ${sort.route} text arrived and nobody is set to receive it (Notifications → Settings).`);
+        return { outcome: 'no_recipient' };
+      }
+      const join = sort.urgent ? null : textHandoff.openHandoffToJoin(list.filter(h => h.outcome === 'handed_off'),
+        { clientId: client && client.id, phone: ev.patientPhone, assigneeId: to.id });
+      if (join) {
+        // Add the new message to the open to-do, and text nobody again.
+        if (join.taskId) {
+          const tasks = await readRows('clinical_tasks');
+          const t = tasks.find(x => x && x.id === join.taskId);
+          if (t && t.status === 'open') {
+            t.detail = `${t.detail || ''}\n\nAnother text, ${at}:\n${String(ev.body || '')}`.slice(0, clinicalTasks.DETAIL_MAX);
+            t.updatedAt = at;
+            await db.set('clinical_tasks', tasks);
+          }
+        }
+        join.followOns = (join.followOns || 0) + 1;
+        await db.set(HANDOFFS, list);
+        return { outcome: 'joined' };
+      }
+      // The to-do. A number not on file has no patient, and a to-do is always
+      // about a patient (clinicalTasks rule 2), so that one is a text only.
+      let taskId = null;
+      if (client) {
+        const findUser = (id) => (users || []).find(u => u && String(u.id) === String(id)) || null;
+        const fields = textHandoff.taskFields({ patientName: client.name || 'Patient', fromPoa: !!poaName, poaName,
+          callback: ev.patientPhone, reason: sort.reason, urgent: sort.urgent, line, body: ev.body, at });
+        const task = clinicalTasks.createTask({ input: { ...fields, assigneeId: to.id }, actor: HANDOFF_ACTOR, client, findUser, now: at });
+        const tasks = await readRows('clinical_tasks');
+        tasks.push(task);
+        await db.set('clinical_tasks', tasks);
+        taskId = task.id;
+      }
+      const phone = staffPhone(to);
+      const content = textHandoff.handoffText({ patientName: client ? (client.name || 'Patient') : null, fromPoa: !!poaName, poaName,
+        callback: ev.patientPhone, reason: sort.reason, line, url: `${await appBase()}${links.tasksFor(to)}` });
+      const sent = phone
+        ? await sendAccountText({ user: to, to: phone, content, kind: 'text_handoff' })
+        : { ok: false, error: 'No US mobile number on their user record.' };
+      const fresh = await readRows(HANDOFFS);
+      fresh.push({ ...base, outcome: 'handed_off', assigneeId: String(to.id), assigneeName: to.name || null, taskId,
+        texted: !!sent.ok, textError: sent.ok ? null : (sent.error || 'The text did not send.') });
+      await db.set(HANDOFFS, fresh);
+      // The audit says THAT a handoff happened and to whom, never the message.
+      await logActivity(null, HANDOFF_ACTOR.name, 'text_handed_off', 'client', client ? client.id : null,
+        { route: sort.route, urgent: sort.urgent, assigneeId: to.id, taskId, texted: !!sent.ok, line });
+      return { outcome: sent.ok ? 'handed_off' : 'handed_off_untexted' };
+    } catch (e) {
+      console.error('[HANDOFF] could not hand off a patient text:', e.message);
+      return { outcome: 'handoff_failed' };
+    }
+  }
+
+  // The admin setting and the recent handoffs. Admin only: this decides who
+  // is told about every patient text.
+  const requireAdminOnly = (req, res, next) => (req.user && req.user.role === ROLES.ADMIN)
+    ? next() : res.status(403).json({ error: 'Only an admin can change who receives patient texts.', code: 'ADMIN_ONLY' });
+  async function handoffView() {
+    const users = await getUsers();
+    const settings = (await db.get(HANDOFF_SETTINGS)) || {};
+    const eligible = users.filter(u => u && (u.accountStatus || 'active') !== 'inactive' && clinicalRoles.canManageTasks(u))
+      .map(u => ({ id: String(u.id), name: u.name || u.email || 'Unnamed', hasPhone: !!staffPhone(u) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const nameOfClient = (id) => { const c = users.find(u => u && String(u.id) === String(id)); return c ? c.name : null; };
+    const recent = (await readRows(HANDOFFS)).slice(-25).reverse().map(h => ({
+      at: h.at, route: h.route, reason: h.reason, urgent: !!h.urgent, line: h.line, outcome: h.outcome,
+      patientName: h.clientId ? nameOfClient(h.clientId) : null,
+      callback: textHandoff.prettyPhone(h.phone), assigneeName: h.assigneeName || null,
+      texted: !!h.texted, textError: h.textError || null, followOns: h.followOns || 0
+    }));
+    return {
+      clinicalUserId: settings.clinicalUserId || null, operationsUserId: settings.operationsUserId || null,
+      updatedAt: settings.updatedAt || null, updatedByName: settings.updatedByName || null,
+      texting: quoSms.status().sending, eligible, recent
+    };
+  }
+  router.get('/api/admin/text-handoffs', authenticateToken, requireAdminOnly, async (req, res) => {
+    try { res.json(await handoffView()); }
+    catch (e) { console.error('[HANDOFF] view error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+  router.put('/api/admin/text-handoffs', authenticateToken, requireAdminOnly, async (req, res) => {
+    try {
+      const users = await getUsers();
+      const pick = (v, label) => {
+        if (v === null || v === undefined || v === '') return null;
+        const u = users.find(x => x && String(x.id) === String(v));
+        if (!u || (u.accountStatus || 'active') === 'inactive' || !clinicalRoles.canManageTasks(u)) {
+          const err = new Error(`The ${label} recipient must be an active member of the clinical team.`); err.code = 'HANDOFF_RECIPIENT_INVALID'; throw err;
+        }
+        return String(u.id);
+      };
+      let next;
+      try {
+        next = { clinicalUserId: pick(req.body && req.body.clinicalUserId, 'clinical'),
+          operationsUserId: pick(req.body && req.body.operationsUserId, 'clinical operations') };
+      } catch (e) { return res.status(400).json({ error: e.message, code: e.code }); }
+      await db.set(HANDOFF_SETTINGS, { ...next, updatedAt: nowIso(), updatedById: req.user.id, updatedByName: req.user.name || req.user.email || null });
+      await logActivity(req.user.id, req.user.name || req.user.email, 'text_handoff_settings_changed', 'settings', HANDOFF_SETTINGS, next);
+      res.json(await handoffView());
+    } catch (e) { console.error('[HANDOFF] save error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
 
   // Quo's webhook. The raw body is kept by express.raw() in server.js, because
   // the signature is over the exact bytes Quo sent. Anything unsigned or badly
