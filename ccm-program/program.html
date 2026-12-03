@@ -1,0 +1,534 @@
+<header class="top"><div class="wrap">
+  <div class="brand">
+    <span class="logo"><img src="/brand/logo-full-color-transparent.png" alt="Godwins Family Care"></span>
+    <span class="docline">GFC-CLIN-CM · Program reference v1.0 · December 3, 2026 · Updated as the KaiCare integration lands</span>
+  </div>
+  <h1>Care Management Program: CCM, APCM, RPM and BHI</h1>
+  <p class="lede">How Godwins Family Care LLC enrolls, manages and bills Medicare patients with chronic conditions between visits. This is the program design. Once approved, the operating steps become SOP-CM-01.</p>
+  <div class="meta">
+    <span><b>Owner</b> Dr. Bianca Ume</span>
+    <span><b>Participating NPs</b> Bethel Godwins, FNP-C · Thanmayie Bethi, FNP-BC, PMHNP-BC</span>
+    <span><b>Program operations</b> Dr. Muhamed Eldeeb, MBBCh, Clinical Care Coordinator</span>
+    <span><b>Replaces</b> v0.1 (11/23/2026)</span>
+  </div>
+</div></header>
+
+<nav class="sec" aria-label="Sections"><div class="wrap">
+  <a href="#overview">Overview</a><a href="#requirements">Requirements</a><a href="#roles">Roles</a><a href="#eligibility">Eligibility</a><a href="#enrollment">Enrollment</a><a href="#monthly">Monthly cycle</a><a href="#time">Time rules</a><a href="#rpm">RPM</a><a href="#bhi">BHI</a><a href="#codes">Codes</a><a href="#strategy">Billing strategy</a><a href="#systems">KaiCare</a><a href="#quality">Audit and KPIs</a><a href="#launch">Launch</a>
+</div></nav>
+
+<main class="wrap">
+
+<section id="overview">
+  <h2><span class="n">1</span>Program overview</h2>
+  <p class="sub">Medicare pays a monthly fee for structured care between visits: a care plan, regular contact, medication review, coordination with other providers, and early action when a patient's condition changes. GFC offers this through two Medicare programs. Each enrolled patient is in exactly one of them in any calendar month.</p>
+  <div class="decide">
+    <div class="panel">
+      <div class="kicker">Time-based</div>
+      <h3>Chronic Care Management (CCM)</h3>
+      <ul>
+        <li>Two or more chronic conditions expected to last at least 12 months, or until death, that place the patient at significant risk.</li>
+        <li>Billed by documented minutes per calendar month. No 20 minutes, no claim.</li>
+        <li>Fits when GFC manages the chronic conditions and another clinician may remain the primary care provider.</li>
+      </ul>
+    </div>
+    <div class="panel alt">
+      <div class="kicker">Not time-based</div>
+      <h3>Advanced Primary Care Management (APCM)</h3>
+      <ul>
+        <li>Any consenting patient for whom the billing practitioner is responsible for all primary care and is the continuing focal point.</li>
+        <li>Billed monthly with no minute count. Level set by condition count and QMB status.</li>
+        <li>Requires the full set of primary care capabilities every month it is billed, including 24/7 access and care transitions follow-up.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="note"><b>Selection rule (GFC policy).</b> CCM is the only option when another practice provides primary care. When GFC is the primary care home, the program is chosen patient by patient using the assignment rules in section 9. The billing practitioner records the program and the clinical reason at enrollment. A patient changes programs only at the start of a calendar month.</div>
+  <p>Remote physiologic monitoring (RPM) runs alongside either program for patients whose readings will change management. Behavioral health integration (BHI) adds behavioral care management for patients who screen positive. All of it runs on the KaiCare platform.</p>
+  <p>This program is separate from GFC's private-pay Continuous Care Program (camera monitoring and video check-ins). That service is not billed to Medicare, its activities are never logged as CCM time, and it is never offered free or discounted as an incentive to enroll in CCM.</p>
+</section>
+
+<section id="requirements">
+  <h2><span class="n">2</span>Applicable requirements</h2>
+  <p class="sub">Each obligation is labeled by source. Where GFC sets a stricter standard than Medicare, both lines appear and the GFC line is marked as internal policy.</p>
+  <p><span class="tag t-fed">Federal</span> Medicare regulation or CMS program guidance &nbsp; <span class="tag t-cpt">CPT</span> AMA code definitions &nbsp; <span class="tag t-gfc">GFC policy</span> internal standard</p>
+  <div class="tablebox"><table>
+    <thead><tr><th style="width:26%">Requirement</th><th>What it means for GFC</th><th style="width:22%">Source</th></tr></thead>
+    <tbody>
+      <tr><td>Initiating visit</td><td>CCM: new patients, or patients not seen by the billing practitioner in the prior 12 months, need a comprehensive E/M (99212 to 99215), AWV, IPPE or TCM face-to-face visit in which CCM is discussed. A visit where CCM is not discussed does not qualify.<br>APCM: required for new patients and those not seen within 3 years.</td><td><span class="tag t-fed">Federal</span><br>CMS MLN909188 (June 2025); CMS CCM FAQ (Aug 2022); CMS APCM FAQ</td></tr>
+      <tr><td>Informed consent</td><td>Verbal or written, documented before billing. The patient must be told the service is available, that cost sharing may apply, that only one practitioner can provide and bill it per calendar month, and that they may stop at any time (effective end of month). Document that this was explained and whether they accepted. Obtained once, unless the patient changes billing practitioner. APCM consent is separate from CCM consent.</td><td><span class="tag t-fed">Federal</span><br>MLN909188 p.6; AAFP APCM guidance</td></tr>
+      <tr><td></td><td>GFC uses a scripted consent and records the date, the person consenting, the staff member who obtained it, and the program. Consent is re-confirmed at the annual care plan review.</td><td><span class="tag t-gfc">GFC policy</span></td></tr>
+      <tr><td>Comprehensive care plan</td><td>Electronic, patient-centered, based on physical, mental, cognitive, psychosocial, functional and environmental assessment. Available promptly within and outside the practice. A copy goes to the patient or caregiver when necessary.</td><td><span class="tag t-fed">Federal</span><br>MLN909188 pp.6 to 8</td></tr>
+      <tr><td></td><td>Every patient receives a copy at enrollment and after each material revision. Full review at least every 12 months.</td><td><span class="tag t-gfc">GFC policy</span></td></tr>
+      <tr><td>24/7 access and continuity</td><td>Patients can reach a physician, NP or clinical staff member with access to the record for urgent needs at any hour. Each patient has a designated care team member for routine contact.</td><td><span class="tag t-fed">Federal</span><br>MLN909188 p.3</td></tr>
+      <tr><td>Structured recording</td><td>Demographics, problem list, medications and medication allergies are recorded in certified EHR technology.</td><td><span class="tag t-fed">Federal</span><br>MLN909188; CCM FAQ</td></tr>
+      <tr><td>Clinical staff and supervision</td><td>99490, 99439, 99487 and 99489 may be furnished by clinical staff (employees or contractors) incident to the billing practitioner under general supervision, within state licensure and scope. 99491 and 99437 count only the billing practitioner's personal time.</td><td><span class="tag t-fed">Federal</span><br>MLN909188 pp.4 to 5; 42 CFR 410.26</td></tr>
+      <tr><td>Location of staff</td><td>CCM cannot be billed for services furnished by individuals located outside the United States. Applies to any staff whose time is counted.</td><td><span class="tag t-fed">Federal</span><br>CMS CCM FAQ, citing 42 CFR 411.9</td></tr>
+      <tr><td>One program, one biller</td><td>Only one practitioner bills CCM per patient per month. APCM cannot be billed in the same month as CCM, PCM, TCM, interprofessional consults, virtual check-ins or e-visits for that patient.</td><td><span class="tag t-fed">Federal</span><br>MLN909188 p.8; RHIhub APCM (Feb 2026); AAFP</td></tr>
+      <tr><td>No double counting</td><td>Time counted toward CCM cannot count toward any other billed code. RPM or RTM (not both) may run alongside CCM, PCM, TCM and BHI, with separate time.</td><td><span class="tag t-fed">Federal</span><br>MLN909188 p.8</td></tr>
+      <tr><td>APCM performance reporting</td><td>Billing practitioners must measure primary care quality, total cost of care and use of certified EHR. MIPS-eligible clinicians meet this through the Value in Primary Care MVP. Clinicians not eligible for MIPS do not report the MVP.</td><td><span class="tag t-fed">Federal</span><br>RHIhub APCM (Feb 2026)</td></tr>
+      <tr><td>Cost sharing</td><td>Part B coinsurance applies. GFC bills it and does not routinely waive it. Hardship waivers follow the financial hardship policy and are documented case by case.</td><td><span class="tag t-fed">Federal</span> MLN909188 p.5<br><span class="tag t-gfc">GFC policy</span> waiver handling</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><b>Still to verify before first claim.</b> The CY2026 descriptors and requirements for the new APCM behavioral health add-ons (G0568, G0569, G0570), the 2026 Georgia payment amounts, and the current unit limit on 99439.</div>
+</section>
+
+<section id="roles">
+  <h2><span class="n">3</span>Roles and supervision</h2>
+  <p class="sub">The nurse practitioners and US-based clinical staff all make calls. Their time counts toward the month's total for the patient's billing practitioner (99490 includes billing practitioner time). Program operations are separate from billable care.</p>
+  <div class="roles">
+    <div class="role"><div class="who">Bethel Godwins</div><div class="cred">FNP-C · Participating NP, billing practitioner</div>
+      <ul><li>Makes scheduled calls to their own panel, especially higher-acuity patients and anyone escalated</li><li>Performs or confirms the initiating visit</li><li>Approves eligibility and program choice</li><li>Authors and signs the care plan</li><li>Receives all clinical escalations</li><li>Signs off each patient's month before billing</li></ul>
+      <span class="tag t-ok">Bills CCM / APCM</span></div>
+    <div class="role"><div class="who">Kelvin Ume</div><div class="cred">RN · Care manager</div>
+      <ul><li>Primary monthly calls and medication review</li><li>Symptom check against the care plan</li><li>Coordination with pharmacies, specialists and home health</li><li>Logs each contact with date, start and stop time, and content</li></ul>
+      <span class="tag t-ok">Time counts</span></div>
+    <div class="role"><div class="who">Courtney Godwins</div><div class="cred">LMSW · Care coordinator, behavioral care manager</div>
+      <ul><li>Backup caller when Kelvin is unavailable</li><li>Psychosocial needs, caregiver support, community resources and benefits</li><li>Primary behavioral care manager for BHI patients</li><li>Logs time the same way</li></ul>
+      <span class="tag t-ok">Time counts</span></div>
+    <div class="role"><div class="who">Dr. Muhamed Eldeeb</div><div class="cred">MBBCh · Clinical Care Coordinator</div>
+      <ul><li>Eligibility screening and roster</li><li>Scheduling calls and initiating visits</li><li>Week-3 minute check and month-end packet</li><li>Monthly documentation audit</li><li>Records, orders and imaging coordination under SOP-ORD-03</li></ul>
+      <span class="tag t-block">Time does not count</span></div>
+    <div class="role"><div class="who">Marjorie Bajo</div><div class="cred">Clinical Operations Coordinator · Billing</div>
+      <ul><li>Confirms signed month and threshold</li><li>Enters the charge in OpenEMR and submits through Availity</li><li>Works denials and posts payments</li></ul>
+      <span class="tag t-block">Time does not count</span></div>
+    <div class="role"><div class="who">Thanmayie Bethi</div><div class="cred">FNP-BC, PMHNP-BC · Participating NP</div>
+      <ul><li>Makes calls and manages her own panel</li><li>Leads behavioral health integration: evaluation, behavioral care plans, medication management</li><li>Billing practitioner for her patients once her Medicare reassignment to GFC is active; until then her time counts under Bethel's general supervision</li></ul>
+      <span class="tag t-ok">Time counts</span></div>
+  </div>
+  <div class="alert"><b>Why Dr. Eldeeb's time is not billed.</b> CMS states that CCM cannot be billed for services provided by individuals located outside the United States. The rule turns on location, not on training. His role is the program's operating engine: he keeps every patient on schedule, prepares the month and audits the record, so the US clinicians spend their time on billable patient contact.</div>
+  <h3>Separation of duties (GFC policy)</h3>
+  <ul class="plain">
+    <li>No one signs off their own minutes. Bethel signs each patient's month; Dr. Eldeeb audits the log against call records.</li>
+    <li>Kelvin Ume also oversees GFC finances. He does not enter or approve care management charges; Marjorie submits and Dr. Ume reviews the monthly summary.</li>
+  </ul>
+  <h3>Before a staff member's time counts</h3>
+  <ul class="plain check">
+    <li>Active Georgia license verified (RN, LMSW) and saved to the staff record</li>
+    <li>Written employment or contractor agreement with GFC, including HIPAA terms</li>
+    <li>OIG exclusion list check, repeated monthly</li>
+    <li>Training on this program and the consent script, recorded in the Training Library</li>
+    <li>Working from a US location</li>
+  </ul>
+</section>
+
+<section id="eligibility">
+  <h2><span class="n">4</span>Eligibility and program selection</h2>
+  <div class="tablebox"><table>
+    <thead><tr><th>Check</th><th>CCM</th><th>APCM</th><th>Who checks</th></tr></thead>
+    <tbody>
+      <tr><td>Coverage</td><td colspan="2">Traditional Medicare Part B active (Availity eligibility). Medicare Advantage only after confirming the plan's rules and GFC's network status. First wave: traditional Medicare only.</td><td>Dr. Eldeeb</td></tr>
+      <tr><td>Conditions</td><td>2+ chronic conditions, 12+ months, significant risk of death, decompensation or functional decline</td><td>Count sets the level: 0 to 1 (G0556), 2+ (G0557), 2+ and QMB (G0558)</td><td>Bethel confirms</td></tr>
+      <tr><td>Primary care</td><td>Another PCP may continue</td><td>GFC is responsible for all primary care</td><td>Bethel</td></tr>
+      <tr><td>Initiating visit</td><td>Seen in last 12 months, with CCM discussed</td><td>Seen in last 3 years</td><td>Dr. Eldeeb flags, Bethel schedules</td></tr>
+      <tr><td>Another biller</td><td colspan="2">Ask the patient whether any other office provides monthly care management. If yes, do not enroll until resolved.</td><td>Dr. Eldeeb</td></tr>
+      <tr><td>Hospice / home health</td><td colspan="2">Hospice election or home health certification by GFC (G0181, G0182) blocks CCM in that month. Confirm at enrollment and monthly.</td><td>Dr. Eldeeb</td></tr>
+    </tbody>
+  </table></div>
+  <p>Typical qualifying conditions in GFC's population include diabetes, hypertension, heart failure, COPD, chronic kidney disease, atrial fibrillation, dementia, depression and arthritis. Eligibility rests on clinical risk documented by Bethel, not on the diagnosis list alone.</p>
+</section>
+
+<section id="enrollment">
+  <h2><span class="n">5</span>Enrollment</h2>
+  <div class="flow">
+    <div class="step"><div class="when">Step 1</div><div class="what">Screen</div><div class="owner">Dr. Eldeeb</div><p>Pull candidates from active patients, check coverage, conditions and last visit date. Add to the candidate list.</p></div>
+    <div class="step"><div class="when">Step 2</div><div class="what">Initiating visit</div><div class="owner">Bethel</div><p>If needed, schedule an E/M, AWV or IPPE. Discuss the program and document that discussion in the note.</p></div>
+    <div class="step"><div class="when">Step 3</div><div class="what">Consent</div><div class="owner">Bethel, Kelvin or Courtney</div><p>Read the script below. Record the result in the chart and in KaiCare.</p></div>
+    <div class="step"><div class="when">Step 4</div><div class="what">Care plan</div><div class="owner">Bethel, Kelvin drafts</div><p>Kelvin gathers the assessment; Bethel finalizes and signs. Copy to the patient within 7 days.</p></div>
+    <div class="step"><div class="when">Step 5</div><div class="what">Activate</div><div class="owner">Dr. Eldeeb</div><p>Enroll in KaiCare, mark the program, assign Kelvin as care manager, set the call schedule.</p></div>
+  </div>
+
+  <h3>Consent script</h3>
+  <div class="script">
+    <p>"Bethel Godwins at Godwins Family Care would like to enroll you in our [Chronic Care Management / Advanced Primary Care Management] program. A member of our care team will check in with you each month, review your medicines, help coordinate with your other doctors and pharmacy, and you can reach our team at any hour for urgent needs.</p>
+    <p>Medicare covers this service, and your usual Part B coinsurance may apply (not read to QMB patients, who owe no cost sharing), so you may have a monthly cost unless your supplemental insurance covers it. Only one practice can provide and bill this service for you each month, so please tell us if another office already does this for you. You can stop at any time, and the change takes effect at the end of that month.</p>
+    <p>[If RPM is ordered] Bethel would also like you to use a home [blood pressure cuff / scale / glucose meter / pulse oximeter] that sends readings to our team automatically. Your Part B coinsurance applies to this service as well.</p>
+    <p>Do you agree to enroll?"</p>
+    <p style="font-size:12.5px;color:var(--ink-2);margin:0">Document: date, program, person consenting (patient or authorized representative), staff member, accepted or declined.</p>
+  </div>
+
+  <h3>Care plan contents</h3>
+  <div class="grid2">
+    <div class="panel"><div class="kicker">Clinical</div><ul>
+      <li>Problem list with each chronic condition</li>
+      <li>Expected outcome and prognosis</li>
+      <li>Measurable treatment goals</li>
+      <li>Symptom management and planned interventions</li>
+      <li>Medication list, reconciliation and allergies</li>
+      <li>Planned labs, imaging and referrals</li></ul></div>
+    <div class="panel"><div class="kicker">Person and support</div><ul>
+      <li>Cognitive and functional assessment</li>
+      <li>Psychosocial and environmental factors</li>
+      <li>Caregiver assessment and contacts</li>
+      <li>Community resources and home services in use</li>
+      <li>Patient goals and preferences</li>
+      <li>Who to call, when, including after hours</li></ul></div>
+  </div>
+</section>
+
+<section id="monthly">
+  <h2><span class="n">6</span>Monthly cycle</h2>
+  <p class="sub">The cycle runs per calendar month. Every patient gets at least one meaningful contact, whether or not the month reaches a billing threshold.</p>
+  <div class="flow">
+    <div class="step"><div class="when">Days 1 to 3</div><div class="what">Prepare</div><div class="owner">Dr. Eldeeb</div><p>Roster check, coverage check, schedule calls, flag recent ED visits, discharges and pending results.</p></div>
+    <div class="step"><div class="when">Days 1 to 15</div><div class="what">Check-in call</div><div class="owner">NPs, Kelvin, Courtney</div><p>Symptoms against care plan goals, medications and refills, appointments, home safety, caregiver needs.</p></div>
+    <div class="step"><div class="when">As needed</div><div class="what">Coordinate</div><div class="owner">Kelvin, Courtney</div><p>Pharmacy, specialists, labs, home health, DME, community services. Each contact logged and timed.</p></div>
+    <div class="step"><div class="when">Day 20</div><div class="what">Minute check</div><div class="owner">Dr. Eldeeb</div><p>CCM patients under 20 minutes with a clinical need get a follow-up call. No calls are made only to reach a threshold.</p></div>
+    <div class="step"><div class="when">Last 3 business days</div><div class="what">Sign and bill</div><div class="owner">Bethel, Marjorie</div><p>Dr. Eldeeb sends the packet; Bethel reviews and signs; Marjorie submits by the 5th of the next month.</p></div>
+  </div>
+
+  <h3>Escalation</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Situation</th><th>Action</th><th>Timeframe</th></tr></thead>
+    <tbody>
+      <tr><td>Chest pain, shortness of breath at rest, stroke signs, suicidal statements, any emergency</td><td>Direct to 911 or stay on the line while calling; notify Bethel</td><td>Immediately</td></tr>
+      <tr><td>New or worsening symptoms, out-of-range readings, medication error or side effect, fall</td><td>Notify Bethel; Bethel decides next step and updates the care plan</td><td>Same business day</td></tr>
+      <tr><td>ED visit, admission or discharge reported</td><td>Notify Bethel; schedule follow-up as clinically indicated (within 7 days for APCM patients); reconcile medications</td><td>Within 2 business days</td></tr>
+      <tr><td>Refill, order or records request</td><td>Route through SOP-ORD-03 (Dr. Eldeeb coordinates, prescriber acts)</td><td>Per SOP-ORD-03</td></tr>
+      <tr><td>Patient asks to stop</td><td>Record the date; end enrollment at month end; tell Bethel and Marjorie</td><td>Same day</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="time">
+  <h2><span class="n">7</span>Time and documentation rules</h2>
+  <div class="grid2">
+    <div class="panel"><div class="kicker">Counts toward CCM</div><ul>
+      <li>Calls with the patient or caregiver about care plan matters</li>
+      <li>Medication review and reconciliation</li>
+      <li>Coordination calls, faxes and portal messages with other providers</li>
+      <li>Reviewing outside records, results and discharge summaries</li>
+      <li>Updating the care plan</li></ul></div>
+    <div class="panel"><div class="kicker">Does not count</div><ul>
+      <li>Time spent by anyone outside the US</li>
+      <li>Time already counted toward an E/M, TCM, RPM or any other code</li>
+      <li>Scheduling, billing, eligibility checks and voicemail with no clinical content</li>
+      <li>Unanswered calls beyond a brief attempt note</li>
+      <li>Activities of the private-pay Continuous Care Program</li></ul></div>
+  </div>
+  <h3>Each log entry records</h3>
+  <p>Date, start and stop time, total minutes, staff name and credential, who was contacted, what was addressed, action taken, and whether anything was escalated. Entries are made the same day. A late entry is labeled as late with the actual service date.</p>
+  <ul class="plain">
+    <li>The month is the calendar month. Minutes do not carry over.</li>
+    <li>Time spent on several patients at once is divided among them.</li>
+    <li>Time on the day of a visit counts only if it was not part of that visit.</li>
+    <li>Round down. 19 minutes is not 20.</li>
+  </ul>
+</section>
+
+<section id="rpm">
+  <h2><span class="n">8</span>Remote physiologic monitoring (RPM)</h2>
+  <p class="sub">RPM adds device readings to the program. It runs alongside CCM, and its time and payment stay separate. KaiCare supplies the devices (Tenovi) and the monitoring dashboard; GFC's clinicians review readings and act on them.</p>
+  <div class="tablebox"><table>
+    <thead><tr><th style="width:28%">Requirement</th><th>What it means for GFC</th><th style="width:22%">Source</th></tr></thead>
+    <tbody>
+      <tr><td>Established patient</td><td>RPM requires an established relationship with the billing practitioner. RTM does not.</td><td><span class="tag t-fed">Federal</span> CMS MLN901705 (Dec 2025)</td></tr>
+      <tr><td>Order and medical necessity</td><td>Bethel orders RPM for an acute or chronic condition and documents why, the device, the readings expected and the alert thresholds.</td><td><span class="tag t-fed">Federal</span> MLN901705; KaiCare MSA B.4(c)</td></tr>
+      <tr><td>Consent</td><td>Patient consent is documented at the time RPM starts. GFC adds RPM to the enrollment consent script.</td><td><span class="tag t-fed">Federal</span> MLN901705</td></tr>
+      <tr><td>Device and data</td><td>FDA-defined medical device; physiologic data collected electronically and uploaded automatically, never self-reported.</td><td><span class="tag t-fed">Federal</span> MLN901705</td></tr>
+      <tr><td>Days of data</td><td>Device codes need readings on 2 to 15 or 16+ days in a 30-day period, depending on the code. KaiCare's monthly report shows which threshold each patient met.</td><td><span class="tag t-fed">Federal</span> MLN901705; KaiCare MSA B.4(b)</td></tr>
+      <tr><td>One biller</td><td>Only one practitioner bills remote monitoring per patient per 30-day period. RPM and RTM are never billed together.</td><td><span class="tag t-fed">Federal</span> MLN901705</td></tr>
+      <tr><td>Staff</td><td>Auxiliary personnel may perform RPM under general supervision. The same US-location rule applies to anyone whose time is counted.</td><td><span class="tag t-fed">Federal</span> MLN901705; CCM FAQ</td></tr>
+      <tr><td>Alert response</td><td>Out-of-range reading reviewed the same business day; critical values escalated to Bethel within 1 hour during business hours, and through the on-call line after hours.</td><td><span class="tag t-gfc">GFC policy</span></td></tr>
+    </tbody>
+  </table></div>
+  <h3>Who RPM is for</h3>
+  <p>Heart failure (weight, blood pressure), uncontrolled hypertension (blood pressure), diabetes on insulin or with poor control (glucose), and COPD with hypoxia risk (pulse oximetry). The patient or a caregiver must be able to take readings most days. RPM is not ordered when readings would not change management.</p>
+  <h3>RPM monthly cycle</h3>
+  <div class="flow">
+    <div class="step"><div class="when">Start</div><div class="what">Order and set up</div><div class="owner">Bethel, Kelvin</div><p>Order, consent, device shipped, patient taught to use it. Setup (99453) billed once per episode.</p></div>
+    <div class="step"><div class="when">Daily</div><div class="what">Review alerts</div><div class="owner">Kelvin, Courtney backup</div><p>Work the KaiCare alert queue every business day. Escalate per the table above.</p></div>
+    <div class="step"><div class="when">Day 10</div><div class="what">Adherence check</div><div class="owner">Dr. Eldeeb</div><p>Flag patients unlikely to reach 16 days; Kelvin calls to fix device or routine problems.</p></div>
+    <div class="step"><div class="when">Monthly</div><div class="what">Interactive review</div><div class="owner">Kelvin or an NP</div><p>Live call (audio or video) to review readings and adjust the plan. Time logged to RPM, not CCM.</p></div>
+    <div class="step"><div class="when">Month end</div><div class="what">Bill</div><div class="owner">Marjorie</div><p>Device code by days reached; management code by minutes; KaiCare report attached to the packet.</p></div>
+  </div>
+  <h3>Devices (KaiCare terms)</h3>
+  <ul class="plain">
+    <li>KaiCare charges $38 per RPM patient per month for the first 4 months (platform plus device payoff), then $8. This replaces the $8 care management fee; the two are not added together.</li>
+    <li>Devices stay KaiCare property during the 4-month payoff, then belong to GFC. If a patient leaves RPM early, the fee stops; GFC asks for the device back and owes nothing if it is not returned.</li>
+    <li>A lost or damaged device restarts a new 4-month payoff. A defective device is replaced free and keeps its original payoff period.</li>
+  </ul>
+</section>
+
+<section id="bhi">
+  <h2><span class="n">9</span>Behavioral health integration (BHI)</h2>
+  <p class="sub">Depression, anxiety, cognitive and substance use concerns are common in GFC's chronic care population and change how every other condition is managed. BHI pays for structured behavioral care management alongside CCM or APCM. Thanmayie Bethi (PMHNP-BC) leads it clinically; Courtney Godwins (LMSW) is the primary behavioral care manager.</p>
+  <div class="tablebox"><table>
+    <thead><tr><th style="width:28%">Requirement</th><th>What it means for GFC</th><th style="width:22%">Source</th></tr></thead>
+    <tbody>
+      <tr><td>Initiating visit</td><td>New patients or patients not seen within 1 year need an initiating visit (E/M, AWV, IPPE or TCM) before BHI starts.</td><td><span class="tag t-fed">Federal</span> CMS MLN909432 (April 2025)</td></tr>
+      <tr><td>Consent</td><td>Verbal or written, documented. The patient agrees to consultation with specialists (including a psychiatric consultant for CoCM) and is told cost sharing applies.</td><td><span class="tag t-fed">Federal</span> MLN909432</td></tr>
+      <tr><td>Validated scales</td><td>Assessment and follow-up with validated rating scales. GFC uses PHQ-9 for depression and GAD-7 for anxiety, recorded in KaiCare and OpenEMR.</td><td><span class="tag t-fed">Federal</span> MLN909432; KaiCare MSA B.5</td></tr>
+      <tr><td>Care plan and continuity</td><td>Behavioral health care plan, revised when the patient is not improving; coordination of treatment; a designated care team member.</td><td><span class="tag t-fed">Federal</span> MLN909432</td></tr>
+      <tr><td>Staff and supervision</td><td>Clinical staff under general supervision of the billing practitioner, employed or contracted, within state scope. The US-location rule applies.</td><td><span class="tag t-fed">Federal</span> MLN909432; CCM FAQ</td></tr>
+      <tr><td>CoCM only</td><td>Behavioral health care manager, a psychiatric consultant qualified to prescribe the full range of psychiatric medications, a patient registry, and weekly caseload review.</td><td><span class="tag t-fed">Federal</span> MLN909432</td></tr>
+      <tr><td>Screening frequency</td><td>PHQ-9 and GAD-7 at enrollment and at least monthly while enrolled; a PHQ-9 item 9 positive answer is escalated to Thanmayie the same day.</td><td><span class="tag t-gfc">GFC policy</span></td></tr>
+    </tbody>
+  </table></div>
+  <h3>Which BHI code</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Patient's program</th><th>Bill</th><th>What it takes</th></tr></thead>
+    <tbody>
+      <tr><td>CCM, PCM or no care management program</td><td><code>99484</code></td><td>20+ minutes of behavioral care management in the month, separate from CCM minutes</td></tr>
+      <tr><td>APCM</td><td><code>G0570</code></td><td>Add-on to the APCM base code; no minutes, BHI service elements met</td></tr>
+      <tr><td>Moderate to severe depression or anxiety needing a structured CoCM model</td><td><code>99492</code>, <code>99493</code>, <code>+99494</code>, <code>G2214</code>; with APCM, <code>G0568</code> / <code>G0569</code></td><td>Phase 2: needs a psychiatric consultant arrangement and a registry outside KaiCare</td></tr>
+    </tbody></table></div>
+  <h3>BHI monthly cycle</h3>
+  <div class="flow">
+    <div class="step"><div class="when">Enrollment</div><div class="what">Screen</div><div class="owner">Kelvin or Courtney</div><p>PHQ-9 and GAD-7 for every care management patient at enrollment.</p></div>
+    <div class="step"><div class="when">Positive screen</div><div class="what">Evaluate</div><div class="owner">Thanmayie</div><p>Clinical assessment, diagnosis, behavioral care plan, BHI consent.</p></div>
+    <div class="step"><div class="when">Monthly</div><div class="what">Care management</div><div class="owner">Courtney</div><p>Follow-up scales, brief interventions, coordination with therapists and psychiatry. Time logged to BHI.</p></div>
+    <div class="step"><div class="when">Not improving</div><div class="what">Adjust</div><div class="owner">Thanmayie</div><p>Medication or plan change, referral for psychotherapy or psychiatric care.</p></div>
+    <div class="step"><div class="when">Month end</div><div class="what">Bill</div><div class="owner">Marjorie</div><p>99484 or G0570 under the patient's billing practitioner.</p></div>
+  </div>
+  <p style="font-size:12.5px;color:var(--ink-2)">Courtney is an LMSW, so she contributes clinical staff time but does not bill G0323, which requires a clinical psychologist or licensed clinical social worker. Thanmayie bills BHI under her own NPI once her Medicare reassignment to GFC is active.</p>
+</section>
+
+<section id="codes">
+  <h2><span class="n">10</span>Code catalog and claim rules</h2>
+  <p class="sub">Every code GFC may bill through this program, grouped by service line. Status shows what GFC uses now, later, or not at all. Thresholds are per calendar month unless stated.</p>
+  <p><span class="tag t-ok">Now</span> launch set &nbsp; <span class="tag t-open">Phase 2</span> after launch or once confirmed &nbsp; <span class="tag t-block">Not offered</span> outside current scope</p>
+
+  <h3>Care management</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Code</th><th>Service</th><th>Threshold</th><th>Whose time</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td class="num"><code>99490</code></td><td>CCM</td><td>First 20 min</td><td>Clinical staff or billing practitioner</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>+99439</code></td><td>CCM, each additional 20 min</td><td>40, 60 min</td><td>Clinical staff or billing practitioner</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99491</code></td><td>CCM, practitioner</td><td>First 30 min</td><td>Billing practitioner only</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>+99437</code></td><td>CCM, practitioner, each additional 30 min</td><td>60 min</td><td>Billing practitioner only</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99487</code></td><td>Complex CCM</td><td>First 60 min, moderate to high MDM</td><td>Clinical staff</td><td><span class="tag t-open">Phase 2</span></td></tr>
+      <tr><td class="num"><code>+99489</code></td><td>Complex CCM, each additional 30 min</td><td>90 min</td><td>Clinical staff</td><td><span class="tag t-open">Phase 2</span></td></tr>
+      <tr><td class="num"><code>99424</code> / <code>+99425</code></td><td>PCM, single high-risk condition</td><td>30 min, then each 30</td><td>Billing practitioner</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99426</code> / <code>+99427</code></td><td>PCM, single high-risk condition</td><td>30 min, then each 30</td><td>Clinical staff</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>G0556</code> <code>G0557</code> <code>G0558</code></td><td>APCM levels 1 to 3</td><td>No minutes</td><td>Care team</td><td><span class="tag t-ok">Now</span></td></tr>
+    </tbody></table></div>
+
+  <h3>Remote monitoring</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Code</th><th>Service</th><th>Threshold</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td class="num"><code>99453</code></td><td>RPM setup and patient education</td><td>Once per episode</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99454</code></td><td>RPM device supply</td><td>16 to 30 days of readings in 30 days</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99445</code></td><td>RPM device supply (new 2026)</td><td>2 to 15 days of readings in 30 days</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99470</code></td><td>RPM management (new 2026)</td><td>10 to 19 min, one interactive contact</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99457</code></td><td>RPM management</td><td>First 20 min, one interactive contact</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>+99458</code></td><td>RPM management, each additional 20 min</td><td>40 min</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>98975</code>, <code>98976</code> to <code>98978</code>, <code>98985</code>, <code>98979</code> to <code>98981</code></td><td>RTM setup, device supply (respiratory, musculoskeletal, CBT) and management</td><td>Same shape as RPM</td><td><span class="tag t-open">Phase 2</span></td></tr>
+    </tbody></table></div>
+
+  <h3>Behavioral health</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Code</th><th>Service</th><th>Threshold</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td class="num"><code>99484</code></td><td>General BHI, clinical staff under the billing practitioner; validated scale (PHQ-9, GAD-7)</td><td>20 min</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>G0570</code></td><td>General BHI add-on to APCM (new 2026)</td><td>No minutes; APCM base same month</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99492</code> / <code>99493</code> / <code>+99494</code></td><td>Collaborative Care (CoCM): care manager, psychiatric consultant, registry</td><td>70 min first month, 60 after, each added 30</td><td><span class="tag t-open">Phase 2</span> needs psychiatric consultant and a registry; KaiCare does not support CoCM</td></tr>
+      <tr><td class="num"><code>G2214</code></td><td>CoCM, 30 min</td><td>30 min</td><td><span class="tag t-open">Phase 2</span></td></tr>
+      <tr><td class="num"><code>G0568</code> / <code>G0569</code></td><td>CoCM add-ons to APCM (new 2026)</td><td>No minutes; APCM base same month</td><td><span class="tag t-open">Phase 2</span></td></tr>
+      <tr><td class="num"><code>G0323</code></td><td>Behavioral care management by a clinical psychologist or LCSW</td><td>20 min</td><td><span class="tag t-block">Not offered</span> Courtney is an LMSW; needs a CP or LCSW</td></tr>
+    </tbody></table></div>
+
+  <h3>Transitions, enrollment and visit add-ons</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Code</th><th>Service</th><th>Rule</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td class="num"><code>99495</code> / <code>99496</code></td><td>TCM, moderate or high MDM</td><td>Contact within 2 business days of discharge; face-to-face within 14 or 7 days; date of service is day 7 or 14 of the 30-day period; once per period</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>G0506</code></td><td>Extensive assessment and care planning at CCM initiation</td><td>Once, added to the initiating visit</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>G0438</code> / <code>G0439</code></td><td>Annual wellness visit, initial or subsequent</td><td>Can serve as initiating visit if CCM is discussed</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>99497</code> / <code>+99498</code></td><td>Advance care planning</td><td>16+ min for 99497</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>G2211</code></td><td>Visit complexity add-on, longitudinal care</td><td>On office and home E/M where GFC is the continuing source of care</td><td><span class="tag t-ok">Now</span></td></tr>
+    </tbody></table></div>
+
+    <h3>Oversight, ESRD and other codes named in the claim rules</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Code</th><th>Service</th><th>Interaction</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td class="num"><code>G0181</code></td><td>Home health care plan oversight, 30+ min of practitioner time in the month</td><td>Blocks CCM that month. Choose whichever fits the month's work.</td><td><span class="tag t-ok">Now</span> confirm NP eligibility with Palmetto</td></tr>
+      <tr><td class="num"><code>G0182</code></td><td>Hospice care plan oversight, 30+ min of practitioner time in the month</td><td>Blocks CCM that month.</td><td><span class="tag t-ok">Now</span> confirm NP eligibility with Palmetto</td></tr>
+      <tr><td class="num"><code>G0180</code> / <code>G0179</code></td><td>Home health certification and recertification</td><td>Separate from care management; no time counted toward CCM.</td><td><span class="tag t-ok">Now</span></td></tr>
+      <tr><td class="num"><code>90951</code> to <code>90970</code></td><td>ESRD monthly dialysis services</td><td>Block CCM that month.</td><td><span class="tag t-block">Not offered</span> billed by the nephrologist; screen for it</td></tr>
+      <tr><td class="num"><code>99358</code> / <code>99359</code></td><td>Prolonged non-face-to-face E/M</td><td>Not with complex CCM in the same month.</td><td><span class="tag t-block">Not offered</span></td></tr>
+      <tr><td class="num"><code>G2012</code>, <code>G2252</code>, <code>G2250</code></td><td>Virtual check-ins and remote image review</td><td>Not in APCM months.</td><td><span class="tag t-ok">Now</span> CCM and non-enrolled patients</td></tr>
+      <tr><td class="num"><code>99421</code> to <code>99423</code></td><td>Online digital E/M (e-visits)</td><td>Not in APCM months.</td><td><span class="tag t-ok">Now</span> CCM and non-enrolled patients</td></tr>
+      <tr><td class="num"><code>99446</code> to <code>99449</code>, <code>99451</code>, <code>99452</code></td><td>Interprofessional consultation</td><td>Not in APCM months.</td><td><span class="tag t-open">Phase 2</span></td></tr>
+    </tbody></table></div>
+
+  <h3>Same-month combinations</h3>
+  <p class="sub" style="margin-bottom:8px">For the same patient and the same billing practitioner. "Yes" always means separate time; no minute counts twice.</p>
+  <div class="tablebox"><table class="matrix">
+    <thead><tr><th></th><th>CCM</th><th>PCM</th><th>APCM</th><th>RPM / RTM</th><th>BHI 99484</th><th>TCM</th></tr></thead>
+    <tbody>
+      <tr><th>CCM</th><td>One family only</td><td><span class="tag t-block">No</span></td><td><span class="tag t-block">No</span></td><td><span class="tag t-ok">Yes</span></td><td><span class="tag t-ok">Yes</span>*</td><td><span class="tag t-ok">Yes</span></td></tr>
+      <tr><th>PCM</th><td><span class="tag t-block">No</span></td><td></td><td><span class="tag t-block">No</span></td><td><span class="tag t-ok">Yes</span></td><td><span class="tag t-ok">Yes</span>*</td><td><span class="tag t-open">Confirm</span></td></tr>
+      <tr><th>APCM</th><td><span class="tag t-block">No</span></td><td><span class="tag t-block">No</span></td><td></td><td><span class="tag t-open">Likely yes</span></td><td>Use G0570</td><td><span class="tag t-block">No</span></td></tr>
+      <tr><th>RPM / RTM</th><td><span class="tag t-ok">Yes</span></td><td><span class="tag t-ok">Yes</span></td><td><span class="tag t-open">Likely yes</span></td><td>RPM or RTM, not both</td><td><span class="tag t-ok">Yes</span></td><td><span class="tag t-ok">Yes</span></td></tr>
+    </tbody></table></div>
+  <p style="font-size:12.5px;color:var(--ink-2)">Sources: CMS MLN909188 (CCM with TCM; CCM families), CMS CCM FAQ (CCM with PCM), RHIhub and AAFP (APCM exclusions), CMS APCM page (G0568 to G0570), CMS MLN901705 (remote monitoring with CCM, PCM, TCM and BHI). * and "Likely yes": allowed under KaiCare's contract (BHI with CCM and RPM; APCM with RPM) and secondary guidance but not stated by CMS in the sources reviewed. "Confirm" is not addressed by any source reviewed. Marjorie confirms with Palmetto before the first such claim.</p>
+
+  <h3>Claim rules</h3>
+  <ul class="plain">
+    <li>Pick one CCM family per month: 99490/99439, 99491/99437, or 99487/99489. Never mix them.</li>
+    <li>CCM and PCM go to different practitioners for different conditions, each with its own care plan. Same practitioner, same month: one or the other.</li>
+    <li>APCM blocks CCM, PCM, TCM, virtual check-ins, e-visits and interprofessional consults for that patient and month.</li>
+    <li>No CCM in a month GFC bills G0181 or G0182, or when the patient has ESRD monthly services (90951 to 90970). No complex CCM with 99358/99359.</li>
+    <li>99484 and CoCM (99492 to 99494, G2214) are not billed together in the same month. With APCM, use the add-ons G0568 to G0570 instead.</li>
+    <li>99445 and 99454 are never billed for the same device in the same 30-day period. 99470 and 99457 are alternatives chosen by total minutes.</li>
+    <li>APCM add-ons (G0568 to G0570) require an APCM base code for the same patient and month.</li>
+    <li>Time spent on one patient for several programs is split by activity and logged to one code each. KaiCare's time log enforces a single code per entry.</li>
+    <li>CCM may be billed once the month's threshold is met. GFC bills after month end so that every code for the month goes out together and can be checked for conflicts.</li>
+  </ul>
+  
+</section>
+
+<section id="strategy">
+  <h2><span class="n">11</span>Billing strategy</h2>
+  <p class="sub">The program is assigned patient by patient, based on what the patient needs and what each option pays. The clinical need decides the work; this table decides which compliant code captures it. Visibility: owner, billing practitioner and biller only (clinicians on calls do not see dollar amounts).</p>
+  <div class="tablebox"><table>
+    <thead><tr><th>Option</th><th>Approx. 2026 national, per month</th><th>What it takes</th></tr></thead>
+    <tbody>
+      <tr><td>APCM level 1 (G0556)</td><td class="num">~$16</td><td>Consent and capability; no minutes</td></tr>
+      <tr><td>APCM level 2 (G0557)</td><td class="num">~$54</td><td>2+ chronic conditions; no minutes</td></tr>
+      <tr><td>APCM level 3 (G0558)</td><td class="num">~$117</td><td>2+ conditions and QMB status; no minutes</td></tr>
+      <tr><td>CCM 20 min (99490)</td><td class="num">~$66</td><td>20 documented minutes</td></tr>
+      <tr><td>CCM 40 min (99490 + 99439)</td><td class="num">~$116</td><td>40 documented minutes</td></tr>
+      <tr><td>CCM 60 min (99490 + 99439 x2)</td><td class="num">~$166</td><td>60 documented minutes</td></tr>
+      <tr><td>RPM device supply (99454), added to either</td><td class="num">~$52</td><td>16+ days of readings; management time billed separately</td></tr>
+    </tbody>
+  </table></div>
+  <p style="font-size:12.5px;color:var(--ink-2)">Figures are rounded 2026 national averages from secondary sources (CareAtlas 2026 guide; 99439 from GFC's prior rate notes). NP services are paid at 85% of these amounts. Marjorie confirms exact Georgia locality 01 amounts from the OpenEMR price table before the first claim.</p>
+
+  <h3>Assignment rules</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Patient profile</th><th>Assign</th><th>Reason</th></tr></thead>
+    <tbody>
+      <tr><td>2+ conditions and Qualified Medicare Beneficiary</td><td><b>APCM level 3</b></td><td>Highest monthly amount with no minute risk. QMB patients cannot be billed cost sharing, so nothing is lost on coinsurance either.</td></tr>
+      <tr><td>2+ conditions, needs 40+ minutes a month (unstable, many specialists, medication changes, caregiver strain)</td><td><b>CCM</b> with 99439</td><td>Roughly double APCM level 2 when the work is genuinely there.</td></tr>
+      <tr><td>2+ conditions, recent or likely hospital discharge</td><td><b>CCM</b></td><td>TCM can be billed alongside CCM. APCM blocks TCM for that month, and TCM is worth several months of either program.</td></tr>
+      <tr><td>2+ conditions, needs about 20 minutes reliably</td><td><b>CCM</b></td><td>99490 pays more than APCM level 2.</td></tr>
+      <tr><td>2+ conditions, stable, low contact, GFC is primary care</td><td><b>APCM level 2</b></td><td>Paid every month without the risk of falling short of 20 minutes.</td></tr>
+      <tr><td>0 to 1 chronic condition, GFC is primary care</td><td><b>APCM level 1</b></td><td>Low value, but captures ongoing primary care that is otherwise unpaid.</td></tr>
+      <tr><td>Remote monitoring indicated (heart failure, uncontrolled hypertension or diabetes)</td><td><b>Add RPM</b> through KaiCare</td><td>Separate payment on top of either program, with separate time.</td></tr>
+      <tr><td>Depression or anxiety managed with Thanmayie</td><td><b>Add BHI</b></td><td>99484 alongside CCM, or G0570 with APCM. Separate time from CCM.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Capture checklist</h3>
+  <ul class="plain">
+    <li>Bill G0506 with the initiating visit when Bethel performs extensive assessment and care planning.</li>
+    <li>Bill G2211 on home and office visits where GFC is the continuing source of care.</li>
+    <li>Schedule the AWV and advance care planning (99497) at enrollment if due.</li>
+    <li>Review program assignment quarterly. Switch a patient at the start of a month when their needs change, with the new consent on file first.</li>
+    <li>Collect coinsurance from non-QMB patients or bill their supplemental plan. Uncollected coinsurance on a program this size is a material share of revenue.</li>
+  </ul>
+  <div class="alert"><b>Boundary.</b> Minutes are logged for care that was needed, never to reach a billing threshold. Program choice is documented with a clinical reason. These two rules are what keep the strategy defensible in an audit.</div>
+</section>
+
+<section id="systems">
+  <h2><span class="n">12</span>KaiCare and the other systems</h2>
+  <p class="sub">KaiCare Ai (My Health CCM, LLC) is GFC's care management platform under a Platform-Only MSA signed October 9, 2026, with a BAA signed October 12, 2026. GFC elected all six programs: RPM, RTM, CCM, PCM, BHI and APCM. KaiCare supplies software and RPM devices; GFC's staff perform and document every service.</p>
+  <div class="grid2">
+    <div class="panel"><div class="kicker">What KaiCare tracks for us</div><ul>
+      <li>Enrollment and program per patient, with consent capture</li>
+      <li>Care plans, call notes, alerts and escalations</li>
+      <li>Activity and time logs for each billable code, one code per entry</li>
+      <li>RPM readings and which day threshold each patient met (2 to 15 or 16+)</li>
+      <li>APCM level support from condition count and QMB status</li>
+      <li>BHI screening records (PHQ-9, GAD-7)</li>
+      <li>A monthly report that supports each claim</li></ul></div>
+    <div class="panel"><div class="kicker">What it does not do</div><ul>
+      <li>It is not our medical record. GFC must export the care plan, notes and time log into OpenEMR each month.</li>
+      <li>It does not bill. Marjorie submits every claim through OpenEMR and Availity.</li>
+      <li>It does not staff care or 24/7 access. Both are GFC's obligation.</li>
+      <li>It does not support CoCM.</li>
+      <li>It does not confirm eligibility or another practice's billing.</li></ul></div>
+  </div>
+  <h3>Contract terms that shape operations</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Term</th><th>Detail</th><th>What we do about it</th></tr></thead>
+    <tbody>
+      <tr><td>Fees</td><td>$8 per patient per month covers every non-RPM program for that patient. RPM is $38 for months 1 to 4, then $8, in place of the $8.</td><td>Enroll only patients we will actually manage; disenroll promptly at month end.</td></tr>
+      <tr><td>Fees regardless of claims</td><td>Owed whether or not a claim is filed or paid (MSA 6.3).</td><td>Dr. Eldeeb reconciles the KaiCare invoice to the billed list every month.</td></tr>
+      <tr><td>Platform credit</td><td>If a claim is denied because KaiCare's platform or logs failed, KaiCare credits that patient's monthly fee (MSA 6.4).</td><td>Track denial causes; file the dispute within 30 days.</td></tr>
+      <tr><td>Invoices</td><td>Issued by the 15th for the prior month; due by the 15th of the next month by ACH; 2% monthly late fee.</td><td>Paid through GFC's normal payables.</td></tr>
+      <tr><td>Records</td><td>Claim-support logs kept 7 years; other data exportable for 90 days after termination.</td><td>Monthly export to OpenEMR so GFC never depends on KaiCare for its record.</td></tr>
+      <tr><td>Term</td><td>One year from 10/9/2026, then month to month; 90 days' notice to end without cause. Price changes need GFC's written consent.</td><td>Review value before the October 2027 renewal.</td></tr>
+      <tr><td>Users</td><td>Access on file for Dr. Ume, Bethel, Dr. Eldeeb and Kate.</td><td>Add Kelvin, Courtney, Thanmayie and Marjorie; remove anyone who leaves the same day.</td></tr>
+    </tbody></table></div>
+  <h3>System of record</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>System</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><b>KaiCare</b></td><td>Daily work: enrollment, care plan drafts, call notes, alerts, the single time log, RPM data, monthly reports</td></tr>
+      <tr><td><b>OpenEMR</b></td><td>The legal record and certified EHR: demographics, problems, medications, allergies, initiating visit, signed consent and care plan, monthly KaiCare export; all claims</td></tr>
+      <tr><td><b>GFC app</b></td><td>Patient record, orders and imaging coordination (SOP-ORD-03), Mia Desk requests, staff training records</td></tr>
+      <tr><td><b>RingRx</b></td><td>Clinical line (770) 275-8990 and clinical fax (770) 275-8991; call records used in the monthly audit</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="quality">
+  <h2><span class="n">13</span>Audit and performance</h2>
+  <div class="grid2">
+    <div class="panel"><div class="kicker">Monthly audit (Dr. Eldeeb)</div><ul>
+      <li>First 3 months: every billed patient</li>
+      <li>After that: 10 percent sample, minimum 5 charts</li>
+      <li>Checks: consent on file, care plan current and signed, minutes supported by notes and call records, no overlap with other codes, staff eligible</li>
+      <li>Findings to Dr. Ume; any unsupported claim is corrected or refunded</li></ul></div>
+    <div class="panel"><div class="kicker">Measures reviewed monthly</div>
+      <div class="tablebox" style="margin:0"><table>
+        <tbody>
+          <tr><td>Consent and care plan on file</td><td class="num">100%</td></tr>
+          <tr><td>Patients contacted in month</td><td class="num">100%</td></tr>
+          <tr><td>CCM patients reaching 20 min</td><td class="num">85%+</td></tr>
+          <tr><td>Claims paid on first submission</td><td class="num">95%+</td></tr>
+          <tr><td>Post-discharge follow-up within 7 days</td><td class="num">90%+</td></tr>
+          <tr><td>Care plans reviewed within 12 months</td><td class="num">100%</td></tr>
+        </tbody></table></div>
+      <p style="font-size:12.5px;color:var(--ink-2);margin:8px 0 0">Targets are GFC internal benchmarks, not Medicare requirements.</p></div>
+  </div>
+</section>
+
+<section id="launch">
+  <h2><span class="n">14</span>Launch readiness</h2>
+  <div class="tablebox"><table>
+    <thead><tr><th>Item</th><th>Status</th><th>Owner</th></tr></thead>
+    <tbody>
+      <tr><td>Medicare group enrollment (855B, PTAN)</td><td><span class="tag t-open">Pending</span> submitted 11/17/2026</td><td>Nia King</td></tr>
+      <tr><td>Bethel's reassignment to GFC</td><td><span class="tag t-open">Pending</span></td><td>Nia King</td></tr>
+      <tr><td>Kelvin onboarded as clinical staff (license, agreement, OIG check, training)</td><td><span class="tag t-block">Not started</span></td><td>Dr. Ume</td></tr>
+      <tr><td>24/7 coverage schedule with a US clinician on every shift</td><td><span class="tag t-block">Not set</span></td><td>Dr. Ume, Bethel</td></tr>
+      <tr><td>KaiCare: MSA (10/9) and BAA (10/12) signed; add Kelvin, Courtney, Thanmayie and Marjorie as users; confirm the 90-day pilot start and the monthly export to OpenEMR</td><td><span class="tag t-open">In progress</span></td><td>Dr. Eldeeb</td></tr>
+      <tr><td>Consent script and care plan template approved</td><td><span class="tag t-open">Drafted here</span></td><td>Bethel</td></tr>
+      <tr><td>CCM and APCM codes in OpenEMR fee sheet; certified edition confirmed</td><td><span class="tag t-open">Confirm</span></td><td>Marjorie</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note">Care can begin before enrollment is approved. Log time from the first contact; claims are submitted only once the PTAN and reassignment are active, within Medicare's timely filing window.</div>
+
+  <h3>First wave</h3>
+  <div class="tablebox"><table>
+    <thead><tr><th>Patient</th><th>Conditions</th><th>Program</th><th>Initiating visit</th><th>Consent</th><th>Care plan</th><th>In KaiCare</th></tr></thead>
+    <tbody>
+      <tr><td>Patient 1</td><td>To confirm</td><td>To decide</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td>Patient 2</td><td>To confirm</td><td>To decide</td><td></td><td></td><td></td><td></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Open decisions</h3>
+  <ul class="plain">
+    <li>CCM or APCM for each first-wave patient.</li>
+    <li>Who covers nights and weekends, and how the care line routes after 4 PM ET when Dr. Eldeeb's shift ends.</li>
+    <li>Which first-wave patients get RPM, and whether to set up CoCM (psychiatric consultant and registry) for phase 2.</li>
+    <li>Whether GFC is MIPS-eligible for 2026 (likely exempt under the low-volume threshold; confirm in the QPP lookup).</li>
+  </ul>
+</section>
+
+</main>
+
+<footer><div class="wrap">
+  Sources: <a href="https://www.cms.gov/outreach-and-education/medicare-learning-network-mln/mlnproducts/downloads/chroniccaremanagement.pdf" target="_blank" rel="noopener">CMS MLN909188 Chronic Care Management Services (June 2025)</a> ·
+  <a href="https://www.cms.gov/files/document/chronic-care-management-faqs.pdf" target="_blank" rel="noopener">CMS CCM FAQs (Aug 16, 2022)</a> ·
+  <a href="https://www.cms.gov/medicare/payment/fee-schedules/physician-fee-schedule/advanced-primary-care-management-services" target="_blank" rel="noopener">CMS APCM services</a> ·
+  <a href="https://ruralhealthinfo.org/care-management/advanced-primary-care-management" target="_blank" rel="noopener">RHIhub APCM (Feb 2026)</a> ·
+  <a href="https://www.aafp.org/practice-operations/billing-and-coding/advanced-primary-care-management" target="_blank" rel="noopener">AAFP APCM coding</a> · <a href="https://www.careatlas.com/guide/medicare-care-management-in-2026-apcm-ccm-rpm-tcm-explained" target="_blank" rel="noopener">CareAtlas 2026 care management guide (rates, secondary)</a> ·
+  <a href="https://www.cms.gov/files/document/mm14315-medicare-physician-fee-schedule-final-rule-summary-cy-2026.pdf" target="_blank" rel="noopener">CMS MM14315 CY2026 PFS summary</a>.
+  <br>Godwins Family Care LLC · 4300 Paces Ferry Road SE, Suite 500, Atlanta, GA 30339 · Internal use.
+</div></footer>

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Godwins Family Care — Care Management Program</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&family=Inter:wght@400;500;600&display=swap">
+  <link rel="icon" type="image/png" href="/brand/logo-mark-color-transparent.png">
+  <!-- The Care Management Program (owner, 2026-12-03): CCM, APCM, RPM and BHI
+       for managers, care coordinators and the Super Admin. This shell holds
+       none of the program; it asks GET /api/ccm/program, which decides who may
+       read it. The program text lives in ccm-program/program.html and is
+       updated there as the KaiCare integration lands. -->
+  <style>
+/* Layout: single reading column with a sticky section bar; tables and swimlanes break wider where the content needs it. */
+:root{
+  --bg:#FBF8F2; --surface:#FFFFFF; --sunk:#F3EEE3;
+  --ink:#1F3352; --ink-2:#4A5A6E; --line:#E3DCCD;
+  --teal:#3F6F80; --teal-soft:#E4EEF1; --gold:#C9A24F; --gold-soft:#F7EDD5;
+  --ok:#2F7A55; --ok-soft:#E3F1E9; --warn:#9A6A12; --warn-soft:#FBF0D9; --crit:#A43B32; --crit-soft:#F8E4E1;
+  --display:"Source Serif 4", Georgia, "Times New Roman", serif;
+  --body:Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#121A24; --surface:#1A2431; --sunk:#16202B; --ink:#E8E4DA; --ink-2:#A9B3BF; --line:#2C3A49;
+  --teal:#7FB1C2; --teal-soft:#1E3440; --gold:#E2BF72; --gold-soft:#3A3020;
+  --ok:#7CC49E; --ok-soft:#1B3328; --warn:#E5B866; --warn-soft:#3A2F17; --crit:#EE9086; --crit-soft:#3E2220; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121A24; --surface:#1A2431; --sunk:#16202B; --ink:#E8E4DA; --ink-2:#A9B3BF; --line:#2C3A49;
+  --teal:#7FB1C2; --teal-soft:#1E3440; --gold:#E2BF72; --gold-soft:#3A3020;
+  --ok:#7CC49E; --ok-soft:#1B3328; --warn:#E5B866; --warn-soft:#3A2F17; --crit:#EE9086; --crit-soft:#3E2220; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.6;margin:0}
+.wrap{max-width:980px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header.top{padding-block:28px 20px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:space-between}
+.logo{background:#FFFFFF;border-radius:8px;padding:6px 10px;display:inline-flex}
+.logo img{height:40px;width:auto;display:block}
+.docline{font-size:12.5px;color:var(--ink-2);letter-spacing:.02em}
+h1{font-family:var(--display);font-weight:600;font-size:clamp(28px,4.4vw,40px);line-height:1.15;margin:22px 0 8px;text-wrap:balance}
+.lede{font-size:16.5px;color:var(--ink-2);max-width:68ch;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:16px;font-size:13px;color:var(--ink-2)}
+.meta b{color:var(--ink);font-weight:600}
+nav.sec{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+nav.sec .wrap{display:flex;gap:4px;overflow-x:auto;padding-block:8px;scrollbar-width:thin}
+nav.sec a{white-space:nowrap;font-size:13px;color:var(--ink-2);text-decoration:none;padding:5px 10px;border-radius:6px}
+nav.sec a:hover,nav.sec a:focus-visible{background:var(--sunk);color:var(--ink);outline:none}
+section{padding-block:34px 6px}
+h2{font-family:var(--display);font-weight:600;font-size:25px;margin:0 0 6px;text-wrap:balance}
+h2 .n{color:var(--gold);margin-right:10px;font-variant-numeric:tabular-nums}
+h3{font-size:15px;font-weight:600;margin:22px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+.sub{color:var(--ink-2);margin-bottom:18px}
+.note{background:var(--gold-soft);border-left:3px solid var(--gold);padding:12px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px;max-width:none}
+.alert{background:var(--crit-soft);border-left:3px solid var(--crit);padding:12px 14px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px}
+.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);margin:10px 0 6px}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-2);font-weight:600;background:var(--sunk)}
+tr:last-child td{border-bottom:none}
+td code,p code,li code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:var(--sunk);padding:1px 5px;border-radius:4px}
+.tag{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.03em;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.t-fed{background:var(--teal-soft);color:var(--teal)}
+.t-cpt{background:var(--sunk);color:var(--ink-2);border:1px solid var(--line)}
+.t-gfc{background:var(--gold-soft);color:var(--warn)}
+.t-ok{background:var(--ok-soft);color:var(--ok)}
+.t-open{background:var(--warn-soft);color:var(--warn)}
+.t-block{background:var(--crit-soft);color:var(--crit)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px;min-width:0}
+.panel h3{margin-top:0}
+.panel ul,.plain{margin:0;padding-left:18px}
+.panel li,.plain li{margin-bottom:5px}
+.kicker{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--teal);font-weight:600;margin-bottom:4px}
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.role{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+.role .who{font-weight:600}
+.role .cred{font-size:12.5px;color:var(--ink-2)}
+.role ul{margin:8px 0 0;padding-left:18px;font-size:13.5px}
+.role .tag{margin-top:8px}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;counter-reset:step}
+.step{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;position:relative;min-width:0}
+.step .when{font-size:11.5px;font-weight:600;color:var(--teal);text-transform:uppercase;letter-spacing:.06em}
+.step .what{font-weight:600;margin:4px 0}
+.step .owner{font-size:12.5px;color:var(--ink-2)}
+.step p{font-size:13.5px;margin:6px 0 0}
+.decide{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.decide .panel{border-top:3px solid var(--teal)}
+.decide .panel.alt{border-top-color:var(--gold)}
+.script{background:var(--surface);border:1px dashed var(--teal);border-radius:10px;padding:16px 18px;font-size:14px}
+.script p{max-width:none}
+.check li{list-style:none;margin-left:-18px;padding-left:26px;position:relative}
+.check li::before{content:"";position:absolute;left:4px;top:6px;width:11px;height:11px;border:1.5px solid var(--teal);border-radius:3px}
+footer{padding-block:34px 40px;color:var(--ink-2);font-size:12.5px;border-top:1px solid var(--line);margin-top:34px}
+footer a,section a{color:var(--teal)}
+.num{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+html{scroll-behavior:smooth;scroll-padding-top:56px}
+.ccm-state{max-width:980px;margin:40px auto;padding:0 16px;color:var(--ink-2)}
+.ccm-state .alert a{color:inherit;font-weight:600}
+@media print{nav.sec{position:static}}
+  </style>
+  <script src="/session-guard.js"></script>
+  <script src="/staff-nav.js"></script>
+</head>
+<body>
+<div id="ccm"><div class="ccm-state" role="status">Loading the program…</div></div>
+<script>
+(function () {
+  'use strict';
+  var token = null;
+  try { token = localStorage.getItem('admin_token') || localStorage.getItem('unified_token') || localStorage.getItem('portal_token'); } catch (e) {}
+  if (!token) { window.location.replace('/login'); return; }
+  var root = document.getElementById('ccm');
+  function state(msg) {
+    root.innerHTML = '';
+    var box = document.createElement('div'); box.className = 'ccm-state';
+    var a = document.createElement('div'); a.className = 'alert'; a.setAttribute('role', 'alert');
+    a.textContent = msg + ' ';
+    var back = document.createElement('a'); back.href = '/login?hub=1'; back.textContent = 'Back to the Portal Hub';
+    a.appendChild(back); box.appendChild(a); root.appendChild(box);
+  }
+  fetch('/api/ccm/program', { headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, body: j }; });
+  }).then(function (r) {
+    if (r.status === 401) { window.location.replace('/login'); return; }
+    if (!r.ok || typeof r.body.html !== 'string') { state(r.body.error || 'The program page could not be loaded.'); return; }
+    // The program is our own file from the server, not user input.
+    root.innerHTML = r.body.html;
+    // The sections arrive after the browser has already looked for the
+    // anchor, so a link to #bhi is honoured here, once the layout settles.
+    if (location.hash) {
+      var target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (target) requestAnimationFrame(function () { setTimeout(function () { target.scrollIntoView(); }, 50); });
+    }
+  }).catch(function () { state('The program page could not be loaded. Check your connection and try again.'); });
+})();
+</script>
+</body>
+</html>
