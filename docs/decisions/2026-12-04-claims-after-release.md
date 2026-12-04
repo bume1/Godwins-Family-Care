@@ -43,3 +43,16 @@
 - `test/rcm_mailbox.test.js`: 10 tests; 9 mutations on `rcmMailbox.js` each confirmed to fail one.
 - `scripts/verify_rcm.js`: 64/64 through the real server over HTTP, a real SFTP server standing in for Availity (nothing deleted on it, nothing read twice, a rotated password reported with its fix and emailed once), and the real billing page in Chromium (Check Now, the rejected-file alert, Mark Handled, phone width, no page errors).
 - Full suite: 4415 tests, 0 failing. `test/insurance_eligibility.test.js` test 12 was repointed: the probe script is exempt from the "no X12 in the app" scan, and a new check confirms none of the claims code reads 270/271 eligibility files.
+
+## The mailbox sign-in is saved from the billing screen (2026-12-04, later)
+
+Availity's FTP mailbox for GFC exists: user `godwinsfc_edi`, created under Manage Your FTP Mailbox on Plan 250. The password was typed by the owner and never passed through chat. Getting it into the server's environment would mean someone editing `/opt/gfc/app.env` over SSH every 90 days, because **Availity expires mailbox passwords every 90 days**. So:
+
+- **The Super Admin saves the sign-in on Billing, Payments and A/R** (`PUT /api/gfc/admin/rcm/mailbox/credentials`, `requireAdmin`). The password is sealed with the secrets key (the OpenEMR token key), stored in `rcm_mailbox_credentials`, never returned, never logged. The response folder is `ReceiveFiles`, confirmed from Availity's own help pages.
+- **Server environment wins** when it carries both a user and a password, so a box set up by hand is never overridden from a screen.
+- **Saving runs a check at once**, so a mistyped password shows now. A refused sign-in says the password may have expired.
+- **The schedule no longer needs a restart**: the timer always runs and each tick asks whether a sign-in exists.
+- **Expiry:** the screen shows the date. Billing is emailed once, 14 days before, keyed to the save date so a new password re-arms it. A password set on the server has no known date, so nothing is claimed about it.
+- The same password must also go into OpenEMR's Availity X12 partner, which sends the claims. The warning email says so.
+
+Verified: `test/rcm_mailbox.test.js` 15/15, `scripts/verify_rcm.js` 79/79 against a real SFTP server (section I covers this, plus the form in Chromium), full suite 4419/0.

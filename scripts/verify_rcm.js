@@ -354,7 +354,72 @@ async function mailboxSection(T, chromium) {
     check('no page errors on the mailbox card', errors.length === 0, errors);
     await browser.close();
   }
+  await savedSignInSection(T, chromium, password);
   server.close();
+}
+
+// ── I. The sign-in saved on the billing screen, not on the server ──────────
+async function savedSignInSection(T, chromium, password) {
+  console.log('\n── I. The mailbox sign-in saved from the billing screen ──');
+  delete process.env.AVAILITY_SFTP_USER; delete process.env.AVAILITY_SFTP_PASSWORD;
+  const NEW_PASS = 'Screen-Saved-Pass1!';
+  let r = await call('GET', '/api/gfc/admin/rcm', T.admin);
+  check('with no server sign-in, the card says what is missing in words', r.body.mailbox.settings.configured === false && r.body.mailbox.settings.missing.join(' ') === 'the mailbox username the mailbox password', r.body.mailbox.settings);
+  r = await call('PUT', '/api/gfc/admin/rcm/mailbox/credentials', T.rn, { username: 'gfc-test', password: NEW_PASS });
+  check('a nurse cannot save the mailbox sign-in', r.status === 403 && !STORE.get('rcm_mailbox_credentials'), r.status);
+  r = await call('PUT', '/api/gfc/admin/rcm/mailbox/credentials', T.admin, { username: 'gfc-test', password: 'short' });
+  check('a password that breaks Availity\'s rules is refused before saving', r.status === 400 && r.body.code === 'RCM_MAILBOX_CREDENTIALS_INVALID' && !STORE.get('rcm_mailbox_credentials'), r.body);
+  password.value = 'not-what-was-typed';
+  r = await call('PUT', '/api/gfc/admin/rcm/mailbox/credentials', T.admin, { username: 'gfc-test', password: NEW_PASS });
+  check('a mistyped password is saved but the check says Availity refused it', r.status === 502 && /refused the sign-in/.test(r.body.message), r.body.message);
+  password.value = NEW_PASS;
+  r = await call('PUT', '/api/gfc/admin/rcm/mailbox/credentials', T.admin, { username: 'gfc-test', password: NEW_PASS });
+  check('the right password connects at once', r.status === 200 && /Saved and connected/.test(r.body.message), r.body.message);
+  const row = STORE.get('rcm_mailbox_credentials');
+  check('the stored row is sealed: no password in the clear anywhere in the store', row && row.passwordSealed && !JSON.stringify([...STORE.entries()]).includes(NEW_PASS), row && Object.keys(row));
+  check('the response never carries the password', !JSON.stringify(r.body).includes(NEW_PASS));
+  const st = r.body.view.mailbox.settings;
+  check('the screen says the sign-in came from the billing screen, expiring in 90 days', st.source === 'saved' && st.username === 'gfc-test' && st.passwordExpiry && st.passwordExpiry.daysLeft === 90 && !st.passwordExpiry.warn, st);
+  const logRows = rows('activity_log').concat(rows('activity_logs')).filter(a => /rcm_mailbox_(connected|password_changed)/.test(JSON.stringify(a)));
+  check('saving is in the activity log, without the password', logRows.length >= 2 && !JSON.stringify(logRows).includes(NEW_PASS), logRows.length);
+  // 80 days later: billing is warned once.
+  STORE.set('rcm_mailbox_credentials', { ...row, passwordSetAt: new Date(Date.now() - 80 * 86400000).toISOString() });
+  r = await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.admin);
+  let warn = rows('pending_notifications').filter(n => n.type === 'rcm_mailbox_attention' && /expires soon/.test(JSON.stringify(n)));
+  const warned = new Set(warn.map(n => n.recipientUserId));
+  check('80 days in, billing is told the password expires soon', r.status === 200 && warn.length >= 1 && warn.length === warned.size && /expires in 10 days/.test(JSON.stringify(warn[0])), warn.map(n => n.templateData));
+  await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.admin);
+  warn = rows('pending_notifications').filter(n => n.type === 'rcm_mailbox_attention' && /expires soon/.test(JSON.stringify(n)));
+  check('the expiry warning is sent once, not every check', warn.length === warned.size, warn.length);
+  if (chromium) {
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors = []; page.on('pageerror', e => errors.push(String(e)));
+    const CDN = path.join(os.tmpdir(), 'gfc-clinical-render-cdn');
+    const map = [['react.js', /unpkg\.com\/react@18/], ['react-dom.js', /unpkg\.com\/react-dom@18/], ['babel.js', /unpkg\.com\/@babel\/standalone/], ['tailwind.js', /cdn\.tailwindcss\.com/]];
+    await page.route(/^https:\/\/(unpkg\.com|cdn\.tailwindcss\.com)\//, async (route) => { const hit = map.find(([, re]) => re.test(route.request().url())); return hit ? route.fulfill({ status: 200, contentType: 'application/javascript', body: fs.readFileSync(path.join(CDN, hit[0])) }) : route.fulfill({ status: 200, body: '' }); });
+    await page.route(/fonts\.googleapis|fonts\.gstatic|cdn\.jsdelivr/, rr => rr.fulfill({ status: 200, body: '' }));
+    await page.addInitScript(() => { window.tailwind = window.tailwind || {}; });
+    await page.addInitScript(([t, u]) => { localStorage.setItem('admin_token', t); localStorage.setItem('admin_user', JSON.stringify(u)); }, [T.admin, ADMIN]);
+    await page.goto(`${BASE}/billing#ar`);
+    await page.waitForSelector('text=Availity Mailbox', { timeout: 30000 }).catch(() => {});
+    let body = await page.textContent('body');
+    check('the card shows the user and the expiry warning in red', /Mailbox user gfc-test/.test(body) && /Password expires .* \(10 days\)/.test(body), body.slice(body.indexOf('Availity Mailbox'), body.indexOf('Availity Mailbox') + 500));
+    await page.click('button:has-text("Update Password")');
+    const ROTATED = 'Rotated-On-Screen2#';
+    password.value = ROTATED;
+    await page.fill('input[type=password]', ROTATED);
+    await page.click('button:has-text("Save and Check")');
+    await page.waitForSelector('text=/Saved and connected/', { timeout: 20000 }).catch(() => {});
+    body = await page.textContent('body');
+    check('Update Password from the screen saves, connects, and resets the 90 days', /Saved and connected/.test(body) && /\(90 days\)/.test(body), body.slice(body.indexOf('Availity Mailbox'), body.indexOf('Availity Mailbox') + 500));
+    check('the new password is sealed, not stored in the clear', !JSON.stringify([...STORE.entries()]).includes(ROTATED));
+    await page.screenshot({ path: path.join(os.tmpdir(), 'rcm-mailbox-signin.png'), fullPage: true });
+    // A biller who is not the Super Admin sees no sign-in button.
+    check('no page errors on the sign-in form', errors.length === 0, errors);
+    await browser.close();
+  }
+  process.env.AVAILITY_SFTP_USER = 'gfc-test'; process.env.AVAILITY_SFTP_PASSWORD = 'mailbox-test-pass';
 }
 
 function done() {

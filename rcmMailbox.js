@@ -31,30 +31,68 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_FILES_PER_RUN = 200;
 const SEEN_LIMIT = 5000;
 const HISTORY_LIMIT = 30;
+// Availity expires an FTP mailbox password every 90 days (Manage Your FTP
+// Mailbox, 2026-12-04). Billing is warned two weeks ahead.
+const PASSWORD_LIFETIME_DAYS = 90;
+const PASSWORD_WARN_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const clean = (v) => (typeof v === 'string' ? v.trim() : '');
 
-// What the environment holds, and what is missing, named in full so the setup
-// takes one restart rather than one per missing value.
-function mailboxSettings(env = process.env) {
+// Where the sign-in comes from. An admin saves it on the billing screen
+// (stored encrypted; `stored` is what the server decrypted), or the server
+// environment carries it. The environment wins when it has a user AND a
+// password, so a box set up by hand is never overridden from a screen.
+// What is missing is named in full so the setup takes one step, not several.
+function mailboxSettings(env = process.env, stored = null) {
   const host = clean(env.AVAILITY_SFTP_HOST) || DEFAULT_HOST;
   const portRaw = Number(clean(env.AVAILITY_SFTP_PORT) || DEFAULT_PORT);
   const port = Number.isInteger(portRaw) && portRaw > 0 && portRaw < 65536 ? portRaw : DEFAULT_PORT;
-  const username = clean(env.AVAILITY_SFTP_USER);
-  const password = typeof env.AVAILITY_SFTP_PASSWORD === 'string' ? env.AVAILITY_SFTP_PASSWORD : '';
+  const envUser = clean(env.AVAILITY_SFTP_USER);
+  const envPassword = typeof env.AVAILITY_SFTP_PASSWORD === 'string' ? env.AVAILITY_SFTP_PASSWORD : '';
+  const st = stored && typeof stored === 'object' ? stored : null;
+  const fromEnv = !!(envUser && envPassword);
+  const username = fromEnv ? envUser : (clean(st && st.username) || envUser);
+  const password = fromEnv ? envPassword : (st && typeof st.password === 'string' ? st.password : '');
+  const source = fromEnv ? 'server' : (st && st.password ? 'saved' : null);
+  const passwordSetAt = !fromEnv && st && st.passwordSetAt ? String(st.passwordSetAt) : null;
   const receiveDir = (clean(env.AVAILITY_SFTP_RECEIVE_DIR) || DEFAULT_RECEIVE_DIR).replace(/\/+$/, '') || '/';
   const minsRaw = Number(clean(env.AVAILITY_SFTP_POLL_MINUTES) || DEFAULT_INTERVAL_MINUTES);
   const intervalMinutes = Number.isFinite(minsRaw) ? Math.max(MIN_INTERVAL_MINUTES, Math.round(minsRaw)) : DEFAULT_INTERVAL_MINUTES;
   const off = /^(0|false|off|no)$/i.test(clean(env.AVAILITY_SFTP_ENABLED));
   const missing = [];
-  if (!username) missing.push('AVAILITY_SFTP_USER');
-  if (!password) missing.push('AVAILITY_SFTP_PASSWORD');
-  return { configured: !off && missing.length === 0, switchedOff: off, missing, host, port, username, password, receiveDir, intervalMinutes };
+  if (!username) missing.push('the mailbox username');
+  if (!password) missing.push('the mailbox password');
+  return { configured: !off && missing.length === 0, switchedOff: off, missing, host, port, username, password, source, passwordSetAt, receiveDir, intervalMinutes };
+}
+
+// When the saved password runs out, and whether billing should be told now.
+// Only a password saved on the screen has a known date; one set on the server
+// by hand does not, so nothing is claimed about it.
+function passwordExpiry(passwordSetAt, now = new Date()) {
+  const set = passwordSetAt ? new Date(passwordSetAt) : null;
+  if (!set || Number.isNaN(set.getTime())) return null;
+  const expiresAt = new Date(set.getTime() + PASSWORD_LIFETIME_DAYS * DAY_MS);
+  const daysLeft = Math.ceil((expiresAt.getTime() - now.getTime()) / DAY_MS);
+  return { expiresAt: expiresAt.toISOString(), daysLeft, expired: daysLeft <= 0, warn: daysLeft <= PASSWORD_WARN_DAYS };
+}
+
+// What a username or password must look like before it is saved. Availity's
+// own rules, so a typo is caught here rather than at the next sign-in.
+function validateCredentials({ username, password }) {
+  const u = clean(username);
+  const errors = [];
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_.@-]{2,99}$/.test(u)) errors.push('The username is 3 to 100 letters, numbers, _ - . or @, and cannot start with - . or @.');
+  const p = typeof password === 'string' ? password : '';
+  if (p.length < 14) errors.push('Availity mailbox passwords are at least 14 characters.');
+  else if (!/[A-Z]/.test(p) || !/[a-z]/.test(p) || !/[0-9]/.test(p) || !/[^A-Za-z0-9]/.test(p)) errors.push('Availity mailbox passwords have an upper-case letter, a lower-case letter, a number and a symbol.');
+  if (p && /[\r\n]/.test(p)) errors.push('The password cannot contain a line break.');
+  return { ok: errors.length === 0, errors, username: u };
 }
 
 // What a screen may be shown. No password, ever.
-function publicSettings(s) {
-  return { configured: s.configured, switchedOff: s.switchedOff, missing: s.missing.slice(), host: s.host, port: s.port, username: s.username || null, receiveDir: s.receiveDir, intervalMinutes: s.intervalMinutes };
+function publicSettings(s, now = new Date()) {
+  return { configured: s.configured, switchedOff: s.switchedOff, missing: s.missing.slice(), host: s.host, port: s.port, username: s.username || null, source: s.source || null, passwordSetAt: s.passwordSetAt || null, passwordExpiry: passwordExpiry(s.passwordSetAt, now), receiveDir: s.receiveDir, intervalMinutes: s.intervalMinutes };
 }
 
 const seenKey = (f) => `${f.name}|${f.size}|${f.modifyTime}`;
@@ -73,13 +111,13 @@ function describeFailure(err, settings) {
   const code = err && err.code;
   let hint = null;
   if (/authentication|All configured authentication methods failed|permission denied \(password/i.test(msg)) {
-    hint = 'Availity refused the sign-in. Check the mailbox user and password under Manage Your FTP Mailbox in Availity.';
+    hint = 'Availity refused the sign-in. The password may have expired (every 90 days) or been mistyped. Reset it under Manage Your FTP Mailbox in Availity, then save the new one on the billing screen.';
   } else if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || /getaddrinfo/i.test(msg)) {
     hint = `The server could not find ${settings ? settings.host : 'the Availity host'}. Check the host name and the server's network.`;
   } else if (code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || /timed out|ECONNREFUSED|ETIMEDOUT/i.test(msg)) {
     hint = 'The server could not reach Availity on the SFTP port. The host may need its outbound firewall opened to Availity.';
   } else if (/No such file|does not exist|ENOENT/i.test(msg)) {
-    hint = `The folder "${settings ? settings.receiveDir : ''}" is not in the mailbox. Set AVAILITY_SFTP_RECEIVE_DIR to the folder Availity puts response files in.`;
+    hint = `The folder "${settings ? settings.receiveDir : ''}" is not in the mailbox. Availity puts responses in ReceiveFiles; if this mailbox differs, set AVAILITY_SFTP_RECEIVE_DIR on the server.`;
   }
   return { message: msg.slice(0, 500), hint };
 }
@@ -98,7 +136,7 @@ async function pullOnce({ connect, settings, state, ingest, now = () => new Date
   let client = null;
   let run;
   if (!settings || !settings.configured) {
-    run = { at: startedAt, ok: false, counts, files, error: settings && settings.switchedOff ? 'Reading the Availity mailbox is switched off.' : `The Availity mailbox is not set up. Missing: ${(settings && settings.missing || []).join(', ')}.`, hint: null };
+    run = { at: startedAt, ok: false, counts, files, error: settings && settings.switchedOff ? 'Reading the Availity mailbox is switched off.' : `The Availity mailbox is not set up. Missing ${(settings && settings.missing || []).join(' and ')}.`, hint: null };
   } else {
     try {
       client = await connect(settings);
@@ -168,14 +206,14 @@ async function pullOnce({ connect, settings, state, ingest, now = () => new Date
     : seen;
   const history = [run, ...((prior.history || []))].slice(0, HISTORY_LIMIT);
   const lastSuccessAt = run.ok ? run.at : (prior.lastSuccessAt || null);
-  return { run, state: { seen: trimmedSeen, history, lastRun: run, lastSuccessAt } };
+  return { run, state: { ...prior, seen: trimmedSeen, history, lastRun: run, lastSuccessAt } };
 }
 
 // What the screen shows: the last run and the last good one, no file names
 // from older runs beyond the history kept.
-function mailboxView(settings, state) {
+function mailboxView(settings, state, now = new Date()) {
   const st = state && typeof state === 'object' ? state : {};
-  return { settings: publicSettings(settings), lastRun: st.lastRun || null, lastSuccessAt: st.lastSuccessAt || null, history: (st.history || []).slice(0, 10) };
+  return { settings: publicSettings(settings, now), lastRun: st.lastRun || null, lastSuccessAt: st.lastSuccessAt || null, history: (st.history || []).slice(0, 10) };
 }
 
 // The real client. Kept apart so tests pass their own.
@@ -190,5 +228,6 @@ function sftpConnector() {
 
 module.exports = {
   DEFAULT_HOST, DEFAULT_PORT, DEFAULT_RECEIVE_DIR, DEFAULT_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, MAX_FILE_BYTES,
+  PASSWORD_LIFETIME_DAYS, PASSWORD_WARN_DAYS, passwordExpiry, validateCredentials,
   mailboxSettings, publicSettings, pullOnce, mailboxView, describeFailure, seenKey, sftpConnector
 };

@@ -19485,8 +19485,18 @@ app.post('/api/gfc/admin/rcm/files', authenticateToken, requireBilling, async (r
 // back here. Rules in rcmMailbox.js.
 const RCM_MAILBOX = 'rcm_mailbox';
 const RCM_MAILBOX_ACTOR = { id: 'system:availity-mailbox', name: 'Availity mailbox (automatic)' };
+const RCM_MAILBOX_CREDENTIALS = 'rcm_mailbox_credentials';
 const rcmMailboxConnect = rcmMailbox.sftpConnector();
 let rcmMailboxRunning = null;
+// The sign-in an admin saved on the billing screen, decrypted. The password is
+// sealed with the same key as the OpenEMR tokens and never leaves the server.
+const readRcmMailboxCredentials = async () => {
+  const row = await db.get(RCM_MAILBOX_CREDENTIALS);
+  if (!row || !row.passwordSealed) return null;
+  try { return { username: row.username, password: openSecret(row.passwordSealed), passwordSetAt: row.passwordSetAt || null }; }
+  catch (e) { console.error('Availity mailbox: the saved password could not be decrypted (has the secrets key changed?).'); return { username: row.username, password: '', passwordSetAt: row.passwordSetAt || null }; }
+};
+const rcmMailboxSettings = async () => rcmMailbox.mailboxSettings(process.env, await readRcmMailboxCredentials());
 // Billing hears about it when the mailbox brings back something to fix, or
 // when the mailbox stops working. The notice is PHI-free: counts only.
 const notifyBillingOfMailbox = async (subject, body, key) => {
@@ -19504,7 +19514,7 @@ const rcmNeedsWorkCount = async () => {
 const runRcmMailbox = async () => {
   if (rcmMailboxRunning) return rcmMailboxRunning;
   rcmMailboxRunning = (async () => {
-    const settings = rcmMailbox.mailboxSettings();
+    const settings = await rcmMailboxSettings();
     const state = (await db.get(RCM_MAILBOX)) || {};
     const needsWorkBefore = settings.configured ? await rcmNeedsWorkCount() : 0;
     let rejectedFiles = 0;
@@ -19532,17 +19542,60 @@ const runRcmMailbox = async () => {
       if (settings.configured && !run.ok && run.counts.read === 0 && priorOk) {
         await notifyBillingOfMailbox('The Availity mailbox check failed', `The app could not collect claim responses from Availity. ${run.hint || 'It will keep trying.'} Open Payments and A/R for the details.`, `${run.at}:failed`);
       }
+      // Availity expires the mailbox password every 90 days. Warn once, two
+      // weeks out, keyed to the date it was saved so a new password re-arms it.
+      const exp = rcmMailbox.passwordExpiry(settings.passwordSetAt);
+      if (exp && exp.warn && next.passwordWarnedFor !== settings.passwordSetAt) {
+        await notifyBillingOfMailbox('The Availity mailbox password expires soon',
+          exp.expired
+            ? 'The Availity mailbox password has expired, so claim responses are not being collected. An admin resets it under Manage Your FTP Mailbox in Availity, saves the new one in Billing, Payments and A/R, and updates it in OpenEMR\'s Availity partner.'
+            : `The Availity mailbox password expires in ${exp.daysLeft} day${exp.daysLeft === 1 ? '' : 's'}. An admin resets it under Manage Your FTP Mailbox in Availity, saves the new one in Billing, Payments and A/R, and updates it in OpenEMR's Availity partner.`,
+          `${settings.passwordSetAt}:expiry`);
+        next.passwordWarnedFor = settings.passwordSetAt;
+        await db.set(RCM_MAILBOX, next);
+      }
     } catch (e) { console.error('Availity mailbox notice failed:', e.message); }
     return run;
   })().finally(() => { rcmMailboxRunning = null; });
   return rcmMailboxRunning;
 };
-const rcmMailboxView = async () => rcmMailbox.mailboxView(rcmMailbox.mailboxSettings(), (await db.get(RCM_MAILBOX)) || {});
+const rcmMailboxView = async () => rcmMailbox.mailboxView(await rcmMailboxSettings(), (await db.get(RCM_MAILBOX)) || {});
+
+// An admin saves the Availity mailbox sign-in here instead of on the server.
+// Super Admin only: it is the key to every claim response GFC receives. The
+// password is sealed before it is stored, is never sent back, and never goes
+// into the activity log. Saving it runs a check straight away, so a typo shows
+// now rather than at the next scheduled run.
+app.put('/api/gfc/admin/rcm/mailbox/credentials', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const v = rcmMailbox.validateCredentials({ username: body.username, password: body.password });
+    if (!v.ok) return res.status(400).json({ error: v.errors.join(' '), code: 'RCM_MAILBOX_CREDENTIALS_INVALID' });
+    const prior = await db.get(RCM_MAILBOX_CREDENTIALS);
+    await db.set(RCM_MAILBOX_CREDENTIALS, { username: v.username, passwordSealed: sealSecret(body.password), passwordSetAt: new Date().toISOString(), setById: req.user.id, setByName: req.user.name || req.user.email });
+    await logActivity(req.user.id, req.user.name || req.user.email, prior ? 'rcm_mailbox_password_changed' : 'rcm_mailbox_connected', 'rcm_mailbox', null, { username: v.username });
+    const settings = await rcmMailboxSettings();
+    let run = null;
+    if (settings.configured && settings.source === 'saved') run = await runRcmMailbox();
+    const message = !settings.configured ? 'Saved. Reading the mailbox is switched off on the server.'
+      : settings.source !== 'saved' ? 'Saved. The server has its own mailbox sign-in set, and that one is used.'
+      : run && run.ok ? `Saved and connected. ${run.counts.read ? `Read ${run.counts.read} new file${run.counts.read === 1 ? '' : 's'}.` : 'Nothing new in the mailbox yet.'}`
+      : `Saved, but the first check did not work: ${run ? run.error : ''}${run && run.hint ? ` ${run.hint}` : ''}`;
+    res.status(run && !run.ok ? 502 : 200).json({ ok: !run || run.ok, message, view: await rcmView() });
+  } catch (e) { console.error('RCM mailbox credentials error:', e.message); res.status(500).json({ error: 'Server error' }); }
+});
+app.delete('/api/gfc/admin/rcm/mailbox/credentials', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    await db.set(RCM_MAILBOX_CREDENTIALS, null);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_mailbox_disconnected', 'rcm_mailbox', null, {});
+    res.json({ ok: true, message: 'The saved mailbox sign-in was removed.', view: await rcmView() });
+  } catch (e) { console.error('RCM mailbox credentials error:', e.message); res.status(500).json({ error: 'Server error' }); }
+});
 
 app.post('/api/gfc/admin/rcm/mailbox/check', authenticateToken, requireBilling, async (req, res) => {
   try {
-    const settings = rcmMailbox.mailboxSettings();
-    if (!settings.configured) return res.status(409).json({ error: settings.switchedOff ? 'Reading the Availity mailbox is switched off on the server.' : `The Availity mailbox is not connected yet. The server is missing: ${settings.missing.join(', ')}.`, code: 'RCM_MAILBOX_NOT_SET_UP', mailbox: await rcmMailboxView() });
+    const settings = await rcmMailboxSettings();
+    if (!settings.configured) return res.status(409).json({ error: settings.switchedOff ? 'Reading the Availity mailbox is switched off on the server.' : `The Availity mailbox is not connected yet. Missing ${settings.missing.join(' and ')}.`, code: 'RCM_MAILBOX_NOT_SET_UP', mailbox: await rcmMailboxView() });
     const run = await runRcmMailbox();
     await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_mailbox_checked', 'rcm_mailbox', null, { ok: run.ok, read: run.counts.read, listed: run.counts.listed });
     const message = run.ok
@@ -36334,13 +36387,17 @@ app.listen(PORT, () => {
   setInterval(() => { miaDeskRouter.sweepDigest(); }, 60 * 1000).unref?.();
   // The Availity mailbox: 999 / 277CA / 835 files pulled into the claim ledger
   // (rcmMailbox.js). Does nothing until the mailbox user and password are set.
+  // The timer always runs; each tick asks whether a sign-in exists, so saving
+  // one on the billing screen starts collection without a restart.
   {
     const mb = rcmMailbox.mailboxSettings();
-    if (mb.configured) {
-      setInterval(() => { runRcmMailbox().catch(err => console.error('Availity mailbox run failed:', err.message)); }, mb.intervalMinutes * 60 * 1000).unref?.();
-      setTimeout(() => { runRcmMailbox().catch(err => console.error('Availity mailbox run failed:', err.message)); }, 60 * 1000).unref?.();
-    }
-    console.log(`📬 Availity mailbox: ${mb.configured ? `checked every ${mb.intervalMinutes}m (${mb.host}, folder ${mb.receiveDir})` : mb.switchedOff ? 'switched off' : `not set up (missing ${mb.missing.join(', ')})`}`);
+    const tick = async () => {
+      const s = await rcmMailboxSettings();
+      if (s.configured) await runRcmMailbox();
+    };
+    setInterval(() => { tick().catch(err => console.error('Availity mailbox run failed:', err.message)); }, mb.intervalMinutes * 60 * 1000).unref?.();
+    setTimeout(() => { tick().catch(err => console.error('Availity mailbox run failed:', err.message)); }, 60 * 1000).unref?.();
+    rcmMailboxSettings().then(s => console.log(`📬 Availity mailbox: ${s.configured ? `checked every ${s.intervalMinutes}m (${s.host}, folder ${s.receiveDir}, sign-in from ${s.source === 'saved' ? 'the billing screen' : 'the server'})` : s.switchedOff ? 'switched off' : `not set up (missing ${s.missing.join(' and ')})`}`)).catch(() => {});
   }
   // Mia's library of GFC's approved documents, read from Drive (miaKnowledge.js).
   if (process.env.NODE_ENV !== 'test') miaDeskRouter.startKnowledge();

@@ -23,7 +23,7 @@ const ingestOk = (outcome = 'read') => async ({ fileName }) => ({ outcome, type:
 test('settings name every missing value and never expose the password', () => {
   const none = mb.mailboxSettings({});
   assert.equal(none.configured, false);
-  assert.deepEqual(none.missing, ['AVAILITY_SFTP_USER', 'AVAILITY_SFTP_PASSWORD']);
+  assert.deepEqual(none.missing, ['the mailbox username', 'the mailbox password']);
   assert.equal(none.host, 'files.availity.com');
   assert.equal(none.receiveDir, 'ReceiveFiles');
   const s = mb.mailboxSettings(ENV);
@@ -105,7 +105,7 @@ test('a mailbox that is not set up connects to nothing', async () => {
   let connected = false;
   const r = await mb.pullOnce({ connect: async () => { connected = true; }, settings: mb.mailboxSettings({}), state: {}, ingest: ingestOk() });
   assert.equal(connected, false);
-  assert.match(r.run.error, /AVAILITY_SFTP_USER/);
+  assert.match(r.run.error, /mailbox username/);
 });
 
 test('the mailbox never deletes, renames or uploads on Availity', () => {
@@ -124,4 +124,60 @@ test('server: the mailbox and the upload share one reader, serialised', () => {
   assert.match(job, /ingestRcmFile\(/);
   assert.match(src, /rcmWriteChain = run\.catch/);
   assert.match(src, /app\.post\('\/api\/gfc\/admin\/rcm\/mailbox\/check', authenticateToken, requireBilling/);
+});
+
+test('a sign-in saved on the screen is used when the server has none, and the server wins when it has both', () => {
+  const saved = { username: 'godwinsfc_edi', password: 'Saved-Pass-12345!', passwordSetAt: '2026-12-04T12:00:00.000Z' };
+  const s = mb.mailboxSettings({}, saved);
+  assert.equal(s.configured, true);
+  assert.equal(s.source, 'saved');
+  assert.equal(s.username, 'godwinsfc_edi');
+  assert.equal(s.passwordSetAt, saved.passwordSetAt);
+  const view = JSON.stringify(mb.mailboxView(s, {}));
+  assert.equal(view.includes('Saved-Pass-12345!'), false);
+  const both = mb.mailboxSettings(ENV, saved);
+  assert.equal(both.source, 'server');
+  assert.equal(both.username, 'gfcuser');
+  assert.equal(both.passwordSetAt, null, 'a password set on the server has no known date, so nothing is claimed about its expiry');
+  // A saved row whose password could not be decrypted is not a sign-in.
+  assert.equal(mb.mailboxSettings({}, { username: 'u', password: '' }).configured, false);
+});
+
+test('the password expiry is 90 days from when it was saved, with a two-week warning', () => {
+  const set = '2026-12-04T12:00:00.000Z';
+  const early = mb.passwordExpiry(set, new Date('2027-01-04T12:00:00Z'));
+  assert.equal(early.expiresAt, '2027-03-04T12:00:00.000Z');
+  assert.equal(early.warn, false);
+  assert.equal(mb.passwordExpiry(set, new Date('2027-02-19T12:00:00Z')).warn, true);
+  assert.equal(mb.passwordExpiry(set, new Date('2027-02-17T12:00:00Z')).warn, false);
+  assert.equal(mb.passwordExpiry(set, new Date('2027-03-05T12:00:00Z')).expired, true);
+  assert.equal(mb.passwordExpiry(null), null);
+  assert.equal(mb.passwordExpiry('not a date'), null);
+});
+
+test('a sign-in is checked against Availity\'s own rules before it is saved', () => {
+  assert.equal(mb.validateCredentials({ username: 'godwinsfc_edi', password: 'Abcdefghijkl1!' }).ok, true);
+  assert.equal(mb.validateCredentials({ username: '.bad', password: 'Abcdefghijkl1!' }).ok, false);
+  assert.equal(mb.validateCredentials({ username: 'ok_user', password: 'Short1!' }).ok, false);
+  assert.equal(mb.validateCredentials({ username: 'ok_user', password: 'abcdefghijklmn1!' }).ok, false, 'no upper-case letter');
+  assert.equal(mb.validateCredentials({ username: 'ok_user', password: 'Abcdefghijklmno' }).ok, false, 'no number or symbol');
+});
+
+test('a run keeps state the server added (the expiry warning marker)', async () => {
+  const fc = fakeClient([]);
+  const r = await mb.pullOnce({ connect: fc.connect, settings: mb.mailboxSettings(ENV), state: { passwordWarnedFor: 'x' }, ingest: ingestOk() });
+  assert.equal(r.state.passwordWarnedFor, 'x');
+});
+
+test('server: the saved sign-in is Super Admin only, sealed, and never logged or returned', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const i = src.indexOf("app.put('/api/gfc/admin/rcm/mailbox/credentials'");
+  assert.ok(i > 0);
+  const block = src.slice(i, src.indexOf("app.delete('/api/gfc/admin/rcm/mailbox/credentials'", i));
+  assert.match(block, /authenticateToken, requireAdmin,/);
+  assert.match(block, /passwordSealed: sealSecret\(body\.password\)/);
+  assert.equal(/logActivity\([^)]*password[^S]/.test(block.replace(/rcm_mailbox_password_changed/g, '')), false, 'the password never goes into the activity log');
+  assert.equal(/res\.[a-z]+\([^)]*body\.password/.test(block), false);
+  // The schedule no longer depends on a restart: each tick asks.
+  assert.match(src, /const tick = async \(\) => \{\s*const s = await rcmMailboxSettings\(\);/);
 });

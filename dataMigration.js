@@ -214,6 +214,7 @@ const COLLECTION_REGISTRY = Object.freeze([
   // The 999 / 277CA / 835 files read from Availity, kept whole for audit. An
   // 835 names patients and what was paid for their care.
   { key: 'rcm_files', phi: true, owner: 'rcm', note: 'clearinghouse response files as read: raw text, sha256, what matched' },
+  { key: 'rcm_mailbox_credentials', phi: false, owner: 'rcm', note: 'Availity SFTP mailbox sign-in saved by an admin; the password is sealed (AES-256-GCM, secrets key), never stored in the clear' },
   { key: 'rcm_mailbox', phi: false, owner: 'rcm', note: 'Availity mailbox reader state: file names, sizes and outcomes of each run, no file contents' },
   { key: 'prescriptions', phi: true, owner: '4.4' },
   { key: 'clinical_orders', phi: true, owner: '4.4' },
