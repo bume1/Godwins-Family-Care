@@ -648,6 +648,24 @@ async function uploadPayStubFile(baseFolderId, payDate, fileName, fileBuffer) {
   return { fileId: response.data.id, fileName: response.data.name };
 }
 
+// Faxes received on the RingRx line, before anyone has matched them to a
+// patient. One private folder, "GFC Inbound Faxes", grouped by month; never an
+// anyone-link, because nobody has yet confirmed whose record it is. Read back
+// only through the app, so every open is audited.
+async function uploadInboundFaxFile(monthLabel, fileName, fileBuffer, mimeType) {
+  const drive = await getDriveClient();
+  const { Readable } = require('stream');
+  const rootFolderId = await findOrCreateFolder('GFC Inbound Faxes', null);
+  const monthFolderId = await findOrCreateFolder(monthLabel || 'Undated', rootFolderId);
+  const response = await drive.files.create({
+    resource: { name: fileName, parents: [monthFolderId] },
+    media: { mimeType: mimeType || 'application/pdf', body: Readable.from([fileBuffer]) },
+    fields: 'id, name',
+    ...ALL_DRIVES
+  });
+  return { fileId: response.data.id, fileName: response.data.name };
+}
+
 async function uploadCaregiverDocumentFile(caregiverName, fileName, fileBuffer, mimeType) {
   const drive = await getDriveClient();
   const { Readable } = require('stream');
@@ -819,6 +837,7 @@ module.exports = {
   uploadClientDocumentFile,
   uploadMessageAttachmentFile,
   uploadCaregiverDocumentFile,
+  uploadInboundFaxFile,
   uploadStaffDocumentFile,
   getFileFingerprint,
   getLinkSharing,

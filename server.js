@@ -113,7 +113,8 @@ const myDay = require('./myDay');                     // the day, the visit stam
 // Session 4.10 — orders that leave the building. The app GENERATES, a person
 // TRANSMITS: there is no fax API here and there never claims to be one.
 const orderReq = require('./orderRequisitions');
-const ringrx = require('./ringrx');                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
+const ringrx = require('./ringrx');
+const inboundFax = require('./inboundFax');          // RingRx inbound faxes: the holding queue before a person files each one                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
 const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
 const referralDirectory = require('./referralDirectory'); // saved outside providers for referrals (2026-10-12)
 const controlled = require('./controlledSubstances'); // the Schedule II guard (4.10 B)
@@ -267,6 +268,9 @@ app.use(cors());
 app.use('/api/webhooks/stripe', express.raw({ type: 'application/json', limit: '1mb' }));
 // Quo signs the exact bytes it sends, so its webhook keeps the raw body too.
 app.use('/api/webhooks/quo', express.raw({ type: () => true, limit: '1mb' }));
+// RingRx posts each received fax as the raw PDF bytes (not multipart), so the
+// body is read raw. Faxes run to many pages, hence the larger limit.
+app.use('/api/webhooks/ringrx/fax', express.raw({ type: () => true, limit: '40mb' }));
 app.use(bodyParser.json({ limit: config.BODY_PARSER_LIMIT }));
 // Session 5.4: request context (request id, hashed IP) for every request, and
 // the PHI-access audit row for every request under a PHI prefix. Registered
@@ -10976,6 +10980,8 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
       // Care team scope: this viewer sees only their own patients, and may ask
       // for emergency access to another one. The office sees everyone.
       careTeamScoped: patientScope.isScoped(req.user),
+      // The fax desk (Incoming Faxes): the same answer requireFaxDesk gives.
+      inboundFaxDesk: isFaxDesk(req.user),
       canEndEmergencyAccess: patientScope.canEndEmergencyAccess(req.user),
       emergencyAccessHours: patientScope.EMERGENCY_ACCESS_HOURS
     },
@@ -18200,7 +18206,11 @@ app.put('/api/clinical/orders/:orderId/lab-details', authenticateToken, requireC
 // unmatched inbound document differ only in whether an order was found. Two
 // handlers would be two copies of the file sniff, the chart filing and the inbox
 // row — and one of them would drift.
-const receiveClinicalResult = async (req, res, { order, rows, idx, client }) => {
+// `opts.inboundFaxId` stamps a result filed from the incoming fax queue with
+// the fax it came from; `opts.afterFiled(result)` runs once the result is
+// stored, before the answer goes back, so the queue closes the fax only when
+// the filing really happened.
+const receiveClinicalResult = async (req, res, { order, rows, idx, client }, opts = {}) => {
   if (!req.file || !req.file.buffer) {
     return res.status(400).json({ error: 'The result document is required', code: 'RESULT_NO_FILE' });
   }
@@ -18269,9 +18279,11 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }) => 
     warnings.push(`The result is filed, but the patient's portal copy could not be stored (${String(e.message).slice(0, 120)}). The patient will see the result listed without a document to open.`);
   }
 
+  if (opts.inboundFaxId) result.inboundFaxId = String(opts.inboundFaxId);
   const results = await loadRows('clinical_results');
   results.push(result);
   await db.set('clinical_results', results);
+  if (typeof opts.afterFiled === 'function') await opts.afterFiled(result);
 
   // STATUS FOLLOWS EVIDENCE. Attaching the result is what moves the order.
   let updatedOrder = null;
@@ -18472,6 +18484,62 @@ app.get('/api/clinical/orders/:orderId/files/:fileId', authenticateToken, requir
   }
 });
 
+// Which order an inbound document belongs to, from the GFC reference or the
+// Quest requisition number the person filing typed off it. Shared by the
+// manual upload and the incoming fax queue, so both refuse a number that
+// belongs to another patient in exactly the same words.
+const resolveInboundOrder = async (client, body) => {
+  const refuse = (status, payload) => ({ refusal: { status, body: payload } });
+  const ref = orderReq.parseOrderReference(body.orderReference);
+  let found = { order: null, rows: null, idx: -1, client };
+  if (ref) {
+    const rows = await loadRows('clinical_orders');
+    const idx = rows.findIndex(o => o && o.orderReference === ref);
+    if (idx === -1) {
+      return refuse(404, {
+        error: `No order carries the reference ${ref}. Check the reference on the fax, or file it without one.`,
+        code: 'ORDER_REFERENCE_NOT_FOUND'
+      });
+    }
+    // A reference belonging to ANOTHER patient's order is refused rather than
+    // quietly filed here: matching it would put one patient's result on
+    // another's order, which is the cross-client failure this repo has already
+    // paid for once.
+    if (rows[idx].clientId !== client.id) {
+      return refuse(409, {
+        error: `${ref} belongs to a different patient's order. File it on that patient, or without a reference.`,
+        code: 'ORDER_REFERENCE_WRONG_PATIENT'
+      });
+    }
+    found = { order: rows[idx], rows, idx, client };
+  }
+  // A QUEST REPORT CARRIES THE QUANUM REQUISITION NUMBER, not our reference
+  // (owner, 2026-11-30). Matched the same way, with the same wrong-patient
+  // refusal: one patient's lab must never land on another's order.
+  const reqRaw = body.requisitionNumber;
+  if (!found.order && reqRaw && String(reqRaw).trim()) {
+    const rows = await loadRows('clinical_orders');
+    const hit = labOrders.findByRequisition(rows, reqRaw);
+    if (!hit.number) {
+      return refuse(400, { error: 'That does not look like a Quest requisition number (letters, numbers and dashes).', code: 'LAB_BAD_REQUISITION' });
+    }
+    if (hit.idx === -1) {
+      return refuse(404, {
+        error: `No lab order carries Quest requisition ${hit.number}. Check the number on the report, or file it without one.`,
+        code: 'LAB_REQUISITION_NOT_FOUND'
+      });
+    }
+    if (rows[hit.idx].clientId !== client.id) {
+      return refuse(409, {
+        error: `Requisition ${hit.number} belongs to a different patient's lab order. File it on that patient, or without a number.`,
+        code: 'LAB_REQUISITION_WRONG_PATIENT'
+      });
+    }
+    found = { order: rows[hit.idx], rows, idx: hit.idx, client };
+  }
+  return { found };
+};
+
 // ── UNMATCHED INBOUND ─────────────────────────────────────────────────────
 // A fax arrives that matches no order — a hospital discharge summary, a result
 // from an outside provider. It attaches to the PATIENT and lands in the SAME
@@ -18485,56 +18553,295 @@ app.post('/api/clinical/patients/:clientId/results', authenticateToken, requireC
   try {
     const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
     if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
-    const ref = orderReq.parseOrderReference((req.body || {}).orderReference);
-    let found = { order: null, rows: null, idx: -1, client };
-    if (ref) {
-      const rows = await loadRows('clinical_orders');
-      const idx = rows.findIndex(o => o && o.orderReference === ref);
-      if (idx === -1) {
-        return res.status(404).json({
-          error: `No order carries the reference ${ref}. Check the reference on the fax, or file it without one.`,
-          code: 'ORDER_REFERENCE_NOT_FOUND'
-        });
-      }
-      // A reference belonging to ANOTHER patient's order is refused rather than
-      // quietly filed here: matching it would put one patient's result on
-      // another's order, which is the cross-client failure this repo has already
-      // paid for once.
-      if (rows[idx].clientId !== client.id) {
-        return res.status(409).json({
-          error: `${ref} belongs to a different patient's order. File it on that patient, or without a reference.`,
-          code: 'ORDER_REFERENCE_WRONG_PATIENT'
-        });
-      }
-      found = { order: rows[idx], rows, idx, client };
-    }
-    // A QUEST REPORT CARRIES THE QUANUM REQUISITION NUMBER, not our reference
-    // (owner, 2026-11-30). Matched the same way, with the same wrong-patient
-    // refusal: one patient's lab must never land on another's order.
-    const reqRaw = (req.body || {}).requisitionNumber;
-    if (!found.order && reqRaw && String(reqRaw).trim()) {
-      const rows = await loadRows('clinical_orders');
-      const hit = labOrders.findByRequisition(rows, reqRaw);
-      if (!hit.number) {
-        return res.status(400).json({ error: 'That does not look like a Quest requisition number (letters, numbers and dashes).', code: 'LAB_BAD_REQUISITION' });
-      }
-      if (hit.idx === -1) {
-        return res.status(404).json({
-          error: `No lab order carries Quest requisition ${hit.number}. Check the number on the report, or file it without one.`,
-          code: 'LAB_REQUISITION_NOT_FOUND'
-        });
-      }
-      if (rows[hit.idx].clientId !== client.id) {
-        return res.status(409).json({
-          error: `Requisition ${hit.number} belongs to a different patient's lab order. File it on that patient, or without a number.`,
-          code: 'LAB_REQUISITION_WRONG_PATIENT'
-        });
-      }
-      found = { order: rows[hit.idx], rows, idx: hit.idx, client };
-    }
+    const match = await resolveInboundOrder(client, req.body || {});
+    if (match.refusal) return res.status(match.refusal.status).json(match.refusal.body);
+    const found = match.found;
     await receiveClinicalResult(req, res, found);
   } catch (error) {
     console.error('Unmatched result error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── INCOMING FAXES (RingRx) ───────────────────────────────────────────────
+// RingRx posts every fax received on GFC's line to the webhook below, as the
+// raw PDF. The fax waits in a holding queue until somebody on the fax desk
+// opens it and files it to a patient (through the same receiveClinicalResult
+// every other result goes through) or dismisses it with a reason. The rules
+// live in inboundFax.js.
+
+// One writer at a time for the queue. Two faxes can land in the same second,
+// and a read-modify-write of one collection would drop one of them.
+let inboundFaxChain = Promise.resolve();
+const withInboundFaxes = (fn) => {
+  const run = inboundFaxChain.then(async () => {
+    const rows = await loadRows('inbound_faxes');
+    const out = (await fn(rows)) || {};
+    if (out.write) await db.set('inbound_faxes', rows);
+    return out;
+  });
+  inboundFaxChain = run.catch(() => {});
+  return run;
+};
+const updateInboundFax = (faxId, change) => withInboundFaxes((rows) => {
+  const i = rows.findIndex(r => r && r.id === faxId);
+  if (i === -1) return { missing: true };
+  const next = change(rows[i]);
+  if (!next || next.error) return next || {};
+  rows[i] = next.row;
+  return { write: true, row: next.row };
+});
+
+// Store the bytes in Drive and read a suggested match off the fax's text.
+// Runs after RingRx has had its answer, and again from "Fetch from RingRx".
+const storeInboundFax = async (faxId, bytes, by) => {
+  const at = () => new Date().toISOString();
+  const mime = detectFileType(bytes);
+  if (mime !== 'application/pdf') {
+    await updateInboundFax(faxId, row => ({ row: inboundFax.applyStorageFailed(row, { error: 'RingRx sent something that is not a PDF.', at: at(), by }) }));
+    return { stored: false };
+  }
+  let suggestion = null;
+  try {
+    suggestion = inboundFax.suggestMatch(await inboundFax.readPdfText(bytes), await loadRows('clinical_orders'));
+  } catch (e) { suggestion = null; }
+  try {
+    const month = at().slice(0, 7);
+    const stored = await googledrive.uploadInboundFaxFile(month, `fax_${month}_${faxId}.pdf`, bytes, mime);
+    await updateInboundFax(faxId, row => ({ row: { ...inboundFax.applyStored(row, { storageRef: stored.fileId, mimeType: mime, at: at(), by }), suggestion: suggestion || row.suggestion || null } }));
+    return { stored: true, suggestion };
+  } catch (e) {
+    console.error('Inbound fax not stored:', e.message);
+    await updateInboundFax(faxId, row => ({ row: inboundFax.applyStorageFailed(row, { error: e.message, at: at(), by }) }));
+    return { stored: false };
+  }
+};
+
+// RingRx's fax callback. Answers fast and files afterwards: RingRx retries a
+// failed post at 5, 10 and 15 minutes and then drops the event.
+app.post('/api/webhooks/ringrx/fax', async (req, res) => {
+  try {
+    const check = inboundFax.verifyWebhook(req.headers);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.status === 503 ? 'Inbound fax is not connected.' : 'Not authorized.', code: check.code });
+    }
+    const bytes = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!bytes || !bytes.length) return res.status(400).json({ error: 'The fax body is empty.', code: 'INBOUND_FAX_EMPTY' });
+    const parsed = inboundFax.parseWebhookQuery(req.query);
+    const hash = inboundFax.sha256(bytes);
+    const at = new Date().toISOString();
+    const faxId = uuidv4();
+    const out = await withInboundFaxes((rows) => {
+      const dup = inboundFax.findDuplicate(rows, inboundFax.dedupeKey({ ringrxId: parsed.ringrxId, hash }));
+      if (dup) return { duplicate: dup };
+      rows.push(inboundFax.buildInboundFax({ id: faxId, parsed, hash, byteLength: bytes.length, contentType: req.headers['content-type'], at }));
+      return { write: true };
+    });
+    if (out.duplicate) return res.status(200).json({ ok: true, duplicate: true });
+    res.status(202).json({ ok: true });
+    const stored = await storeInboundFax(faxId, bytes, 'RingRx');
+    await logActivity('system', 'RingRx', 'inbound_fax_received', 'inbound_fax', faxId, {
+      ringrxId: parsed.ringrxId, pages: parsed.pages, stored: stored.stored, suggested: !!stored.suggestion
+    });
+  } catch (error) {
+    console.error('RingRx fax webhook error:', error);
+    if (!res.headersSent) res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// The fax desk: whoever files what comes in on the fax line. A fax that nobody
+// has matched could be about ANY patient, so only staff who already see every
+// patient work it (the office, care coordinators, admins). A clinician held to
+// their care team sees their patients' results once filed, not the raw queue.
+function isFaxDesk(user) {
+  return clinicalRoles.canDocumentClinically(user) && !patientScope.isScoped(user);
+}
+const requireFaxDesk = (req, res, next) => {
+  if (!clinicalRoles.canDocumentClinically(req.user)) return requireClinicalDocumenter(req, res, next);
+  if (patientScope.isScoped(req.user)) {
+    return res.status(403).json({ error: 'Incoming faxes are not matched to a patient yet, so the fax desk is open to staff who see every patient: the office, care coordinators and admins.', code: 'FAX_DESK_ROSTER_ONLY' });
+  }
+  return next();
+};
+const loadInboundFax = async (faxId, res) => {
+  const rows = await loadRows('inbound_faxes');
+  const row = rows.find(r => r && r.id === faxId);
+  if (!row) { res.status(404).json({ error: 'That fax is not in the queue.', code: 'INBOUND_FAX_NOT_FOUND' }); return null; }
+  return row;
+};
+const inboundFaxSetup = async () => {
+  const hook = inboundFax.webhookStatus();
+  const api = ringrx.status();
+  return {
+    webhook: { configured: hook.configured, reason: hook.reason },
+    api: { configured: api.configured, reason: api.reason },
+    callbackUrl: inboundFax.callbackUrl(await getAppBaseUrl())
+  };
+};
+
+app.get('/api/clinical/inbound-faxes', authenticateToken, requireFaxDesk, async (req, res) => {
+  try {
+    const rows = await loadRows('inbound_faxes');
+    const closed = rows.filter(r => r && !inboundFax.isOpen(r))
+      .sort((a, b) => String((b.filed || b.dismissed || {}).at || b.receivedAt).localeCompare(String((a.filed || a.dismissed || {}).at || a.receivedAt)))
+      .slice(0, 25);
+    const users = await getUsers();
+    const nameOf = (id) => { const u = id && users.find(x => x && String(x.id) === String(id)); return u ? (u.name || u.email) : null; };
+    const withNames = (r) => {
+      const p = inboundFax.publicFax(r);
+      if (p.suggestion) p.suggestion = { ...p.suggestion, clientName: nameOf(p.suggestion.clientId) };
+      if (p.filed) p.filed = { ...p.filed, clientName: nameOf(p.filed.clientId) };
+      return p;
+    };
+    res.json({
+      faxes: inboundFax.openQueue(rows).map(withNames),
+      recent: closed.map(withNames),
+      setup: await inboundFaxSetup(),
+      interpretations: clinicalResults.INTERPRETATIONS,
+      canConnect: req.user.role === config.ROLES.ADMIN
+    });
+  } catch (error) {
+    console.error('Inbound fax list error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Open a fax. Through the app, never a Drive link, so every read is audited.
+app.get('/api/clinical/inbound-faxes/:faxId/document', authenticateToken, requireFaxDesk, async (req, res) => {
+  try {
+    const row = await loadInboundFax(req.params.faxId, res);
+    if (!row) return;
+    if (!row.storage) return res.status(409).json({ error: 'This fax has not been stored yet. Use Fetch from RingRx.', code: 'INBOUND_FAX_NOT_STORED' });
+    let buf;
+    try { buf = await googledrive.downloadFileBuffer(row.storage.storageRef); } catch (e) {
+      return res.status(502).json({ error: `The fax could not be read from storage (${String(e.message).slice(0, 140)}).`, code: 'INBOUND_FAX_STORAGE_UNAVAILABLE' });
+    }
+    await logActivity(req.user.id, req.user.name || req.user.email, 'inbound_fax_opened', 'inbound_fax', row.id, { status: row.status });
+    res.setHeader('Content-Type', row.storage.mimeType || 'application/pdf');
+    res.setHeader('Content-Disposition', contentDisposition('inline', row.fileName || 'fax.pdf'));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(buf);
+  } catch (error) {
+    console.error('Inbound fax open error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// The backstop: the fax is still in the RingRx mailbox even when the app could
+// not store it, so it can be pulled again by its RingRx id.
+app.post('/api/clinical/inbound-faxes/:faxId/fetch', authenticateToken, requireFaxDesk, async (req, res) => {
+  try {
+    const row = await loadInboundFax(req.params.faxId, res);
+    if (!row) return;
+    if (!inboundFax.isOpen(row)) return res.status(409).json({ error: 'This fax is already closed.', code: 'INBOUND_FAX_CLOSED' });
+    if (!row.ringrxId) return res.status(409).json({ error: 'RingRx did not send an id with this fax, so it cannot be fetched again.', code: 'INBOUND_FAX_NO_RINGRX_ID' });
+    if (!ringrx.status().configured) return res.status(503).json({ error: ringrx.status().reason, code: 'RINGRX_NOT_CONFIGURED' });
+    let bytes;
+    try { bytes = await ringrx.getFaxPdf(row.ringrxId); } catch (e) {
+      return res.status(502).json({ error: e.message, code: e.code || 'RINGRX_FETCH_FAILED' });
+    }
+    const out = await storeInboundFax(row.id, bytes, req.user.name || req.user.email);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'inbound_fax_fetched', 'inbound_fax', row.id, { stored: out.stored });
+    if (!out.stored) return res.status(502).json({ error: 'The fax came back from RingRx but could not be stored. Try again shortly.', code: 'INBOUND_FAX_STORAGE_UNAVAILABLE' });
+    res.json({ message: 'Fax fetched from RingRx and stored.', suggested: !!out.suggestion });
+  } catch (error) {
+    console.error('Inbound fax fetch error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// File a fax to a patient, and to an order when a reference or requisition #
+// matches. It goes through receiveClinicalResult, so the chart filing, the
+// inbox row, the patient release rule and the notices are the same as for any
+// other result; the fax closes only once that filing has happened.
+const inboundFaxFiling = new Set();
+app.post('/api/clinical/inbound-faxes/:faxId/file', authenticateToken, requireFaxDesk, async (req, res) => {
+  const faxId = req.params.faxId;
+  if (inboundFaxFiling.has(faxId)) return res.status(409).json({ error: 'Someone is filing this fax right now.', code: 'INBOUND_FAX_BUSY' });
+  inboundFaxFiling.add(faxId);
+  try {
+    const row = await loadInboundFax(faxId, res);
+    if (!row) return;
+    if (!inboundFax.isOpen(row)) return res.status(409).json({ error: `This fax is already ${inboundFax.STATUS_LABELS[row.status].toLowerCase()}.`, code: 'INBOUND_FAX_CLOSED' });
+    if (!row.storage) return res.status(409).json({ error: 'This fax has not been stored yet. Use Fetch from RingRx first.', code: 'INBOUND_FAX_NOT_STORED' });
+    const body = req.body || {};
+    const clientId = body.clientId ? String(body.clientId) : '';
+    if (!clientId) return res.status(400).json({ error: 'Choose the patient this fax is about.', code: 'INBOUND_FAX_PATIENT_REQUIRED' });
+    if (await refuseOutsideCareTeam(req, res, clientId)) return;
+    const { client, wrongLine } = await loadClinicalClient(clientId);
+    if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'That client is not on a clinical service line, so a result cannot be filed to their chart.' : 'Patient not found', code: wrongLine ? 'CLIENT_NOT_CLINICAL' : 'CLIENT_NOT_FOUND' });
+    const match = await resolveInboundOrder(client, body);
+    if (match.refusal) return res.status(match.refusal.status).json(match.refusal.body);
+    let bytes;
+    try { bytes = await googledrive.downloadFileBuffer(row.storage.storageRef); } catch (e) {
+      return res.status(502).json({ error: `The fax could not be read from storage (${String(e.message).slice(0, 140)}).`, code: 'INBOUND_FAX_STORAGE_UNAVAILABLE' });
+    }
+    // The fax stands in for an uploaded file. Everything else on the request
+    // (who is filing, their session) is the real request's.
+    const fileReq = Object.create(req);
+    fileReq.file = { buffer: bytes, originalname: row.fileName || 'fax.pdf' };
+    fileReq.body = body;
+    await receiveClinicalResult(fileReq, res, match.found, {
+      inboundFaxId: row.id,
+      afterFiled: async (result) => {
+        const actor = { id: req.user.id, name: req.user.name || req.user.email };
+        await updateInboundFax(row.id, r => inboundFax.applyFiled(r, {
+          resultId: result.id, clientId: client.id, orderId: result.orderId || null, at: new Date().toISOString(), actor
+        }));
+        await logActivity(req.user.id, actor.name, 'inbound_fax_filed', 'client', client.id, { faxId: row.id, resultId: result.id, orderId: result.orderId || null });
+      }
+    });
+  } catch (error) {
+    console.error('Inbound fax file error:', error);
+    if (!res.headersSent) res.status(500).json({ error: 'Server error' });
+  } finally {
+    inboundFaxFiling.delete(faxId);
+  }
+});
+
+app.post('/api/clinical/inbound-faxes/:faxId/dismiss', authenticateToken, requireFaxDesk, async (req, res) => {
+  try {
+    const actor = { id: req.user.id, name: req.user.name || req.user.email };
+    const out = await updateInboundFax(req.params.faxId, r => inboundFax.applyDismissed(r, { reason: (req.body || {}).reason, at: new Date().toISOString(), actor }));
+    if (out.missing) return res.status(404).json({ error: 'That fax is not in the queue.', code: 'INBOUND_FAX_NOT_FOUND' });
+    if (out.error) return res.status(out.status || 400).json({ error: out.error, code: out.code });
+    // The reason is staff free text about a document that may name a patient;
+    // the audit row records that it was dismissed, not why.
+    await logActivity(req.user.id, actor.name, 'inbound_fax_dismissed', 'inbound_fax', req.params.faxId, {});
+    res.json({ message: 'Fax dismissed.', fax: inboundFax.publicFax(out.row) });
+  } catch (error) {
+    console.error('Inbound fax dismiss error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Connect RingRx to the webhook: create (or refresh) the fax callback and bind
+// it to the fax line. Admin only, because it changes the RingRx account. The
+// webhook secret goes to RingRx from the server and is never returned.
+app.post('/api/clinical/inbound-faxes/connect', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const setup = await inboundFaxSetup();
+    if (!setup.webhook.configured) return res.status(503).json({ error: setup.webhook.reason, code: 'RINGRX_WEBHOOK_NOT_CONFIGURED' });
+    if (!setup.api.configured) return res.status(503).json({ error: setup.api.reason, code: 'RINGRX_NOT_CONFIGURED' });
+    let out;
+    try {
+      out = await ringrx.connectInboundFax({
+        url: setup.callbackUrl, username: inboundFax.BASIC_USERNAME,
+        password: String(process.env.RINGRX_WEBHOOK_SECRET || '').trim()
+      });
+    } catch (e) {
+      return res.status(502).json({ error: e.message, code: e.code || 'RINGRX_SETUP_FAILED' });
+    }
+    await logActivity(req.user.id, req.user.name || req.user.email, 'inbound_fax_connected', 'ringrx', out.callbackId, {
+      created: out.created, bound: out.bound.length, skipped: out.skipped.length
+    });
+    const said = out.bound.length
+      ? `Inbound fax is connected on ${out.bound.map(b => b.name).join(', ')}.`
+      : 'The callback is saved, but no fax line was bound to it.';
+    const skipped = out.skipped.length ? ` Left alone: ${out.skipped.map(s => `${s.name} (${s.reason})`).join(', ')}.` : '';
+    res.json({ message: said + skipped, ...out });
+  } catch (error) {
+    console.error('Inbound fax connect error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });

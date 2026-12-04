@@ -423,7 +423,8 @@ test('C4: a document with no order attaches to the PATIENT and lands in the same
 });
 
 test('C4: the GFC-ORD reference is matched FIRST, and a wrong-patient reference is REFUSED', () => {
-  assert.match(SERVER_CODE, /const ref = orderReq\.parseOrderReference\(\(req\.body \|\| \{\}\)\.orderReference\);/);
+  assert.match(SERVER_CODE, /const ref = orderReq\.parseOrderReference\(body\.orderReference\);/);
+  assert.match(SERVER_CODE, /resolveInboundOrder\(client, req\.body \|\| \{\}\)/, 'the upload route matches through the shared helper');
   // Matching another patient's order would put one patient's result on another's
   // order — the cross-client failure this repo has already paid for once.
   assert.match(SERVER_CODE, /code: 'ORDER_REFERENCE_WRONG_PATIENT'/);
