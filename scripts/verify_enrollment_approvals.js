@@ -36,6 +36,17 @@ Module._resolveFilename = function (r, ...rest) {
 };
 require.cache['__memdb__'] = { id: '__memdb__', filename: '__memdb__', loaded: true, exports: MemDb };
 
+// A paper consent is recorded from its scan, so the scan must be stored.
+// Stub Drive with an in-memory folder so the probe runs without Google.
+const DRIVE = new Map();
+const gdrive = require(path.join(__dirname, '..', 'googledrive.js'));
+gdrive.uploadClientDocumentFile = async (clientName, fileName, buf, mime) => {
+  const id = `drv_${DRIVE.size + 1}`;
+  DRIVE.set(id, { buf, mime, fileName });
+  return { fileId: id, webViewLink: `https://drive.test/${id}`, webContentLink: null };
+};
+gdrive.downloadFileBuffer = async (id) => { const f = DRIVE.get(id); if (!f) throw new Error('not found'); return f.buf; };
+
 const config = require(path.join(__dirname, '..', 'config.js'));
 const BASE = `http://127.0.0.1:${process.env.PORT}`;
 const PW = 'Probe12345!';

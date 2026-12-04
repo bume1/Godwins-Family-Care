@@ -121,7 +121,7 @@ const attest = (euuid, signedAt, codes) => ({
 
 (async () => {
   const hash = await bcrypt.hash(PW, 4);
-  STORE.set('users', [PATIENT, BARE, LAPSED, FNP, FNP2, RN, VIEW, COORD].map(u => ({ ...u, password: hash })));
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([PATIENT, BARE, LAPSED, FNP, FNP2, RN, VIEW, COORD].map(u => ({ ...u, password: hash }))));
   STORE.set('gfc_payer_credentialing', { billing_npi_used: '1234567893', billing_provider_name: 'GFC' });
   STORE.set('encounter_billing', [
     billing('enc-draft', '2026-11-05', ['I10']),

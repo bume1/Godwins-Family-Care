@@ -137,7 +137,7 @@ const login = async (email, password) => {
   });
   ok('an unopenable file is reported as that', junk.source === 'none' && /could not be opened/i.test(junk.notice), junk.notice);
 
-  const noTemplate = await tpl.readDocument({ bytes, kind: 'physicianOrder', mimeType: 'application/pdf' });
+  const noTemplate = await tpl.readDocument({ bytes, kind: 'otherDocument', mimeType: 'application/pdf' });
   ok('a kind with no template declared says so rather than returning nothing silently',
     noTemplate.source === 'none' && /template/i.test(String(noTemplate.notice)), noTemplate.notice);
 
@@ -190,6 +190,9 @@ const login = async (email, password) => {
     name: 'Reading Case Manager (TEST DATA)', role: 'caseManager', clinicalRole: 'readOnly',
     sendWelcomeEmail: false
   });
+  // Since PR #375 a clinician reaches only the patients whose care team
+  // names them: put the probe's staff on the probe patient's team.
+  await require('./lib/probeCareTeams').assignOverHttp(call, admin);
   const cTok = await login(`docread.clin.${stamp}@example.test`, 'Probe12345!');
   const rTok = await login(`docread.cm.${stamp}@example.test`, 'Probe12345!');
   ok('the probe clinician and case manager exist', !!cTok && !!rTok);

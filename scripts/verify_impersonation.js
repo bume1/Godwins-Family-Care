@@ -44,6 +44,9 @@ const api = async (method, p, { token, body } = {}) => {
   const server = await bootServer({ NODE_ENV: 'development', DATA_STORE: 'memory', MFA_ENFORCE: 'true', OPENEMR_BASE_URL: 'https://emr.example.test', OPENEMR_CLIENT_ID: 'probe', OPENEMR_CLIENT_SECRET: 'probe', OPENEMR_REDIRECT_URI: 'https://app.example.test/oauth/callback', EMR_TOKEN_ENCRYPTION_KEY: require('crypto').randomBytes(32).toString('hex') });
   ok(server.started, 'server boots', server.out().slice(-400));
   if (!server.started) process.exit(1);
+  // A fresh in-memory store seeds the admin just after the port opens; wait
+  // until a login is answered as a login, not a boot-time server error.
+  for (let i = 0; i < 40; i++) { const t = await api('POST', '/api/auth/login', { body: { email: 'nobody@probe.test', password: 'x' } }); if (t.status !== 500) break; await sleep(250); }
   try {
     // Admins sign in with MFA (an enrolment on first login). Each admin signs
     // in exactly once, so the TOTP replay guard never refuses a probe login.
@@ -51,7 +54,7 @@ const api = async (method, p, { token, body } = {}) => {
     const signIn = async (email, password) => {
       const l = await api('POST', '/api/auth/login', { body: { email, password } });
       if (l.data && l.data.token) return l.data.token;
-      if (l.data && l.data.secret) secrets[email] = l.data.secret;
+      if (l.data && (l.data.secret || l.data.otpauthUri)) secrets[email] = l.data.secret || new URL(l.data.otpauthUri).searchParams.get('secret');
       const v = await api('POST', '/api/auth/mfa/verify', { body: { challenge: l.data.challenge, code: mfa.totp(secrets[email]) } });
       return v.data && v.data.token;
     };
@@ -93,7 +96,7 @@ const api = async (method, p, { token, body } = {}) => {
 
     console.log('\n== Client ==');
     const s2 = await api('POST', `/api/admin/impersonate/${client.id}`, { token: adminToken });
-    ok(s2.status === 200 && s2.data.destination === '/portal', 'View as client → lands on /portal', s2.data);
+    ok(s2.status === 200 && /^\/portal(\/|$)/.test(s2.data.destination || ''), 'View as client → lands on their portal', s2.data);
     const me = await api('GET', '/api/gfc/me', { token: s2.data.token });
     ok(me.status === 200 && me.data.role === 'client' && me.data.name === 'Clara Client', 'the portal reads as the client', me.data && { role: me.data.role, name: me.data.name });
     const consent = await api('POST', '/api/gfc/consents', { token: s2.data.token, body: { type: 'npp' } });
@@ -104,7 +107,7 @@ const api = async (method, p, { token, body } = {}) => {
 
     console.log('\n== Clinician ==');
     const s3 = await api('POST', `/api/admin/impersonate/${clinician.id}`, { token: adminToken });
-    ok(s3.status === 200 && s3.data.destination === '/clinical', 'View as clinician → lands on /clinical', s3.data);
+    ok(s3.status === 200 && s3.data.destination === '/login', 'View as clinician → lands on the Portal Hub, as their own sign-in does', s3.data);
     const t3 = s3.data.token;
     const pts = await api('GET', '/api/clinical/patients', { token: t3 });
     ok(pts.status === 200, 'the clinician patient list reads as them');
@@ -128,7 +131,7 @@ const api = async (method, p, { token, body } = {}) => {
     ok(!!a2, 'second admin signs in');
     const s5 = await api('POST', `/api/admin/impersonate/${caregiver.id}`, { token: a2 });
     ok(s5.status === 200, 'second admin starts "View as"');
-    const demote = await api('PUT', `/api/users/${admin2.id}`, { token: adminToken, body: { ...admin2, role: 'caseManager' } });
+    const demote = await api('PUT', `/api/users/${admin2.id}`, { token: adminToken, body: { ...admin2, accountType: 'coordinator' } });
     ok(demote.status === 200, 'first admin demotes the second', demote.data);
     const afterDemote = await api('GET', '/api/auth/heartbeat', { token: s5.data.token });
     ok(afterDemote.status === 403 && afterDemote.data.code === 'AUTH_REVOKED', 'the demoted admin\'s "View as" ends on the next request', afterDemote.data);

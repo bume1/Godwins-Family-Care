@@ -210,7 +210,7 @@ const HP_NOTE = {
 
 (async () => {
   const hash = await bcrypt.hash(PW, 4);
-  STORE.set('users', [PATIENT, OTHER, BILLPATIENT, PHONEPATIENT, RN, FNP, LCSW, LMSW, CM, VIEW, MGR, COORD].map(u => ({ ...u, password: hash })));
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([PATIENT, OTHER, BILLPATIENT, PHONEPATIENT, RN, FNP, LCSW, LMSW, CM, VIEW, MGR, COORD].map(u => ({ ...u, password: hash }))));
   STORE.set('gfc_payer_credentialing', { billing_npi_used: '1234567893', billing_provider_name: 'GFC' });
   const fresh = new Date().toISOString();
   STORE.set('gfc_ncci_source_version', { ptp: { quarter: '2026Q4', loadedAt: fresh }, mue: { quarter: '2026Q4', loadedAt: fresh } });
@@ -856,7 +856,11 @@ const HP_NOTE = {
     r = await call('POST', `${PH}/encounters/${cn}/co-signatures`, tok.coord, {});
     check('the coordinator cannot co-sign', r.status === 403, r.body);
     r = await call('POST', `${PH}/encounters/${cn}/prescriptions`, tok.coord, { drug: 'x' });
-    check('the coordinator cannot prescribe', r.status === 403, r.body);
+    // A coordinator may enter a REQUEST for the iPrescribe licence holder to
+    // send (PR #395), never a prescription of their own. With no licence
+    // holder set there is nobody to send it, so nothing is saved.
+    check('the coordinator cannot prescribe on their own', r.status !== 200 && ['RX_NO_LICENSE_HOLDER', 'RX_NOT_PERMITTED'].includes(r.body && r.body.code) &&
+      !rows('prescriptions').some(x => x && x.enteredBy && String(x.enteredBy.id) === String(COORD.id)), r.body);
     r = await call('PUT', `${PH}/encounters/${cn}/note`, tok.fnp, { note: { ...record(cn).note, assessment: 'Stable; BP at goal' }, baseVersion: 2 });
     check('the clinician picks up the coordinator\'s draft', r.status === 200 && record(cn).noteVersion === 3, r.body);
     r = await call('PUT', `${PH}/encounters/${cn}/coding`, tok.fnp, { diagnoses: [{ code: 'I10', description: 'Essential hypertension' }], services: [] });

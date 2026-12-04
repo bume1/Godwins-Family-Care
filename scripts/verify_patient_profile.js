@@ -84,7 +84,7 @@ const ADMIN = { id: 'admin_prof_1', role: config.ROLES.ADMIN, email: 'admin-prof
 const RN = { id: 'rn_prof_1', role: 'user', hasClinicalAccess: true, clinicalRole: 'rn', clinicalRoleConfirmed: true, email: 'rn-prof@example.test', name: 'Prof Nurse' };
 
 (async () => {
-  STORE.set('users', [CLIENT, POA, COUSIN, OTHER, ADMIN, RN]);
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([CLIENT, POA, COUSIN, OTHER, ADMIN, RN]));
   require(path.join(__dirname, '..', 'server.js'));
   await new Promise(r => setTimeout(r, 2500));
   const ct = tok(CLIENT), pt = tok(POA), ft = tok(COUSIN), at = tok(ADMIN), rt = tok(RN);

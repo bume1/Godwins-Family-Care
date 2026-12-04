@@ -75,7 +75,23 @@ const check = (name, cond, detail) => {
   if (cond) { pass++; console.log(`  ✅ ${name}`); }
   else { fail++; console.log(`  ❌ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
-const tok = (u) => jwt.sign({ id: u.id, email: u.email, name: u.name, role: u.role }, process.env.JWT_SECRET, { expiresIn: '1h' });
+// Session 5.3: a JWT points at a server-side session row, so seed one per
+// user in the shape sessionStore.js writes and sign its id into the token.
+const SESSIONS = new Map();
+const tok = (u) => {
+  let sid = SESSIONS.get(u.id);
+  if (!sid) {
+    sid = `sess_${u.id}`;
+    const at = new Date().toISOString();
+    STORE.set(`auth_session:${sid}`, {
+      id: sid, userId: u.id, role: u.role, createdAt: at, lastSeenAt: at,
+      absoluteExpiresAt: null, revokedAt: null, revokedReason: null,
+      ipHash: null, userAgent: null, mfaVerified: true, surface: null
+    });
+    SESSIONS.set(u.id, sid);
+  }
+  return jwt.sign({ id: u.id, email: u.email, name: u.name, role: u.role, sid }, process.env.JWT_SECRET, { expiresIn: '1h' });
+};
 const call = async (method, url, token, body) => {
   const res = await fetch(`${BASE}${url}`, {
     method,
@@ -103,7 +119,7 @@ const UNLINKED  = mkClient({ id: 'c_unlinked', email: 'unlinked@test', name: 'No
 const STAFF = { id: 'staff_1', role: config.ROLES.ADMIN, email: 'staff@test', name: 'Verification Staff' };
 
 (async () => {
-  STORE.set('users', [HOME_ONLY, TOGGLED, UNLINKED, STAFF]);
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([HOME_ONLY, TOGGLED, UNLINKED, STAFF]));
   STORE.set('care_plan_versions', [HOME_ONLY, TOGGLED, UNLINKED].map(c => ({
     id: `v_${c.id}`, client_id: c.id, version: 1, plan: PLAN,
     rnSignature: { name: 'Bethel Godwins RN', at: '2026-09-02T10:00:00.000Z' }, createdAt: '2026-09-02T10:00:00.000Z'
