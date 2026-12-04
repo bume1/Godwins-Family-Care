@@ -481,9 +481,75 @@ async function removeVisit(db, eid) {
   }
 }
 
+// ---- Screening calls for job applicants (owner, 2026-12-03) -------------
+// One event per application, on the recruiting calendar
+// (GOOGLE_RECRUITING_CALENDAR_ID, else the provider invite calendar, else the
+// sending account's own), with the GFC screener and the applicant as guests.
+// A video screen asks Google for a Meet link on the same event. An applicant
+// is a member of the public, so the event carries their name and nothing
+// from the application.
+const SCREENING_COLLECTION = 'google_calendar_screenings';
+function buildScreening({ applicantName, roleLabel, date, startTime, durationMinutes, method, phone }) {
+  const start = hhmm(startTime);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || !start) return null;
+  const end = addMinutes(start, durationMinutes || 20);
+  const how = method === 'video' ? 'Video call (Google Meet link on this invite)' : `Phone call. GFC calls ${phone || 'the number on the application'}.`;
+  return {
+    summary: `GFC screening call · ${applicantName || 'Applicant'}`,
+    description: [`Screening call for the ${roleLabel || 'caregiver'} role at Godwins Family Care.`, how,
+      'To reschedule, reply to this invite or call (404) 913-6705.'].join('\n'),
+    start: { dateTime: `${date}T${start}:00`, timeZone: TIME_ZONE },
+    end: { dateTime: `${date}T${end}:00`, timeZone: TIME_ZONE },
+    guestsCanModify: false, guestsCanInviteOthers: false, guestsCanSeeOtherGuests: true,
+    ...(method === 'video' ? { conferenceData: { createRequest: { requestId: `gfc-screen-${date}-${start.replace(':', '')}-${Math.random().toString(36).slice(2, 8)}`, conferenceSolutionKey: { type: 'hangoutsMeet' } } } } : {})
+  };
+}
+async function upsertScreening(db, applicationId, screening) {
+  const status = calendarStatus();
+  if (!status.configured && !_clientOverride) return { invited: false, reason: 'not_configured' };
+  const attendees = inviteEmails({ providerEmail: screening.interviewerEmail, attendeeEmails: [screening.applicantEmail] });
+  if (!attendees.length) return { invited: false, reason: 'no_guests' };
+  try {
+    const body = buildScreening(screening);
+    if (!body) return { invited: false, reason: 'bad_time' };
+    body.attendees = attendees.map(email => ({ email }));
+    body.extendedProperties = { private: { gfcApplicationId: String(applicationId) } };
+    const calendarId = String(process.env.GOOGLE_RECRUITING_CALENDAR_ID || '').trim() || status.inviteCalendarId || 'primary';
+    const cal = getClient();
+    const rows = (await db.get(SCREENING_COLLECTION)) || [];
+    const prior = rows.find(r => r.applicationId === String(applicationId));
+    const opts = { calendarId, requestBody: body, sendUpdates: 'all', conferenceDataVersion: 1 };
+    const r = prior ? await cal.events.patch({ ...opts, eventId: prior.eventId }) : await cal.events.insert(opts);
+    const data = (r && r.data) || {};
+    const eventId = data.id || (prior && prior.eventId);
+    if (!eventId) return { invited: false, reason: 'no_event_id' };
+    await db.set(SCREENING_COLLECTION, [...rows.filter(x => x.applicationId !== String(applicationId)), { applicationId: String(applicationId), eventId, calendarId, at: new Date().toISOString() }]);
+    return { invited: true, eventId, meetLink: data.hangoutLink || null };
+  } catch (e) {
+    console.error('[CALENDAR] screening invite failed (non-fatal):', e.message);
+    return { invited: false, reason: e.message };
+  }
+}
+async function removeScreening(db, applicationId) {
+  const status = calendarStatus();
+  if (!status.configured && !_clientOverride) return { removed: false, reason: 'not_configured' };
+  try {
+    const rows = (await db.get(SCREENING_COLLECTION)) || [];
+    const prior = rows.find(r => r.applicationId === String(applicationId));
+    if (!prior) return { removed: false, reason: 'no_event' };
+    await getClient().events.delete({ calendarId: prior.calendarId, eventId: prior.eventId, sendUpdates: 'all' });
+    await db.set(SCREENING_COLLECTION, rows.filter(r => r.applicationId !== String(applicationId)));
+    return { removed: true };
+  } catch (e) {
+    console.error('[CALENDAR] screening removal failed (non-fatal):', e.message);
+    return { removed: false, reason: e.message };
+  }
+}
+
 module.exports = {
   calendarStatus, buildEvent, buildInvite, buildExamEvent, addMinutes, isEmail, inviteEmails,
   upsertVisit, removeVisit, upsertInvite, removeInvite, upsertExam, removeExam,
+  buildScreening, upsertScreening, removeScreening, SCREENING_COLLECTION,
   listExternalEvents, externalRow, isAppWritten,
   setClientForTests, COLLECTION, INVITE_COLLECTION, EXAM_COLLECTION, CALENDAR_SCOPE
 };

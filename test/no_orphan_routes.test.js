@@ -45,6 +45,8 @@ const NOT_UI_CALLED = [
   // --- Called by the public website, which lives in website/pages, not public/ -
   { method: 'POST', path: '/api/website/contact', reason: 'The contact page of the public website posts here; that page is served from website/pages.', evidence: 'website/pages/contact.html' },
   { method: 'POST', path: '/api/website/feedback', reason: 'The feedback page of the public website posts here; that page is served from website/pages.', evidence: 'website/pages/feedback.html' },
+  { method: 'GET', path: '/api/website/apply/options', reason: 'The job application page of the public website reads its lists here; that page is served from website/pages.', evidence: 'website/pages/careers__apply.html' },
+  { method: 'POST', path: '/api/website/apply', reason: 'The job application page of the public website posts here; that page is served from website/pages.', evidence: 'website/pages/careers__apply.html' },
 
   // --- Clicked from an email, so the URL is built in the mail, not a page -
   { method: 'GET', path: '/api/unsubscribe', reason: 'Clicked from an email; the URL is built in emailTemplates.js.', evidence: 'emailTemplates.js' },

@@ -1,0 +1,286 @@
+// End-to-end check + SOP screenshots: caregiver applications from the website
+// into the Recruiting queue, and the office working them (owner, 2026-12-03).
+// Boots the REAL app on an in-memory store with made-up people. TEST DATA
+// ONLY. Google Drive, Calendar, Sheets and email are replaced with in-memory
+// fakes that record what they were asked to do, so the run can check them.
+// Run: node scripts/demo/sop_recruiting.js <outDir>
+const fs = require('fs'); const path = require('path'); const assert = require('assert');
+const OUT = process.argv[2] || path.join(__dirname, 'out-recruiting');
+fs.mkdirSync(OUT, { recursive: true });
+
+// ---- fakes, installed before the server loads ---------------------------
+// demo_env first: it sets the environment the app's modules read on load.
+const env = require('./demo_env');
+const sent = []; const files = new Map(); const sheetCalls = []; const calEvents = [];
+const email = require('../../email');
+email.sendEmail = async (to, subject, body, opts) => { sent.push({ to, subject, body }); return { success: true, transport: 'fake' }; };
+const drive = require('../../googledrive');
+drive.uploadJobApplicationFile = async (folder, name, buf, mime) => { const id = 'file-' + (files.size + 1); files.set(id, { folder, name, buf, mime }); return { fileId: id, fileName: name }; };
+drive.downloadFileBuffer = async (id) => { const f = files.get(id); if (!f) throw new Error('missing'); return f.buf; };
+const sheetRows = [['Name', 'Start Readiness', 'Credentials', 'Role / Track', 'Email', 'Phone', 'Location', 'Source', 'Status / Disposition', 'Notes', 'Resume / application', 'Stage', 'Next step', 'Next step date', 'Owner']];
+drive.getSheetsClient = async () => ({ spreadsheets: { values: {
+  get: async () => ({ data: { values: sheetRows } }),
+  append: async (o) => { sheetCalls.push(['append', o.requestBody.values[0]]); sheetRows.push(o.requestBody.values[0].slice()); return {}; },
+  update: async (o) => { sheetCalls.push(['update', o.range, o.requestBody.values[0]]); const m = o.range.match(/!([A-Z])(\d+)/); const r = sheetRows[+m[2] - 1]; const start = m[1].charCodeAt(0) - 65; o.requestBody.values[0].forEach((v, i) => { r[start + i] = v; }); return {}; }
+} } });
+const cal = require('../../googleCalendar');
+cal.setClientForTests({ events: {
+  insert: async (o) => { calEvents.push(['insert', o.requestBody]); return { data: { id: 'evt-' + calEvents.length, hangoutLink: o.requestBody.conferenceData ? 'https://meet.google.com/abc-defg-hij' : undefined } }; },
+  patch: async (o) => { calEvents.push(['patch', o.eventId, o.requestBody]); return { data: { id: o.eventId, hangoutLink: o.requestBody.conferenceData ? 'https://meet.google.com/abc-defg-hij' : undefined } }; },
+  delete: async (o) => { calEvents.push(['delete', o.eventId]); return {}; }
+} });
+
+const plus = (n) => { const d = new Date(Date.now() + n * 86400000); return d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); };
+// A minimal real PDF, so the byte check passes.
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj 4 0 obj<</Length 88>>stream\nBT /F1 18 Tf 72 720 Td (Jordan Ellis - Resume) Tj 0 -28 Td /F1 12 Tf (CNA, 4 years home care) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
+const RESUME = path.join(OUT, 'test-resume.pdf'); fs.writeFileSync(RESUME, PDF);
+
+
+// The app's pages load React, Babel, Tailwind and icons from CDNs; serve them
+// from local npm copies (CDN_PKGS) so the browser never reaches the internet.
+const PK = path.join(process.env.CDN_PKGS || '/tmp/cdnpkgs', 'node_modules');
+const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
+function localFor(url) {
+  const u = new URL(url);
+  const map = [
+    [/react-dom@18[^/]*\/umd\/(.*)$/, m => path.join(PK, 'react-dom/umd', m[1])],
+    [/react@18[^/]*\/umd\/(.*)$/, m => path.join(PK, 'react/umd', m[1])],
+    [/@babel\/standalone@7[^/]*\/(.*)$/, m => path.join(PK, '@babel/standalone', m[1])],
+    [/@tabler\/icons-webfont@[^/]+\/(.*)$/, m => path.join(PK, '@tabler/icons-webfont', m[1])]
+  ];
+  if (u.host === 'cdn.tailwindcss.com') return fs.existsSync(path.join(PK, 'tw3/tailwindcss.js')) ? path.join(PK, 'tw3/tailwindcss.js') : path.join(PK, '@tailwindcss/browser/dist/index.global.js');
+  const bare = url.split('?')[0];
+  for (const [re, f] of map) { const m = bare.match(re); if (m) return f(m); }
+  return null;
+}
+
+let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; console.log('  ok', label); };
+
+(async () => {
+  const { call, login, BASE, STORE } = await env.boot();
+  const a = await login('admin@godwinsfamilycarellc.com', 'gfcforever2026');
+  for (const [name, em, accountType] of [['Riley Brooks', 'riley.brooks@example.com', 'coordinator'], ['Tasha Reed', 'tasha.reed@example.com', 'caregiver']]) {
+    const r = await call('POST', '/api/users', a.token, { name, email: em, password: 'DemoPass!2026', accountType, sendWelcomeEmail: false, ...(accountType === 'caregiver' ? { licenseLevel: 'cna' } : {}) });
+    if (r.status >= 300) throw new Error(`${em}: ${JSON.stringify(r.body)}`);
+  }
+  env.settleUsers();
+  const us = STORE.get('users'); for (const u of us) u.welcomeDone = true; STORE.set('users', us);
+
+  // ---- API checks first: the rules hold over real HTTP -------------------
+  console.log('API');
+  const opt = await call('GET', '/api/website/apply/options');
+  ok(opt.status === 200 && opt.body.roles.length === 2, 'options are public and list the two caregiver roles');
+  const bad = await call('POST', '/api/website/apply', null, { role: 'caregiver', firstName: 'A' });
+  ok(bad.status === 400 && bad.body.code === 'APPLY_INCOMPLETE', 'an incomplete application is refused with what is missing');
+  const closed = await call('POST', '/api/website/apply', null, { role: 'nurse_practitioner' });
+  ok(closed.status === 400 && closed.body.code === 'APPLY_ROLE_CLOSED', 'a role not open in the app is refused');
+  const cg = await login('tasha.reed@example.com', 'DemoPass!2026');
+  const denied = await call('GET', '/api/recruiting/applications', cg.token);
+  ok(denied.status === 403 && denied.body.code === 'RECRUITING_ONLY', 'a caregiver cannot open the queue');
+  const nobody = await call('GET', '/api/recruiting/applications');
+  ok(nobody.status === 401 || nobody.status === 403, 'the queue needs a sign-in');
+
+  // A second applicant straight over the API (no resume), used for the close path.
+  const base = { firstName: 'Morgan', lastName: 'Lee', email: 'morgan.lee@example.com', cell: '(404) 555-0142', streetAddress: '12 Test Lane', city: 'Marietta', zip: '30060',
+    adult: 'Yes', workEligible: 'Yes', essentialFunctions: 'Yes', reliableTransport: 'No', crimeViolence: 'No', crimeDishonesty: 'No', crimeSexual: 'No', crimeSubstances: 'No',
+    bgConsent: true, certAck: true, sigName: 'Morgan Lee', positions: ['Certified Nursing Assistant (CNA)'], certType: 'None', role: 'caregiver', source: 'Indeed' };
+  const m = await call('POST', '/api/website/apply', null, { ...base, sigName: 'Someone Else' });
+  ok(m.status === 400 && m.body.code === 'APPLY_SIGNATURE_NAME', 'a signature that is not the applicant\'s own name is refused');
+  const m2 = await call('POST', '/api/website/apply', null, base);
+  ok(m2.status === 200 && /^APP-[A-Z0-9]{6}$/.test(m2.body.ref), 'a complete application is accepted with a reference');
+
+  // ---- the website form in a real browser --------------------------------
+  const { chromium } = require('playwright');
+  const browser = await chromium.launch();
+  const mk = async (opts) => {
+    const ctx = await browser.newContext({ deviceScaleFactor: 2, ...opts });
+    await ctx.route(/^https?:\/\/(?!localhost)/, r => {
+      const url = r.request().url();
+      if (url.includes('fonts.g')) return r.fulfill({ status: 200, body: '', contentType: 'text/css' });
+      const f = localFor(url);
+      if (!f || !fs.existsSync(f)) return r.abort();
+      r.fulfill({ status: 200, body: fs.readFileSync(f), contentType: TYPES[path.extname(f)] || 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } });
+    });
+    await ctx.addInitScript(() => { window.tailwind = window.tailwind || { config: {} }; });
+    return ctx;
+  };
+  const shot = async (pg, name, sel, opts) => { await pg.waitForTimeout(500); const el = sel ? pg.locator(sel).first() : pg; await el.screenshot({ path: path.join(OUT, `${name}.png`), ...(opts || {}) }); console.log('SHOT', name); };
+
+  console.log('WEBSITE');
+  const site = await mk({ viewport: { width: 1280, height: 900 } });
+  const sp = await site.newPage();
+  const errors = []; sp.on('pageerror', e => errors.push(e.message));
+  await sp.goto(BASE + '/site/careers/pca-experienced', { waitUntil: 'domcontentloaded' });
+  ok(await sp.locator('#gfc-apply-fab').count() === 1, 'the Apply button is on the caregiver job page');
+  ok((await sp.locator('#gfc-apply-fab').getAttribute('href')) === '/site/careers/apply?role=caregiver', 'and opens the application with the track chosen');
+  ok(await sp.locator('main a:has-text("Apply for this role")').count() >= 1, 'the restored job page has its own Apply for this role button');
+  // The sandbox has no copy of the old site's theme CSS, so the menu draws
+  // unstyled; start the picture at the page's own content.
+  await sp.evaluate(() => window.scrollTo(0, document.querySelector('main').getBoundingClientRect().top + window.scrollY));
+  // The site's photos live in the WordPress media library, which this test
+  // copy does not carry. Hide a photo that did not load rather than show a
+  // broken-image box in a training figure.
+  await sp.evaluate(() => document.querySelectorAll('img').forEach(i => { if (!i.complete || !i.naturalWidth) i.style.visibility = 'hidden'; }));
+  await shot(sp, '01-job-page-apply-button', null);
+  for (const p of ['/', '/about', '/services', '/careers', '/contact', '/careers/pca-student', '/careers/lpn', '/blog']) {
+    await sp.goto(BASE + '/site' + (p === '/' ? '' : p), { waitUntil: 'domcontentloaded' });
+    ok(await sp.locator('#gfc-apply-fab').count() === 1, `Apply button on ${p}`);
+  }
+  await sp.goto(BASE + '/site/careers/apply?role=caregiver', { waitUntil: 'domcontentloaded' });
+  ok(await sp.locator('#gfc-apply-fab').count() === 0, 'no floating button on the application itself');
+  ok(await sp.locator('#ssn, #dob, #dlNumber, #citizen').count() === 0, 'the form no longer asks for SSN digits, date of birth, licence number or citizenship');
+  await sp.waitForTimeout(800);
+  await sp.locator('#gfc-app').scrollIntoViewIfNeeded();
+  // Page 1
+  await sp.click('#btn-next');
+  ok(/Please complete/.test(await sp.textContent('#err-box')), 'Continue on an empty page says what is missing');
+  await sp.fill('#firstName', 'Jordan'); await sp.fill('#lastName', 'Ellis'); await sp.fill('#email', 'jordan.ellis@example.com');
+  await sp.fill('#cell', '(470) 555-0199'); await sp.fill('#streetAddress', '45 Sample Street'); await sp.fill('#city', 'Kennesaw'); await sp.fill('#zip', '30144');
+  await sp.check('#smsOk');
+  for (const id of ['adult', 'workEligible', 'essentialFunctions', 'reliableTransport']) await sp.selectOption('#' + id, 'Yes');
+  await sp.selectOption('#source', 'Indeed');
+  await shot(sp, '02-application-page-1', '#gfc-app');
+  await sp.click('#btn-next');
+  // Page 2
+  for (const d of ['Monday', 'Tuesday', 'Wednesday', 'Saturday']) await sp.check(`input[name=daysAvailable][value="${d}"]`);
+  await sp.fill('#hoursFrom', '07:00'); await sp.fill('#hoursTo', '19:00'); await sp.fill('#startDate', plus(14));
+  await sp.check('input[name=positions][value="Certified Nursing Assistant (CNA)"]'); await sp.check('input[name=positions][value="Personal Care Assistant (PCA)"]');
+  await sp.selectOption('#certType', 'CNA'); await sp.fill('#certNumber', 'TEST-123456'); await sp.fill('#certExpiration', plus(400));
+  await sp.fill('#otherLicenses', 'CPR (American Heart Association), dementia care training');
+  await sp.setInputFiles('#resume', RESUME);
+  const nums = await sp.$$eval('.gfc-app .section', secs => secs.filter(x => x.offsetParent).map(x => (x.querySelector('.section-num') || {}).textContent).filter(Boolean));
+  ok(nums.length > 1 && nums.every((t, i) => Number(t) === Number(nums[0]) + i), 'the visible sections are numbered with no gap: ' + nums.join(' '));
+  await shot(sp, '03-application-page-2-resume', '#gfc-app');
+  await sp.click('#btn-next');
+  // Page 3
+  const job = sp.locator('[data-job="1"]');
+  await job.locator('[data-k=title]').fill('Certified Nursing Assistant'); await job.locator('[data-k=employer]').fill('Sample Home Care Co.');
+  await job.locator('[data-k=from]').fill('03/2022'); await job.locator('[data-k=to]').fill('Present'); await job.locator('[data-k=hours]').fill('32');
+  await job.locator('[data-k=mayContact]').selectOption('Yes'); await job.locator('[data-k=duties]').fill('Bathing, transfers, meal prep, dementia care');
+  const r1 = sp.locator('[data-ref="1"]'); await r1.locator('[data-k=name]').fill('Pat Sample'); await r1.locator('[data-k=relationship]').fill('Former supervisor'); await r1.locator('[data-k=phone]').fill('(404) 555-0100');
+  await sp.click('#btn-next');
+  // Page 4
+  for (const k of ['crimeViolence', 'crimeDishonesty', 'crimeSexual', 'crimeSubstances']) await sp.selectOption('#' + k, 'No');
+  await sp.check('#bgConsent'); await sp.check('#certAck'); await sp.fill('#sigName', 'Jordan Ellis');
+  await shot(sp, '04-application-page-4-sign', '#gfc-app');
+  await sp.click('#btn-next');
+  await sp.waitForSelector('#page-success.active', { timeout: 10000 });
+  const refText = await sp.textContent('#success-ref');
+  ok(/APP-[A-Z0-9]{6}/.test(refText), 'the applicant sees a reference number');
+  await shot(sp, '05-application-received', '#gfc-app');
+  ok(!errors.length, 'no script errors on the website pages: ' + errors.join('; '));
+
+  // Phone layout of the form
+  const phone = await mk({ ...require('playwright').devices['iPhone 13'] });
+  const pp = await phone.newPage();
+  await pp.goto(BASE + '/site/careers/apply?role=caregiver_student', { waitUntil: 'domcontentloaded' });
+  await pp.waitForTimeout(800);
+  ok(await pp.locator('input[name=role][value=caregiver_student]').isChecked(), '?role=caregiver_student preselects Student Caregiver');
+  const sw = await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  ok(sw, 'the form fits a phone with no sideways scroll');
+  await pp.locator('#gfc-app').scrollIntoViewIfNeeded();
+  await shot(pp, '06-application-phone', null);
+
+  // Server side of the browser submission
+  const apps = STORE.get('job_applications');
+  const jordan = apps.find(x => x.applicant.email === 'jordan.ellis@example.com');
+  ok(jordan && jordan.resume && files.get(jordan.resume.fileId).buf.slice(0, 5).toString() === '%PDF-', 'the resume was filed in Drive with the application');
+  ok(!('ssn' in jordan.applicant) && !('dob' in jordan.applicant), 'no SSN or date of birth stored');
+  ok(sent.some(s => s.to === 'jordan.ellis@example.com' && /We have your application/.test(s.subject)), 'the applicant got a confirmation email');
+  ok(sent.some(s => s.to === 'admin@godwinsfamilycarellc.com' && /New Caregiver/.test(s.subject)), 'the office got a new-application email');
+  await new Promise(r => setTimeout(r, 500));
+  ok(sheetCalls.filter(c => c[0] === 'append').length === 2, 'both applications were added to the Recruiting Pipeline sheet');
+  ok(sheetRows.some(r => r[0] === 'Jordan Ellis' && r[11] === 'Sourced' && /App ref APP-/.test(r[9])), 'the sheet row uses the sheet\'s own Stage word');
+
+  // ---- the office ---------------------------------------------------------
+  console.log('OFFICE');
+  const office = await mk({ viewport: { width: 1440, height: 1000 } });
+  const op = await office.newPage();
+  const oerr = []; op.on('pageerror', e => oerr.push(e.message));
+  await op.goto(BASE + '/login'); await op.fill('input[autocomplete=username]', 'riley.brooks@example.com'); await op.fill('input[type=password]', 'DemoPass!2026'); await op.click('button[type=submit]'); await op.waitForTimeout(2500);
+  await op.goto(BASE + '/login?hub=1'); await op.waitForTimeout(2000);
+  ok(await op.locator('text=Recruiting').count() >= 1, 'the Recruiting tile shows on a care coordinator\'s Portal Hub');
+  // The Portal Hub's own styling comes from a CDN build the sandbox cannot
+  // reach, so the tile is checked here but not photographed.
+  await op.goto(BASE + '/recruiting'); await op.waitForTimeout(1500);
+  ok(await op.locator('.item').count() === 2, 'both applications are in the queue');
+  await shot(op, '08-queue', null, { clip: { x: 0, y: 0, width: 1440, height: 760 } });
+  await op.locator('.item', { hasText: 'Jordan Ellis' }).click(); await op.waitForTimeout(1200);
+  await shot(op, '09-application-open', '#detail');
+  // Resume opens through the authenticated fetch
+  const [popup] = await Promise.all([op.context().waitForEvent('page', { timeout: 5000 }).catch(() => null), op.click('button:has-text("Open Resume")')]);
+  ok(!!popup, 'Open Resume opens the PDF in a new tab');
+  if (popup) await popup.close();
+  // Note
+  await op.fill('textarea[placeholder^="Add a note"]', 'Strong home care background. Wants weekday days. Calling to book a screen.');
+  await op.click('button:has-text("Add Note")'); await op.waitForTimeout(1200);
+  ok(STORE.get('job_applications').find(x => x.id === jordan.id).stage === 'reviewing', 'a note on a new application moves it to Reviewing and assigns the writer');
+  // Book a video screen
+  await op.click('button:has-text("Book Screening Call")'); await op.waitForTimeout(400);
+  const sub = op.locator('.sub').first();
+  await sub.locator('input[type=date]').fill(plus(2)); await sub.locator('input[type=time]').fill('10:30');
+  await sub.locator('select').nth(1).selectOption('video');
+  await sub.locator('textarea').fill('Ask about weekend availability.');
+  await shot(op, '10-book-screening', '#detail .card >> nth=0');
+  await sub.locator('button:has-text("Book Screening Call")').click(); await op.waitForTimeout(1500);
+  const j2 = STORE.get('job_applications').find(x => x.id === jordan.id);
+  ok(j2.stage === 'screen_scheduled' && j2.screening.method === 'video', 'booking moves the stage to Screen scheduled');
+  ok(calEvents.some(e => e[0] === 'insert' && e[1].attendees.some(x => x.email === 'jordan.ellis@example.com') && e[1].attendees.some(x => x.email === 'riley.brooks@example.com') && e[1].conferenceData), 'a calendar invite with a Meet link went to the applicant and the screener');
+  ok(sent.some(s => s.to === 'jordan.ellis@example.com' && /screening call/i.test(s.subject) && /meet\.google\.com/.test(s.body)), 'the applicant was emailed the time and the Meet link');
+  await shot(op, '11-screening-booked', '#detail .card >> nth=0');
+  // Past time is refused
+  const past = await call('POST', `/api/recruiting/applications/${jordan.id}/screening`, a.token, { date: plus(-1), time: '09:00', method: 'phone', interviewerId: j2.screening.interviewerId });
+  ok(past.status === 400 && past.body.code === 'SCREEN_IN_PAST', 'a call in the past is refused');
+  // Record the outcome
+  await op.click('button:has-text("Record Call Outcome")'); await op.waitForTimeout(400);
+  const of = op.locator('.sub').first();
+  const tas = of.locator('textarea');
+  await tas.nth(0).fill('Cared for her grandmother; wants a clinically supported agency.');
+  await tas.nth(1).fill('4 years CNA in home care: bathing, Hoyer transfers, two dementia clients.');
+  await tas.nth(2).fill('Mon to Wed and Sat, 7 AM to 7 PM. Lives in Kennesaw, will drive 25 minutes.');
+  await tas.nth(3).fill('Active CNA; registry number TEST-123456 to verify.');
+  await tas.nth(4).fill('Pause, explain, offer choices, try again later, document and tell the office.');
+  await of.locator('select').nth(0).selectOption('advance'); await of.locator('select').nth(1).selectOption('4');
+  await tas.nth(6).fill('Good fit for weekday dementia clients. Move to in-person interview and skills check.');
+  await shot(op, '12-call-outcome', '#detail .card >> nth=0');
+  await of.locator('button:has-text("Save Call Notes")').click(); await op.waitForTimeout(1500);
+  const j3 = STORE.get('job_applications').find(x => x.id === jordan.id);
+  ok(j3.stage === 'interview' && j3.screening.status === 'done' && j3.screening.rating === 4, 'the outcome moves the candidate to Interview and keeps the call notes');
+  ok(await op.locator('#detail button:has-text("Book Screening Call")').count() === 0, 'after the call, booking another screen is not offered');
+  ok(/Booked Sat, Dec|booked for [A-Z][a-z]{2}, [A-Z]/.test(await op.locator('#detail').textContent()), 'the history reads the call time in words');
+  await shot(op, '13-after-call', '#detail');
+  // Close the other application as not a fit, with a polite email
+  await op.locator('.item', { hasText: 'Morgan Lee' }).click(); await op.waitForTimeout(1200);
+  ok(await op.locator('.flags li', { hasText: 'No reliable transportation' }).count() === 1, 'review flags show for the second applicant');
+  await op.click('button:has-text("Move or Close")'); await op.waitForTimeout(300);
+  const sf = op.locator('.sub').first();
+  await sf.locator('select').selectOption('not_a_fit');
+  await sf.locator('button:has-text("Save Stage")').click(); await op.waitForTimeout(800);
+  ok(/Please give a reason/.test(await sf.textContent()), 'closing without a reason is refused on screen');
+  await sf.locator('textarea').fill('No transportation; our clients are spread across Cobb and Cherokee.');
+  await sf.locator('input[type=checkbox]').check();
+  ok(!/Please give a reason/.test(await sf.textContent()), 'the refusal clears once a reason is typed');
+  await shot(op, '14-close-with-reason', '#detail .card >> nth=0');
+  await sf.locator('button:has-text("Save Stage")').click(); await op.waitForTimeout(1500);
+  const ml = STORE.get('job_applications').find(x => x.applicant.email === 'morgan.lee@example.com');
+  ok(ml.stage === 'not_a_fit' && ml.history.slice(-1)[0].reason, 'closed as Not a fit with the reason kept');
+  ok(sent.some(s => s.to === 'morgan.lee@example.com' && /Your application/.test(s.subject)), 'the polite decline went to the applicant');
+  await op.click('#tabs button[data-view=closed]'); await op.waitForTimeout(500);
+  ok(await op.locator('.item', { hasText: 'Morgan Lee' }).count() === 1, 'the closed application is under Closed');
+  await new Promise(r => setTimeout(r, 600));
+  ok(sheetRows.find(r => r[0] === 'Jordan Ellis')[11] === 'Interview', 'the sheet row followed Jordan to Interview');
+  ok(sheetRows.find(r => r[0] === 'Morgan Lee')[11] === 'Not a fit', 'and Morgan to Not a fit');
+
+  // Phone view of the queue
+  const ph2 = await mk({ ...require('playwright').devices['iPhone 13'] });
+  const qp = await ph2.newPage();
+  await qp.goto(BASE + '/login'); await qp.fill('input[autocomplete=username]', 'riley.brooks@example.com'); await qp.fill('input[type=password]', 'DemoPass!2026'); await qp.click('button[type=submit]'); await qp.waitForTimeout(2500);
+  await qp.goto(BASE + '/recruiting#' + jordan.id); await qp.waitForTimeout(2000);
+  ok(await qp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'the queue fits a phone');
+  await shot(qp, '15-phone-application', null);
+  ok(!oerr.length, 'no script errors on the Recruiting page: ' + oerr.join('; '));
+
+  await browser.close();
+  console.log(`\n${checks} checks passed`);
+  process.exit(0);
+})().catch(e => { console.error('FAILED:', e && e.stack || e); process.exit(1); });

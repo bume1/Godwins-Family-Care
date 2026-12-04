@@ -87,10 +87,13 @@ const RAW_SOURCES = Object.freeze({
     key: 'LIAISON_PLAYBOOK',
     title: 'Community Care Liaison Playbook',
     docNumber: 'GFC-CCL',
-    driveFileId: '1bwdUxRntw89l0RlKgHkCkYGqWqQb-7XS',
+    // v2.6 (2026-12-03): Marjorie Bajo is now the office
+    // contact, the GFC app replaces Gusto/Rippling for time. v2.5 was
+    // 1bwdUxRntw89l0RlKgHkCkYGqWqQb-7XS.
+    driveFileId: '1KyWDI5jLVnwh27vkOyH-ikCv-SK503zE',
     mimeType: 'application/pdf',
     folder: 'Liaison',
-    transcribedFromVersion: '2.5'
+    transcribedFromVersion: '2.6'
   }),
   // Training material sources (owner, 2026-11-10, Training Material Tracker).
   // The GFC Team Directory replaced Team Roles v2, which Drive marks

@@ -731,7 +731,7 @@ function newTaskFor(h){
 // ---------- load ----------
 function ingest(payload){
   RO={}; (payload.readonly||[]).forEach(function(p){ RO[p]=1; }); RO['Beds']=1;
-  REPS=payload.reps||REPS; FTYPES=payload.facilityTypes||FTYPES; buildRepPicker();
+  REPS=teamReps(payload.reps||REPS); FTYPES=payload.facilityTypes||FTYPES; buildRepPicker();
   HOMES = payload.rows.map(function(r,i){
     var c=r.cells||{};
     var bm=String(c['Notes']||'').match(/beds?\s*[:#]?\s*(\d{1,3})\b/i); c['Beds']= bm?bm[1]:'';
@@ -745,7 +745,7 @@ function ingestFallback(){
     'Facility Name':f.name,'Facility Type':f.type,'Address':f.address+', '+f.city+', GA '+f.zip,
     'City':f.city,'County':f.county,'Phone':f.phone,'Facility Email':f.email,'Director Name':f.director||'',
     'Website':'','Director Title':'','Director Email':'','Notes':'','Contacted':'','Contacted By':'','Date Contacted':'','Result':'','Follow-Up':'' } }; });
-  ingest({ readonly:[], rows:rows, reps:['Bianca','Jasleen','Kate'], facilityTypes:['Assisted Living','Independent Living','CCRC','Adult Day Care','Nursing Home / SNF','Personal Care Home','Other'] });
+  ingest({ readonly:[], rows:rows, reps:teamReps(['Bianca']), facilityTypes:['Assisted Living','Independent Living','CCRC','Adult Day Care','Nursing Home / SNF','Personal Care Home','Other'] });
 }
 function loadLive(){
   connGet({}).then(function(resp){
@@ -759,12 +759,17 @@ function previewMode(reason){
   b.innerHTML='Preview mode ('+esc(reason)+'). Showing a built-in copy. Edits will not save.';
   setStatus('','preview - not saving');
 }
+// The app names the sales team (everyone active with the Sales Portal), so a
+// new liaison appears here the day their account is set up and a departed one
+// drops off. Without it (the page opened outside the app) the sheet's list stands.
+function teamReps(fallback){ var t=window.GFC_SALES_TEAM; return (t&&t.length)?t.slice():(fallback||[]).slice(); }
 function buildRepPicker(){
   var s=document.getElementById('rep'); var cur=s.value; s.innerHTML='';
   var e0=document.createElement('option'); e0.value=''; e0.textContent='— pick your name —'; s.appendChild(e0);
   REPS.forEach(function(r){ var o=document.createElement('option'); o.value=r; o.textContent=r; s.appendChild(o); });
   var saved=''; try{ saved=localStorage.getItem('gfc_rep')||''; }catch(e){}
-  s.value = REPS.indexOf(cur)>=0?cur : REPS.indexOf(saved)>=0?saved : '';
+  var me=window.GFC_SALES_ME||'';
+  s.value = REPS.indexOf(cur)>=0?cur : REPS.indexOf(saved)>=0?saved : REPS.indexOf(me)>=0?me : '';
 }
 
 document.getElementById('search').addEventListener('input',applyFilters);

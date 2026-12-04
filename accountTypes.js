@@ -232,6 +232,9 @@ const MESSAGES = link('messages', 'Messages', '/messages', 'Support conversation
 const STAFF_ONBOARDING = link('onboarding', 'Staff Onboarding', '/onboarding', 'Who is onboarding, whose turn it is, credentialing and readiness');
 // Caregiver Management became Home Care Oversight (owner, 2026-11-09): only
 // what is waiting on the office, each row opening the record it belongs to.
+// Recruiting (owner, 2026-12-03): applications from the website, resumes,
+// screening calls and where each candidate stands.
+const RECRUITING = link('recruiting', 'Recruiting', '/recruiting', 'Job applications from the website: review resumes, book screening calls, track each candidate');
 const CAREGIVER_MANAGEMENT = link('caregiverManagement', 'Home Care Oversight', '/caregivers',
   'What is waiting on the office: concerns, visit logs to review, incidents, documents and clearance');
 const CAREGIVER_SCHEDULING = link('caregiverScheduling', 'Staff Scheduling', '/scheduling',
@@ -296,6 +299,7 @@ const MODULES = Object.freeze([
   { id: 'myGfc', area: 'myGfc', link: MY_GFC, locked: 'Everyone on the team has My GFC.' },
   { id: 'messages', area: 'myGfc', link: MESSAGES, locked: 'Messages follow the person\'s role.' },
   { id: 'users', area: 'people', link: link('users', 'User Management', '/admin?view=users&group=staff', 'Add and edit caregiver accounts') },
+  { id: 'recruiting', area: 'people', link: RECRUITING },
   { id: 'onboarding', area: 'people', link: STAFF_ONBOARDING },
   { id: 'caregiverManagement', area: 'people', link: CAREGIVER_MANAGEMENT },
   { id: 'caregiverScheduling', area: 'people', link: CAREGIVER_SCHEDULING },
@@ -337,6 +341,9 @@ function moduleDefault(u, id) {
     case 'ime': return office || clinician;
     // Managers, care coordinators and above (owner, 2026-12-03).
     case 'ccm': return office;
+    // The office works applications (owner, 2026-12-03); anyone else, such
+    // as a clinician who screens nurse candidates, gets it as a grant.
+    case 'recruiting': return office;
     // Admin (above), managers and the Community Care Liaison (owner,
     // 2026-11-23). A care coordinator or anyone else gets it as a grant.
     case 'sales': return type === TYPES.MANAGER || type === TYPES.LIAISON;

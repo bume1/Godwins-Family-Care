@@ -598,6 +598,24 @@ async function uploadMessageAttachmentFile(clientName, fileName, fileBuffer, mim
   return { fileId: response.data.id, fileName: response.data.name };
 }
 
+// Job applications from the website (2026-12-03): a folder per applicant
+// under the Recruiting > Applications folder when RECRUITING_APPLICATIONS_FOLDER_ID
+// names it, else under "GFC Job Applications". Private: no link sharing.
+async function uploadJobApplicationFile(applicantFolderName, fileName, fileBuffer, mimeType) {
+  const drive = await getDriveClient();
+  const { Readable } = require('stream');
+  const configured = String(process.env.RECRUITING_APPLICATIONS_FOLDER_ID || '').trim();
+  const rootFolderId = configured || await findOrCreateFolder('GFC Job Applications', null);
+  const folderId = await findOrCreateFolder(applicantFolderName || 'Applicant', rootFolderId);
+  const response = await drive.files.create({
+    resource: { name: fileName, parents: [folderId] },
+    media: { mimeType: mimeType || 'application/octet-stream', body: Readable.from([fileBuffer]) },
+    fields: 'id, name',
+    ...ALL_DRIVES
+  });
+  return { fileId: response.data.id, fileName: response.data.name };
+}
+
 // Onboarding and staff documents, filed under one top-level folder per role
 // ("GFC Clinician Documents", "GFC Registered Nurse Documents" ...) with a
 // subfolder per person. The folder names live in onboarding/staffFolders.js;
@@ -820,6 +838,7 @@ module.exports = {
   uploadMessageAttachmentFile,
   uploadCaregiverDocumentFile,
   uploadStaffDocumentFile,
+  uploadJobApplicationFile,
   getFileFingerprint,
   getLinkSharing,
   listFolderChildren,

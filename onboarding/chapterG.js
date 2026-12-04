@@ -52,13 +52,13 @@ const PHASES = Object.freeze([
 ].map((p, n) => Object.freeze(Object.assign({}, p, { number: n + 1 }))));
 
 // G.7: the Chapter F set, the employment agreement and compensation schedule,
-// the Liaison Playbook and the Training Plan. No canonical Training Plan is in
-// Drive yet, so the office files the copy for the hire.
+// the Liaison Playbook and the Training Plan (v2.0 in Drive since 2026-12-03,
+// in the same Liaison folder as the Playbook).
 const ACKNOWLEDGMENTS = require('./sources').linkAll(F.ACKNOWLEDGMENTS.concat([
-  Object.freeze({ id: 'LIAISON_PLAYBOOK', title: 'Community Care Liaison Playbook', version: '2.5',
+  Object.freeze({ id: 'LIAISON_PLAYBOOK', title: 'Community Care Liaison Playbook', version: '2.6',
     source: 'LIAISON_PLAYBOOK', ref: P('G.7'), driveFileIds: [SOURCES.LIAISON_PLAYBOOK.driveFileId] }),
-  Object.freeze({ id: 'LIAISON_TRAINING_PLAN', title: 'Community Care Liaison Training Plan', version: 'Current',
-    ref: P('G.7'), driveFileIds: [] })
+  Object.freeze({ id: 'LIAISON_TRAINING_PLAN', title: 'Community Care Liaison Training Plan', version: '2.0',
+    ref: P('G.7'), driveFileIds: ['1_lSNnFmO6M6OVEwYacFMj1XsH7uDY1c_'] })
 ]));
 
 const OWN = [

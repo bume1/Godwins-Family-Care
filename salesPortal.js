@@ -127,8 +127,38 @@ function rewrite(html, ticket, opts) {
     out = out.replace(new RegExp(`href="${was}"`, 'g'), `href="${to}"`);
   }
 
+  // The sales team, named by the app, for the map's name picker and the task
+  // board's owners (salesTeam below). Placed before the page's own scripts.
+  if (opts && Array.isArray(opts.team)) {
+    const js = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+    const me = opts.me && opts.team.includes(opts.me) ? opts.me : '';
+    const team = `<script>window.GFC_SALES_TEAM=${js(opts.team)};window.GFC_SALES_ME=${js(me)};</script>`;
+    out = /<head[^>]*>/i.test(out) ? out.replace(/<head[^>]*>/i, (m) => m + team) : team + out;
+  }
+
   out = out.replace(/<\/body>/i, ACTIVITY_SHIM + '</body>');
   return out;
+}
+
+// ---- Who is on the sales team ----------------------------------------------
+// Everyone active who can open the Sales Portal, by first name, the way tasks
+// and the targeting map have always named people. Liaisons first, then the
+// rest; the owner (Super Admin) last. A new liaison appears the day their
+// account is set up, and a deactivated account drops off.
+const HONORIFIC = /^(dr|mr|mrs|ms|miss|mx)\.?$/i;
+function firstNameOf(u) {
+  const parts = String((u && (u.preferredName || u.firstName || u.name)) || '').trim().split(/\s+/).filter(Boolean);
+  while (parts.length > 1 && HONORIFIC.test(parts[0])) parts.shift();
+  return (parts[0] || '').replace(/[^\p{L}\p{M}'’ -]/gu, '').slice(0, 40);
+}
+function salesTeam(users, canOpen) {
+  const rank = (u) => (u.role === 'liaison' ? 0 : u.role === 'admin' ? 2 : 1);
+  const names = [];
+  (users || [])
+    .filter(u => u && u.accountStatus !== 'inactive' && canOpen(u))
+    .sort((a, b) => rank(a) - rank(b) || String(a.name || '').localeCompare(String(b.name || '')))
+    .forEach(u => { const n = firstNameOf(u); if (n && !names.includes(n)) names.push(n); });
+  return names;
 }
 
 function readDoc(id) {
@@ -341,6 +371,6 @@ function portal() {
 
 module.exports = {
   portal, DOCS, FILES, SOURCE, OLD_SITE, ROOT,
-  issueTicket, readTicket, rewrite, renderDoc, readDoc, filePath,
+  issueTicket, readTicket, rewrite, renderDoc, readDoc, filePath, salesTeam, firstNameOf,
   createFeed, renderEmails, sanitize, autop
 };

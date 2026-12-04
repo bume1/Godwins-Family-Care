@@ -93,7 +93,7 @@ const areas = (u) => at.hubAreasFor(u).map(a => [a.id, a.links.map(l => l.id)]);
 test('the hub is grouped by area: My GFC, People, Clients, Clinical, Billing, Admin & Compliance (owner, 2026-11-09)', () => {
   assert.deepEqual(areas(at.fieldsFor('admin')), [
     ['myGfc', ['myGfc']],
-    ['people', ['users', 'onboarding', 'caregiverManagement', 'caregiverScheduling']],
+    ['people', ['users', 'recruiting', 'onboarding', 'caregiverManagement', 'caregiverScheduling']],
     ['clients', ['clients']],
     ['growth', ['sales']],
     ['clinical', ['clinical', 'ime', 'ccm']],
@@ -125,7 +125,7 @@ test('People is our team, Clients is who we serve (owner, 2026-11-09)', () => {
 });
 
 test('only the Super Admin sees the Admin Hub, the Service Portal and the Client Portal Admin', () => {
-  assert.deepEqual(ids(at.fieldsFor('admin')), ['myGfc', 'users', 'onboarding', 'caregiverManagement', 'caregiverScheduling',
+  assert.deepEqual(ids(at.fieldsFor('admin')), ['myGfc', 'users', 'recruiting', 'onboarding', 'caregiverManagement', 'caregiverScheduling',
     'clients', 'sales', 'clinical', 'ime', 'ccm', 'billing', 'payroll', 'admin', 'audit', 'incidents', 'service', 'clientPortalAdmin']);
   for (const u of [at.fieldsFor('manager'), at.fieldsFor('coordinator'), at.fieldsFor('manager', { managerClinicalAccess: 'edit' })]) {
     for (const blocked of ['admin', 'service', 'clientPortalAdmin', 'payroll']) assert.ok(!ids(u).includes(blocked), blocked);
@@ -135,7 +135,7 @@ test('only the Super Admin sees the Admin Hub, the Service Portal and the Client
 test('a coordinator sees Clinical, Private Home Care, Enrollment, Billing and Messages; a manager sees Clinical only when granted', () => {
   // 'people' holds User Management, the one part of the Admin Hub open to
   // them (owner, 2026-11-04), and Staff Onboarding (owner, 2026-11-08).
-  const office = ['myGfc', 'messages', 'users', 'onboarding', 'caregiverManagement', 'caregiverScheduling', 'clients'];
+  const office = ['myGfc', 'messages', 'users', 'recruiting', 'onboarding', 'caregiverManagement', 'caregiverScheduling', 'clients'];
   // The Incident Log is theirs too (owner, 2026-11-09), alone in Admin & Compliance.
   assert.deepEqual(ids(at.fieldsFor('coordinator')), [...office, 'clinical', 'ime', 'ccm', 'billing', 'incidents']);
   // A manager has the Sales Portal (owner, 2026-11-23); a coordinator gets it only as a grant.
@@ -389,10 +389,10 @@ test('document approval is the care coordinator\'s or the admin\'s alone', () =>
   assert.equal(roles.canApproveChartDocuments({ ...at.fieldsFor('coordinator'), accountStatus: 'inactive' }), false);
 });
 
-test('People holds User Management, Staff Onboarding and the caregiver office (owner, 2026-11-08, 2026-11-09)', () => {
+test('People holds User Management, Recruiting (owner, 2026-12-03), Staff Onboarding and the caregiver office (owner, 2026-11-08, 2026-11-09)', () => {
   for (const t of ['admin', 'manager', 'coordinator']) {
     const people = at.hubAreasFor(at.fieldsFor(t)).find(x => x.id === 'people');
-    assert.deepEqual(people.links.map(c => [c.id, c.path]), [['users', '/admin?view=users&group=staff'], ['onboarding', '/onboarding'],
+    assert.deepEqual(people.links.map(c => [c.id, c.path]), [['users', '/admin?view=users&group=staff'], ['recruiting', '/recruiting'], ['onboarding', '/onboarding'],
       ['caregiverManagement', '/caregivers'], ['caregiverScheduling', '/scheduling']], t);
   }
   for (const t of ['provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'client', 'family']) {
