@@ -2251,7 +2251,9 @@ const buildOrderPayload = (order, { providerId } = {}) => ({
 const TEST_ORDER_TYPES = ['lab', 'imaging', 'procedure'];
 const ORDER_TYPES = [...TEST_ORDER_TYPES, 'referral', 'dme'];
 const ORDER_PRIORITIES = ['routine', 'urgent', 'stat'];
-const ORDER_STATUSES = ['ordered', 'sent', 'scheduled', 'accepted', 'resulted', 'completed', 'cancelled'];
+// `submitted` and `collected` are lab-only (labOrders.js): entered in Quest
+// Quanum with a requisition number, and the specimen drawn.
+const ORDER_STATUSES = ['ordered', 'submitted', 'sent', 'collected', 'scheduled', 'accepted', 'resulted', 'completed', 'cancelled'];
 // Status is advanced manually by staff. Terminal states never move.
 const ORDER_TRANSITIONS = Object.freeze({
   ordered: ['sent', 'resulted', 'cancelled'],
@@ -2270,6 +2272,8 @@ const transitionsFor = (order) => {
   if (order && order.orderType === 'referral') return require('./orderRequisitions').transitionsForReferral(order);
   // An imaging study is booked by the imaging centre (owner, 2026-12-03).
   if (order && order.orderType === 'imaging') return require('./orderRequisitions').IMAGING_TRANSITIONS;
+  // A lab is entered in Quest Quanum and the specimen is drawn (owner, 2026-11-30).
+  if (order && order.orderType === 'lab') return require('./labOrders').LAB_TRANSITIONS;
   return ORDER_TRANSITIONS;
 };
 
@@ -2288,7 +2292,9 @@ const EVIDENCE_BACKED_STATUSES = Object.freeze({
   resulted: 'Attach the result document — an order cannot be marked resulted without one.',
   completed: 'A referral completes when its consult note is attached, or, inside the team, when the colleague it went to completes it with a note.',
   scheduled: 'Record the appointment date with "Mark as scheduled".',
-  accepted: 'Only the colleague a referral went to accepts it, from their inbox.'
+  accepted: 'Only the colleague a referral went to accepts it, from their inbox.',
+  submitted: 'Record the Quest requisition number with "Enter Quest Requisition #".',
+  collected: 'Record the draw with "Mark Collected", which captures where and when.'
 });
 // CANCELLING NEEDS A REASON (owner, 2026-10-12). A cancelled order is a
 // decision somebody will ask about later: whether the test was still needed,
@@ -2319,12 +2325,21 @@ const buildOrder = ({ id, clientId, puuid, encounterUuid, input, actor, encounte
     if (dest.error) return dest;
     imaging = dest.imaging;
   }
+  // A lab says which lab performs it, where it is drawn, fasting, who is billed
+  // and the ABN (owner, 2026-11-30). Built by labOrders.js.
+  let lab = null;
+  if (i.orderType === 'lab') {
+    const built = require('./labOrders').buildLabDetails(i);
+    if (built.error) return built;
+    lab = built.lab;
+  }
   const now = at || new Date().toISOString();
   return {
     order: {
       id, clientId, puuid, encounterUuid: String(encounterUuid),
       orderType: i.orderType, tests, priority, diagnosisCodes,
       ...(imaging ? { imaging } : {}),
+      ...(lab ? { lab } : {}),
       // 4.10: the reference printed on the requisition. It is how an inbound fax
       // finds its way back to this order, so it is minted with the order rather
       // than at print time — a reference that changes between two printings

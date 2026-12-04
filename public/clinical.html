@@ -157,6 +157,8 @@
     // Where an order goes (admin, manager, case manager, licensed clinician).
     // Answered by the server, like every other control here.
     const useCanEditOrderDestination = () => !!useContext(AccessContext).canEditOrderDestination;
+    // Lab choices and the lab values catalog, served by /api/clinical/status.
+    const useLabMeta = () => useContext(AccessContext).labMeta || { options: { performers: [], collections: [], billTo: [], abn: [] }, valueCatalog: [], valueFlags: [] };
     const useCan = (capability) => {
       const ctx = useContext(AccessContext);
       // Until the status call lands there is no matrix; fall back to the
@@ -434,6 +436,10 @@
       addOrderNote: (orderId, text) => authedFetch(`/api/clinical/orders/${orderId}/notes`, { method: 'POST', body: JSON.stringify({ text }) }),
       addOrderFile: (orderId, formData) => authedUpload(`/api/clinical/orders/${orderId}/files`, formData),
       orderFileUrl: (orderId, fileId) => `/api/clinical/orders/${orderId}/files/${fileId}?token=${encodeURIComponent(getToken() || '')}`,
+      // Quest lab steps: the requisition # Quanum printed, the draw, and the lab details.
+      labSubmitted: (orderId, requisitionNumber) => authedFetch(`/api/clinical/orders/${orderId}/lab-submitted`, { method: 'POST', body: JSON.stringify({ requisitionNumber }) }),
+      labCollected: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/collected`, { method: 'POST', body: JSON.stringify(body) }),
+      labDetails: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/lab-details`, { method: 'PUT', body: JSON.stringify(body) }),
       attachResult: (orderId, formData) => authedUpload(`/api/clinical/orders/${orderId}/result`, formData),
       attachUnmatchedResult: (clientId, formData) => authedUpload(`/api/clinical/patients/${clientId}/results`, formData),
       resultsInbox: () => authedFetch('/api/clinical/results/inbox'),
@@ -574,7 +580,9 @@
 
     // ── Scheduling date/time helpers (wall-clock strings, matching OpenEMR) ──
     const toYmd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const todayYmd = () => toYmd(new Date());
+    // Today IN GEORGIA, not on the device: a coordinator working from another
+    // time zone would otherwise default a date the server reads as tomorrow.
+    const todayYmd = () => GFC_TIME.zonedParts(new Date()).isoDate;
     const addDaysYmd = (ymd, n) => { const d = new Date(`${ymd}T12:00:00`); d.setDate(d.getDate() + n); return toYmd(d); };
     const mondayOf = (ymd) => { const d = new Date(`${ymd}T12:00:00`); return addDaysYmd(ymd, -((d.getDay() + 6) % 7)); };
     const fmtDayLabel = (ymd) => new Date(`${ymd}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -2133,7 +2141,10 @@
         <div className="bg-white border-b border-stone-200 px-4 lg:px-8 pt-4 pb-3">
           <div className="flex items-start gap-4 flex-wrap">
             <div className="cw-avatar w-14 h-14 lg:w-[72px] lg:h-[72px] text-[18px] lg:text-[22px] !bg-accent !border-0">{initials(name)}</div>
-            <div className="min-w-0 flex-1">
+            {/* A floor on the name's width, so on a phone the buttons wrap to
+                their own line instead of squeezing the name and the identity
+                line to one letter per row. */}
+            <div className="min-w-[12rem] flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="serif text-[26px] lg:text-[32px] text-primary font-semibold leading-tight">{name}</span>
                 {b.preferredName && <span className="text-[13px] text-stone-500">("{b.preferredName}")</span>}
@@ -2555,11 +2566,12 @@
                     {signedOn.has(o.encounterUuid) && <span className="chip bg-emerald-50 text-emerald-800">Orders Signed</span>}
                     {o.orderType === 'referral' && o.referral && o.referral.agencyPending && !o.referral.receivingFax && <span className="chip bg-amber-50 text-amber-800">NEEDS AGENCY</span>}
                     {o.orderType === 'imaging' && o.imaging && o.imaging.facilityPending && !o.imaging.facilityFax && <span className="chip bg-amber-50 text-amber-800">NEEDS IMAGING CENTRE</span>}
+                    {o.labSummary && o.labSummary.abnPending && <span className="chip bg-amber-50 text-amber-800">ABN NOT SIGNED</span>}
                     <span className="chip bg-primary-50 text-primary">{String(o.status || '').toUpperCase()}</span>
                   </span>
                 </div>
                 <div className="text-[11.5px] text-stone-500">
-                  {[o.orderReference, o.priority, o.createdAt && fmtDate(o.createdAt)].filter(Boolean).join(' · ')}
+                  {[o.orderReference, o.labSummary && o.labSummary.requisitionNumber && `Req # ${o.labSummary.requisitionNumber}`, o.priority, o.createdAt && fmtDate(o.createdAt)].filter(Boolean).join(' · ')}
                   {((o.orderNotes || []).length > 0 || (o.orderFiles || []).length > 0) &&
                     ` · ${(o.orderNotes || []).length} note${(o.orderNotes || []).length === 1 ? '' : 's'}, ${(o.orderFiles || []).length} file${(o.orderFiles || []).length === 1 ? '' : 's'}`}
                 </div>
@@ -2608,6 +2620,15 @@
         finally { setBusy(''); }
       };
       const bucket = order.orderType === 'referral' ? (order.referral || {}) : order.orderType === 'dme' ? (order.dme || {}) : order.orderType === 'imaging' ? (order.imaging || {}) : {};
+      const labFacts = order.labSummary ? (() => {
+        const ls = order.labSummary, lab = order.lab || {};
+        return [
+          ['Lab', ls.performer], ['Draw Site', ls.collection || 'Not set yet'], ['Fasting', ls.fasting ? 'Yes' : 'No'],
+          ['Bill To', ls.billTo], ['ABN', ls.abn], ['Requisition #', ls.requisitionNumber],
+          ['Collected', lab.collectedAt ? `${fmtDate(lab.collectedAt)}${lab.collectedBy && lab.collectedBy.name ? ` by ${lab.collectedBy.name}` : ''}` : null],
+          ['Specimen Notes', lab.specimenNotes]
+        ].filter(([, v]) => v);
+      })() : [];
       const facts = Object.entries(bucket)
         // The pending flags are shown as the amber chip, never as a raw "Yes".
         .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending')
@@ -2622,6 +2643,7 @@
             : String(v);
           return [label, shown];
         });
+      facts.unshift(...labFacts);
       const dx = (order.diagnosisCodes || []).map(d => (typeof d === 'string' ? d : (d && (d.code || d.icd10)) || '')).filter(Boolean);
       return (
         <div className="space-y-3">
@@ -2651,12 +2673,10 @@
                 onComplete={(note) => run('act', () => api.completeReferral(order.id, note))}
                 onSent={(body) => run('act', () => api.markOrderSent(order.id, body))}
                 onScheduled={(date, time) => run('act', () => api.markReferralScheduled(order.id, date, time))}
-                onResult={(r) => {
-                  const fd = new FormData();
-                  fd.append('file', r.file);
-                  ['interpretation', 'resultDate', 'performedBy', 'summary'].forEach(k => fd.append(k, r[k]));
-                  return run('act', () => api.attachResult(order.id, fd));
-                }} />
+                onLabSubmitted={(req) => run('act', () => api.labSubmitted(order.id, req))}
+                onCollected={(body) => run('act', () => api.labCollected(order.id, body))}
+                onLabDetails={(body) => run('act', () => api.labDetails(order.id, body))}
+                onResult={(r) => run('act', () => api.attachResult(order.id, resultFormData(r)))} />
             </div>
           </div>
 
@@ -3302,9 +3322,9 @@
       );
     };
 
-    // 2026-10-12 redesign (owner mockup 4). A table, but WITHOUT a value,
-    // range or trend column: the app stores the result document and its review
-    // state, never the numbers, so those columns would always be blank. The
+    // 2026-10-12 redesign (owner mockup 4). The table carries no value column:
+    // the report is the record. Key lab values typed from a report (owner,
+    // 2026-11-30) show in the Lab Trends card above it, staff only. The
     // Flag is the interpretation recorded on filing, never one the page infers.
     const RESULT_FLAG = {
       critical: ['Critical', 'bg-red-50 text-red-700 border-red-200'],
@@ -3322,6 +3342,92 @@
     const ResultStatus = ({ r }) => r.acknowledgedAt
       ? <span className="pill bg-emerald-50 text-emerald-700 border-emerald-200">Reviewed</span>
       : <span className="pill bg-red-50 text-red-700 border-red-200">Unreviewed</span>;
+
+    // Key lab values over time, staff only. A series per test, oldest to newest,
+    // read from the numbers typed off each Quest report. The report stays the
+    // record; this is the glance across visits.
+    const LabTrendsCard = ({ trends }) => {
+      if (!trends || !trends.length) return null;
+      const fmtVal = (p, unit) => `${p.value}${unit ? ` ${unit}` : ''}${p.flag ? ` (${p.flag === 'H' ? 'High' : 'Low'})` : ''}`;
+      return (
+        <div className="card p-4 mb-3">
+          <div className="font-semibold text-[14px] text-primary">Lab Trends</div>
+          <div className="text-[11.5px] text-stone-500 mb-2">Values entered from lab reports, oldest to newest. Staff only, never shown on the patient portal.</div>
+          <div className="space-y-2">
+            {trends.map(t => (
+              <div key={t.key} className="border-b border-stone-100 last:border-0 pb-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-semibold text-[13px]">{t.label}</span>
+                  <span className="text-[12.5px]">
+                    Latest <b className={t.latest && t.latest.flag ? 'text-amber-800' : ''}>{fmtVal(t.latest, t.unit)}</b>
+                    {t.latest && t.latest.date ? <span className="text-stone-500"> on {fmtDate(t.latest.date)}</span> : ''}
+                    {t.change !== null && t.change !== 0 && <span className="text-stone-500"> · {t.change > 0 ? '+' : ''}{t.change} since last</span>}
+                  </span>
+                </div>
+                {t.points.length > 1 && (
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {t.points.map((p, i) => (
+                      <span key={i} className={`chip ${p.flag ? 'bg-amber-50 text-amber-800' : 'bg-stone-100 text-stone-700'}`}>{p.date ? fmtDate(p.date) : 'Undated'}: {p.value}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    };
+
+    // File a lab report that came in by fax or the Quest portal. The Quest
+    // requisition # on the report finds its order; the server refuses a number
+    // that belongs to another patient.
+    const FileLabReport = ({ patient, interpretations, onFiled }) => {
+      const labMeta = useLabMeta();
+      const [open, setOpen] = useState(false);
+      const blank = { requisitionNumber: '', interpretation: '', resultDate: '', performedBy: 'Quest Diagnostics', summary: '', file: null, values: [] };
+      const [f, setF] = useState(blank);
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState('');
+      const [msg, setMsg] = useState('');
+      if (!open) return (
+        <div className="mb-3 flex items-center gap-3 flex-wrap">
+          <button type="button" className="chip border bg-white text-primary border-stone-300" onClick={() => { setOpen(true); setMsg(''); }}><i className="ti ti-file-upload mr-1" />File a Lab Report</button>
+          {msg && <span className="text-[12px] text-emerald-700">{msg}</span>}
+        </div>
+      );
+      const valuesOk = (f.values || []).every(v => !v.key || String(v.value).trim() !== '');
+      const ready = f.file && f.interpretation && f.resultDate && f.performedBy.trim() && f.summary.trim() && valuesOk;
+      const save = async () => {
+        setBusy(true); setErr('');
+        try {
+          const r = await api.attachUnmatchedResult(patient.id, resultFormData(f));
+          setF(blank); setOpen(false); setMsg((r && r.message) || 'Report filed.'); onFiled && onFiled();
+        } catch (e) { setErr(e.message || 'That did not go through.'); }
+        finally { setBusy(false); }
+      };
+      return (
+        <div className="card p-4 mb-3 space-y-2">
+          <div className="font-semibold text-[14px] text-primary">File a Lab Report</div>
+          <div className="text-[11.5px] text-stone-500">Type the Quest requisition # printed at the top of the report and it lands on the matching lab order. Leave it blank for a report with no order here.</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="text-[12px] text-stone-600">Quest Requisition #<input className="inp" value={f.requisitionNumber} onChange={e => setF({ ...f, requisitionNumber: e.target.value })} /></label>
+            <label className="text-[12px] text-stone-600">Report<input className="inp" type="file" accept="application/pdf,image/jpeg,image/png" onChange={e => setF({ ...f, file: e.target.files[0] || null })} /></label>
+            <label className="text-[12px] text-stone-600">Interpretation<select className="inp" value={f.interpretation} onChange={e => setF({ ...f, interpretation: e.target.value })}>
+              <option value="">Choose…</option>{(interpretations || []).map(x => <option key={x} value={x}>{x.charAt(0).toUpperCase() + x.slice(1)}</option>)}
+            </select></label>
+            <label className="text-[12px] text-stone-600">Result Date<input className="inp" type="date" value={f.resultDate} onChange={e => setF({ ...f, resultDate: e.target.value })} /></label>
+            <label className="text-[12px] text-stone-600">Performed By<input className="inp" value={f.performedBy} onChange={e => setF({ ...f, performedBy: e.target.value })} /></label>
+            <label className="text-[12px] text-stone-600">Summary<input className="inp" value={f.summary} onChange={e => setF({ ...f, summary: e.target.value })} /></label>
+          </div>
+          <LabValueRows rows={f.values} onChange={(values) => setF({ ...f, values })} catalog={labMeta.valueCatalog} />
+          {err && <div className="text-[12px] text-red-600">{err}</div>}
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-primary" disabled={!ready || busy} onClick={save}>{busy ? 'Filing…' : 'File Report'}</button>
+            <button type="button" className="chip border bg-white text-stone-600 border-stone-300" onClick={() => { setOpen(false); setErr(''); }}>Cancel</button>
+          </div>
+        </div>
+      );
+    };
     const ResultsTab = ({ patient }) => {
       const [rows, setRows] = useState(null);
       const [err, setErr] = useState('');
@@ -3329,16 +3435,20 @@
       const [status, setStatus] = useState('all');
       const canShare = useCan('resultShare');
       const replaceRow = (next) => setRows(rs => (rs || []).map(x => x.id === next.id ? { ...x, ...next } : x));
+      const [extra, setExtra] = useState({ trends: [], interpretations: [] });
+      const [tick, setTick] = useState(0);
+      const canFile = useCanDocument();
       useEffect(() => {
         if (!patient || !patient.id) return;
         let live = true;
-        api.patientResults(patient.id).then(r => { if (live) setRows(r.results || []); })
+        api.patientResults(patient.id).then(r => { if (live) { setRows(r.results || []); setExtra({ trends: r.trends || [], interpretations: r.interpretations || [] }); } })
           .catch(e => { if (live) setErr(e.message); });
         return () => { live = false; };
-      }, [patient && patient.id]);
+      }, [patient && patient.id, tick]);
       if (err) return <div className="card p-4 text-sm text-red-600">{err}</div>;
       if (!rows) return <div className="card p-4 text-sm text-stone-500">Loading…</div>;
-      if (!rows.length) return <EmptyPlace>No results on this chart yet.</EmptyPlace>;
+      const fileReport = canFile ? <FileLabReport patient={patient} interpretations={extra.interpretations} onFiled={() => setTick(t => t + 1)} /> : null;
+      if (!rows.length) return <div>{fileReport}<EmptyPlace>No results on this chart yet.</EmptyPlace></div>;
       // A filter is offered only when something sits under it.
       const kinds = [['all', 'All Results'], ['lab', 'Labs'], ['imaging', 'Imaging'], ['other', 'Other']]
         .filter(([k]) => k === 'all' || rows.some(r => resultKind(r) === k));
@@ -3355,6 +3465,8 @@
               </select>
             </label>
           </div>
+          {fileReport}
+          <LabTrendsCard trends={extra.trends} />
           {kinds.length > 2 && (
             <div className="cw-tabs mb-3">
               {kinds.map(([k, label]) => (
@@ -3406,7 +3518,7 @@
               </>
             )}
           </div>
-          <p className="text-[11.5px] text-stone-400 mt-2">Result values are on the attached report. Acknowledge results from the Results inbox.</p>
+          <p className="text-[11.5px] text-stone-400 mt-2">The attached report is the record. Key lab values typed from it show in Lab Trends. Acknowledge results from the Results inbox.</p>
         </div>
       );
     };
@@ -8574,6 +8686,50 @@
       try { if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID(); } catch (e) { /* fall through */ }
       return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     };
+    // The lab half of the order form (owner, 2026-11-30). Every list is served
+    // by the server; nothing here names its own options.
+    const LabOrderFields = ({ f, setF, options }) => {
+      const o = options || {};
+      return (
+        <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
+          <p className="text-[11px] text-stone-600">Quest labs are entered in Quest Quanum, which prints the requisition. Record the requisition number on the order afterwards; it is how the result finds this order.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <Field label="Lab">
+              <select className="inp" value={f.performingLab || 'quest'} onChange={e => setF({ ...f, performingLab: e.target.value })}>
+                {(o.performers || []).map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+              </select>
+            </Field>
+            {f.performingLab === 'other' && (
+              <Field label="Lab name"><input className="inp" value={f.labName || ''} onChange={e => setF({ ...f, labName: e.target.value })} /></Field>
+            )}
+            <Field label="Draw site">
+              <select className="inp" value={f.collection || ''} onChange={e => setF({ ...f, collection: e.target.value })}>
+                <option value="">Not decided yet</option>
+                {(o.collections || []).map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+              </select>
+            </Field>
+            <Field label="Bill to">
+              <select className="inp" value={f.billTo || ''} onChange={e => setF({ ...f, billTo: e.target.value })}>
+                <option value="">Not set</option>
+                {(o.billTo || []).map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+              </select>
+            </Field>
+            <Field label="Medicare ABN">
+              <select className="inp" value={f.abn || 'not_needed'} onChange={e => setF({ ...f, abn: e.target.value })}>
+                {(o.abn || []).map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+              </select>
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 text-[12px]">
+            <input type="checkbox" checked={!!f.fasting} onChange={e => setF({ ...f, fasting: e.target.checked })} />
+            Patient must fast before the draw
+          </label>
+          <Field label="Specimen notes (optional)"><input className="inp" value={f.specimenNotes || ''} onChange={e => setF({ ...f, specimenNotes: e.target.value })} /></Field>
+          {f.abn === 'needed' && <p className="text-[11px] text-amber-700">The specimen cannot be marked collected until the patient signs or declines the ABN.</p>}
+        </div>
+      );
+    };
+
     const OrderForm = ({ clientId, diagnoses: savedDiagnoses, types, priorities, onSave, busy, standingOrders: standingOrdersIn, requireStandingOrder: requireStandingOrderIn, docTypes, enrollmentWarning, initialType, diagnosesLocked, dxNotice, canAddDx, draftMode, initial, saveLabel }) => {
       // DRAFT MODE (2026-12-03): the care coordinator fills in the same form
       // for a clinician to sign. Every order type is offered and no protocol,
@@ -8598,13 +8754,15 @@
       const startType = initialType && (initialType === 'referral' ? canRefer : !requireStandingOrder && (types || []).includes(initialType))
         ? initialType : (requireStandingOrder && canRefer ? 'referral' : 'lab');
       const [f, setF] = useState(() => {
-        const base = { orderType: startType, tests: '', priority: 'routine', diagnosisCodes: diagnoses.map(d => d.code), notes: '', standingOrderId: '' };
+        const base = { orderType: startType, tests: '', priority: 'routine', diagnosisCodes: diagnoses.map(d => d.code), notes: '', standingOrderId: '',
+          performingLab: 'quest', labName: '', collection: '', fasting: false, billTo: '', abn: 'not_needed', specimenNotes: '' };
         if (!initial) return base;
         const { addDiagnoses, ...rest } = initial;
         return { ...base, ...rest, tests: Array.isArray(rest.tests) ? rest.tests.join('\n') : (rest.tests || ''),
           diagnosisCodes: Array.isArray(rest.diagnosisCodes) && rest.diagnosisCodes.length ? rest.diagnosisCodes : base.diagnosisCodes };
       });
       const submitKeyRef = useRef(newSubmitKey());
+      const labMeta = useLabMeta();
       // The linked diagnoses follow the list they are picked from: a code that
       // left the list is dropped, and an empty pick takes them all again.
       const dxKey = diagnoses.map(d => d.code).join('|');
@@ -8706,6 +8864,9 @@
               </div>
             </div>
           )}
+          {f.orderType === 'lab' && (
+            <LabOrderFields f={f} setF={setF} options={labMeta.options} />
+          )}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">Linked dx:
             {diagnoses.length === 0 && <span className="text-amber-700">{diagnosesLocked ? 'this visit was signed with no diagnoses, so no order can be added to it' : canAddDx ? 'add a diagnosis for this order' : 'add a diagnosis to the visit and save the coding first'}</span>}
             {diagnoses.map(d => (
@@ -8746,9 +8907,12 @@
                   ? (f.orderType === 'referral'
                     ? !referralReady
                     : (!f.itemDescription || !f.quantity || !f.supplierName || !f.lengthOfNeed || !faxOk(f.supplierFax) || (f.requiresF2F && !f.faceToFaceDate)))
-                  : (!f.tests.trim() || (f.orderType === 'imaging' && !!f.facilityFax && !faxOk(f.facilityFax))))}
+                  : (!f.tests.trim() || (f.orderType === 'imaging' && !!f.facilityFax && !faxOk(f.facilityFax))
+                    || (f.orderType === 'lab' && f.performingLab === 'other' && !String(f.labName || '').trim())))}
               onClick={() => {
-                const base = isDoc ? f : { ...f, tests: f.tests.split('\n').map(s => s.trim()).filter(Boolean) };
+                const LAB_KEYS = ['performingLab', 'labName', 'collection', 'fasting', 'billTo', 'abn', 'specimenNotes'];
+                const trimmed = f.orderType === 'lab' ? f : Object.fromEntries(Object.entries(f).filter(([k]) => !LAB_KEYS.includes(k)));
+                const base = isDoc ? trimmed : { ...trimmed, tests: f.tests.split('\n').map(s => s.trim()).filter(Boolean) };
                 const adding = newDx.filter(n => isNewDx(n.code) && f.diagnosisCodes.includes(n.code));
                 const body = { ...base, idempotencyKey: submitKeyRef.current, ...(adding.length ? { addDiagnoses: adding } : {}) };
                 onSave(enrollmentWarning ? { ...body, enrollmentAcknowledgment: { acknowledged: ack.acknowledged, reason: ack.reason.trim() } } : body);
@@ -8845,9 +9009,59 @@
       );
     };
 
+    // Key lab values typed beside the PDF (owner, 2026-11-30). The catalog is
+    // the server's; a test is chosen from it, never typed. Staff only.
+    const LabValueRows = ({ rows, onChange, catalog }) => {
+      const list = rows || [];
+      const used = new Set(list.map(r => r.key));
+      const unitOf = (k) => ((catalog || []).find(c => c.key === k) || {}).unit || '';
+      const set = (i, patch) => onChange(list.map((r, j) => j === i ? { ...r, ...patch } : r));
+      return (
+        <div className="grid gap-1.5">
+          <div className="text-[11.5px] font-semibold text-stone-700">Key values (optional)</div>
+          <p className="text-[11px] text-stone-500">Type the numbers you want to follow over time, exactly as the report shows them. The PDF stays the record. Patients do not see these.</p>
+          {list.map((r, i) => (
+            <div key={i} className="grid grid-cols-[1fr_auto_auto] sm:grid-cols-[1fr_6rem_4.5rem_auto] gap-1.5 items-center">
+              <select className="inp col-span-3 sm:col-span-1" value={r.key} onChange={e => set(i, { key: e.target.value })}>
+                <option value="">Choose a test…</option>
+                {(catalog || []).filter(c => c.key === r.key || !used.has(c.key)).map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select>
+              <div className="flex items-center gap-1"><input className="inp" inputMode="decimal" value={r.value} onChange={e => set(i, { value: e.target.value })} /><span className="text-[10.5px] text-stone-500 whitespace-nowrap">{unitOf(r.key)}</span></div>
+              <select className="inp" value={r.flag || ''} onChange={e => set(i, { flag: e.target.value })}>
+                <option value="">No flag</option><option value="H">High</option><option value="L">Low</option>
+              </select>
+              <button type="button" className="text-[11px] text-stone-500 underline" onClick={() => onChange(list.filter((_, j) => j !== i))}>Remove</button>
+            </div>
+          ))}
+          <div><button type="button" className="chip border border-dashed bg-white text-primary border-stone-300" onClick={() => onChange([...list, { key: '', value: '', flag: '' }])}>+ Add Value</button></div>
+        </div>
+      );
+    };
+    // One place that turns the result form into the upload body.
+    const resultFormData = (r) => {
+      const fd = new FormData();
+      fd.append('file', r.file);
+      ['interpretation', 'resultDate', 'performedBy', 'summary'].forEach(k => fd.append(k, r[k]));
+      const values = (r.values || []).filter(v => v.key);
+      if (values.length) fd.append('values', JSON.stringify(values.map(v => ({ key: v.key, value: v.value, flag: v.flag || null }))));
+      if (r.requisitionNumber) fd.append('requisitionNumber', r.requisitionNumber);
+      if (r.orderReference) fd.append('orderReference', r.orderReference);
+      return fd;
+    };
+
     const OrderActions = ({ order, channels, channelLabels, defaultChannel, faxChannels, interpretations, onSent, onScheduled, onResult, busy,
-      destinationFields, editableStatuses, onDestination, onCancel, onAccept, onComplete }) => {
+      destinationFields, editableStatuses, onDestination, onCancel, onAccept, onComplete, onLabSubmitted, onCollected, onLabDetails }) => {
       const [mode, setMode] = useState('');
+      const labMeta = useLabMeta();
+      // A Quest lab is placed in Quest Quanum, which prints the requisition, so
+      // it has no fax and no requisition of ours (owner, 2026-11-30).
+      const isLab = order.orderType === 'lab';
+      const lab = (isLab && order.lab) || {};
+      const isQuest = isLab && (lab.performingLab || 'quest') === 'quest';
+      const labOpen = isLab && ['ordered', 'submitted', 'sent', 'collected'].includes(order.status);
+      const [reqNo, setReqNo] = useState('');
+      const [coll, setColl] = useState({ collection: '', collectedDate: '', collectedTime: '', note: '' });
+      const [labEdit, setLabEdit] = useState({});
       const canEditDestination = useCanEditOrderDestination();
       // Recording a send, a scheduled date or a result advances the order. The
       // server answers per order (order.can.coordinate): an RN, a provider or a
@@ -8892,7 +9106,7 @@
       const [apptTime, setApptTime] = useState('');
       // No interpretation is pre-picked: whoever files the result reads the
       // report's own flags and chooses, so "normal" is never filed by default.
-      const [res, setRes] = useState({ interpretation: '', resultDate: todayYmd(), performedBy: '', summary: '', file: null });
+      const [res, setRes] = useState({ interpretation: '', resultDate: todayYmd(), performedBy: isQuest ? 'Quest Diagnostics' : (isLab && lab.labName) || '', summary: '', file: null, values: [] });
       const isFax = (faxChannels || []).includes(send.channel);
       const sends = order.sends || [];
       // Every hook is above this line, so the early return keeps hook order.
@@ -8907,10 +9121,28 @@
           <div className="flex flex-wrap gap-1.5">
             {agencyPending && <span className="chip bg-amber-50 text-amber-800 border border-amber-200">{isImaging ? 'Needs imaging centre' : 'Needs agency'}</span>}
             {agencyPending && <span className="chip border bg-stone-100 text-stone-400 border-stone-200 cursor-not-allowed" title={`Add the ${pendingWhat} and its fax first, then the requisition can be opened.`}><i className="ti ti-file-text" /> Open Requisition</span>}
-            {!agencyPending && <a className="chip border bg-white text-primary border-stone-200" href={api.requisitionUrl(order.id)} target="_blank" rel="noopener noreferrer">
+            {isLab && lab.requisitionNumber && <span className="chip bg-sky-50 text-sky-800 border border-sky-200">Quest Req # {lab.requisitionNumber}</span>}
+            {isLab && order.status === 'collected' && lab.collectedAt && <span className="chip bg-emerald-50 text-emerald-800 border border-emerald-200"><i className="ti ti-droplet" /> Collected {fmtDate(lab.collectedAt)}</span>}
+            {isLab && lab.abn === 'needed' && labOpen && <span className="chip bg-amber-50 text-amber-800 border border-amber-200">ABN not signed yet</span>}
+            {isLab && !lab.collection && labOpen && <span className="chip bg-amber-50 text-amber-800 border border-amber-200">Draw site not set</span>}
+            {canAdvance && isQuest && ['ordered', 'submitted', 'collected'].includes(order.status) &&
+              <button className="chip border bg-white text-primary border-stone-200" onClick={() => { if (mode !== 'req') setReqNo(''); setMode(mode === 'req' ? '' : 'req'); }}>
+                {lab.requisitionNumber ? 'Correct Requisition #' : 'Enter Quest Requisition #'}
+              </button>}
+            {canAdvance && isLab && ['ordered', 'submitted', 'sent'].includes(order.status) &&
+              <button className="chip border bg-white text-primary border-stone-200" onClick={() => {
+                if (mode !== 'coll') setColl({ collection: lab.collection || '', collectedDate: todayYmd(), collectedTime: '', note: '' });
+                setMode(mode === 'coll' ? '' : 'coll');
+              }}>Mark Collected</button>}
+            {canAdvance && labOpen &&
+              <button className="chip border bg-white text-primary border-stone-200" onClick={() => {
+                if (mode !== 'lab') setLabEdit({ performingLab: lab.performingLab || 'quest', labName: lab.labName || '', collection: lab.collection || '', fasting: !!lab.fasting, billTo: lab.billTo || '', abn: lab.abn || 'not_needed', specimenNotes: lab.specimenNotes || '' });
+                setMode(mode === 'lab' ? '' : 'lab');
+              }}>Edit Lab Details</button>}
+            {!agencyPending && !isQuest && <a className="chip border bg-white text-primary border-stone-200" href={api.requisitionUrl(order.id)} target="_blank" rel="noopener noreferrer">
               <i className="ti ti-file-text" /> Open Requisition
             </a>}
-            {canAdvance && !agencyPending && ['ordered', 'sent', 'scheduled'].includes(order.status) &&
+            {canAdvance && !agencyPending && !isQuest && (['ordered', 'sent', 'scheduled'].includes(order.status) || (isLab && order.status === 'collected')) &&
               <button className="chip border bg-white text-primary border-stone-200" onClick={() => {
                 // Re-read the destination each time it opens: it can have been
                 // updated since this row first rendered, and a re-send must go
@@ -9018,6 +9250,49 @@
             </div>
           )}
 
+          {mode === 'req' && (
+            <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
+              <p className="text-[11px] text-stone-600">Type the requisition number Quest Quanum printed for this order. It is printed on the report that comes back, and it is how the result finds this order.</p>
+              {lab.requisitionNumber && <p className="text-[11px] text-stone-600">Now on the order: {lab.requisitionNumber}. Saving a new number keeps the old one in the history.</p>}
+              <Field label="Quest requisition number"><input className="inp" value={reqNo} onChange={e => setReqNo(e.target.value)} /></Field>
+              <div className="flex justify-end"><button className="btn !py-1.5" disabled={busy || reqNo.replace(/\s/g, '').length < 4}
+                onClick={() => onLabSubmitted(reqNo).then(r => { if (r) setMode(''); })}>{busy ? 'Saving…' : 'Save Requisition #'}</button></div>
+            </div>
+          )}
+
+          {mode === 'coll' && (
+            <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
+              {lab.abn === 'needed' && <p className="text-[11px] text-amber-800">The ABN is not signed yet. Record whether the patient signed or declined it (Edit Lab Details) before the draw.</p>}
+              {lab.fasting && <p className="text-[11px] text-stone-600">This test needs fasting. Confirm the patient fasted before you record the draw.</p>}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Field label="Drawn at">
+                  <select className="inp" value={coll.collection} onChange={e => setColl({ ...coll, collection: e.target.value })}>
+                    <option value="">Choose…</option>
+                    {(labMeta.options.collections || []).map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+                  </select>
+                </Field>
+                <Field label="Date drawn"><input className="inp" type="date" value={coll.collectedDate} onChange={e => setColl({ ...coll, collectedDate: e.target.value })} /></Field>
+                <Field label="Time (optional)"><input className="inp" type="time" value={coll.collectedTime} onChange={e => setColl({ ...coll, collectedTime: e.target.value })} /></Field>
+              </div>
+              <Field label="Note (optional)"><input className="inp" value={coll.note} onChange={e => setColl({ ...coll, note: e.target.value })} /></Field>
+              <div className="flex justify-end"><button className="btn !py-1.5" disabled={busy || !coll.collection || !coll.collectedDate || lab.abn === 'needed'}
+                onClick={() => onCollected(coll).then(r => { if (r) setMode(''); })}>{busy ? 'Saving…' : 'Record Collected'}</button></div>
+            </div>
+          )}
+
+          {mode === 'lab' && (
+            <div className="grid gap-2 mt-2">
+              <LabOrderFields f={labEdit} setF={setLabEdit} options={labMeta.options} />
+              <div className="flex justify-end"><button className="btn !py-1.5" disabled={busy || (labEdit.performingLab === 'other' && !String(labEdit.labName || '').trim())}
+                onClick={() => {
+                  const cur = { performingLab: lab.performingLab || 'quest', labName: lab.labName || '', collection: lab.collection || '', fasting: !!lab.fasting, billTo: lab.billTo || '', abn: lab.abn || 'not_needed', specimenNotes: lab.specimenNotes || '' };
+                  const changed = Object.fromEntries(Object.entries(labEdit).filter(([k, v]) => v !== cur[k]));
+                  if (!Object.keys(changed).length) { setMode(''); return; }
+                  onLabDetails(changed).then(r => { if (r) setMode(''); });
+                }}>{busy ? 'Saving…' : 'Save Lab Details'}</button></div>
+            </div>
+          )}
+
           {mode === 'appt' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -9048,10 +9323,11 @@
                 <Field label="Performing lab / facility"><input className="inp" value={res.performedBy} onChange={e => setRes({ ...res, performedBy: e.target.value })} /></Field>
               </div>
               <Field label="Short summary"><input className="inp" value={res.summary} onChange={e => setRes({ ...res, summary: e.target.value })} /></Field>
+              {isLab && <LabValueRows rows={res.values} onChange={(values) => setRes({ ...res, values })} catalog={labMeta.valueCatalog} />}
               <p className="text-[11px] text-stone-600">If any value on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. A clinician reviews every result.</p>
               {res.interpretation === 'critical' && <p className="text-[11px] text-amber-800">A critical result notifies the ordering clinician immediately. The notice carries no patient or clinical detail.</p>}
               <div className="flex justify-end">
-                <button className="btn !py-1.5" disabled={busy || !res.file || !res.interpretation || !res.performedBy || !res.summary}
+                <button className="btn !py-1.5" disabled={busy || !res.file || !res.interpretation || !res.performedBy || !res.summary || (res.values || []).some(v => v.key && !String(v.value || '').trim())}
                   onClick={() => onResult(res).then(r => { if (r) setMode(''); })}>{busy ? 'Filing…' : 'File Result'}</button>
               </div>
             </div>
@@ -9073,8 +9349,8 @@
     // ══════════════════════════════════════════════════════════════════════
     // 2026-10-12 redesign (owner mockup 8): Critical first, then Needs review,
     // each a card of rows. The acknowledgement controls are unchanged and open
-    // under the row they belong to. No result VALUE is shown: the app stores
-    // the document and its interpretation, never the numbers.
+    // under the row they belong to. The inbox shows the interpretation, not the
+    // numbers; key lab values live on the chart's Lab Trends, staff only.
     const RESULT_ROW_TONE = { critical: 'bg-red-50 text-red-600', abnormal: 'bg-amber-50 text-amber-700', normal: 'bg-[#F6EFE2] text-[#9A7430]' };
     const ResultsInbox = ({ onOpenChart }) => {
       const [d, setD] = useState(null);
@@ -10823,12 +11099,10 @@
                       onComplete={(note) => run(`o${o.id}`, () => api.completeReferral(o.id, note))}
                       onSent={(body) => run(`o${o.id}`, () => api.markOrderSent(o.id, body))}
                       onScheduled={(date, time) => run(`o${o.id}`, () => api.markReferralScheduled(o.id, date, time))}
-                      onResult={(r) => {
-                        const fd = new FormData();
-                        fd.append('file', r.file);
-                        ['interpretation', 'resultDate', 'performedBy', 'summary'].forEach(k => fd.append(k, r[k]));
-                        return run(`o${o.id}`, () => api.attachResult(o.id, fd));
-                      }} />
+                      onLabSubmitted={(req) => run(`o${o.id}`, () => api.labSubmitted(o.id, req))}
+                      onCollected={(body) => run(`o${o.id}`, () => api.labCollected(o.id, body))}
+                      onLabDetails={(body) => run(`o${o.id}`, () => api.labDetails(o.id, body))}
+                      onResult={(r) => run(`o${o.id}`, () => api.attachResult(o.id, resultFormData(r)))} />
                   </div>
                   );
                 })}
@@ -11750,7 +12024,8 @@
         credentialCeiling: (emrStatus && emrStatus.access && emrStatus.access.credentialCeiling) || [],
         careTeamScoped: !!(emrStatus && emrStatus.access && emrStatus.access.careTeamScoped),
         canEndEmergencyAccess: !!(emrStatus && emrStatus.access && emrStatus.access.canEndEmergencyAccess),
-        emergencyAccessHours: (emrStatus && emrStatus.access && emrStatus.access.emergencyAccessHours) || 4
+        emergencyAccessHours: (emrStatus && emrStatus.access && emrStatus.access.emergencyAccessHours) || 4,
+        labMeta: (emrStatus && emrStatus.labMeta) || null
       };
       // A home care client's care plan, on its own page (no chart).
       const standaloneCarePlanId = new URLSearchParams(window.location.search).get('carePlan');

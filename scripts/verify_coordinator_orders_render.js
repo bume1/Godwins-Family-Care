@@ -46,6 +46,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
 const roles = require(path.join(root, 'clinicalRoles.js'));
 const orderReq = require(path.join(root, 'orderRequisitions.js'));
 const clinicalRepo = require(path.join(root, 'clinicalRepository.js'));
+const labOrders = require(path.join(root, 'labOrders.js'));
+const clinicalResults = require(path.join(root, 'clinicalResults.js'));
 
 let pass = 0; const fails = [];
 const ok = (name, cond, detail) => {
@@ -64,11 +66,14 @@ const build = (id, input) => clinicalRepo.buildOrder({ id, clientId: PATIENT.id,
   input: { diagnosisCodes: ['M54.5'], priority: 'routine', ...input } }).order;
 const imgPending = build('o-img', { orderType: 'imaging', tests: ['X-ray lumbar spine 2 views'] });
 const imgSent = orderReq.applySend({ order: build('o-img2', { orderType: 'imaging', tests: ['MRI lumbar spine w/o contrast'], facilityName: 'Northside Imaging', facilityFax: '4045550100' }), actor: COORD, at: AT, input: {} }).order;
-const lab = build('o-lab', { orderType: 'lab', tests: ['CBC with differential'] });
+// A lab sent to ANOTHER lab is faxed; a Quest lab is entered in Quanum instead
+// (scripts/verify_lab_orders_render.js covers that one).
+const lab = build('o-lab', { orderType: 'lab', tests: ['CBC with differential'], lab: { performingLab: 'other', labName: 'Peachtree Reference Lab' } });
 const ORDERS = [imgPending, imgSent, lab];
 
 const forViewer = (o, viewer) => ({
   ...o,
+  ...(labOrders.isLab(o) ? { labSummary: labOrders.labSummary(o) } : {}),
   can: {
     coordinate: roles.canCoordinateOrder(viewer, o),
     cancel: roles.canCancelOrder(viewer, o) && (clinicalRepo.transitionsFor(o)[o.status] || []).includes('cancelled'),
@@ -117,6 +122,7 @@ const run = async (viewer, label, scenario, opts = {}) => {
       return json({ message: 'Saved', warnings: [], task: { id: 't1' } });
     }
     if (p === '/api/clinical/status') return json({ configured: true, connected: true, emr: { connected: true },
+      labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS },
       access: { canWrite: roles.canClinicalWrite(viewer), canDocument: roles.canDocumentClinically(viewer), isCoordinator: roles.isCoordinator(viewer),
         clinicalRole: roles.resolveClinicalRole(viewer), capabilities: roles.capabilitiesFor(viewer), credentialCeiling: roles.ceilingFor(viewer),
         canEditOrderDestination: roles.canEditOrderDestination(viewer), canManageTasks: roles.canManageTasks(viewer) } });
@@ -268,13 +274,13 @@ const openOrder = async (page, title) => {
     await page.waitForTimeout(200);
     const body = await page.locator('body').innerText();
     ok('H1 the form says it records, not sends, and names RingRx', /fax it from RingRx, then record it here/.test(body) && /does not send anything/.test(body));
-    await page.locator('label:has-text("Sent to") input, :text("Sent to") + input').first().fill('Quest Diagnostics').catch(() => {});
+    await page.locator('label:has-text("Sent to") input, :text("Sent to") + input').first().fill('Peachtree Reference Lab').catch(() => {});
     await page.locator('label:has-text("Fax number it went to") input, :text("Fax number it went to") + input').first().fill('404-555-0177').catch(() => {});
     await shot(page, '9-mark-faxed');
     await page.locator('button:text-is("Record Send")').first().click();
     await page.waitForTimeout(300);
     const r = posted.find(x => x.path === '/api/clinical/orders/o-lab/sent');
-    ok('H2 Record Send posts RingRx, the recipient and the fax', !!r && r.body.channel === 'ringrx' && /Quest/.test(r.body.recipientName) && /4045550177|404-555-0177/.test(r.body.recipientFax), JSON.stringify(r));
+    ok('H2 Record Send posts RingRx, the recipient and the fax', !!r && r.body.channel === 'ringrx' && /Peachtree/.test(r.body.recipientName) && /4045550177|404-555-0177/.test(r.body.recipientFax), JSON.stringify(r));
   });
 
   await run(RN, 'E. an RN on the same order', async (page) => {

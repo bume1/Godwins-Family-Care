@@ -113,7 +113,7 @@ const CLINICIAN_ONLY_FIELDS = Object.freeze([
 // A result's `summary` is inbox shorthand written for clinicians. `summary` is
 // a legitimate VISIT field, so this is its own list, asserted absent from the
 // result section.
-const RESULT_CLINICIAN_ONLY_FIELDS = Object.freeze(['summary', 'interpretation', 'followUpNote', 'routeTo', 'escalatedAt', 'document']);
+const RESULT_CLINICIAN_ONLY_FIELDS = Object.freeze(['summary', 'interpretation', 'followUpNote', 'routeTo', 'escalatedAt', 'document', 'values', 'requisitionNumber']);
 
 const pickFields = (obj, allow) => {
   if (!obj || typeof obj !== 'object') return null;

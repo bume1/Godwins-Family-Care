@@ -116,9 +116,12 @@ test('routes that reach a patient through another record ask the care team rule'
   for (const decl of orderRoutes) {
     const route = decl.match(/'([^']+)'/)[1]; const method = decl.match(/app\.(\w+)/)[1];
     const h = handlerOf(method, route);
-    assert.ok(/loadOrderForActor\(req\.params\.orderId, res, req\)/.test(h) || /refuseOutsideCareTeam\(req, res,/.test(h) || /internalReferralStep\(/.test(h),
+    assert.ok(/loadOrderForActor\(req\.params\.orderId, res, req\)/.test(h) || /refuseOutsideCareTeam\(req, res,/.test(h) || /internalReferralStep\(/.test(h) || /labStep\(/.test(h),
       `${method.toUpperCase()} ${route} does not check the care team`);
   }
+  // The lab steps share one handler, and it loads the order through the loader.
+  const labStep = src.slice(src.indexOf('const labStep = '), src.indexOf('const labStep = ') + 400);
+  assert.match(labStep, /loadOrderForActor\(req\.params\.orderId, res, req\)/);
   const loader = src.slice(src.indexOf('const loadOrderForActor = async'), src.indexOf('const loadOrderForActor = async') + 700);
   assert.match(loader, /refuseOutsideCareTeam\(req, res, order\.clientId\)/);
 });

@@ -118,6 +118,93 @@ const routeToFor = (order) => {
   };
 };
 
+// ---- Key lab values (owner, 2026-11-30) --------------------------------
+// The PDF is still the record. What staff ENTER beside it is a short list of the
+// values a primary care practice follows over time, so a chart can show a trend
+// (an A1c going 8.1, 7.6, 7.0) without anyone opening three PDFs. A fixed
+// catalog, never free text, so the same test always lands in the same row.
+// Units are fixed per test: a value is a number in that unit and nothing else.
+// These are for the care team only; the patient portal never receives them.
+const LAB_VALUE_CATALOG = Object.freeze([
+  { key: 'a1c', label: 'Hemoglobin A1c', unit: '%', min: 2, max: 25 },
+  { key: 'glucose', label: 'Glucose', unit: 'mg/dL', min: 10, max: 2000 },
+  { key: 'ldl', label: 'LDL cholesterol', unit: 'mg/dL', min: 1, max: 1000 },
+  { key: 'hdl', label: 'HDL cholesterol', unit: 'mg/dL', min: 1, max: 300 },
+  { key: 'total_cholesterol', label: 'Total cholesterol', unit: 'mg/dL', min: 20, max: 2000 },
+  { key: 'triglycerides', label: 'Triglycerides', unit: 'mg/dL', min: 5, max: 10000 },
+  { key: 'creatinine', label: 'Creatinine', unit: 'mg/dL', min: 0.05, max: 30 },
+  { key: 'egfr', label: 'eGFR', unit: 'mL/min/1.73m2', min: 1, max: 200 },
+  { key: 'bun', label: 'BUN', unit: 'mg/dL', min: 1, max: 300 },
+  { key: 'potassium', label: 'Potassium', unit: 'mmol/L', min: 1, max: 12 },
+  { key: 'sodium', label: 'Sodium', unit: 'mmol/L', min: 90, max: 200 },
+  { key: 'hemoglobin', label: 'Hemoglobin', unit: 'g/dL', min: 1, max: 30 },
+  { key: 'tsh', label: 'TSH', unit: 'mIU/L', min: 0.001, max: 500 },
+  { key: 'vitamin_d', label: 'Vitamin D, 25-OH', unit: 'ng/mL', min: 1, max: 300 },
+  { key: 'uacr', label: 'Urine albumin/creatinine ratio', unit: 'mg/g', min: 0, max: 20000 }
+]);
+const LAB_VALUE_FLAGS = Object.freeze(['H', 'L']);
+const LAB_VALUE_MAX = 30;
+const catalogEntry = (key) => LAB_VALUE_CATALOG.find(c => c.key === String(key || '')) || null;
+// Values arrive with a file upload, so as a JSON string; an array also works.
+// Blank rows are ignored. A row with a test but no number, a number out of the
+// test's plausible range, or the same test twice is refused BY NAME: a typo
+// stored as a value is worse than no value, because it plots.
+const buildLabValues = (raw) => {
+  let rows = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return { values: [] };
+    try { rows = JSON.parse(raw); } catch (_) { return { error: 'The lab values could not be read.', code: 'RESULT_VALUES_UNREADABLE' }; }
+  }
+  if (rows == null) return { values: [] };
+  if (!Array.isArray(rows)) return { error: 'The lab values must be a list.', code: 'RESULT_VALUES_UNREADABLE' };
+  const out = [];
+  const seen = new Set();
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    const key = String(r.key || '').trim();
+    const rawValue = r.value == null ? '' : String(r.value).trim();
+    if (!key && !rawValue) continue;
+    const entry = catalogEntry(key);
+    if (!entry) return { error: `"${key}" is not one of the lab values the app tracks.`, code: 'RESULT_VALUE_UNKNOWN' };
+    if (!rawValue) return { error: `Enter a number for ${entry.label}, or remove that row.`, code: 'RESULT_VALUE_MISSING' };
+    const value = Number(rawValue.replace(/,/g, ''));
+    if (!Number.isFinite(value)) return { error: `${entry.label} must be a number (${rawValue} is not).`, code: 'RESULT_VALUE_NOT_NUMBER' };
+    if (value < entry.min || value > entry.max) {
+      return { error: `${entry.label} of ${value} ${entry.unit} is outside what the test reports (${entry.min} to ${entry.max}). Check the report.`, code: 'RESULT_VALUE_OUT_OF_RANGE' };
+    }
+    if (seen.has(entry.key)) return { error: `${entry.label} is entered twice.`, code: 'RESULT_VALUE_DUPLICATE' };
+    seen.add(entry.key);
+    const flag = LAB_VALUE_FLAGS.includes(String(r.flag || '').toUpperCase()) ? String(r.flag).toUpperCase() : null;
+    out.push({ key: entry.key, label: entry.label, unit: entry.unit, value, flag });
+    if (out.length > LAB_VALUE_MAX) return { error: 'Too many lab values on one result.', code: 'RESULT_VALUES_TOO_MANY' };
+  }
+  return { values: out };
+};
+// One series per test, oldest first, from every result on file for a patient.
+const buildLabTrends = (results) => {
+  const by = new Map();
+  for (const r of (Array.isArray(results) ? results : [])) {
+    if (!r || !Array.isArray(r.values)) continue;
+    for (const v of r.values) {
+      const entry = catalogEntry(v && v.key);
+      if (!entry || !Number.isFinite(v.value)) continue;
+      if (!by.has(entry.key)) by.set(entry.key, { key: entry.key, label: entry.label, unit: entry.unit, points: [] });
+      by.get(entry.key).points.push({ date: r.resultDate, value: v.value, flag: v.flag || null, resultId: r.id, performedBy: r.performedBy || null });
+    }
+  }
+  const order = LAB_VALUE_CATALOG.map(c => c.key);
+  return Array.from(by.values())
+    .map(s => {
+      const points = s.points.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      const last = points[points.length - 1];
+      const prev = points.length > 1 ? points[points.length - 2] : null;
+      return { ...s, points, latest: last, change: prev ? Math.round((last.value - prev.value) * 100) / 100 : null };
+    })
+    .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+};
+
+// ---- Receiving --------------------------------------------------------
+
 const buildResult = ({ id, clientId, puuid, order, input, actor, file, at }) => {
   const i = input || {};
   const interpretation = INTERPRETATIONS.includes(String(i.interpretation || '')) ? String(i.interpretation) : null;
@@ -141,6 +228,14 @@ const buildResult = ({ id, clientId, puuid, order, input, actor, file, at }) => 
   if (!file || !file.fileName) {
     return { error: 'The result document is required', code: 'RESULT_NO_FILE' };
   }
+  const lv = buildLabValues(i.values);
+  if (lv.error) return lv;
+  // Lab values belong on a lab result (or an unmatched report that is a lab).
+  if (lv.values.length && order && order.orderType !== 'lab') {
+    return { error: 'Lab values are recorded on a lab result only.', code: 'RESULT_VALUES_NOT_LAB' };
+  }
+  const requisitionNumber = (order && order.lab && order.lab.requisitionNumber)
+    || require('./labOrders').normalizeRequisitionNumber(i.requisitionNumber) || null;
   return {
     result: {
       id, clientId, puuid: puuid || null,
@@ -152,6 +247,8 @@ const buildResult = ({ id, clientId, puuid, order, input, actor, file, at }) => 
       resultDate,
       performedBy,
       summary,
+      values: lv.values,
+      requisitionNumber,
       // What was received, and where it went in the chart. The bytes are never
       // held here — the chart holds them, and this is the pointer plus the
       // provenance of the receipt.
@@ -345,5 +442,6 @@ module.exports = {
   canAcknowledge, applyAcknowledgement, PATIENT_NOTE_MAX,
   SEVERITY_RANK, buildInbox, buildEscalations,
   buildCriticalNotice,
-  resultedStatusFor, applyResultToOrder
+  resultedStatusFor, applyResultToOrder,
+  LAB_VALUE_CATALOG, LAB_VALUE_FLAGS, buildLabValues, buildLabTrends
 };

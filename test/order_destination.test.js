@@ -482,5 +482,7 @@ test('AGENCY PENDING (wiring): requisition refused while pending, waiting list s
   assert.match(PAGE, /Agency not confirmed yet/);
   assert.match(PAGE, /Needs agency/);
   assert.match(PAGE, /Waiting on an Agency/);
-  assert.match(PAGE, /\{!agencyPending && <a className="chip[^>]*href=\{api\.requisitionUrl/, 'the requisition link is hidden while pending');
+  // A Quest lab has no requisition of ours (Quanum prints it), so the link also
+  // hides for Quest; the pending rule is unchanged.
+  assert.match(PAGE, /\{!agencyPending && !isQuest && <a className="chip[^>]*href=\{api\.requisitionUrl/, 'the requisition link is hidden while pending');
 });

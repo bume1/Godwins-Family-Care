@@ -176,7 +176,9 @@ test('a social worker is not offered med rec, the problem list, order sends or a
   assert.match(code, /setAddToProblemList && canWriteProblemFor\(d\.code\) && \(/);
   assert.match(code, /const canWriteProblemFor = \(code\) => canWriteAllProblems \|\| \(canWriteBhDx && \/\^F\\d\{2\}\/\.test/);
   assert.match(code, /const canAdvance = order\.can \? !!order\.can\.coordinate : canAdvanceAny;/);
-  assert.equal((code.match(/\{canAdvance && /g) || []).length, 3, 'mark faxed, mark scheduled and attach result');
+  // 2026-12-04: the Quest lab steps (requisition #, collected, lab details)
+  // ride the same per-order gate, so a social worker never sees them on a lab.
+  assert.equal((code.match(/\{canAdvance && /g) || []).length, 6, 'requisition #, collected, lab details, mark faxed, mark scheduled and attach result');
   assert.match(code, /\{providerPending && canCoSignPlan && \(/);
   assert.match(server, /canCoSignCarePlan: clinicalRoles\.canCoSignCarePlan\(req\.user\)/);
   // Screening-only ceilings get no Orders form.

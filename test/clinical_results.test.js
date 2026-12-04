@@ -460,16 +460,20 @@ test('C7: results reach no client or family surface in this session', () => {
 // Non-goals — kept out deliberately, so a later session does not "add them back"
 // ══════════════════════════════════════════════════════════════════════════
 
-test('non-goals: no structured lab values, no LOINC, no reference ranges, no trending', () => {
+// CHANGED ON PURPOSE (owner, 2026-11-30): key lab values with trends were
+// approved. What is still kept out: LOINC, parsed reference ranges, and any
+// value reaching the patient. Values come from a fixed catalog, as numbers in a
+// fixed unit, typed by a person beside the PDF, which stays the record.
+test('lab values: a fixed catalog, numbers only, no LOINC, no reference ranges, never to the patient', () => {
   const src = CODE(read('clinicalResults.js'));
-  assert.ok(!/LOINC|referenceRange|trend|analyte|units:/i.test(src),
-    'the PDF is the record; a half-parsed lab value is worse than an unparsed PDF because somebody trends it');
-  // The result row carries a SUMMARY and a FLAG, not values.
+  assert.ok(!/LOINC|referenceRange/i.test(src), 'no LOINC coding and no parsed reference ranges');
   const { result } = mk(LAB_ORDER());
-  assert.ok(!('values' in result));
+  assert.deepEqual(result.values, [], 'a result with no values typed carries an empty list, not invented values');
   assert.ok(!('loinc' in result));
   assert.equal(typeof result.summary, 'string');
   assert.ok(results.INTERPRETATIONS.includes(result.interpretation));
+  const patientRead = require('../patientReadRepository');
+  assert.ok(patientRead.RESULT_CLINICIAN_ONLY_FIELDS.includes('values'), 'lab values never reach the patient portal');
 });
 
 test('non-goals: the SCREENING standing-order defect is untouched and still OPEN', () => {
