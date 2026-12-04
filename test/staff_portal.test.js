@@ -167,7 +167,7 @@ test('what she signed at onboarding shows in My Documents, not only in onboardin
   const clin = d.signed.find(x => x.id === 'ack:CLINICAL_MANUAL');
   assert.strictEqual(clin.version, '2.2');
   assert.strictEqual(clin.current, true);
-  assert.ok(clin.links[0].includes('1LBCQ-OHx1x6be9TfiXOTg7-O0a3-rwN6'), 'the canonical copy');
+  assert.ok(clin.links[0].includes('1BihR4gUBCBmpymP8nv5gbzSTiO9-vegN'), 'the canonical copy');
   const hb = d.signed.find(x => x.id === 'ack:EMPLOYEE_HANDBOOK');
   assert.strictEqual(hb.current, false, 'an older version reads as not current');
   assert.strictEqual(hb.filedByOffice, true);
@@ -189,7 +189,7 @@ test('policies are the live library: canonical copy, scoped by role, flagged whe
   h.as(NP);
   const pol = (await h.call('GET', '/api/my/policies')).data.policies;
   const clin = pol.find(p => p.id === 'CLINICAL_MANUAL');
-  assert.ok(clin.url.includes('1LBCQ-OHx1x6be9TfiXOTg7-O0a3-rwN6') && clin.previewUrl.endsWith('/preview'), 'the canonical copy');
+  assert.ok(clin.url.includes('1BihR4gUBCBmpymP8nv5gbzSTiO9-vegN') && clin.previewUrl.endsWith('/preview'), 'the canonical copy');
   assert.strictEqual(clin.signed.current, true);
   assert.strictEqual(pol.find(p => p.id === 'EMPLOYEE_HANDBOOK').signed.current, false, 'updated since she signed');
   assert.strictEqual(pol.find(p => p.id === 'CODE_OF_CONDUCT').signed, null);

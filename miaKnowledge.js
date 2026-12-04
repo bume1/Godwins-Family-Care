@@ -151,15 +151,15 @@ function answerFor(index, query) {
 // here is only a fallback.
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const EXTRA_SOURCES = Object.freeze([
-  { key: 'ADMIN_SOPS_SET8', title: 'Administrative SOPs, Set 8', driveFileId: '1EnauABCSQwcybNoasSAFz4CbjX8jqSec', mimeType: DOCX },
+  { key: 'ADMIN_SOPS_SET8', title: 'Administrative SOPs, Set 8', driveFileId: '1TPpMt1DrjYZgxCfJJlJH4GNdvQqBQHIe', mimeType: DOCX },
   { key: 'ADMIN_SOPS_SET10', title: 'Administrative SOPs, Set 10', driveFileId: '1IaUpsk0jSZvmfu6HXh4RD5VqgpK1gMev', mimeType: DOCX },
-  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1FJOIBmLZaJfqvfghYw_3rpxuh1tylxBp', mimeType: DOCX },
+  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1LVmEu3oftGaDqgFEda26Gy1HXB0j5yAb', mimeType: DOCX },
   { key: 'SOP_SCH_01', title: 'SOP-SCH-01 Staff Schedule and Availability', driveFileId: '1hnJL5p3zb4_6E4sxP1Rqm2msQUDDVVjk', mimeType: DOCX },
-  { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1zJxarDXjzKOPLRxJtXWWqMUYnaMUjahp', mimeType: DOCX },
-  { key: 'SOP_RPT_01', title: 'SOP-RPT-01 Mandatory Reporting', driveFileId: '103bNlt8ONb6F3Yg1mMKvq4KzaSKJ4a_t', mimeType: DOCX },
-  { key: 'EMPLOYEE_HANDBOOK', title: 'Employee Handbook', driveFileId: '1T0xnb9XKYnWw4cP4CHTcLk6j453SSskc', mimeType: DOCX },
-  { key: 'CODE_OF_CONDUCT', title: 'Staff Code of Conduct', driveFileId: '1rbI6shvNo7zRpqh1nrw7-zrO2-Fsj1JO', mimeType: DOCX },
-  { key: 'CODE_OF_CONDUCT_FIELD', title: 'Code of Conduct Field Addendum', driveFileId: '1ju5IVJG50_EJUIqDTlCgQF6P3-f8HBCH', mimeType: DOCX },
+  { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1CIcmQVjUbkcvPAAPWMVl86AQ43JRELoT', mimeType: DOCX },
+  { key: 'SOP_RPT_01', title: 'SOP-RPT-01 Mandatory Reporting', driveFileId: '1amFQNDcE4Pl4GTB48cqEgVY9qO3wQXf5', mimeType: DOCX },
+  { key: 'EMPLOYEE_HANDBOOK', title: 'Employee Handbook', driveFileId: '1vtWKH9K91jFUCJTuF-a-HQbLoFOk2WCN', mimeType: DOCX },
+  { key: 'CODE_OF_CONDUCT', title: 'Staff Code of Conduct', driveFileId: '1WnFWH0xpec_wO3SpE_75OCnf2JnB3IsB', mimeType: DOCX },
+  { key: 'CODE_OF_CONDUCT_FIELD', title: 'Code of Conduct Field Addendum', driveFileId: '1ouYGN0jUEZ3NfvfCALumIUeDXhN1gKBG', mimeType: DOCX },
   { key: 'REGULATORY_REFERENCE', title: 'Regulatory Compliance Reference', driveFileId: '1jJQSsrs1rEoEcNRNghINouwAZGct2hrjLM-betf7Du8', mimeType: 'application/vnd.google-apps.document' }
 ].map(Object.freeze));
 
