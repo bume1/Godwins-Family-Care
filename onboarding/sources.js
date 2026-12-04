@@ -47,19 +47,19 @@ const RAW_SOURCES = Object.freeze({
     key: 'CLINICAL_MANUAL',
     title: 'Clinical Policies and Procedures Manual',
     docNumber: 'GFC-CLIN',
-    driveFileId: '1LBCQ-OHx1x6be9TfiXOTg7-O0a3-rwN6',
+    driveFileId: '1BihR4gUBCBmpymP8nv5gbzSTiO9-vegN',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.2'
+    transcribedFromVersion: '2.3'
   }),
   CLINICAL_SOPS_SET1: Object.freeze({
     key: 'CLINICAL_SOPS_SET1',
     title: 'Clinical Standard Operating Procedures, Set 1',
     docNumber: 'GFC-CLIN-SOP-S1',
-    driveFileId: '1ZR_5otWCF0Se1MsmKByh57K69YX6UgLh',
+    driveFileId: '1Jtb7dEUvUKU_U_CnK4-UYgOhHEe9hYpS',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.2'
+    transcribedFromVersion: '1.4'
   }),
   TRAINING_LIBRARY: Object.freeze({
     key: 'TRAINING_LIBRARY',
@@ -71,15 +71,15 @@ const RAW_SOURCES = Object.freeze({
     transcribedFromVersion: '1.2'
   }),
   // The private home care line's manual. The canonical copy in Policies /
-  // Current is 3.1; the Playbook (B.10) names 3.0.
+  // Current is 3.2; the Playbook (B.10) names 3.0.
   PHC_MANUAL: Object.freeze({
     key: 'PHC_MANUAL',
     title: 'Private Home Care Policies and Procedures',
     docNumber: 'GFC-PHC',
-    driveFileId: '11tYIh4bWvwCCtQQ5skFANzGURJoBOg4g',
+    driveFileId: '1etBnX1itDTsfKd2vkb22WYcETjtxU8qv',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '3.1'
+    transcribedFromVersion: '3.2'
   }),
   // Playbook G.1: issued during systems provisioning; holds the daily
   // workflow, weekly structure and check-in agenda. Not duplicated here.
@@ -110,10 +110,10 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_MANUAL',
     title: 'Administrative and Business Operations Policies and Procedures',
     docNumber: 'GFC-ADMIN',
-    driveFileId: '1E-1J1l86cyC0sfdlcmOQDeHJExjwIBlr',
+    driveFileId: '1_iR3C2GyLKJSnTMkVbKu_asa3E4Aa9oS',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.3'
+    transcribedFromVersion: '2.4'
   }),
   // The app SOP sets and the staff pay guide (owner, 2026-11-11). One .docx
   // per set, each with its own document number; the bundled admin SOP v1 they
@@ -122,19 +122,19 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_SOPS_SET1',
     title: 'Administrative SOPs Set 1: Signing In, Onboarding and Training',
     docNumber: 'GFC-ADMIN-SOP-S1',
-    driveFileId: '1Rm4Q9Qk0C6nRh_G4uvM8uWCGF3sB7FQD',
+    driveFileId: '19MoBTAqxB-_T0zFQUWxxlcnnOS3amJzT',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.1'
+    transcribedFromVersion: '2.2'
   }),
   ADMIN_SOPS_SET2: Object.freeze({
     key: 'ADMIN_SOPS_SET2',
     title: 'Administrative SOPs Set 2: Documents to Sign',
     docNumber: 'GFC-ADMIN-SOP-S2',
-    driveFileId: '1fLC9VWBJ3uzzjMgKUUtRThtF3M3m4P5j',
+    driveFileId: '1271UPitIn4RmXyC2f231_4FI5HnLfNOs',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.2'
+    transcribedFromVersion: '1.3'
   }),
   ADMIN_SOPS_SET3: Object.freeze({
     key: 'ADMIN_SOPS_SET3',
@@ -149,38 +149,38 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_SOPS_SET4',
     title: 'Administrative SOPs Set 4: Your Pay Stub',
     docNumber: 'GFC-ADMIN-SOP-S4',
-    driveFileId: '1UHVLazg9Wd7m_Z9R1_A397KJOhjLQp7l',
+    driveFileId: '13oZSDbSPR0klh_1fz0kSD71aHC-8Chtr',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.0'
+    transcribedFromVersion: '1.1'
   }),
   ADMIN_SOPS_SET5: Object.freeze({
     key: 'ADMIN_SOPS_SET5',
     title: 'Administrative SOPs Set 5: Issuing Pay Stubs',
     docNumber: 'GFC-ADMIN-SOP-S5',
-    driveFileId: '13o8fuJTDawlELW3xRRs6ymlihNIYpg3F',
+    driveFileId: '1c2GRQPrPtUK8Hh8GTvAPUmRASmMQAax9',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.0'
+    transcribedFromVersion: '1.1'
   }),
   ADMIN_SOPS_SET6: Object.freeze({
     key: 'ADMIN_SOPS_SET6',
     title: 'Administrative SOPs Set 6: Running Payroll',
     docNumber: 'GFC-ADMIN-SOP-S6',
-    driveFileId: '1LVhRjbMxc70g18tEvhLrUCy2nx-Kqt1-',
+    driveFileId: '1gd_eQLRmLItr_Q7WWg6p2mVd-dX2NWUp',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.0'
+    transcribedFromVersion: '1.1'
   }),
   // Running staff onboarding, for the office (owner, 2026-11-19).
   ADMIN_SOPS_SET7: Object.freeze({
     key: 'ADMIN_SOPS_SET7',
     title: 'Administrative SOPs Set 7: Running Staff Onboarding',
     docNumber: 'GFC-ADMIN-SOP-S7',
-    driveFileId: '1uRHBtPz6EmQyRBx8siBpIr-zi_qC4WSA',
+    driveFileId: '12919Flkt2_KP_OxFyJPamNCb6SS2pZ61',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.0'
+    transcribedFromVersion: '1.1'
   }),
   // Client intake, inquiry to clinical handoff, for the office (owner, 2026-12-01).
   ADMIN_SOPS_SET9: Object.freeze({

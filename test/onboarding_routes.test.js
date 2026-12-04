@@ -135,7 +135,7 @@ test('the office files an older signed copy, and it reads stale, never complete'
   const p = await h.call('GET', `/api/onboarding/admin/people/${NP.id}`);
   const ack = p.data.track.items.find(i => i.id === 'C.5.04').acknowledgments.find(a => a.id === 'CLINICAL_MANUAL');
   assert.strictEqual(ack.stale, true);
-  assert.ok(ack.links[0].includes('1LBCQ-OHx1x6be9TfiXOTg7-O0a3-rwN6'), 'the canonical copy');
+  assert.ok(ack.links[0].includes('1BihR4gUBCBmpymP8nv5gbzSTiO9-vegN'), 'the canonical copy');
 });
 
 test('an upload lands in her clinician folder, completes her send step, and the Drive id never leaves the server', async (t) => {
@@ -245,7 +245,7 @@ test('the admin team is onboarded on Chapter F: no clinical training, and a Fiel
   assert.ok(!tr.items.some(i => i.id === 'F.6.01'), 'no out-of-state registration for a Georgia worker');
   const ack = tr.items.find(i => i.id === 'F.5.05').acknowledgments.find(a => a.id === 'ADMIN_MANUAL');
   assert.strictEqual(ack.required, '2.3');
-  assert.ok(ack.links[0].includes('1E-1J1l86cyC0sfdlcmOQDeHJExjwIBlr'), 'the canonical Administrative P&P');
+  assert.ok(ack.links[0].includes('1_iR3C2GyLKJSnTMkVbKu_asa3E4Aa9oS'), 'the canonical Administrative P&P');
   await h.call('PUT', `/api/onboarding/admin/people/${OFFICE.id}/inputs`, { entersResidence: true, workState: 'TX' });
   const q = (await h.call('GET', `/api/onboarding/admin/people/${OFFICE.id}`)).data.track;
   assert.strictEqual(q.chapter.id, 'F', 'the chapter is kept when inputs change');

@@ -20,9 +20,9 @@ test('existing Drive material is attached and those trainings read ready', () =>
     mat.links.forEach(l => assert.match(l.url, /^https:\/\/(docs|drive)\.google\.com\//, id));
   }
   assert.deepStrictEqual(all['TRN-004'].links.map(l => l.url), [
-    'https://drive.google.com/file/d/1Rm4Q9Qk0C6nRh_G4uvM8uWCGF3sB7FQD/view',
-    'https://drive.google.com/file/d/1fLC9VWBJ3uzzjMgKUUtRThtF3M3m4P5j/view',
-    'https://drive.google.com/file/d/1UHVLazg9Wd7m_Z9R1_A397KJOhjLQp7l/view',
+    'https://drive.google.com/file/d/19MoBTAqxB-_T0zFQUWxxlcnnOS3amJzT/view',
+    'https://drive.google.com/file/d/1271UPitIn4RmXyC2f231_4FI5HnLfNOs/view',
+    'https://drive.google.com/file/d/13oZSDbSPR0klh_1fz0kSD71aHC-8Chtr/view',
     'https://drive.google.com/file/d/1pdgksZaDfczISVC6uTV20bMT0MKaHWVv/view',
     'https://drive.google.com/file/d/1Q8YLuHuxhZoSdYJSZw-gErD1cQmjSgSau81J44L_YDY/view'
   ], 'Set 1, Set 2, Set 4, the staff pay guide, then the guide to app updates');
@@ -40,9 +40,9 @@ test('the seed never overrides the office: not twice, not after removal, not ove
   assert.deepStrictEqual(TM.seedDefaults(first, 'T2').seeded, [], 'once only');
   const removed = TM.remove(first['TRN-004'], 'links', 'default-TRN-004-sop-set1', ACTOR, 'T3');
   assert.ok(!TM.seedDefaults(Object.assign({}, first, { 'TRN-004': removed }), 'T4').seeded.includes('TRN-004'), 'a removal stays removed');
-  const own = TM.addLink(null, { label: 'Our copy of Set 1', url: 'https://drive.google.com/file/d/1Rm4Q9Qk0C6nRh_G4uvM8uWCGF3sB7FQD/view', kind: 'document' }, ACTOR, 'T0', 'x1');
+  const own = TM.addLink(null, { label: 'Our copy of Set 1', url: 'https://drive.google.com/file/d/19MoBTAqxB-_T0zFQUWxxlcnnOS3amJzT/view', kind: 'document' }, ACTOR, 'T0', 'x1');
   const kept = TM.seedDefaults({ 'TRN-004': own }, 'T5').all['TRN-004'];
-  assert.strictEqual(kept.links.filter(l => /1Rm4Q9Qk0C6n/.test(l.url)).length, 1, 'the same document is never added twice');
+  assert.strictEqual(kept.links.filter(l => /19MoBTAqxB-_/.test(l.url)).length, 1, 'the same document is never added twice');
   assert.strictEqual(kept.links[0].label, 'Our copy of Set 1', 'the office label stays');
 });
 
@@ -79,10 +79,10 @@ test('one module holds several guides: the app training can carry a file per are
 
 test('a deployment seeded before Set 4 existed gets Set 4 added, once', () => {
   const all = TM.seedDefaults({}, 'T1').all;
-  for (const id of ['TRN-004', 'TRN-503']) all[id] = Object.assign({}, all[id], { links: all[id].links.filter(l => !/1UHVLazg9Wd7m_Z9R1_A397KJOhjLQp7l/.test(l.url)), defaultKeysSeeded: all[id].defaultKeysSeeded.filter(k => k !== 'sop-set4') });
+  for (const id of ['TRN-004', 'TRN-503']) all[id] = Object.assign({}, all[id], { links: all[id].links.filter(l => !/13oZSDbSPR0klh_1fz0kSD71aHC-8Chtr/.test(l.url)), defaultKeysSeeded: all[id].defaultKeysSeeded.filter(k => k !== 'sop-set4') });
   const again = TM.seedDefaults(all, 'T2').all;
   for (const id of ['TRN-004', 'TRN-503']) {
-    const set4 = TM.materialFor(findModule(id), again[id], null).links.filter(l => /1UHVLazg9Wd7m_Z9R1_A397KJOhjLQp7l/.test(l.url));
+    const set4 = TM.materialFor(findModule(id), again[id], null).links.filter(l => /13oZSDbSPR0klh_1fz0kSD71aHC-8Chtr/.test(l.url));
     assert.strictEqual(set4.length, 1, id);
   }
   assert.deepStrictEqual(TM.seedDefaults(again, 'T3').seeded, [], 'once only');
