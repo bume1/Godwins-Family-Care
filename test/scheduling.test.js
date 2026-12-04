@@ -749,7 +749,10 @@ test('there is no route that edits a time log without a reason', () => {
 
 test('server.js registers scheduling with exactly one require and one mount', () => {
   assert.strictEqual((serverSrc.match(/require\('\.\/routes\/scheduling'\)/g) || []).length, 1);
-  assert.strictEqual((serverSrc.match(/app\.use\(schedulingRoutes\(/g) || []).length, 1);
+  // Built once and mounted once. The router is held by name (2026-12-04) so
+  // the discharge workflow can cancel a client's future shifts through it.
+  assert.strictEqual((serverSrc.match(/\bschedulingRoutes\(/g) || []).length, 1);
+  assert.strictEqual((serverSrc.match(/app\.use\(schedulingRouter\)/g) || []).length, 1);
   // Session 6's registration is untouched — the parallel-build protocol.
   assert.strictEqual((serverSrc.match(/app\.use\(caregiverRoutes\(/g) || []).length, 1);
 });

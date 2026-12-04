@@ -4307,5 +4307,44 @@ module.exports = function createSchedulingRoutes(deps) {
     return isNaN(d.getTime()) ? null : d.toISOString();
   };
 
+  // DISCHARGE (owner, 2026-12-04). Cancel every shift for this client that
+  // starts at or after `fromIso` and is not already over, through the same
+  // transition the cancel route uses, and tell whoever held each one. The
+  // client is not emailed per shift: the discharge itself is their notice.
+  router.cancelClientShiftsFrom = async ({ clientId, fromIso, reason, actor }) => {
+    const from = new Date(fromIso).getTime();
+    const rows = await readRows('shifts');
+    const targets = rows.filter(r => r && r.client_id === clientId &&
+      ['open', 'claimed', 'assigned', 'confirmed'].includes(r.status) && new Date(r.start).getTime() >= from);
+    const cancelled = [];
+    for (const before of targets) {
+      const result = await moveShift({ shiftId: before.id, to: 'cancelled', actor });
+      if (result.error) continue;
+      const now = await readRows('shifts');
+      const idx = now.findIndex(r => r.id === before.id);
+      if (idx === -1) continue;
+      now[idx].cancel_reason = String(reason || 'Client discharged').slice(0, 1000);
+      await db.set('shifts', now);
+      cancelled.push(now[idx].id);
+      try {
+        const notice = notifier();
+        const holderId = before.caregiver_id || null;
+        const holder = holderId ? (await getUsers()).find(u => u && u.id === holderId) : null;
+        if (notice && holder) {
+          await notice.shiftCancelled({
+            user: holder, when: time.fmtDateTime(before.start), clientName: before.client_name || null, reason: now[idx].cancel_reason,
+            ctaUrl: links.shiftFor(), actorId: actor.id, shiftId: before.id
+          });
+        }
+      } catch (e) { console.error('[SHIFT] discharge cancel notice failed (non-fatal):', e.message); }
+    }
+    return { cancelled: cancelled.length, ids: cancelled };
+  };
+  router.countClientShiftsFrom = async ({ clientId, fromIso }) => {
+    const from = new Date(fromIso).getTime();
+    return (await readRows('shifts')).filter(r => r && r.client_id === clientId &&
+      ['open', 'claimed', 'assigned', 'confirmed'].includes(r.status) && new Date(r.start).getTime() >= from).length;
+  };
+
   return router;
 };

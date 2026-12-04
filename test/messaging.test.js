@@ -483,7 +483,7 @@ test('server.js mounts messaging with exactly one require and one app.use', () =
   assert.strictEqual((serverSrc.match(/app\.use\(messagingRouter\)/g) || []).length, 1);
   // Sessions 6 and 7 stay mounted exactly once each.
   assert.strictEqual((serverSrc.match(/app\.use\(caregiverRoutes\(/g) || []).length, 1);
-  assert.strictEqual((serverSrc.match(/app\.use\(schedulingRoutes\(/g) || []).length, 1);
+  assert.strictEqual((serverSrc.match(/app\.use\(schedulingRouter\)/g) || []).length, 1);
 });
 
 test('messaging never touches OpenEMR, and never reaches into scheduling', () => {
