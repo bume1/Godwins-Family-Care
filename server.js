@@ -20208,7 +20208,10 @@ const rcmView = async () => {
   const today = practiceToday();
   const users = await getUsers();
   const nameOf = new Map(users.map(u => [u.id, u.name]));
-  const derived = claims.map(c => ({ ...rcmLedger.deriveClaim(c, today), patientName: nameOf.get(c.clientId) || '' }))
+  // The patient-share statement drafted from the claim's ERA, if any.
+  const shareOf = new Map((await readInvoices()).filter(i => i && i.kind === 'cost_share' && i.claimId && i.status !== 'void')
+    .map(i => [i.claimId, { id: i.id, number: i.number, status: i.status, totalCents: i.totalCents }]));
+  const derived = claims.map(c => ({ ...rcmLedger.deriveClaim(c, today), patientName: nameOf.get(c.clientId) || '', patientStatement: shareOf.get(c.id) || null }))
     .sort((a, b) => String(b.serviceDate || '').localeCompare(String(a.serviceDate || '')));
   const files = (await loadRows(RCM_FILES)).map(f => ({
     id: f.id, type: f.type, fileName: f.fileName, at: f.at, by: f.by, source: f.source || 'upload', summary: f.summary, handled: f.handled || null,
@@ -20263,11 +20266,71 @@ const ingestRcmFileNow = async ({ text, fileName, by }) => {
   files.push({ id: fileId, sha256, type: parsed.type, fileName: String(fileName || '').slice(0, 200), at, by, source: by && by.id === RCM_MAILBOX_ACTOR.id ? 'availity_mailbox' : 'upload', summary, matched: applied.matched, unmatched: applied.unmatched, text });
   await db.set(RCM_CLAIMS, applied.claims);
   await db.set(RCM_FILES, files);
+  const shares = parsed.type === '835' ? await draftCostShareStatements(applied.claims, applied.matched, by) : null;
   // Counts only: the audit row is not a second copy of the remittance.
   await logActivity(by.id, by.name, 'rcm_file_read', 'rcm_file', fileId, { type: parsed.type, matched: applied.matched.length, unmatched: applied.unmatched.length });
   const label = parsed.type === '999' ? (summary.rejected ? 'The file was REJECTED. No claim in it reached a payer: fix the file in OpenEMR and upload it again.' : 'The file was accepted.')
-    : `${applied.matched.length} claim${applied.matched.length === 1 ? '' : 's'} updated${applied.unmatched.length ? `, ${applied.unmatched.length} not matched to a visit here` : ''}.`;
-  return { status: 200, outcome: 'read', body: { message: `Read a ${parsed.type}. ${label}`, type: parsed.type, summary, matched: applied.matched.length, unmatched: applied.unmatched } };
+    : `${applied.matched.length} claim${applied.matched.length === 1 ? '' : 's'} updated${applied.unmatched.length ? `, ${applied.unmatched.length} not matched to a visit here` : ''}.${shares ? costShareMessage(shares) : ''}`;
+  return { status: 200, outcome: 'read', body: { message: `Read a ${parsed.type}. ${label}`, type: parsed.type, summary, matched: applied.matched.length, unmatched: applied.unmatched, ...(shares ? { patientStatements: shares } : {}) } };
+};
+
+// The patient's share after insurance, from the 835 just read. Drafted, never
+// sent: billing checks each one under Statements > Drafts and sends it. A
+// statement already sent is never changed here; billing is told instead.
+const draftCostShareStatements = async (claims, matched, by) => {
+  const out = { drafted: 0, updated: 0, voided: 0, qmbBlocked: 0, changedAfterSend: 0, overbilled: 0 };
+  const ids = [...new Set((matched || []).map(m => m.claimId))];
+  if (!ids.length) return out;
+  const users = await getUsers();
+  const actor = by || { id: 'system', name: 'Billing' };
+  for (const id of ids) {
+    try {
+      const claim = claims.find(c => c && c.id === id);
+      if (!claim || !claim.clientId) continue;
+      const client = users.find(u => u && u.id === claim.clientId);
+      if (!client) continue;
+      const qmb = insurance.qmbBlocksPatientBilling(client, 'cost_share');
+      const plan = billing.planCostShare({ claim, invoices: await readInvoices(), qmbBlocked: qmb.blocked });
+      if (plan.share && plan.share.overbilledCents > 0) out.overbilled += 1;
+      const at = new Date().toISOString();
+      if (plan.action === 'create') {
+        const inv = { ...billing.buildInvoice({ id: uuidv4(), number: await newInvoiceNumber(), clientId: client.id, kind: 'cost_share', encounterUuid: claim.encounterUuid, status: 'draft', at, by: actor, lines: plan.share.lines }),
+          claimId: claim.id, serviceDate: claim.serviceDate || null, eraFileId: plan.share.fileId || null, overbilledCents: plan.share.overbilledCents || 0 };
+        await saveInvoice(inv);
+        await logActivity(actor.id, actor.name, 'invoice_created', 'client', client.id, { invoiceId: inv.id, kind: 'cost_share', totalCents: inv.totalCents, claimId: claim.id });
+        out.drafted += 1;
+      } else if (plan.action === 'update') {
+        const lines = plan.share.lines;
+        const inv = { ...plan.invoice, lines, totalCents: lines.reduce((a, l) => a + l.amountCents, 0), eraFileId: plan.share.fileId || null, overbilledCents: plan.share.overbilledCents || 0, updatedAt: at };
+        await saveInvoice(inv);
+        await logActivity(actor.id, actor.name, 'invoice_updated', 'client', client.id, { invoiceId: inv.id, kind: 'cost_share', from: plan.invoice.totalCents, to: inv.totalCents, claimId: claim.id });
+        out.updated += 1;
+      } else if (plan.action === 'void') {
+        const t = billing.transition(plan.invoice, 'void', { at, by: actor, reason: plan.reason });
+        if (t.inv) { await saveInvoice(t.inv); await logActivity(actor.id, actor.name, 'invoice_voided', 'client', client.id, { invoiceId: t.inv.id, kind: 'cost_share', claimId: claim.id }); out.voided += 1; }
+      } else if (plan.action === 'blocked') {
+        await logActivity(actor.id, actor.name, 'invoice_blocked_qmb', 'client', client.id, { kind: 'cost_share', claimId: claim.id });
+        out.qmbBlocked += 1;
+      } else if (plan.action === 'changed_after_send') {
+        if (!plan.invoice.shareChangedAfterSend || plan.invoice.shareChangedAfterSend.totalCents !== plan.share.totalCents) {
+          await saveInvoice({ ...plan.invoice, shareChangedAfterSend: { totalCents: plan.share.totalCents, at, fileId: plan.share.fileId || null } });
+          await logActivity(actor.id, actor.name, 'invoice_share_changed_after_send', 'client', client.id, { invoiceId: plan.invoice.id, from: plan.invoice.totalCents, to: plan.share.totalCents, claimId: claim.id });
+        }
+        out.changedAfterSend += 1;
+      }
+    } catch (e) { console.error('Patient share statement error (non-fatal):', e.message); }
+  }
+  return out;
+};
+const costShareMessage = (s) => {
+  const parts = [];
+  if (s.drafted) parts.push(`${s.drafted} patient statement${s.drafted === 1 ? '' : 's'} drafted for review`);
+  if (s.updated) parts.push(`${s.updated} draft statement${s.updated === 1 ? '' : 's'} updated`);
+  if (s.voided) parts.push(`${s.voided} draft statement${s.voided === 1 ? '' : 's'} voided`);
+  if (s.qmbBlocked) parts.push(`${s.qmbBlocked} not billed (Qualified Medicare Beneficiary)`);
+  if (s.changedAfterSend) parts.push(`${s.changedAfterSend} sent statement${s.changedAfterSend === 1 ? '' : 's'} no longer match${s.changedAfterSend === 1 ? 'es' : ''} the payer and need${s.changedAfterSend === 1 ? 's' : ''} review`);
+  if (s.overbilled) parts.push(`${s.overbilled} copay${s.overbilled === 1 ? '' : 's'} billed above what the payer says the patient owes`);
+  return parts.length ? ` ${parts.join('; ')}.` : '';
 };
 
 app.post('/api/gfc/admin/rcm/files', authenticateToken, requireBilling, async (req, res) => {
