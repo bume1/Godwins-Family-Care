@@ -2579,6 +2579,9 @@
         // clinicalRole; the form never sets those three on its own. Empty until
         // an admin chooses one, so a new account is never a guess.
         accountType: '', managerClinicalAccess: '',
+        // Every role the person holds, ticked (owner, 2026-12-04). The first in
+        // the server's order is the primary and is sent as accountType too.
+        accountTypes: [],
         hasImplementationsAccess: false,
         practiceName: '', isNewClient: false, existingPortalSlug: '',
         logo: '', hubspotCompanyId: '', hubspotDealId: '', hubspotContactId: '',
@@ -2626,6 +2629,8 @@
       const [accountTypeCatalog, setAccountTypeCatalog] = useState([]);
       const [managerAccessCatalog, setManagerAccessCatalog] = useState([]);
       const [defaultManagerAccess, setDefaultManagerAccess] = useState('view');
+      // Which roles combine (owner, 2026-12-04), served with the catalog.
+      const [roleRules, setRoleRules] = useState({ combinable: [], standalone: [], licensed: [] });
       // Account recovery: OpenEMR connection status for whoever is being
       // edited. Fetched on demand when the form opens — like competencies,
       // it lives outside formData because it is not a field the save
@@ -2640,18 +2645,44 @@
       // Accounts the account-type migration could not place (owner, 2026-10-15).
       const pendingTypeReview = users.filter(u => u.accountTypeNeedsReview);
       const accountTypeLabel = (u) => {
+        if (u.accountTypeLabel && Array.isArray(u.accountTypes) && u.accountTypes.length > 1) return u.accountTypeLabel;
         const t = accountTypeCatalog.find(x => x.value === u.accountType);
         return t ? t.label : 'Choose a type';
       };
-      // Choosing a type sets the fields it decides, from the SERVED mapping.
-      const chooseAccountType = (value) => {
-        const t = accountTypeCatalog.find(x => x.value === value);
-        if (!t) { setFormData({ ...formData, accountType: '' }); return; }
-        const access = value === 'manager' ? (formData.managerClinicalAccess || defaultManagerAccess) : '';
-        const lvl = managerAccessCatalog.find(a => a.value === access);
-        const clinicalRole = value === 'manager' ? ((lvl && lvl.clinicalRole) || '') : (t.fields.clinicalRole || '');
-        setFormData({ ...formData, accountType: value, role: t.fields.role, isManager: t.fields.isManager,
-          clinicalRole, hasClinicalAccess: t.fields.hasClinicalAccess, managerClinicalAccess: access });
+      // The fields a set of ticked roles stores, from the SERVED mapping:
+      // the primary's, the manager flag if any role carries it, and the
+      // strongest clinical role (a licence, then coordinator, then read-only).
+      // The server recomputes all of this on save (accountTypes.fieldsForRoles).
+      const clinicalRank = (cr) => (roleRules.licensed.includes(cr) ? 3 : cr === 'coordinator' ? 2 : cr === 'readOnly' ? 1 : 0);
+      const fieldsForTicked = (ticked, access) => {
+        const order = roleRules.standalone.concat(roleRules.combinable);
+        const roles = order.filter(v => ticked.includes(v));
+        if (!roles.length) return { accountTypes: [], accountType: '' };
+        const each = roles.map(v => (accountTypeCatalog.find(x => x.value === v) || {}).fields || {});
+        const holdsManager = roles.includes('manager');
+        const level = holdsManager ? (roles.includes('coordinator') ? 'edit' : (access && access !== 'edit' ? access : defaultManagerAccess)) : '';
+        let clinicalRole = null;
+        roles.forEach((v, i) => {
+          let cr = each[i].clinicalRole || null;
+          if (v === 'manager') { const lvl = managerAccessCatalog.find(a => a.value === level); cr = (lvl && lvl.clinicalRole) || null; }
+          if (clinicalRank(cr) > clinicalRank(clinicalRole)) clinicalRole = cr;
+        });
+        return { accountTypes: roles, accountType: roles[0], role: each[0].role, isManager: each.some(f => f.isManager),
+          clinicalRole: clinicalRole || '', hasClinicalAccess: roleRules.licensed.includes(clinicalRole), managerClinicalAccess: level };
+      };
+      // Ticking: a role that stands alone clears the rest; a licence replaces
+      // any other licence; anything else adds to what is ticked.
+      const toggleRole = (value) => {
+        const have = formData.accountTypes || [];
+        let next;
+        if (have.includes(value)) next = have.filter(v => v !== value);
+        else if (roleRules.standalone.includes(value)) next = [value];
+        else {
+          next = have.filter(v => !roleRules.standalone.includes(v));
+          if (roleRules.licensed.includes(value)) next = next.filter(v => !roleRules.licensed.includes(v));
+          next = next.concat([value]);
+        }
+        setFormData({ ...formData, ...fieldsForTicked(next, formData.managerClinicalAccess) });
       };
       const chooseManagerAccess = (value) => {
         const lvl = managerAccessCatalog.find(a => a.value === value);
@@ -2686,6 +2717,7 @@
           if (r && Array.isArray(r.accountTypes)) setAccountTypeCatalog(r.accountTypes);
           if (r && Array.isArray(r.managerClinicalAccess)) setManagerAccessCatalog(r.managerClinicalAccess);
           if (r && r.defaultManagerClinicalAccess) setDefaultManagerAccess(r.defaultManagerClinicalAccess);
+          if (r && Array.isArray(r.combinable)) setRoleRules({ combinable: r.combinable, standalone: r.standalone || [], licensed: r.licensed || [] });
         });
       }, [token]);
 
@@ -2726,6 +2758,10 @@
         e.preventDefault();
         setMessage('');
         setEmailClash(null);
+        if (!(formData.accountTypes || []).length && !formData.accountType) {
+          setMessage('Error: Choose at least one role.');
+          return;
+        }
         setSaving(true);
         try {
           let result;
@@ -2820,6 +2856,7 @@
           role: user.role || 'user',
           isManager: user.isManager || false,
           accountType: user.accountType || '',
+          accountTypes: Array.isArray(user.accountTypes) && user.accountTypes.length ? user.accountTypes : (user.accountType ? [user.accountType] : []),
           managerClinicalAccess: user.managerClinicalAccess || '',
           hasImplementationsAccess: user.hasImplementationsAccess || false,
           practiceName: user.practiceName || '',
@@ -3480,18 +3517,33 @@
                       </div>
                     )}
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Account Type *</label>
-                      {/* ONE choice sets everything this person can do (owner,
-                          2026-10-15). The types come from the server; the form
-                          lists none of its own. */}
-                      <select value={formData.accountType} required onChange={(e) => chooseAccountType(e.target.value)}
-                        disabled={!!(editingUser && editingUser.role === 'client')}
-                        className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary disabled:bg-gray-50">
-                        <option value="">-- Choose an account type --</option>
-                        {accountTypeCatalog.filter(t => !['client', 'family'].includes(t.value)).map(t => (
-                          <option key={t.value} value={t.value}>{t.label}</option>
-                        ))}
-                      </select>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Roles *</label>
+                      {/* One or more roles (owner, 2026-12-04): "billing and rn,
+                          coordinator and manager". The roles and which of them
+                          combine come from the server; the form lists none of
+                          its own. Permissions follow the roles; the module grid
+                          below is for one-off changes. */}
+                      {editingUser && editingUser.role === 'client' ? (
+                        <p className="text-sm text-gray-700 px-1">{accountTypeLabel(editingUser)}</p>
+                      ) : (
+                        <div id="sr-roles" className="grid grid-cols-1 sm:grid-cols-2 gap-1 border rounded-lg p-2">
+                          {accountTypeCatalog.filter(t => !['client', 'family'].includes(t.value)).map(t => {
+                            const on = (formData.accountTypes || []).includes(t.value);
+                            return (
+                              <label key={t.value} className={`flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer text-sm ${on ? 'bg-teal-50 text-teal-900' : 'hover:bg-gray-50'}`}>
+                                <input type="checkbox" checked={on} onChange={() => toggleRole(t.value)} />
+                                <span>{t.label}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {!(editingUser && editingUser.role === 'client') && (
+                        <p className="text-xs text-gray-500 mt-1">
+                          Tick every role this person holds, for example RN and Billing, or Manager and Care Coordinator.
+                          Super Admin and Caregiver stand alone. One licensed role at most.
+                        </p>
+                      )}
                       {editingUser && editingUser.role === 'client' && (
                         <p className="text-xs text-gray-500 mt-1">A patient's account type can't be changed: it would hide their care team and records. If their POA has been using this login, use "Move this login to the POA" under Client Settings.</p>
                       )}
@@ -3581,26 +3633,26 @@
                   {(formData.role === 'user' || formData.role === 'caseManager') && (
                     <div id="sr-credentials" className="border-t pt-4">
                       <div className="p-3 bg-teal-50 rounded-lg">
-                        {formData.accountType === 'manager' ? (
+                        {(formData.accountTypes || []).includes('manager') && (formData.accountTypes || []).length === 1 ? (
                           <>
                             <label className="block text-sm font-medium text-gray-700 mb-1">Clinical Workspace access</label>
-                            <select value={formData.managerClinicalAccess || defaultManagerAccess}
+                            <select value={formData.managerClinicalAccess && formData.managerClinicalAccess !== 'edit' ? formData.managerClinicalAccess : defaultManagerAccess}
                               onChange={(e) => chooseManagerAccess(e.target.value)}
                               className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary">
-                              {managerAccessCatalog.map(a => (
+                              {managerAccessCatalog.filter(a => a.value !== 'edit').map(a => (
                                 <option key={a.value} value={a.value}>{a.label}</option>
                               ))}
                             </select>
                             <p className="text-xs text-gray-500 mt-2">
                               A manager runs scheduling, billing and patient accounts. Billing is done inside the Clinical
-                              Workspace, so a manager who bills needs at least View only. View and edit charts lets them
-                              write and edit notes like a Care Coordinator. Nobody without a clinical licence signs.
+                              Workspace, so a manager who bills needs at least View only. To write and edit notes, also tick
+                              Care Coordinator above. Nobody without a clinical licence signs.
                             </p>
                           </>
                         ) : (
                           <p className="text-sm text-gray-700">
                             Clinical role: <b>{(clinicalRoleCatalog.find(r => r.value === formData.clinicalRole) || {}).label || 'None'}</b>
-                            <span className="block text-xs text-gray-500 mt-1">Set by the account type.</span>
+                            <span className="block text-xs text-gray-500 mt-1">Set by the roles ticked above.</span>
                           </p>
                         )}
                         {selectedClinicalRole && (

@@ -38,10 +38,10 @@ const TRAINING_PHASE = Object.freeze({
   A: 'A.7', B: 'B.7', C: 'C.7', D: 'D.6', E: 'C.7', F: 'F.7', G: 'G.2', H: 'H.5'
 });
 
-const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
 const TYPE_LABELS = Object.freeze({
   admin: 'Administrator', manager: 'Manager', coordinator: 'Care Coordinator', provider: 'Provider (NP, MD, PA)',
-  rn: 'Registered Nurse', lcsw: 'LCSW', lmsw: 'LMSW / Case Manager', caregiver: 'Caregiver', liaison: 'Community Care Liaison'
+  rn: 'Registered Nurse', lcsw: 'LCSW', lmsw: 'LMSW / Case Manager', billing: 'Billing', caregiver: 'Caregiver', liaison: 'Community Care Liaison'
 });
 // Who completes it: the person themselves, or the office signing it off.
 const SIGNOFFS = Object.freeze(['ATTEST', 'OBSERVED']);
@@ -151,7 +151,7 @@ function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes }) {
     have.add(m.id);
   }
   for (const row of live(rows)) {
-    if (!accountType || !(row.types || []).includes(accountType) || have.has(String(row.id))) continue;
+    if (!accountType || !types.some(t => (row.types || []).includes(t)) || have.has(String(row.id))) continue;
     // A contracted clinician takes no training the office signs off (D.1-D.2).
     if (chapterId === 'D' && row.signoff === 'OBSERVED') continue;
     out.push({ module: toModule(row), phase, shared: false });
@@ -192,7 +192,7 @@ function validate(body) {
 
 // Each staff type's usual chapter, for the Library's "Show what <role> gets".
 const DEFAULT_CHAPTER = Object.freeze({ caregiver: 'A', rn: 'B', provider: 'C', lcsw: 'C', lmsw: 'C',
-  admin: 'F', manager: 'F', coordinator: 'F', liaison: 'G' });
+  admin: 'F', manager: 'F', coordinator: 'F', billing: 'F', liaison: 'G' });
 /**
  * The account types that get each module, from the same rule the checklist
  * uses. `baseFor(chapterId)` returns the ids that chapter's own curriculum

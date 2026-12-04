@@ -215,7 +215,8 @@ test('build guard: a patient\u2019s account type cannot be changed, and a clashi
   const create = server.slice(server.indexOf("app.post('/api/users',"), server.indexOf("app.get('/api/client-portals'"));
   assert.match(create, /existingUser: \{ id: holder\.id, name: holder\.name \|\| null, kind \}/);
   const hub = read('public/admin-hub.html');
-  assert.match(hub, /disabled=\{!!\(editingUser && editingUser\.role === 'client'\)\}/, 'the form locks a patient\u2019s account type too');
+  // Role checkboxes (owner, 2026-12-04): a patient's role is shown as text, never ticked.
+  assert.match(hub, /\{editingUser && editingUser\.role === 'client' \? \(\s*<p className="text-sm text-gray-700 px-1">\{accountTypeLabel\(editingUser\)\}<\/p>/, 'the form locks a patient\u2019s account type too');
   assert.match(hub, /api\.createUserDetailed\(token, formData\)/, 'the create keeps the server\u2019s details so the form can offer the next step');
 });
 

@@ -35,7 +35,7 @@ const links = require('../appLinks');
 const SENDS = 'staff_document_sends';
 const RECORDS = 'onboarding_records';
 const EVENTS = 'onboarding_events';
-const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
 
 // Attaching a document to an item is the office issuing it: the office steps
 // before hers are recorded now, the same rule the attach route follows.
@@ -75,7 +75,7 @@ module.exports = function createStaffOfferRoutes(deps) {
   const isStaff = (u) => STAFF_TYPES.includes(accountTypes.accountTypeOf(u));
   // Who may RELEASE a new hire's access (owner, 2026-12-02: "my coordinators
   // or managers or admin"): the office types, or anyone with the onboarding module.
-  const canRelease = (u) => !!u && u.accountStatus !== 'inactive' && (isOffice(u) || ['admin', 'manager', 'coordinator'].includes(accountTypes.accountTypeOf(u)));
+  const canRelease = (u) => !!u && u.accountStatus !== 'inactive' && (isOffice(u) || ['admin', 'manager', 'coordinator'].some(t => accountTypes.hasType(u, t)));
   // The office's signatories, for telling GFC's signature blocks from the
   // new hire's: everyone with the admin role.
   const officeNamesOf = (users) => users.filter(x => x && x.role === 'admin' && x.accountStatus !== 'inactive').map(x => x.name).filter(Boolean);

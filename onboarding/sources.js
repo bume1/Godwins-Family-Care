@@ -122,10 +122,10 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_SOPS_SET1',
     title: 'Administrative SOPs Set 1: Signing In, Onboarding and Training',
     docNumber: 'GFC-ADMIN-SOP-S1',
-    driveFileId: '17NPicra_9hLeM5I_A3MtEXn9q-R9UI7p',
+    driveFileId: '1jqOm5e2_-gx75cxt-ZwbVgauNRTYOWk3',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.2'
+    transcribedFromVersion: '2.3'
   }),
   ADMIN_SOPS_SET2: Object.freeze({
     key: 'ADMIN_SOPS_SET2',
@@ -168,10 +168,10 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_SOPS_SET7',
     title: 'Administrative SOPs Set 7: Running Staff Onboarding',
     docNumber: 'GFC-ADMIN-SOP-S7',
-    driveFileId: '1I3LlgZ48r1wE4faeJP-t8pCdISr8eWB0',
+    driveFileId: '1PsDinT_RPSJrkFYAID9zG7TCXdaBQfQY',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.1'
+    transcribedFromVersion: '1.2'
   }),
   // Set 9 (client intake) was split into SOP-INT-01 to 04 (2026-12-04). Those
   // live in the SOP register, so the old combined file is no longer listed here.

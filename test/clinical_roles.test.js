@@ -645,12 +645,14 @@ test('clinical users are already in MFA_REQUIRED_ROLES — confirmed, not re-plu
 test('the admin form does not restate the role enum', () => {
   const hub = fs.readFileSync(path.join(root, 'public', 'admin-hub.html'), 'utf8');
   // One Account Type picker replaced the Role + Clinical role pair (owner,
-  // 2026-10-15). Its types and a manager's access levels are both served.
-  const start = hub.indexOf('Account Type *');
-  assert.ok(start > 0, 'the account type picker is on the form');
+  // 2026-10-15); it became role checkboxes, one or more per person (owner,
+  // 2026-12-04). Its types and a manager's access levels are both served.
+  const start = hub.indexOf('Roles *');
+  assert.ok(start > 0, 'the role checkboxes are on the form');
   const form = hub.slice(start, hub.indexOf('{selectedClinicalRole && (', start));
   assert.match(form, /accountTypeCatalog\.filter\(t => !\['client', 'family'\]\.includes\(t\.value\)\)\.map/, 'types come from GET /api/admin/clinical-roles (clients and family are added in Clients)');
-  assert.match(form, /managerAccessCatalog\.map/, "a manager's clinical access levels are served too");
+  assert.match(form, /managerAccessCatalog\.filter\(a => a\.value !== 'edit'\)\.map/, "a manager's clinical access levels are served too (chart editing is the Care Coordinator tick)");
+  assert.match(hub, /setRoleRules\(\{ combinable: r\.combinable/, 'which roles combine is served too');
   for (const v of ['lcsw', 'lmsw', 'provider', 'coordinator', 'readOnly']) {
     assert.ok(!new RegExp(`value="${v}"`).test(form), `${v} must not be hardcoded as an option`);
   }

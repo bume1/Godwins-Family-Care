@@ -42,6 +42,7 @@ const TYPES = Object.freeze({
   LCSW: 'lcsw',
   LMSW: 'lmsw',
   COORDINATOR: 'coordinator',
+  BILLING: 'billing',
   CAREGIVER: 'caregiver',
   LIAISON: 'liaison',
   CLIENT: 'client',
@@ -57,6 +58,7 @@ const ACCOUNT_TYPES = Object.freeze([
   { value: TYPES.LCSW, label: 'LCSW', staff: true },
   { value: TYPES.LMSW, label: 'LMSW / Case Manager', staff: true },
   { value: TYPES.COORDINATOR, label: 'Care Coordinator', staff: true },
+  { value: TYPES.BILLING, label: 'Billing', staff: true },
   { value: TYPES.CAREGIVER, label: 'Caregiver', staff: true },
   { value: TYPES.LIAISON, label: 'Community Care Liaison', staff: true },
   { value: TYPES.CLIENT, label: 'Client', staff: false },
@@ -111,6 +113,9 @@ function fieldsFor(type, { managerClinicalAccess } = {}) {
     // are stored as a manager so every manager gate (scheduling, billing,
     // caregiver management) admits them with no second rule to keep in step.
     case TYPES.COORDINATOR: return base('user', true, 'coordinator');
+    // Billing (owner, 2026-12-04): works claims, statements and payments.
+    // No clinical role and not a manager; the Billing module is the door.
+    case TYPES.BILLING: return base('user', false, null);
     case TYPES.CAREGIVER: return base('vendor', false, null);
     // Community Care Liaison (owner, 2026-11-08): My GFC and the enrollment
     // summary of the clients assigned to them. No clinical role, no hub.
@@ -119,6 +124,107 @@ function fieldsFor(type, { managerClinicalAccess } = {}) {
     case TYPES.FAMILY: return base('family', false, null);
     default: return null;
   }
+}
+
+// ---- More than one role (owner, 2026-12-04) --------------------------------
+// "Users should not have unique permissions... provisions for users to be
+// multiple roles (billing and RN, coordinator and manager)." A person holds a
+// PRIMARY type (`accountType`) plus any extra roles in `additionalAccountTypes`,
+// and gets everything each of those roles includes. The per-person module
+// grid stays on top for a one-off change.
+//
+// Rules, each refused by name:
+//   - Super Admin, Caregiver, Client and Family stand alone.
+//   - At most one licensed clinical role (Provider, RN, LCSW, LMSW): one
+//     licence decides what a person signs, and two would be a guess.
+// The primary is whichever role comes first in ROLE_ORDER, so the stored
+// account fields (role, clinical role) always follow the same rule.
+const ROLE_ORDER = Object.freeze([TYPES.ADMIN, TYPES.PROVIDER, TYPES.RN, TYPES.LCSW, TYPES.LMSW,
+  TYPES.MANAGER, TYPES.COORDINATOR, TYPES.BILLING, TYPES.LIAISON, TYPES.CAREGIVER, TYPES.CLIENT, TYPES.FAMILY]);
+const STANDALONE_TYPES = Object.freeze([TYPES.ADMIN, TYPES.CAREGIVER, TYPES.CLIENT, TYPES.FAMILY]);
+// The roles that can sit together on one account, for the Edit User checkboxes.
+const COMBINABLE_TYPES = Object.freeze(ROLE_ORDER.filter(t => !STANDALONE_TYPES.includes(t)));
+const ROLE_ERRORS = Object.freeze({
+  ROLES_REQUIRED: 'Choose at least one role.',
+  ROLES_UNKNOWN: 'One of the roles chosen is not a role this app has.',
+  ROLES_EXCLUSIVE: 'Super Admin, Caregiver, Client and Family / Authorized Contact cannot be combined with another role.',
+  ROLES_ONE_LICENCE: 'Choose one licensed clinical role at most (Provider, RN, LCSW or LMSW). The licence decides what the person signs.'
+});
+function normalizeRoles(list) {
+  const raw = (Array.isArray(list) ? list : [list]).map(v => String(v || '').trim()).filter(Boolean);
+  const uniq = [...new Set(raw)];
+  if (!uniq.length) return { ok: false, code: 'ROLES_REQUIRED', error: ROLE_ERRORS.ROLES_REQUIRED };
+  if (uniq.some(t => !isValidType(t))) return { ok: false, code: 'ROLES_UNKNOWN', error: ROLE_ERRORS.ROLES_UNKNOWN };
+  if (uniq.length > 1 && uniq.some(t => STANDALONE_TYPES.includes(t))) {
+    return { ok: false, code: 'ROLES_EXCLUSIVE', error: ROLE_ERRORS.ROLES_EXCLUSIVE };
+  }
+  if (uniq.filter(t => LICENSED.includes(t)).length > 1) {
+    return { ok: false, code: 'ROLES_ONE_LICENCE', error: ROLE_ERRORS.ROLES_ONE_LICENCE };
+  }
+  const ordered = ROLE_ORDER.filter(t => uniq.includes(t));
+  return { ok: true, roles: ordered, primary: ordered[0], extras: ordered.slice(1) };
+}
+
+// The stored fields for a set of roles. The primary's fields, with the
+// manager flag on when ANY role carries it and the strongest clinical role
+// any of them carries (a licence, then coordinator, then read-only).
+// A manager who is also a care coordinator is exactly the manager with
+// "View and edit charts" access, so the two are stored the same way.
+const CLINICAL_RANK = (cr) => LICENSED.includes(cr) ? 3 : cr === 'coordinator' ? 2 : cr === 'readOnly' ? 1 : 0;
+function fieldsForRoles(list, { managerClinicalAccess } = {}) {
+  const n = normalizeRoles(list);
+  if (!n.ok) return null;
+  const roles = n.roles;
+  const holdsManager = roles.includes(TYPES.MANAGER);
+  const level = holdsManager && roles.includes(TYPES.COORDINATOR) ? 'edit' : managerClinicalAccess;
+  const each = roles.map(t => fieldsFor(t, { managerClinicalAccess: level }));
+  const primary = each[0];
+  let clinicalRole = null;
+  for (const f of each) if (CLINICAL_RANK(f.clinicalRole) > CLINICAL_RANK(clinicalRole)) clinicalRole = f.clinicalRole;
+  const out = {
+    ...primary,
+    isManager: each.some(f => f.isManager),
+    clinicalRole,
+    hasClinicalAccess: LICENSED.includes(clinicalRole),
+    additionalAccountTypes: n.extras
+  };
+  const mgr = each.find(f => f.managerClinicalAccess);
+  if (mgr) out.managerClinicalAccess = mgr.managerClinicalAccess; else delete out.managerClinicalAccess;
+  return out;
+}
+
+// What a user save asks for, read from the body, as the stored fields.
+// `accountTypes` (the Edit User checkboxes) is the list of roles. An older
+// caller sending only `accountType` keeps the person's other roles where they
+// still combine. Returns { typed } (null when the body names no type) or
+// { error, code, status }.
+function typedFromBody(body, existing) {
+  const b = body || {};
+  const level = b.managerClinicalAccess;
+  if (level !== undefined && level !== null && level !== '' && !isValidManagerAccess(level)) {
+    return { status: 400, code: 'MANAGER_ACCESS_INVALID', error: `managerClinicalAccess must be one of ${MANAGER_CLINICAL_ACCESS.map(a => a.value).join(', ')}` };
+  }
+  let list = null;
+  let explicit = false;
+  if (Array.isArray(b.accountTypes) && b.accountTypes.length) { list = b.accountTypes.map(String); explicit = true; }
+  else if (b.accountType !== undefined && b.accountType !== null && b.accountType !== '') {
+    if (!isValidType(b.accountType)) return { status: 400, code: 'ACCOUNT_TYPE_INVALID', error: `accountType must be one of ${ALL_TYPES.join(', ')}` };
+    list = [String(b.accountType)];
+    const kept = existing && Array.isArray(existing.additionalAccountTypes) ? existing.additionalAccountTypes : [];
+    if (kept.length && normalizeRoles([...list, ...kept]).ok) list = [...list, ...kept];
+  }
+  if (!list) return { typed: null };
+  let lvl = level;
+  if (list.includes(TYPES.MANAGER)) {
+    // "View and edit charts" IS the care coordinator role. Ticking the role
+    // sets it; a checkbox list without the role means the box was unticked.
+    if (lvl === 'edit' && !list.includes(TYPES.COORDINATOR)) {
+      if (explicit) lvl = 'view'; else list.push(TYPES.COORDINATOR);
+    }
+  }
+  const n = normalizeRoles(list);
+  if (!n.ok) return { status: 400, code: n.code, error: n.error };
+  return { typed: fieldsForRoles(n.roles, { managerClinicalAccess: lvl }) };
 }
 
 // ---- Reading a record back -------------------------------------------------
@@ -164,6 +270,23 @@ function accountTypeOf(u) {
   return deriveType(u);
 }
 
+// Every role this account holds, primary first. Extra roles that do not
+// combine with the primary under the rules above are ignored, never trusted.
+// A manager stored with "View and edit charts" access holds the care
+// coordinator role too: that is what the access level means.
+function rolesOf(u) {
+  const primary = accountTypeOf(u);
+  if (!primary) return [];
+  const extras = Array.isArray(u.additionalAccountTypes) ? u.additionalAccountTypes : [];
+  const list = [primary, ...extras];
+  if (primary === TYPES.MANAGER && managerAccessOf(u) === 'edit') list.push(TYPES.COORDINATOR);
+  const n = normalizeRoles(list);
+  if (!n.ok) return [primary];
+  // Keep the stored primary first even if the order would pick another.
+  return [primary, ...n.roles.filter(t => t !== primary)];
+}
+const hasType = (u, type) => rolesOf(u).includes(type);
+
 // The name of this account's role as people see it (the Portal Hub badge and
 // its account card). Read from the ONE account type, so the hub can never call
 // a provider a "Team Member" or a caregiver a "Vendor" again (owner,
@@ -174,6 +297,8 @@ const CAREGIVER_LEVEL_LABELS = Object.freeze({ sitter: 'Sitter', pca: 'PCA', cna
 function accountTypeLabel(u) {
   const type = accountTypeOf(u);
   if (!type) return 'Account type not set';
+  const roles = rolesOf(u);
+  if (roles.length > 1) return roles.map(t => ACCOUNT_TYPES.find(d => d.value === t).label).join(' + ');
   const def = ACCOUNT_TYPES.find(t => t.value === type);
   if (type === TYPES.CAREGIVER) {
     const lvl = CAREGIVER_LEVEL_LABELS[String((u && u.licenseLevel) || '').toLowerCase()];
@@ -186,7 +311,7 @@ function accountTypeLabel(u) {
 function isConsistent(u) {
   const type = accountTypeOf(u);
   if (!type) return false;
-  const want = fieldsFor(type, { managerClinicalAccess: managerAccessOf(u) });
+  const want = fieldsForRoles(rolesOf(u), { managerClinicalAccess: managerAccessOf(u) });
   return u.role === want.role && !!u.isManager === want.isManager &&
     (u.clinicalRole || null) === want.clinicalRole;
 }
@@ -200,6 +325,8 @@ function landingFor(u) {
   // A record waiting on an admin to choose its type keeps the clinical
   // landing it had, rather than losing its way in on sign-in.
   if (!type) return (u && (u.clinicalRole || u.role === 'caseManager')) ? '/clinical' : null;
+  // Someone holding more than one role works across areas: the hub.
+  if (rolesOf(u).length > 1) return null;
   if (type === TYPES.CLIENT) return u.slug ? `/portal/${u.slug}` : '/portal';
   if (type === TYPES.FAMILY) return '/portal';
   // A caregiver or liaison the Super Admin granted a module lands on the hub,
@@ -323,8 +450,13 @@ const isTeamType = (type) => !!type && type !== TYPES.CLIENT && type !== TYPES.F
 
 // What the person's account type includes. This is the hub as it stood before
 // the grid, unchanged, so nobody gained or lost anything when it shipped.
+// With more than one role, a module is included when ANY role includes it.
 function moduleDefault(u, id) {
-  const type = accountTypeOf(u);
+  const roles = rolesOf(u);
+  if (roles.length <= 1) return typeModuleDefault(u, accountTypeOf(u), id);
+  return roles.some(t => typeModuleDefault(u, t, id));
+}
+function typeModuleDefault(u, type, id) {
   const isAdmin = type === TYPES.ADMIN;
   const office = OFFICE_TYPES.includes(type);
   const clinician = CLINICIAN_TYPES.includes(type);
@@ -332,12 +464,17 @@ function moduleDefault(u, id) {
   // reach the Super Admin (unchanged from the hub before the grid).
   if (isAdmin) return id !== 'messages';
   switch (id) {
-    case 'myGfc': return type === TYPES.CAREGIVER ? !!(u && u.licenseLevel) : (type === TYPES.LIAISON || clinician || office);
+    case 'myGfc': return type === TYPES.CAREGIVER ? !!(u && u.licenseLevel) : (type === TYPES.LIAISON || type === TYPES.BILLING || clinician || office);
     case 'messages': return office;
-    case 'users': case 'caregiverManagement': case 'caregiverScheduling': case 'clients': case 'billing': case 'incidents': return office;
+    case 'users': case 'caregiverManagement': case 'caregiverScheduling': case 'incidents': return office;
+    // Billing (owner, 2026-12-04) works claims and statements, which need
+    // the client record.
+    case 'clients': case 'billing': return office || type === TYPES.BILLING;
     case 'onboarding': return office && !!u && u.isManager === true;
     case 'clinical': return clinician || type === TYPES.COORDINATOR ||
       (type === TYPES.MANAGER && managerAccessOf(u) !== 'none' && !!u.clinicalRole);
+    // A billing person reads the encounter they bill from the billing screen,
+    // not the Clinical Workspace; a grant adds it.
     case 'ime': return office || clinician;
     // Managers, care coordinators and above (owner, 2026-12-03).
     case 'ccm': return office;
@@ -487,7 +624,7 @@ function hubTilesFor(u) {
 // route never has to guess from `role` and `isManager`. An LMSW is NOT in it:
 // case management is clinical work, not the scheduling and caregiver office.
 const HOME_CARE_OFFICE_TYPES = Object.freeze([TYPES.ADMIN, TYPES.MANAGER, TYPES.COORDINATOR]);
-const isHomeCareOffice = (u) => HOME_CARE_OFFICE_TYPES.includes(accountTypeOf(u));
+const isHomeCareOffice = (u) => rolesOf(u).some(t => HOME_CARE_OFFICE_TYPES.includes(t));
 
 // ---- Who may create and edit which accounts ------------------------------
 // Owner decision, 2026-11-03: managers and care coordinators take over
@@ -519,7 +656,7 @@ function canManageAccountType(actor, targetType) {
 
 // The access fields a body may carry, and the staff-only credential fields
 // that mean nothing on a caregiver, client or family record.
-const ACCESS_FIELDS = Object.freeze(['role', 'isManager', 'clinicalRole', 'hasClinicalAccess', 'accountType', 'managerClinicalAccess', 'moduleAccess', 'modules']);
+const ACCESS_FIELDS = Object.freeze(['role', 'isManager', 'clinicalRole', 'hasClinicalAccess', 'accountType', 'managerClinicalAccess', 'moduleAccess', 'modules', 'additionalAccountTypes', 'accountTypes']);
 const CREDENTIAL_FIELDS = Object.freeze(['npi', 'prescriberCredential', 'deaNumber', 'deaSchedules', 'deaExpiresAt',
   'medicareEnrollment', 'openEmrProviderId', 'hasImplementationsAccess']);
 const blank = (v) => v === undefined || v === null || v === '' || v === false ||
@@ -552,7 +689,14 @@ function checkUserWrite(actor, { existing, body }) {
   if (!blank(b.role) && !OFFICE_MANAGEABLE_ROLES.includes(String(b.role))) {
     return { ok: false, status: 403, code: 'USER_TYPE_NOT_MANAGEABLE', error: SUPER_ADMIN_MANAGES };
   }
-  for (const f of ['isManager', 'clinicalRole', 'hasClinicalAccess', 'managerClinicalAccess']) {
+  // More than one role is a staff account, which only a Super Admin sets.
+  if (Array.isArray(b.accountTypes) && b.accountTypes.length > 1) {
+    return { ok: false, status: 403, code: 'USER_TYPE_NOT_MANAGEABLE', error: SUPER_ADMIN_MANAGES };
+  }
+  if (Array.isArray(b.accountTypes) && b.accountTypes.length === 1 && !canManageAccountType(actor, b.accountTypes[0])) {
+    return { ok: false, status: 403, code: 'USER_TYPE_NOT_MANAGEABLE', error: SUPER_ADMIN_MANAGES };
+  }
+  for (const f of ['isManager', 'clinicalRole', 'hasClinicalAccess', 'managerClinicalAccess', 'additionalAccountTypes']) {
     if (!blank(b[f])) {
       return { ok: false, status: 403, code: 'USER_ACCESS_FIELD_FORBIDDEN',
         error: `${SUPER_ADMIN_MANAGES} (${f} cannot be set here.)` };
@@ -566,6 +710,7 @@ function checkUserWrite(actor, { existing, body }) {
   }
   // On create, an account with no type of its own is refused rather than left
   // to default to a staff role.
+  if (Array.isArray(b.accountTypes) && b.accountTypes.length === 1 && blank(b.accountType)) b.accountType = b.accountTypes[0];
   if (!existing && blank(b.accountType) && blank(b.role)) {
     return { ok: false, status: 400, code: 'ACCOUNT_TYPE_REQUIRED', error: 'Choose Caregiver, Client or Family / Authorized Contact.' };
   }
@@ -607,7 +752,18 @@ function applyAccountTypeMigration(users) {
       }
       needsReview.push({ id: out.id, name: out.name || out.email || out.id });
     } else {
-      const want = fieldsFor(type, { managerClinicalAccess: managerAccessOf(out) });
+      // A manager with "View and edit charts" is a manager AND a care
+      // coordinator (owner, 2026-12-04), so the second role is written out.
+      const roles = rolesOf({ ...out, accountType: type });
+      const want = fieldsForRoles(roles, { managerClinicalAccess: managerAccessOf(out) });
+      const extras = want.additionalAccountTypes;
+      const have = Array.isArray(out.additionalAccountTypes) ? out.additionalAccountTypes : [];
+      if (extras.length || have.length) {
+        if (have.join(',') !== extras.join(',')) {
+          notes.push(`roles ${[type, ...extras].join(' + ')}`);
+          out.additionalAccountTypes = extras;
+        }
+      }
       if (out.role !== want.role) { notes.push(`role ${out.role} → ${want.role}`); out.role = want.role; }
       if (!!out.isManager !== want.isManager) { notes.push(`manager flag → ${want.isManager}`); out.isManager = want.isManager; }
       if ((out.clinicalRole || null) !== want.clinicalRole) {
@@ -631,6 +787,7 @@ module.exports = {
   TYPES, ACCOUNT_TYPES, ALL_TYPES, isValidType,
   MANAGER_CLINICAL_ACCESS, DEFAULT_MANAGER_CLINICAL_ACCESS, isValidManagerAccess,
   CLINICIAN_TYPES, LEGACY_FLAGS,
+  ROLE_ORDER, STANDALONE_TYPES, COMBINABLE_TYPES, ROLE_ERRORS, normalizeRoles, fieldsForRoles, typedFromBody, rolesOf, hasType,
   fieldsFor, deriveType, accountTypeOf, accountTypeLabel, accessSummaryFor, clinicalRoleNeedsConfirming, managerAccessOf, isConsistent,
   landingFor, hubAreasFor, hubTilesFor, applyAccountTypeMigration,
   MODULES, MODULE_IDS, GRANTABLE_MODULES, moduleDefault, moduleAccessOf, hasModule, modulesFor, moduleAccessFromChecks, moduleGridFor, hasFullPayroll,

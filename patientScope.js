@@ -94,7 +94,7 @@ function emergencyReasonError(reason) {
 function canEndEmergencyAccess(user) {
   if (!user || user.accountStatus === 'inactive') return false;
   if (user.role === 'admin') return true;
-  return accountTypes.accountTypeOf(user) === accountTypes.TYPES.MANAGER;
+  return accountTypes.hasType(user, accountTypes.TYPES.MANAGER);
 }
 
 // Ending a grant stamps it; nothing is deleted, so the review keeps the record.

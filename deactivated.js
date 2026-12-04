@@ -34,7 +34,7 @@ const isActive = (u) => !!u && !isDeactivated(u);
 function canSeeDeactivated(viewer) {
   if (!viewer || isDeactivated(viewer)) return false;
   if (viewer.role === 'admin') return true;
-  return accountTypes.accountTypeOf(viewer) === accountTypes.TYPES.MANAGER;
+  return accountTypes.hasType(viewer, accountTypes.TYPES.MANAGER);
 }
 
 // Drop deactivated people from a list.

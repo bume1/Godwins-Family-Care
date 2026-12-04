@@ -52,8 +52,9 @@ test('the server reads the coordinator fact from the account, and Setup never st
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'onboarding.js'), 'utf8');
   // A coordinator account, or a manager who also wears the coordinator hat
   // (clinicalRole 'coordinator', owner 2026-12-04), read from the account.
-  assert.match(src, /const type = accountTypes\.accountTypeOf\(who\);/);
-  assert.match(src, /careCoordinator = type === 'coordinator' \|\| \(type === 'manager' && String\(who\.clinicalRole \|\| ''\) === 'coordinator'\)/);
+  // Roles held together (owner, 2026-12-04): rolesOf counts a manager who charts as a coordinator.
+  assert.match(src, /careCoordinator = accountTypes\.hasType\(who, 'coordinator'\)/);
+  assert.match(src, /alsoTypes = accountTypes\.rolesOf\(who\)\.slice\(1\)/);
   assert.match(src, /careCoordinator: !!\(pk && pk\.careCoordinator\)/);
   assert.strictEqual(T.normalizeInputs({ careCoordinator: 'yes' }).careCoordinator, false);
 });

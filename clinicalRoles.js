@@ -240,14 +240,24 @@ const resolveClinicalRole = (user) => {
 // authority.
 const derivedHasClinicalAccess = (user) => LICENSED_CLINICAL_ROLES.includes(resolveClinicalRole(user));
 
-const can = (user, capability) => {
+// More than one role (owner, 2026-12-04): someone who is, say, an RN AND a
+// care coordinator gets both roles' capabilities. Their stored clinical role
+// stays the licence (it decides what they sign); the coordinator's
+// preparation work is added on top. Nothing is added when the Clinical
+// Workspace is removed or held for them (resolveClinicalRole answers null).
+const holdsCoordinatorRole = (user) => !!user && Array.isArray(user.additionalAccountTypes) &&
+  user.additionalAccountTypes.map(String).includes('coordinator');
+const clinicalRolesOf = (user) => {
   const role = resolveClinicalRole(user);
-  if (!role) return false;
-  return (ROLE_CAPABILITIES[role] || []).includes(capability);
+  if (!role) return [];
+  const out = [role];
+  if (role !== CLINICAL_ROLES.COORDINATOR && holdsCoordinatorRole(user)) out.push(CLINICAL_ROLES.COORDINATOR);
+  return out;
 };
+const can = (user, capability) =>
+  clinicalRolesOf(user).some(r => (ROLE_CAPABILITIES[r] || []).includes(capability));
 const capabilitiesFor = (user) => {
-  const role = resolveClinicalRole(user);
-  const list = role ? ROLE_CAPABILITIES[role] || [] : [];
+  const list = clinicalRolesOf(user).reduce((all, r) => all.concat(ROLE_CAPABILITIES[r] || []), []);
   return Object.fromEntries(Object.values(CAPABILITIES).map(c => [c, list.includes(c)]));
 };
 const refusalFor = (user, capability) => ({
@@ -799,7 +809,7 @@ module.exports = {
   can,
   capabilitiesFor,
   refusalFor,
-  canClinicalRead, isCoordinator, canDocumentClinically,
+  canClinicalRead, isCoordinator, canDocumentClinically, clinicalRolesOf,
   canClinicalWrite,
   BEHAVIORAL_HEALTH_SERVICE_CODES,
   NOT_OFFERED_SERVICE_CODES,

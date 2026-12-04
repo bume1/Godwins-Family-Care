@@ -3540,7 +3540,11 @@ app.get('/api/admin/clinical-roles', authenticateToken, requireUserFormReader, (
       .filter(t => accountTypes.canManageAccountType(req.user, t.value))
       .map(t => ({ ...t, fields: accountTypes.fieldsFor(t.value) })),
     managerClinicalAccess: accountTypes.MANAGER_CLINICAL_ACCESS,
-    defaultManagerClinicalAccess: accountTypes.DEFAULT_MANAGER_CLINICAL_ACCESS
+    defaultManagerClinicalAccess: accountTypes.DEFAULT_MANAGER_CLINICAL_ACCESS,
+    // Which roles can be ticked together, and the rules (owner, 2026-12-04).
+    combinable: accountTypes.COMBINABLE_TYPES.filter(t => accountTypes.canManageAccountType(req.user, t)),
+    standalone: accountTypes.STANDALONE_TYPES,
+    licensed: accountTypes.CLINICIAN_TYPES
   });
 });
 
@@ -3689,10 +3693,10 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
     // 2026-10-15). When the form sends one, it overrides whatever those three
     // fields said, so the two can never disagree. An unknown type is refused by
     // name rather than silently falling back to the old fields.
-    if (accountType !== undefined && accountType !== null && accountType !== '' && !accountTypes.isValidType(accountType)) {
-      return res.status(400).json({ error: `accountType must be one of ${accountTypes.ALL_TYPES.join(', ')}`, code: 'ACCOUNT_TYPE_INVALID' });
-    }
-    const typed = accountTypes.isValidType(accountType) ? accountTypes.fieldsFor(accountType, { managerClinicalAccess }) : null;
+    // More than one role (owner, 2026-12-04): `accountTypes` lists them.
+    const typedRead = accountTypes.typedFromBody(req.body, null);
+    if (typedRead.error) return res.status(typedRead.status).json({ error: typedRead.error, code: typedRead.code });
+    const typed = typedRead.typed;
     const role = typed ? typed.role : req.body.role;
     const isManager = typed ? typed.isManager : req.body.isManager;
     const clinicalRole = typed ? typed.clinicalRole : req.body.clinicalRole;
@@ -3763,6 +3767,7 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       hasImplementationsAccess: hasImplementationsAccess || false,
       hasClientPortalAdminAccess: false,
       accountType: typed ? typed.accountType : null,
+      ...(typed && typed.additionalAccountTypes && typed.additionalAccountTypes.length ? { additionalAccountTypes: typed.additionalAccountTypes } : {}),
       ...(typed && typed.managerClinicalAccess ? { managerClinicalAccess: typed.managerClinicalAccess } : {}),
       // GFC extended fields
       // Session 4.8: `clinicalRole` is the authority — certification gates
@@ -4094,7 +4099,7 @@ const issueSession = async (user, req, { surface, mfaVerified }) => {
 // routes/staffPortal.js). Never true for a caregiver, client or family account,
 // and a read that fails is treated as "not pending", so a storage hiccup can
 // never send someone somewhere other than their usual landing.
-const STAFF_WELCOME_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'liaison']);
+const STAFF_WELCOME_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'liaison']);
 const staffWelcomePending = async (user) => {
   try {
     if (!user || !STAFF_WELCOME_TYPES.includes(accountTypes.accountTypeOf(user))) return false;
@@ -5598,6 +5603,9 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       // can say who still needs a type chosen.
       accountType: accountTypes.accountTypeOf(u),
       managerClinicalAccess: accountTypes.accountTypeOf(u) === accountTypes.TYPES.MANAGER ? accountTypes.managerAccessOf(u) : null,
+      // Every role this person holds, primary first (owner, 2026-12-04).
+      accountTypes: accountTypes.rolesOf(u),
+      accountTypeLabel: accountTypes.accountTypeLabel(u),
       accountTypeNeedsReview: !accountTypes.accountTypeOf(u),
       // Team member fields
       assignedProjects: u.assignedProjects || [],
@@ -5826,7 +5834,11 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
     // Family or anything else hides their care team, schedule and records,
     // and takes them off every patient list. A POA who has been using the
     // patient's login is handled with "Move this login to the POA" instead.
-    const wantedRole = (accountType && accountTypes.isValidType(accountType)) ? accountTypes.fieldsFor(accountType, { managerClinicalAccess }).role : req.body.role;
+    // More than one role (owner, 2026-12-04): `accountTypes` lists them.
+    const typedRead = accountTypes.typedFromBody(req.body, users[idx]);
+    if (typedRead.error) return res.status(typedRead.status).json({ error: typedRead.error, code: typedRead.code });
+    const typed = typedRead.typed;
+    const wantedRole = typed ? typed.role : req.body.role;
     if (users[idx].role === config.ROLES.CLIENT && wantedRole && wantedRole !== config.ROLES.CLIENT) {
       return res.status(409).json({ error: 'A patient\u2019s account type cannot be changed. If their POA has been signing in with it, tick "This login is used by the patient\u2019s POA" and use "Move this login to the POA" instead.', code: 'PATIENT_TYPE_LOCKED' });
     }
@@ -5841,7 +5853,7 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
     // replaces the single linked-client field; an older caller sending only
     // that field still edits the first link.
     let editLinks = null;
-    const targetRole = (accountType && accountTypes.isValidType(accountType)) ? accountTypes.fieldsFor(accountType, { managerClinicalAccess }).role : (req.body.role || users[idx].role);
+    const targetRole = typed ? typed.role : (req.body.role || users[idx].role);
     if (targetRole === config.ROLES.FAMILY) {
       const previous = familyLinks.linksOf(users[idx]);
       let input;
@@ -5862,13 +5874,6 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
     // 2026-10-15), so the form cannot save a combination that disagrees with
     // itself. Sent without a type (an older script), the three fields are read
     // as before.
-    if (accountType !== undefined && accountType !== null && accountType !== '' && !accountTypes.isValidType(accountType)) {
-      return res.status(400).json({ error: `accountType must be one of ${accountTypes.ALL_TYPES.join(', ')}`, code: 'ACCOUNT_TYPE_INVALID' });
-    }
-    if (managerClinicalAccess !== undefined && managerClinicalAccess !== null && managerClinicalAccess !== '' && !accountTypes.isValidManagerAccess(managerClinicalAccess)) {
-      return res.status(400).json({ error: `managerClinicalAccess must be one of ${accountTypes.MANAGER_CLINICAL_ACCESS.map(a => a.value).join(', ')}`, code: 'MANAGER_ACCESS_INVALID' });
-    }
-    const typed = accountTypes.isValidType(accountType) ? accountTypes.fieldsFor(accountType, { managerClinicalAccess }) : null;
     if (typed && users[idx].role === config.ROLES.ADMIN && typed.role !== config.ROLES.ADMIN &&
         users.filter(u => u && u.role === config.ROLES.ADMIN && u.accountStatus !== 'inactive').length <= 1) {
       return res.status(409).json({ error: 'This is the only Super Admin. Make someone else a Super Admin first.', code: 'LAST_SUPER_ADMIN' });
@@ -5878,14 +5883,18 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
     const clinicalRole = typed ? typed.clinicalRole : req.body.clinicalRole;
     if (typed) {
       const before = accountTypes.accountTypeOf(users[idx]);
+      const beforeRoles = accountTypes.rolesOf(users[idx]).join(',');
       const beforeAccess = accountTypes.managerAccessOf(users[idx]);
       users[idx].accountType = typed.accountType;
       users[idx].accountTypeNeedsReview = false;
+      if (typed.additionalAccountTypes && typed.additionalAccountTypes.length) users[idx].additionalAccountTypes = typed.additionalAccountTypes;
+      else delete users[idx].additionalAccountTypes;
       if (typed.managerClinicalAccess) users[idx].managerClinicalAccess = typed.managerClinicalAccess;
       else delete users[idx].managerClinicalAccess;
-      if (before !== typed.accountType || (typed.managerClinicalAccess && typed.managerClinicalAccess !== beforeAccess)) {
+      const afterRoles = accountTypes.rolesOf(users[idx]).join(',');
+      if (before !== typed.accountType || beforeRoles !== afterRoles || (typed.managerClinicalAccess && typed.managerClinicalAccess !== beforeAccess)) {
         await logActivity(req.user.id, req.user.name || req.user.email, 'account_type_set', 'user', users[idx].id, {
-          from: before, to: typed.accountType, managerClinicalAccess: typed.managerClinicalAccess || null, targetName: users[idx].name
+          from: before, to: typed.accountType, roles: accountTypes.rolesOf(users[idx]), managerClinicalAccess: typed.managerClinicalAccess || null, targetName: users[idx].name
         });
       }
     }

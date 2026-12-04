@@ -160,7 +160,7 @@ module.exports = function createSchedulingRoutes(deps) {
   // module grid can hand Staff Scheduling to anyone, and this is about whose
   // personal availability a person may see, not which screen they may open.
   const isAvailabilityViewer = (u) => !!u && (u.role === ROLES.ADMIN ||
-    ['admin', 'manager'].includes(accountTypes.accountTypeOf(u)));
+    ['admin', 'manager'].some(t => accountTypes.hasType(u, t)));
   const requireAvailabilityViewer = (req, res, next) => {
     if (isAvailabilityViewer(req.user)) return next();
     return res.status(403).json({
@@ -194,7 +194,7 @@ module.exports = function createSchedulingRoutes(deps) {
   // Every staff member submits availability (owner, 2026-11-09: the staff
   // welcome form asks for it, and it lives in their scheduling area after).
   // A non-caregiver row never makes anyone eligible for a shift.
-  const AVAILABILITY_STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'liaison']);
+  const AVAILABILITY_STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'liaison']);
   const mayHaveAvailability = (u) => isSchedulable(u) || AVAILABILITY_STAFF_TYPES.includes(accountTypes.accountTypeOf(u));
   // Anyone who keeps availability may read their own and keep planned hours
   // (owner, 2026-12-02: availability comes from every W-2 employee, provider
@@ -288,7 +288,7 @@ module.exports = function createSchedulingRoutes(deps) {
     const label = sched.staffRoleLabel(role);
     if (!person) return 'Pick who works this shift.';
     if (person.accountStatus === 'inactive') return `${person.name} is inactive.`;
-    if (accountTypes.accountTypeOf(person) !== role) return `${person.name} is not a${/^[AEIOU]/.test(label) ? 'n' : ''} ${label}. A ${label} shift goes to someone in that role.`;
+    if (!accountTypes.hasType(person, role)) return `${person.name} is not a${/^[AEIOU]/.test(label) ? 'n' : ''} ${label}. A ${label} shift goes to someone in that role.`;
     if (person.employmentType === '1099') return `${person.name} is a contractor (1099). Contractors keep their own time and are not scheduled here.`;
     return null;
   };
