@@ -102,6 +102,7 @@ const userFinancial = require('./userFinancialFields');   // the user fields tha
 const impersonation = require('./impersonation');      // "View as" for the Super Admin (2026-10-12)
 const familyLinks = require('./familyLinks');        // a family account linked to several patients, POA per patient (owner, 2026-10-20)
 const standingOrders = require('./standingOrders');   // signed, versioned, expiring protocols (4.8 Scope C)
+const carePlanReview = require('./carePlanReview');
 const clinicalInbox = require('./clinicalInbox');     // what is waiting on a clinician (4.9)
 const draftOrders = require('./draftOrders');       // orders a coordinator drafts and a clinician signs (2026-12-03)
 const chartComms = require('./chartCommunications'); // calls and messages into the chart (2026-10-19)
@@ -8817,6 +8818,12 @@ const buildClientCarePlan = (client, visible) => {
   // only these projections reach a patient: no prognosis, no adherence notes,
   // no internal ids.
   Object.assign(carePlan, carePlanFormat.patientProjection(plan));
+  // A review that changed nothing (2026-12-04) moves the next review date for
+  // the current version, so the patient reads the same date the care team does.
+  if (visible.isCurrent) {
+    const due = carePlanReview.dueFor(client);
+    if (due && due.source === 'review') carePlan.nextReviewDate = due.dueDate;
+  }
   // Only the current version can be co-signed; an earlier active version is
   // shown while a newer one waits on a clinician.
   carePlan.coSignable = !!visible.isCurrent;
@@ -12247,10 +12254,63 @@ app.get('/api/clinical/patients/:clientId/care-plan', authenticateToken, require
         && String(client.carePlan.authoredById || '') !== String(req.user.id)),
       coSign: client.carePlanCoSign || {},
       docs: client.carePlanDocs || {},
-      history: versionRows.sort((a, b) => (b.version || 0) - (a.version || 0))
+      history: versionRows.sort((a, b) => (b.version || 0) - (a.version || 0)),
+      // When the plan is next due for review and whether it is due now
+      // (2026-12-04), the same answer the inbox and My Day give.
+      review: carePlanReviewStatus(client, req.user)
     });
   } catch (error) {
     console.error('Clinical care-plan get error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Care plan review (owner, 2026-12-04). A plan carries a review cadence and
+// a next review date that nothing ever looked at. The inbox and My Day now
+// read carePlanReview.dueFor; this records a review that changed nothing.
+// The signed plan is left as signed: the review is a row beside it, and the
+// next due date follows the cadence from today. A review that changes the
+// plan is a new version (POST above), which sets its own date.
+const carePlanReviewStatus = (client, viewer) => {
+  const today = practiceToday();
+  const plan = client && client.carePlan;
+  const due = carePlanReview.dueFor(client);
+  const cadence = (plan && plan.review && plan.review.cadence) || carePlanReview.DEFAULT_CADENCE;
+  return {
+    tracked: carePlanReview.isTracked(client),
+    dueDate: due ? due.dueDate : null,
+    source: due ? due.source : null,
+    state: due ? carePlanReview.stateFor(due.dueDate, today) : null,
+    daysUntilDue: due ? carePlanReview.daysBetween(today, due.dueDate) : null,
+    lastReview: due && due.lastReview ? { reviewedOn: due.lastReview.reviewedOn, byName: due.lastReview.byName, note: due.lastReview.note } : null,
+    // What a revision should start with, so a plan revised because it is
+    // overdue is not still overdue the moment it is saved.
+    newVersionNextReviewDate: carePlanReview.nextDateForNewVersion(cadence, today),
+    canMarkReviewed: !!(plan && plan.providerCoSignStatus !== 'pending'
+      && clinicalRoles.canDocumentClinically(viewer)
+      && clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.CARE_PLAN_SIGN))
+  };
+};
+
+app.post('/api/clinical/patients/:clientId/care-plan/review', authenticateToken, requireClinicalDocumenter, requireCapability(clinicalRoles.CAPABILITIES.CARE_PLAN_SIGN), async (req, res) => {
+  try {
+    const { users, idx, client } = await loadCarePlanClient(req.params.clientId);
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    const built = carePlanReview.buildReview({
+      client, by: { id: req.user.id, name: req.user.name, email: req.user.email },
+      note: req.body && req.body.note, today: practiceToday(), now: new Date().toISOString()
+    });
+    if (built.error) return res.status(built.code === 'NO_CARE_PLAN' ? 404 : (built.code === 'CARE_PLAN_PENDING_COSIGN' ? 409 : 400)).json({ error: built.error, code: built.code });
+    users[idx].carePlanReviews = carePlanReview.appendReview(client, built.review);
+    await db.set('users', users);
+    invalidateUsersCache();
+    // The note can carry clinical detail, so the activity log records that a
+    // review happened, not what it said.
+    await logActivity(req.user.id, req.user.name || req.user.email, 'care_plan_reviewed', 'client', client.id,
+      { version: built.review.version, outcome: built.review.outcome, nextReviewDate: built.review.nextReviewDate });
+    res.json({ review: built.review, status: carePlanReviewStatus(users[idx], req.user) });
+  } catch (error) {
+    console.error('Care plan review error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -22764,7 +22824,7 @@ app.get('/api/clinical/digest', authenticateToken, requireTaskManager, async (re
       // Every client: a home care plan a coordinator or LMSW wrote waits on a
       // clinician too, and the inbox already counts it. The digest did not.
       carePlanClients: clients,
-      visitLogs, patientNames, now: new Date().toISOString(),
+      visitLogs, patientNames, now: new Date().toISOString(), today,
       prescriptions: (await loadRows('prescriptions')).filter(inScope)
     });
 
@@ -23989,7 +24049,7 @@ app.get('/api/clinical/inbox', authenticateToken, requireClinicalRead, async (re
     const built = clinicalInbox.buildInbox({
       viewer: actorFromReq(req),
       encounterRecords: records, attestations, orders,
-      carePlanClients, visitLogs, patientNames, now: new Date().toISOString(),
+      carePlanClients, visitLogs, patientNames, now: new Date().toISOString(), today: practiceToday(),
       calls, canDocumentCall: canDocumentCall(req.user), clinicianNamesFor,
       prescriptions: (await loadRows('prescriptions')).filter(inScope),
       draftOrders: (await loadRows('draft_orders')).filter(inScope),

@@ -309,6 +309,17 @@ const buildDigest = ({
 
   for (const i of (inboxItems || [])) {
     if (!i || !i.actionable) continue;
+    // A care plan review (2026-12-04) opens the plan, not the inbox. One due
+    // soon is coming work, not work that needs the viewer today.
+    if (i.kind === 'care_plan_review_due') {
+      (i.overdue ? pending : upcoming).push({
+        kind: 'care_plan_review', id: `inbox:${i.kind}:${i.id}`, clientId: i.clientId, patientName: i.patientName || name(i.clientId),
+        title: i.overdue ? 'Care plan review overdue' : 'Care plan review due',
+        when: i.dueAt ? String(i.dueAt).slice(0, 10) : null, overdue: !!i.overdue,
+        open: i.noChart ? { view: 'careplan', clientId: i.clientId } : { view: 'chart', tab: 'careplan' }
+      });
+      continue;
+    }
     pending.push({
       kind: 'inbox', id: `inbox:${i.kind}:${i.id}`, clientId: i.clientId, patientName: i.patientName || name(i.clientId),
       title: i.label, when: i.dueAt ? String(i.dueAt).slice(0, 10) : null, overdue: !!i.overdue,

@@ -64,6 +64,7 @@ const DEFAULT_CODES = Object.freeze([
   ['DOC', 'Clinical Documentation', 'Writing, signing and correcting clinical notes.', 'Clinical and Medical Director', 'clinical'],
   ['ORD', 'Orders, Imaging and Results', 'Placing and working orders, imaging, referrals and results, including care coordination.', 'Clinical and Medical Director', 'clinical'],
   ['RX', 'Prescriptions', 'Prescribing, iPrescribe and checking that prescriptions were filled.', 'Clinical and Medical Director', 'clinical'],
+  ['CPL', 'Care Plans', 'Reviewing and updating a client\'s plan of care on its review schedule.', 'Clinical and Medical Director', 'clinical'],
   ['EXM', 'Independent Medical Examinations', 'Running and documenting independent medical examinations.', 'Clinical and Medical Director', 'clinical'],
   // Reserved 2026-12-04 for the in-house claims and billing SOPs being written.
   ['RCM', 'Billing and Revenue Cycle', 'Claims, Availity submission, remittances, denials and patient statements.', 'Chief Executive Officer', 'billing']
@@ -134,6 +135,8 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
   doc({ key: 'SOP_ACC_02', fileId: '1BVuQ3dpyHd6I5kU4pt7i537koIwt4llU', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
+  doc({ key: 'SOP_CPL_01', fileId: '1nyxmZlZKpzdDWQZ2QMLKEr_lo3YR9Skk', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
+    P('SOP-CPL-01', 'Care plan review')] }),
   doc({ key: 'SOP_RCM_01', fileId: '17NqRi7abPjrpba5UmIe5NOapzASQhD5R', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
     P('SOP-RCM-01', 'Claims and revenue cycle')] })
 ]);

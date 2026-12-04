@@ -363,6 +363,7 @@
       addProblem: (id, body) => authedFetch(`/api/clinical/patients/${id}/problems`, { method: 'POST', body: JSON.stringify(body) }),
       carePlan: (id) => authedFetch(`/api/clinical/patients/${id}/care-plan`),
       saveCarePlan: (id, body) => authedFetch(`/api/clinical/patients/${id}/care-plan`, { method: 'POST', body: JSON.stringify(body) }),
+      reviewCarePlan: (id, note) => authedFetch(`/api/clinical/patients/${id}/care-plan/review`, { method: 'POST', body: JSON.stringify({ note }) }),
       // Two co-sign routes that had no button anywhere in the app.
       goalStatus: (id, goalId, body) => authedFetch(`/api/clinical/patients/${id}/care-plan/goals/${encodeURIComponent(goalId)}/status`, { method: 'POST', body: JSON.stringify(body) }),
       // Both of these routes have existed with nothing calling them. A goal
@@ -1758,14 +1759,15 @@
       rx_fill_problem: 'ti-alert-triangle',
       draft_order_to_sign: 'ti-file-pencil',
       draft_order_returned: 'ti-arrow-back-up',
-      med_rec_prepared: 'ti-pill'
+      med_rec_prepared: 'ti-pill',
+      care_plan_review_due: 'ti-calendar-repeat'
     };
     // 2026-10-12 redesign (owner mockup 7): the same items, filed under
     // All · Co-sign · Orders · Other. The grouping is by KIND only; who may act
     // stays the server's `actionable`, never decided here.
     const INBOX_GROUPS = [
       ['all', 'All', null],
-      ['cosign', 'Co-Sign', ['encounter_co_sign', 'care_plan_co_sign']],
+      ['cosign', 'Co-Sign', ['encounter_co_sign', 'care_plan_co_sign', 'care_plan_review_due']],
       ['orders', 'Orders', ['order_co_sign', 'internal_referral', 'orders_only_unsigned', 'rx_to_send', 'draft_order_to_sign', 'draft_order_returned', 'med_rec_prepared', 'rx_to_check', 'rx_fill_problem']],
       ['other', 'Other', 'rest']
     ];
@@ -1817,6 +1819,8 @@
         if (i.kind === 'phone_call') return i.actionable ? documentCall(i) : onOpenChart(i.clientId, { tab: 'timeline' });
         if (i.encounterUuid) return onOpenEncounter(i.clientId, i.encounterUuid);
         // A home care client has no chart here, so their plan opens on its own page.
+        // A care plan review (2026-12-04) opens the plan, like a care plan co-sign.
+        if (i.kind === 'care_plan_review_due') { if (i.noChart) { window.location.href = `/clinical?carePlan=${encodeURIComponent(i.clientId)}`; return; } return onOpenChart(i.clientId, { tab: 'careplan' }); }
         if (i.kind === 'care_plan_co_sign' && i.noChart) { window.location.href = `/clinical?carePlan=${encodeURIComponent(i.clientId)}`; return; }
         if (i.kind === 'draft_order_to_sign' || i.kind === 'draft_order_returned') return onOpenChart(i.clientId, { tab: 'orders' });
         if (i.kind === 'med_rec_prepared') return onOpenChart(i.clientId, { tab: 'medications' });
@@ -1913,7 +1917,7 @@
                       )}
                       {!(i.kind === 'phone_call' && i.actionable) && (
                         <button className="btn ghost !py-1 !px-2.5 text-[12px] whitespace-nowrap" onClick={() => open(i)}>
-                          {i.encounterUuid ? 'Open Encounter' : i.kind === 'care_plan_co_sign' ? 'Open Care Plan' : 'Open Chart'}
+                          {i.encounterUuid ? 'Open Encounter' : (i.kind === 'care_plan_co_sign' || i.kind === 'care_plan_review_due') ? 'Open Care Plan' : 'Open Chart'}
                         </button>
                       )}
                     </div>
@@ -3875,7 +3879,7 @@
 
     // The daily digest on My Day: what needs the viewer now, against what is
     // coming in the next week. Built on the server in one place.
-    const DIGEST_ICON = { todo: 'ti-checkbox', inbox: 'ti-mail', result: 'ti-flask', order: 'ti-clock-exclamation', visit: 'ti-calendar-event', referral: 'ti-send' };
+    const DIGEST_ICON = { todo: 'ti-checkbox', inbox: 'ti-mail', result: 'ti-flask', order: 'ti-clock-exclamation', visit: 'ti-calendar-event', referral: 'ti-send', care_plan_review: 'ti-calendar-repeat' };
     const DigestCard = ({ onGo, onOpenChart }) => {
       const [d, setD] = useState(null);
       const [err, setErr] = useState('');
@@ -3888,6 +3892,7 @@
       if (!d) return null;
       const go = (line) => {
         const o = line.open || {};
+        if (o.view === 'careplan') { window.location.href = `/clinical?carePlan=${encodeURIComponent(o.clientId || line.clientId)}`; return; }
         if (o.view === 'chart') return onOpenChart(line.clientId, { tab: o.tab });
         if (line.kind === 'inbox' && line.encounterUuid) return onOpenChart(line.clientId, { tab: 'encounters', encounterUuid: line.encounterUuid });
         return onGo(o.view);
@@ -6843,7 +6848,10 @@
         },
         // A new plan starts with the served defaults (effective today, review
         // every 90 days); a new version starts from the plan it replaces.
-        review: s ? { ...s.review } : { ...(((existing && existing.newPlanDefaults) || {}).review || { cadence: null, nextReviewDate: null }) },
+        // A revision is itself the review, so its next date starts from today
+        // (2026-12-04). Copying the old date kept an overdue plan overdue.
+        review: s ? { ...s.review, nextReviewDate: ((existing && existing.review) || {}).newVersionNextReviewDate || s.review.nextReviewDate }
+          : { ...(((existing && existing.newPlanDefaults) || {}).review || { cadence: null, nextReviewDate: null }) },
         eachVisit: s ? (s.eachVisit || []).join('\n') : '',
         visitFrequency: (s && s.visitFrequency) || '', visitDays: (s && s.visitDays) || [], visitTimes: (s && s.visitTimes) || '',
         duration: (s && s.duration) || '', chargePlanNote: (s && s.chargePlanNote) || '',
@@ -6987,6 +6995,60 @@
       );
     };
 
+    // When the plan is next due for review, and "Reviewed, No Changes"
+    // (owner, 2026-12-04). The due date and whether it is due are the
+    // server's answer, the same one the inbox and My Day give. A review that
+    // changes the plan is a new version: Revise Plan, not this button.
+    const CarePlanReviewCard = ({ clientId, cp, vocab, status, canWrite, onDone }) => {
+      const [open, setOpen] = useState(false);
+      const [note, setNote] = useState('');
+      const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
+      const save = () => {
+        setBusy(true); setErr(null);
+        api.reviewCarePlan(clientId, note)
+          .then(() => { setOpen(false); setNote(''); onDone && onDone(); })
+          .catch(e => setErr(e.message)).finally(() => setBusy(false));
+      };
+      const due = status.dueDate || (cp.review || {}).nextReviewDate || null;
+      const days = status.daysUntilDue;
+      const last = status.lastReview;
+      const tone = status.state === 'overdue' ? 'bg-red-50 border-red-200 text-red-800' : status.state === 'due_soon' ? 'bg-amber-50 border-amber-200 text-amber-900' : null;
+      return (
+        <div className="grid gap-2 text-[13px]">
+          {tone && (
+            <div className={`rounded-xl border px-3 py-2 ${tone}`}>
+              <i className="ti ti-calendar-repeat mr-1" />
+              {status.state === 'overdue'
+                ? `The review was due ${fmtDate(due)} (${-days} day${days === -1 ? '' : 's'} ago).`
+                : days === 0 ? 'The review is due today.' : `The review is due ${fmtDate(due)} (in ${days} day${days === 1 ? '' : 's'}).`}
+            </div>
+          )}
+          <div className="grid sm:grid-cols-3 gap-2">
+            <div><span className="text-stone-500">Cadence: </span>{cpLabel(vocab.reviewCadences, (cp.review || {}).cadence) || 'Every 90 days'}</div>
+            <div><span className="text-stone-500">Next review: </span>{due ? fmtDate(due) : '—'}</div>
+            <div><span className="text-stone-500">{last ? 'Last reviewed: ' : 'Plan written: '}</span>{last
+              ? `${fmtDate(last.reviewedOn)}${last.byName ? ` by ${last.byName}` : ''}, no changes`
+              : (cp.authoredAt ? `${fmtDate(cp.authoredAt)}${cp.authoredBy ? ` by ${cp.authoredBy}` : ''}` : '—')}</div>
+          </div>
+          {last && last.note && <div className="text-stone-600"><span className="text-stone-500">Review note: </span>{last.note}</div>}
+          {canWrite && status.canMarkReviewed && !open && (
+            <div><button className="btn ghost !py-1 !px-2.5 text-[12px]" onClick={() => setOpen(true)}><i className="ti ti-circle-check" />Reviewed, No Changes</button></div>
+          )}
+          {open && (
+            <div className="grid gap-2 rounded-xl border border-stone-200 p-3 bg-stone-50">
+              <textarea className="inp" rows={2} placeholder="What you reviewed and with whom, e.g. Reviewed goals with patient and daughter, no changes" value={note} onChange={e => setNote(e.target.value)} />
+              {err && <p className="text-sm text-red-600">{err}</p>}
+              <div className="flex gap-2">
+                <button className="btn" disabled={busy || note.trim().length < 5} onClick={save}>{busy ? 'Saving…' : 'Record Review'}</button>
+                <button className="btn ghost" onClick={() => setOpen(false)}>Cancel</button>
+              </div>
+              <p className="text-[11px] text-stone-500">Records that the plan was reviewed and still fits. The signed plan is not changed and nobody signs again. The next review is set from today. If anything needs to change, use Revise Plan instead.</p>
+            </div>
+          )}
+        </div>
+      );
+    };
+
     // The current plan, read-only, with the status control on each goal.
     const CarePlanView = ({ clientId, existing, canWrite, onChanged }) => {
       const cp = existing.structured;
@@ -7082,13 +7144,9 @@
               <div><span className="text-stone-500">Code status (from intake): </span>{derived.codeStatus || 'Not recorded at intake'}</div>
             </div>
           </CpSection>}
-          {!cp.legacyFormat && <CpSection title="Review">
-            <div className="grid sm:grid-cols-3 gap-2 text-[13px]">
-              <div><span className="text-stone-500">Cadence: </span>{cpLabel(vocab.reviewCadences, (cp.review || {}).cadence)}</div>
-              <div><span className="text-stone-500">Next review: </span>{(cp.review || {}).nextReviewDate ? fmtDate(cp.review.nextReviewDate) : '—'}</div>
-              <div><span className="text-stone-500">Last reviewed: </span>{cp.authoredAt ? `${fmtDate(cp.authoredAt)}${cp.authoredBy ? ` by ${cp.authoredBy}` : ''}` : '—'}</div>
-            </div>
-          </CpSection>}
+          <CpSection title="Review">
+            <CarePlanReviewCard clientId={clientId} cp={cp} vocab={vocab} status={existing.review || {}} canWrite={canWrite} onDone={onChanged} />
+          </CpSection>
         </div>
       );
     };
