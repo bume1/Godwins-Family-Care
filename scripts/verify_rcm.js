@@ -25,6 +25,13 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'rcm-verification-secret';
 process.env.MFA_ENFORCE = 'false';
 process.env.DATA_STORE = 'kv';
 process.env.AUTO_CHANGELOG = 'false';
+// The Availity mailbox points at a real SFTP server this script runs on
+// localhost. Off at boot, so the scheduled run cannot race the checks below.
+process.env.AVAILITY_SFTP_HOST = '127.0.0.1';
+process.env.AVAILITY_SFTP_PORT = process.env.AVAILITY_SFTP_PORT || '4632';
+process.env.AVAILITY_SFTP_USER = 'gfc-test';
+process.env.AVAILITY_SFTP_PASSWORD = 'mailbox-test-pass';
+process.env.AVAILITY_SFTP_ENABLED = 'false';
 
 const path = require('path'); const fs = require('fs'); const os = require('os');
 const { execFileSync } = require('child_process');
@@ -140,6 +147,14 @@ const record = (id, eid, code, fee, date) => ({ id, clientId: PATIENT.id, puuid:
   console.log('\n── F. Refusals ──');
   r = await call('POST', '/api/gfc/admin/rcm/files', T.admin, { fileName: 'bad.999', text: REJ_999 });
   check('a rejected 999 is read as a rejected file', r.status === 200 && r.body.summary.rejected === true && /REJECTED/.test(r.body.message), r.body);
+  let vv = (await call('GET', '/api/gfc/admin/rcm', T.admin)).body;
+  check('a rejected file stands as its own alert', vv.rejectedFiles.length === 1 && vv.rejectedFiles[0].fileName === 'bad.999', vv.rejectedFiles);
+  r = await call('POST', `/api/gfc/admin/rcm/files/${vv.rejectedFiles[0].id}/handled`, T.admin, { note: '' });
+  check('marking it handled needs a note', r.status === 400 && r.body.code === 'RCM_NOTE_REQUIRED', r.body);
+  r = await call('POST', `/api/gfc/admin/rcm/files/${vv.rejectedFiles[0].id}/handled`, T.rn, { note: 'x' });
+  check('a nurse cannot mark it handled', r.status === 403, r.status);
+  r = await call('POST', `/api/gfc/admin/rcm/files/${vv.rejectedFiles[0].id}/handled`, T.admin, { note: 'Fixed the subscriber loop and resent' });
+  check('handled with a note clears the alert and is stored', r.status === 200 && r.body.view.rejectedFiles.length === 0 && rows('rcm_files').find(f => f.fileName === 'bad.999').handled.note === 'Fixed the subscriber loop and resent', r.body);
   r = await call('POST', '/api/gfc/admin/rcm/files', T.admin, { fileName: 'claims.837', text: CLAIM_837 });
   check('an 837 is refused', r.status === 400 && r.body.code === 'X12_IS_837', r.body);
   r = await call('POST', '/api/gfc/admin/rcm/files', T.admin, { text: 'not a file' });
@@ -151,7 +166,7 @@ const record = (id, eid, code, fee, date) => ({ id, clientId: PATIENT.id, puuid:
 
   console.log('\n── G. The page, in Chromium, against this server ──');
   let chromium;
-  try { ({ chromium } = require('playwright')); } catch (e) { console.log('  SKIP: Playwright not installed'); return done(); }
+  try { ({ chromium } = require('playwright')); } catch (e) { console.log('  SKIP: Playwright not installed'); await mailboxSection(T); return done(); }
   const CDN = path.join(os.tmpdir(), 'gfc-clinical-render-cdn');
   fs.mkdirSync(CDN, { recursive: true });
   const CDN_FILES = [['react.js', 'https://unpkg.com/react@18/umd/react.production.min.js', /unpkg\.com\/react@18/],
@@ -210,8 +225,137 @@ const record = (id, eid, code, fee, date) => ({ id, clientId: PATIENT.id, puuid:
   await page.screenshot({ path: path.join(os.tmpdir(), 'rcm-ar-phone.png'), fullPage: true });
   check('no page errors', errors.length === 0, errors);
   await browser.close();
+  await mailboxSection(T, chromium);
   done();
 })().catch(e => { console.error(e); process.exit(1); });
+
+// ── H. The Availity mailbox, against a real SFTP server ────────────────────
+// ssh2's own server, holding files in memory. Nothing in the app is stubbed
+// between the SFTP wire and the stored claim.
+function startSftp(files, password) {
+  const { Server, utils: { generateKeyPairSync, sftp: { STATUS_CODE, OPEN_MODE } } } = require('ssh2');
+  const hostKey = generateKeyPairSync('ed25519').private;
+  const log = { deletes: 0, writes: 0 };
+  const attrs = (size, dir) => ({ mode: (dir ? 0o040755 : 0o100644), uid: 0, gid: 0, size, atime: 1764700000, mtime: 1764700000 });
+  const server = new Server({ hostKeys: [hostKey] }, (client) => {
+    client.on('authentication', (ctx) => (ctx.method === 'password' && ctx.username === 'gfc-test' && ctx.password === password.value ? ctx.accept() : ctx.reject(['password'])));
+    client.on('ready', () => client.on('session', (accept) => {
+      const session = accept();
+      session.on('sftp', (acc) => {
+        const sftp = acc(); const handles = new Map(); let next = 0;
+        const norm = (p) => String(p).replace(/^\.?\/*/, '').replace(/\/+$/, '');
+        const isDir = (p) => norm(p) === '' || norm(p) === 'ReceiveFiles';
+        const fileOf = (p) => { const n = norm(p); return n.startsWith('ReceiveFiles/') ? files.get(n.slice('ReceiveFiles/'.length)) : undefined; };
+        const h = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(next); handles.set(next++, v); return b; };
+        sftp.on('REALPATH', (id, p) => sftp.name(id, [{ filename: '/' + norm(p), longname: '/' + norm(p), attrs: attrs(0, true) }]));
+        const st = (id, p) => { if (isDir(p)) return sftp.attrs(id, attrs(0, true)); const f = fileOf(p); return f ? sftp.attrs(id, attrs(f.length, false)) : sftp.status(id, STATUS_CODE.NO_SUCH_FILE); };
+        sftp.on('STAT', st); sftp.on('LSTAT', st);
+        sftp.on('OPENDIR', (id, p) => isDir(p) ? sftp.handle(id, h({ dir: norm(p), done: false })) : sftp.status(id, STATUS_CODE.NO_SUCH_FILE));
+        sftp.on('READDIR', (id, hb) => {
+          const o = handles.get(hb.readUInt32BE(0)); if (!o || o.done) return sftp.status(id, STATUS_CODE.EOF);
+          o.done = true;
+          const list = o.dir === 'ReceiveFiles' ? [...files.entries()].map(([n, b]) => ({ filename: n, longname: `-rw-r--r-- 1 0 0 ${b.length} Dec 3 12:00 ${n}`, attrs: attrs(b.length, false) })) : [{ filename: 'ReceiveFiles', longname: 'drwxr-xr-x 1 0 0 0 Dec 3 12:00 ReceiveFiles', attrs: attrs(0, true) }];
+          sftp.name(id, list);
+        });
+        sftp.on('OPEN', (id, p, flags) => {
+          if (flags & (OPEN_MODE.WRITE | OPEN_MODE.CREAT | OPEN_MODE.APPEND)) { log.writes++; return sftp.status(id, STATUS_CODE.PERMISSION_DENIED); }
+          const f = fileOf(p); return f ? sftp.handle(id, h({ file: f })) : sftp.status(id, STATUS_CODE.NO_SUCH_FILE);
+        });
+        sftp.on('FSTAT', (id, hb) => { const o = handles.get(hb.readUInt32BE(0)); return o && o.file ? sftp.attrs(id, attrs(o.file.length, false)) : sftp.status(id, STATUS_CODE.FAILURE); });
+        sftp.on('READ', (id, hb, offset, len) => {
+          const o = handles.get(hb.readUInt32BE(0)); if (!o || !o.file) return sftp.status(id, STATUS_CODE.FAILURE);
+          if (offset >= o.file.length) return sftp.status(id, STATUS_CODE.EOF);
+          sftp.data(id, o.file.subarray(offset, Math.min(o.file.length, offset + len)));
+        });
+        sftp.on('CLOSE', (id, hb) => { handles.delete(hb.readUInt32BE(0)); sftp.status(id, STATUS_CODE.OK); });
+        sftp.on('REMOVE', (id) => { log.deletes++; sftp.status(id, STATUS_CODE.PERMISSION_DENIED); });
+        sftp.on('RENAME', (id) => { log.deletes++; sftp.status(id, STATUS_CODE.PERMISSION_DENIED); });
+      });
+    }));
+    client.on('error', () => {});
+  });
+  return new Promise(res => server.listen(Number(process.env.AVAILITY_SFTP_PORT), '127.0.0.1', () => res({ server, log })));
+}
+
+async function mailboxSection(T, chromium) {
+  console.log('\n── H. The Availity mailbox, over real SFTP ──');
+  let r = await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.admin);
+  check('switched off: a check is refused and says so', r.status === 409 && r.body.code === 'RCM_MAILBOX_NOT_SET_UP' && /switched off/.test(r.body.error), r.body);
+  const files = new Map();
+  const password = { value: 'mailbox-test-pass' };
+  const { server, log } = await startSftp(files, password);
+  process.env.AVAILITY_SFTP_ENABLED = 'true';
+  const recs = rows('encounter_billing'); recs.push(record('b5', 905, '99349', '150.00', daysAgo(3))); STORE.set('encounter_billing', recs);
+  await call('GET', '/api/gfc/admin/rcm', T.admin);
+  const ack905 = ACK_277.replace('41-901', '41-905').replace('A7:164', 'A2:20').replace('000000001*0*P', '000000905*0*P');
+  const era905 = ERA.replace(/41-901/g, '41-905').replace('EFT0001', 'EFT0905').replace(/CLP\*41-902[\s\S]*?LQ\*HE\*N130~\n?/, '');
+  files.set('905-ack.277', Buffer.from(ack905));
+  files.set('905-era.835', Buffer.from(era905));
+  files.set('ERA-already-uploaded.835', Buffer.from(ERA));
+  files.set('availity-report.txt', Buffer.from('Availity daily summary: 2 files received.'));
+  r = await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.admin);
+  check('a check reads the two new response files', r.status === 200 && r.body.run.counts.read === 2 && r.body.run.counts.duplicate === 1 && r.body.run.counts.skipped === 1, r.body.run || r.body);
+  const c905 = rows('rcm_claims').find(c => c.encounterEid === '905');
+  const d905 = r.body.view && r.body.view.claims.find(c => c.encounterEid === '905');
+  check('the claim moved on by itself: accepted, then paid', c905 && c905.events.length === 2 && d905 && d905.status === 'paid' && d905.paidCents === 8612, d905);
+  const pulled = rows('rcm_files').filter(f => f.source === 'availity_mailbox');
+  check('files read by the mailbox are stored whole and marked as collected', pulled.length === 2 && pulled.every(f => f.text && f.by.id === 'system:availity-mailbox'), pulled.map(f => f.fileName));
+  check('the report file is remembered as not a response file', r.body.run.files.some(f => f.name === 'availity-report.txt' && f.outcome === 'not_response'));
+  const notes1 = rows('pending_notifications').filter(n => n.type === 'rcm_mailbox_attention');
+  check('nothing new to fix, so nobody was emailed', notes1.length === 0, notes1.length);
+  check('nothing was deleted, renamed or written on the mailbox', log.deletes === 0 && log.writes === 0 && files.size === 4, log);
+  const filesBefore = rows('rcm_files').length;
+  r = await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.admin);
+  check('a second check finds nothing new and reads nothing twice', r.status === 200 && r.body.run.counts.new === 0 && rows('rcm_files').length === filesBefore, r.body.run);
+  check('the screen data carries the last run, never the password', r.body.view.mailbox.lastRun && !JSON.stringify(r.body).includes('mailbox-test-pass'));
+  password.value = 'rotated-on-availity';
+  r = await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.admin);
+  check('a refused sign-in says what to fix and hides the password', r.status === 502 && /refused the sign-in/.test(r.body.message) && !JSON.stringify(r.body).includes('mailbox-test-pass'), r.body);
+  let failNotes = rows('pending_notifications').filter(n => n.type === 'rcm_mailbox_attention' && /check failed/i.test(JSON.stringify(n)));
+  const billers = new Set(failNotes.map(n => n.recipientUserId)); check('billing is emailed once each that the mailbox stopped working, with no PHI', failNotes.length >= 1 && failNotes.length === billers.size && billers.has('adm') && !/Juanita|86\.12|mailbox-test-pass/.test(JSON.stringify(failNotes)), failNotes.map(n => n.templateData));
+  await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.admin);
+  failNotes = rows('pending_notifications').filter(n => n.type === 'rcm_mailbox_attention' && /check failed/i.test(JSON.stringify(n)));
+  check('a second failed check does not email again', failNotes.length === billers.size, failNotes.length);
+  const stateRow = STORE.get('rcm_mailbox');
+  check('the last good check is kept after a failure', stateRow.lastSuccessAt && stateRow.lastRun.ok === false);
+  r = await call('POST', '/api/gfc/admin/rcm/mailbox/check', T.rn);
+  check('a nurse cannot run the check', r.status === 403, r.status);
+  const audit = rows('activity_log').concat(rows('activity_logs')).filter(a => /rcm_mailbox_checked/.test(JSON.stringify(a)));
+  check('each check is in the activity log', audit.length >= 3, audit.length);
+  if (chromium) {
+    password.value = 'mailbox-test-pass';
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors = []; page.on('pageerror', e => errors.push(String(e)));
+    const CDN = path.join(os.tmpdir(), 'gfc-clinical-render-cdn');
+    const map = [['react.js', /unpkg\.com\/react@18/], ['react-dom.js', /unpkg\.com\/react-dom@18/], ['babel.js', /unpkg\.com\/@babel\/standalone/], ['tailwind.js', /cdn\.tailwindcss\.com/]];
+    await page.route(/^https:\/\/(unpkg\.com|cdn\.tailwindcss\.com)\//, async (route) => { const hit = map.find(([, re]) => re.test(route.request().url())); return hit ? route.fulfill({ status: 200, contentType: 'application/javascript', body: fs.readFileSync(path.join(CDN, hit[0])) }) : route.fulfill({ status: 200, body: '' }); });
+    await page.route(/fonts\.googleapis|fonts\.gstatic|cdn\.jsdelivr/, rr => rr.fulfill({ status: 200, body: '' }));
+    await page.addInitScript(() => { window.tailwind = window.tailwind || {}; });
+    await page.addInitScript(([t, u]) => { localStorage.setItem('admin_token', t); localStorage.setItem('admin_user', JSON.stringify(u)); }, [T.admin, ADMIN]);
+    await page.goto(`${BASE}/billing#ar`);
+    await page.waitForSelector('text=Availity Mailbox', { timeout: 30000 }).catch(() => {});
+    let body = await page.textContent('body');
+    check('the card shows the failed check and what to fix', /Last Check Failed/.test(body) && /refused the sign-in/.test(body), body.slice(body.indexOf('Availity Mailbox'), body.indexOf('Availity Mailbox') + 400));
+    files.set('later.999', Buffer.from(REJ_999.replace('000000001*0*P', '000000777*0*P')));
+    await page.click('button:has-text("Check Now")');
+    await page.waitForSelector('text=/Read 1 new file/', { timeout: 20000 }).catch(() => {});
+    body = await page.textContent('body');
+    check('Check Now from the screen reads the new file and the card turns green', /Read 1 new file from Availity/.test(body) && /Automatic/.test(body), body.slice(body.indexOf('Availity Mailbox'), body.indexOf('Availity Mailbox') + 400));
+    check('files read list says which were collected automatically', /Collected automatically/.test(body));
+    check('the rejected file collected automatically shows as an alert', /Availity rejected a claim file \(later\.999\)/.test(body));
+    const att = rows('pending_notifications').filter(n => n.type === 'rcm_mailbox_attention' && /rejected by Availity/.test(JSON.stringify(n)));
+    check('billing is emailed that a claim file was rejected, counts only', att.length >= 1 && !/Juanita|later\.999/.test(JSON.stringify(att)), att.map(n => n.templateData));
+    await page.fill('.card.border-red-300 input', 'Resent after fixing the payer ID');
+    await page.click('button:has-text("Mark Handled")');
+    await page.waitForTimeout(1500);
+    check('Mark Handled from the screen clears the alert', (await page.locator('.card.border-red-300').count()) === 0 && rows('rcm_files').find(f => f.fileName === 'later.999').handled);
+    await page.screenshot({ path: path.join(os.tmpdir(), 'rcm-mailbox.png'), fullPage: true });
+    check('no page errors on the mailbox card', errors.length === 0, errors);
+    await browser.close();
+  }
+  server.close();
+}
 
 function done() {
   console.log(`\n${pass} passed, ${fail} failed`);

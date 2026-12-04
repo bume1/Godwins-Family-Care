@@ -888,7 +888,9 @@ const rcmApi = {
   view: () => call('/api/gfc/admin/rcm'),
   readFile: (body) => post('/api/gfc/admin/rcm/files', body),
   markSubmitted: (body) => post('/api/gfc/admin/rcm/submissions', body),
-  work: (id, body) => post(`/api/gfc/admin/rcm/claims/${enc(id)}/work`, body)
+  work: (id, body) => post(`/api/gfc/admin/rcm/claims/${enc(id)}/work`, body),
+  checkMailbox: () => post('/api/gfc/admin/rcm/mailbox/check', {}),
+  fileHandled: (id, note) => post(`/api/gfc/admin/rcm/files/${enc(id)}/handled`, { note })
 };
 // A plain calendar date (service date, payment date, deadline) is shown as
 // written. Run through Date it would read as midnight UTC and show the day
@@ -918,6 +920,56 @@ const RcmTile = ({ label, value, note, tone }) => (
   </div>
 );
 
+const RCM_OUTCOME = { read: 'Read', duplicate: 'Already read', not_response: 'Not a response file', too_large: 'Too large', download_failed: 'Will retry' };
+// The Availity mailbox: the server pulls 999, 277CA and 835 files on its own.
+// This card says whether that is on, when it last ran, and what it found.
+const RcmMailboxCard = ({ mailbox, onDone }) => {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const m = mailbox || { settings: { configured: false, missing: [] } };
+  const st = m.settings || {};
+  const last = m.lastRun;
+  const check = () => {
+    setBusy(true); setMsg(null);
+    rcmApi.checkMailbox()
+      .then(r => { setMsg({ ok: true, text: r.message }); onDone(r.view); })
+      .catch(e => { setMsg({ ok: false, text: e.message }); if (e.data && e.data.view) onDone(e.data.view); })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="card">
+      <div className="card-h"><h2>Availity Mailbox</h2>
+        <span className={`chip ${st.configured ? (last && !last.ok ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700') : 'bg-stone-100 text-stone-700'}`}>
+          {st.configured ? (last && !last.ok ? 'Last Check Failed' : 'Automatic') : st.switchedOff ? 'Switched Off' : 'Not Connected'}
+        </span>
+      </div>
+      <div className="p-4 text-sm grid gap-2">
+        {st.configured ? (
+          <p className="text-stone-600">Every {st.intervalMinutes} minutes the app collects the 999, 277CA and 835 (ERA) files Availity sends back and updates each claim. Nothing is deleted from Availity.</p>
+        ) : (
+          <p className="text-stone-600">Not connected yet, so response files are read by hand below. Once the Availity mailbox sign-in is on the server, files are collected automatically.</p>
+        )}
+        {last && (
+          <div className="text-xs text-stone-600 grid gap-1">
+            <div>Last check {fmtDate(last.at)}: {last.ok
+              ? (last.counts.read ? `${last.counts.read} new file${last.counts.read === 1 ? '' : 's'} read` : 'nothing new')
+              : <span className="text-red-600">{last.error}{last.hint ? ` ${last.hint}` : ''}</span>}</div>
+            {m.lastSuccessAt && !last.ok && <div>Last good check {fmtDate(m.lastSuccessAt)}.</div>}
+            {(last.files || []).slice(0, 8).map((f, i) => (
+              <div key={i} className="flex flex-wrap gap-1 items-center">
+                <span className={`chip !text-[11px] ${f.outcome === 'read' ? 'bg-emerald-50 text-emerald-700' : f.outcome === 'download_failed' ? 'bg-red-50 text-red-700' : 'bg-stone-100 text-stone-700'}`}>{RCM_OUTCOME[f.outcome] || f.outcome}</span>
+                <span>{f.name}</span>{f.message && <span className="text-stone-500">· {f.message}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+        {st.configured && <button className="btn ghost w-fit" disabled={busy} onClick={check}><i className="ti ti-refresh" />{busy ? 'Checking…' : 'Check Now'}</button>}
+        {msg && <div className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</div>}
+      </div>
+    </div>
+  );
+};
+
 const RcmFileCard = ({ onRead }) => {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -934,7 +986,7 @@ const RcmFileCard = ({ onRead }) => {
   };
   return (
     <div className="card">
-      <div className="card-h"><h2>Read a File from Availity</h2></div>
+      <div className="card-h"><h2>Read a File by Hand</h2></div>
       <div className="p-4 text-sm grid gap-2">
         <p className="text-stone-600">Download the 999, 277CA or 835 (ERA) from Availity's Receive Files, then choose it here. Each claim is matched to its visit. The same file read twice changes nothing.</p>
         <label className={`btn ghost w-fit ${busy ? 'opacity-50 pointer-events-none' : ''}`}>
@@ -971,7 +1023,7 @@ const RcmSubmitCard = ({ claims, onDone }) => {
     <div className="card">
       <div className="card-h"><h2>Released, Not Uploaded</h2><span className="chip bg-stone-100 text-stone-700">{released.length}</span></div>
       <div className="p-4 text-sm grid gap-2">
-        <p className="text-stone-600">After you generate the 837 in OpenEMR's Billing Manager and upload it to Availity, tick the claims that were in it.</p>
+        <p className="text-stone-600">When you generate the 837 in OpenEMR's Billing Manager, OpenEMR sends it to Availity. Tick the claims that were in it so the deadline clock shows they went. Once Availity answers, each claim moves on by itself.</p>
         <div className="grid gap-1 max-h-56 overflow-auto">
           {released.map(c => (
             <label key={c.id} className="flex items-center gap-2">
@@ -1056,6 +1108,29 @@ const RcmClaimDetail = ({ c, actions, onDone }) => {
   );
 };
 
+// A rejected 999 names no claim, so it cannot sit on a claim row. It stays
+// here until someone says what they fixed and resent.
+const RcmRejectedFile = ({ f, onDone }) => {
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const save = () => {
+    setBusy(true); setErr('');
+    rcmApi.fileHandled(f.id, note).then(r => onDone(r.view)).catch(e => setErr(e.message)).finally(() => setBusy(false));
+  };
+  return (
+    <div className="card border-red-300 bg-red-50/40 p-4 text-sm grid gap-2">
+      <div className="font-semibold text-red-700">Availity rejected a claim file{f.fileName ? ` (${f.fileName})` : ''} on {fmtDate(f.at)}.</div>
+      <p className="text-stone-700">No claim in that file reached a payer. Find the batch in OpenEMR's Billing Manager, fix what it names, and send it again. Then record what you did.</p>
+      <div className="flex flex-wrap gap-2 items-end">
+        <Field label="What was fixed and resent" className="flex-1 min-w-[200px]"><input className="inp" value={note} onChange={e => setNote(e.target.value)} maxLength={1000} /></Field>
+        <button className="btn" disabled={busy || !note.trim()} onClick={save}>Mark Handled</button>
+      </div>
+      {err && <div className="text-red-600">{err}</div>}
+    </div>
+  );
+};
+
 const RcmView = () => {
   const [v, setV] = useState(null);
   const [err, setErr] = useState('');
@@ -1069,6 +1144,7 @@ const RcmView = () => {
   const rows = v.claims.filter(c => rcmFilter(filter, c));
   return (
     <div className="grid gap-4">
+      {(v.rejectedFiles || []).map(f => <RcmRejectedFile key={f.id} f={f} onDone={setV} />)}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <RcmTile label="Owed by Insurance" value={usd(s.insuranceOpenCents)} note="Released claims not yet paid, plus denials being worked" />
         <RcmTile label="Patient Share" value={usd(s.patientRespCents)} note="From payer ERAs only" />
@@ -1089,6 +1165,7 @@ const RcmView = () => {
         </div>
       </div>
       <div className="grid lg:grid-cols-2 gap-4">
+        <RcmMailboxCard mailbox={v.mailbox} onDone={setV} />
         <RcmFileCard onRead={setV} />
         <RcmSubmitCard claims={v.claims} onDone={setV} />
       </div>
@@ -1125,6 +1202,7 @@ const RcmView = () => {
               <div key={f.id} className="p-3 border-b last:border-b-0 border-stone-200 flex flex-wrap gap-2 items-center">
                 <span className="chip bg-stone-100 text-stone-700">{f.type}</span>
                 <span>{fmtDate(f.at)}</span>
+                <span className="text-xs text-stone-500">{f.source === 'availity_mailbox' ? 'Collected automatically' : 'Uploaded by hand'}</span>
                 <span className="text-stone-600">{f.fileName || 'unnamed file'}</span>
                 <span className="text-stone-500">
                   {f.type === '999' ? (f.summary.rejected ? 'File rejected' : 'File accepted')

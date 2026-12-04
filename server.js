@@ -82,7 +82,8 @@ const patientPublish = require('./patientPublish');   // Portal P1: the publishe
 const clinicalRoles = require('./clinicalRoles');
 const codeCatalog = require('./codeCatalog');
 const rcmLedger = require('./rcmLedger');       // the claim ledger after release: status, ERAs, denials, A/R (RCM build, 2026-12-04)
-const x12Responses = require('./x12Responses'); // reads 999 / 277CA / 835 files from Availity
+const x12Responses = require('./x12Responses');
+const rcmMailbox = require('./rcmMailbox'); // reads 999 / 277CA / 835 files from Availity
 const claimScrub = require('./claimScrub');       // the claim scrub + documentation gate (AI coding pipeline, Phase 1, 2026-11-04)
 const billingConnection = require('./billingConnection'); // is billing connected to OpenEMR, link by link (2026-11-04)
 const emLevels = require('./emLevels');           // THE E/M level table, verified 2026-11-04
@@ -19411,10 +19412,13 @@ const rcmView = async () => {
   const derived = claims.map(c => ({ ...rcmLedger.deriveClaim(c, today), patientName: nameOf.get(c.clientId) || '' }))
     .sort((a, b) => String(b.serviceDate || '').localeCompare(String(a.serviceDate || '')));
   const files = (await loadRows(RCM_FILES)).map(f => ({
-    id: f.id, type: f.type, fileName: f.fileName, at: f.at, by: f.by, summary: f.summary,
+    id: f.id, type: f.type, fileName: f.fileName, at: f.at, by: f.by, source: f.source || 'upload', summary: f.summary, handled: f.handled || null,
     matched: (f.matched || []).length, unmatched: f.unmatched || []
   })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  return { summary: rcmLedger.summarize(derived), claims: derived, files, statusLabels: rcmLedger.STATUS_LABELS, workActions: rcmLedger.WORK_ACTIONS };
+  // A rejected 999 names no claim, so no claim row can carry it. It stands
+  // as its own alert until someone records what they did about it.
+  const rejectedFiles = files.filter(f => f.type === '999' && f.summary && f.summary.rejected && !f.handled);
+  return { summary: rcmLedger.summarize(derived), claims: derived, files, rejectedFiles, statusLabels: rcmLedger.STATUS_LABELS, workActions: rcmLedger.WORK_ACTIONS, mailbox: await rcmMailboxView() };
 };
 
 app.get('/api/gfc/admin/rcm', authenticateToken, requireBilling, async (req, res) => {
@@ -19422,43 +19426,147 @@ app.get('/api/gfc/admin/rcm', authenticateToken, requireBilling, async (req, res
   catch (e) { console.error('RCM read error:', e); res.status(500).json({ error: 'Server error' }); }
 });
 
-// A 999, 277CA or 835 downloaded from Availity. Reading the same file twice
-// changes nothing: it is recognised by its contents, not its name.
+// Reading one 999, 277CA or 835 into the ledger. One reader for both doors: a
+// person uploading a file, and the Availity mailbox job (rcmMailbox.js).
+// Reading the same file twice changes nothing: it is recognised by its
+// contents, not its name. Returns { status, body, outcome }.
+let rcmWriteChain = Promise.resolve();
+const ingestRcmFile = ({ text, fileName, by }) => {
+  // Serialised: an upload and a mailbox run must not read-modify-write the
+  // ledger at the same moment and drop each other's changes.
+  const run = rcmWriteChain.then(() => ingestRcmFileNow({ text, fileName, by }));
+  rcmWriteChain = run.catch(() => {});
+  return run;
+};
+const ingestRcmFileNow = async ({ text, fileName, by }) => {
+  text = typeof text === 'string' ? text : '';
+  if (!text.trim()) return { status: 400, outcome: 'not_response', body: { error: 'Choose the file Availity sent back.', code: 'RCM_FILE_REQUIRED' } };
+  if (text.length > RCM_FILE_MAX) return { status: 400, outcome: 'too_large', body: { error: 'That file is larger than any response file this practice should receive. Check it is the right file.', code: 'RCM_FILE_TOO_LARGE' } };
+  const sha256 = require('crypto').createHash('sha256').update(text).digest('hex');
+  const files = await loadRows(RCM_FILES);
+  const dupe = files.find(f => f.sha256 === sha256);
+  if (dupe) return { status: 409, outcome: 'duplicate', body: { error: `This file was already read on ${String(dupe.at).slice(0, 10)}${dupe.fileName ? ` (${dupe.fileName})` : ''}. Nothing changed.`, code: 'RCM_FILE_ALREADY_READ' } };
+  const parsed = x12Responses.parseResponseFile(text);
+  if (parsed.error) return { status: 400, outcome: 'not_response', body: parsed };
+  const at = new Date().toISOString();
+  const fileId = uuidv4();
+  const claims = await syncRcmClaims();
+  let applied = { claims, matched: [], unmatched: [] };
+  let summary;
+  if (parsed.type === '999') {
+    summary = { rejected: parsed.rejected, sets: parsed.sets.length, accepted: parsed.sets.filter(s => s.accepted).length, status: parsed.summary ? parsed.summary.status : null };
+  } else {
+    applied = rcmLedger.applyResponse(claims, parsed, { fileId, at });
+    summary = parsed.type === '835'
+      ? { payerName: parsed.payerName, paymentCents: parsed.paymentCents, paymentMethod: parsed.paymentMethod, paymentDate: parsed.paymentDate, traceNumber: parsed.traceNumber, claims: parsed.claims.length, providerAdjustments: parsed.providerAdjustments }
+      : { payerName: parsed.payerName, claims: parsed.claims.length, rejected: parsed.claims.filter(c => c.rejected).length, accepted: parsed.claims.filter(c => c.accepted).length };
+  }
+  files.push({ id: fileId, sha256, type: parsed.type, fileName: String(fileName || '').slice(0, 200), at, by, source: by && by.id === RCM_MAILBOX_ACTOR.id ? 'availity_mailbox' : 'upload', summary, matched: applied.matched, unmatched: applied.unmatched, text });
+  await db.set(RCM_CLAIMS, applied.claims);
+  await db.set(RCM_FILES, files);
+  // Counts only: the audit row is not a second copy of the remittance.
+  await logActivity(by.id, by.name, 'rcm_file_read', 'rcm_file', fileId, { type: parsed.type, matched: applied.matched.length, unmatched: applied.unmatched.length });
+  const label = parsed.type === '999' ? (summary.rejected ? 'The file was REJECTED. No claim in it reached a payer: fix the file in OpenEMR and upload it again.' : 'The file was accepted.')
+    : `${applied.matched.length} claim${applied.matched.length === 1 ? '' : 's'} updated${applied.unmatched.length ? `, ${applied.unmatched.length} not matched to a visit here` : ''}.`;
+  return { status: 200, outcome: 'read', body: { message: `Read a ${parsed.type}. ${label}`, type: parsed.type, summary, matched: applied.matched.length, unmatched: applied.unmatched } };
+};
+
 app.post('/api/gfc/admin/rcm/files', authenticateToken, requireBilling, async (req, res) => {
   try {
     const b = req.body || {};
-    const text = typeof b.text === 'string' ? b.text : '';
-    if (!text.trim()) return res.status(400).json({ error: 'Choose the file Availity sent back.', code: 'RCM_FILE_REQUIRED' });
-    if (text.length > RCM_FILE_MAX) return res.status(400).json({ error: 'That file is larger than any response file this practice should receive. Check it is the right file.', code: 'RCM_FILE_TOO_LARGE' });
-    const sha256 = require('crypto').createHash('sha256').update(text).digest('hex');
-    const files = await loadRows(RCM_FILES);
-    const dupe = files.find(f => f.sha256 === sha256);
-    if (dupe) return res.status(409).json({ error: `This file was already read on ${String(dupe.at).slice(0, 10)}${dupe.fileName ? ` (${dupe.fileName})` : ''}. Nothing changed.`, code: 'RCM_FILE_ALREADY_READ' });
-    const parsed = x12Responses.parseResponseFile(text);
-    if (parsed.error) return res.status(400).json(parsed);
-    const at = new Date().toISOString();
-    const fileId = uuidv4();
-    const claims = await syncRcmClaims();
-    let applied = { claims, matched: [], unmatched: [] };
-    let summary;
-    if (parsed.type === '999') {
-      summary = { rejected: parsed.rejected, sets: parsed.sets.length, accepted: parsed.sets.filter(s => s.accepted).length, status: parsed.summary ? parsed.summary.status : null };
-    } else {
-      applied = rcmLedger.applyResponse(claims, parsed, { fileId, at });
-      summary = parsed.type === '835'
-        ? { payerName: parsed.payerName, paymentCents: parsed.paymentCents, paymentMethod: parsed.paymentMethod, paymentDate: parsed.paymentDate, traceNumber: parsed.traceNumber, claims: parsed.claims.length, providerAdjustments: parsed.providerAdjustments }
-        : { payerName: parsed.payerName, claims: parsed.claims.length, rejected: parsed.claims.filter(c => c.rejected).length, accepted: parsed.claims.filter(c => c.accepted).length };
-    }
-    const by = { id: req.user.id, name: req.user.name || req.user.email };
-    files.push({ id: fileId, sha256, type: parsed.type, fileName: String(b.fileName || '').slice(0, 200), at, by, summary, matched: applied.matched, unmatched: applied.unmatched, text });
-    await db.set(RCM_CLAIMS, applied.claims);
-    await db.set(RCM_FILES, files);
-    // Counts only: the audit row is not a second copy of the remittance.
-    await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_file_read', 'rcm_file', fileId, { type: parsed.type, matched: applied.matched.length, unmatched: applied.unmatched.length });
-    const label = parsed.type === '999' ? (summary.rejected ? 'The file was REJECTED. No claim in it reached a payer: fix the file in OpenEMR and upload it again.' : 'The file was accepted.')
-      : `${applied.matched.length} claim${applied.matched.length === 1 ? '' : 's'} updated${applied.unmatched.length ? `, ${applied.unmatched.length} not matched to a visit here` : ''}.`;
-    res.json({ message: `Read a ${parsed.type}. ${label}`, type: parsed.type, summary, matched: applied.matched.length, unmatched: applied.unmatched, view: await rcmView() });
+    const r = await ingestRcmFile({ text: b.text, fileName: b.fileName, by: { id: req.user.id, name: req.user.name || req.user.email } });
+    if (r.status !== 200) return res.status(r.status).json(r.body);
+    res.json({ ...r.body, view: await rcmView() });
   } catch (e) { console.error('RCM file error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// ── The Availity mailbox: response files pulled on a schedule ──────────────
+// Claims go out from OpenEMR's own SFTP partner setting; the answers come
+// back here. Rules in rcmMailbox.js.
+const RCM_MAILBOX = 'rcm_mailbox';
+const RCM_MAILBOX_ACTOR = { id: 'system:availity-mailbox', name: 'Availity mailbox (automatic)' };
+const rcmMailboxConnect = rcmMailbox.sftpConnector();
+let rcmMailboxRunning = null;
+// Billing hears about it when the mailbox brings back something to fix, or
+// when the mailbox stops working. The notice is PHI-free: counts only.
+const notifyBillingOfMailbox = async (subject, body, key) => {
+  const billers = (await getUsers()).filter(u => u && u.email && clinicalRoles.canSubmitBilling(u));
+  for (const u of billers) {
+    await queueNotification('rcm_mailbox_attention', u.id, u.email, u.name, {
+      subject, body, ctaUrl: '/billing#ar', ctaLabel: 'Open Payments and A/R'
+    }, { relatedEntityId: key, relatedEntityType: 'rcm_mailbox', createdBy: RCM_MAILBOX_ACTOR.id });
+  }
+};
+const rcmNeedsWorkCount = async () => {
+  const today = practiceToday();
+  return (await syncRcmClaims()).map(c => rcmLedger.deriveClaim(c, today)).filter(c => c.needsWork).length;
+};
+const runRcmMailbox = async () => {
+  if (rcmMailboxRunning) return rcmMailboxRunning;
+  rcmMailboxRunning = (async () => {
+    const settings = rcmMailbox.mailboxSettings();
+    const state = (await db.get(RCM_MAILBOX)) || {};
+    const needsWorkBefore = settings.configured ? await rcmNeedsWorkCount() : 0;
+    let rejectedFiles = 0;
+    const { run, state: next } = await rcmMailbox.pullOnce({
+      connect: rcmMailboxConnect, settings, state,
+      ingest: async ({ text, fileName }) => {
+        const r = await ingestRcmFile({ text, fileName, by: RCM_MAILBOX_ACTOR });
+        if (r.outcome === 'read' && r.body.type === '999' && r.body.summary && r.body.summary.rejected) rejectedFiles++;
+        return { outcome: r.outcome, type: r.body && (r.body.type || null), message: r.body ? (r.body.message || r.body.error || '') : '' };
+      }
+    });
+    await db.set(RCM_MAILBOX, next);
+    if (!run.ok && settings.configured) console.warn(`Availity mailbox: ${run.error}${run.hint ? ` ${run.hint}` : ''}`);
+    else if (run.counts.read) console.log(`Availity mailbox: read ${run.counts.read} response file(s).`);
+    try {
+      const newWork = run.counts.read ? Math.max(0, (await rcmNeedsWorkCount()) - needsWorkBefore) : 0;
+      if (rejectedFiles || newWork) {
+        const parts = [];
+        if (rejectedFiles) parts.push(`${rejectedFiles} claim file${rejectedFiles === 1 ? ' was' : 's were'} rejected by Availity, so no claim in ${rejectedFiles === 1 ? 'it' : 'them'} reached a payer`);
+        if (newWork) parts.push(`${newWork} claim${newWork === 1 ? ' needs' : 's need'} work (a rejection or a denial)`);
+        await notifyBillingOfMailbox('Claims need attention', `The Availity mailbox brought back files today. ${parts.join('; ')}. Open Payments and A/R to see each one and what to do next.`, `${run.at}:attention`);
+      }
+      // Once per outage, not every 30 minutes: only when the last run had worked.
+      const priorOk = !state.lastRun || state.lastRun.ok;
+      if (settings.configured && !run.ok && run.counts.read === 0 && priorOk) {
+        await notifyBillingOfMailbox('The Availity mailbox check failed', `The app could not collect claim responses from Availity. ${run.hint || 'It will keep trying.'} Open Payments and A/R for the details.`, `${run.at}:failed`);
+      }
+    } catch (e) { console.error('Availity mailbox notice failed:', e.message); }
+    return run;
+  })().finally(() => { rcmMailboxRunning = null; });
+  return rcmMailboxRunning;
+};
+const rcmMailboxView = async () => rcmMailbox.mailboxView(rcmMailbox.mailboxSettings(), (await db.get(RCM_MAILBOX)) || {});
+
+app.post('/api/gfc/admin/rcm/mailbox/check', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const settings = rcmMailbox.mailboxSettings();
+    if (!settings.configured) return res.status(409).json({ error: settings.switchedOff ? 'Reading the Availity mailbox is switched off on the server.' : `The Availity mailbox is not connected yet. The server is missing: ${settings.missing.join(', ')}.`, code: 'RCM_MAILBOX_NOT_SET_UP', mailbox: await rcmMailboxView() });
+    const run = await runRcmMailbox();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_mailbox_checked', 'rcm_mailbox', null, { ok: run.ok, read: run.counts.read, listed: run.counts.listed });
+    const message = run.ok
+      ? (run.counts.read ? `Read ${run.counts.read} new file${run.counts.read === 1 ? '' : 's'} from Availity.` : 'Checked Availity. Nothing new.')
+      : `The check did not finish: ${run.error}${run.hint ? ` ${run.hint}` : ''}`;
+    res.status(run.ok ? 200 : 502).json({ ok: run.ok, message, run, view: await rcmView() });
+  } catch (e) { console.error('RCM mailbox error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// A rejected claim file, dealt with: what was fixed and resent. A note is required.
+app.post('/api/gfc/admin/rcm/files/:id/handled', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const note = String((req.body || {}).note || '').trim();
+    if (!note) return res.status(400).json({ error: 'Say what was fixed and resent.', code: 'RCM_NOTE_REQUIRED' });
+    if (note.length > rcmLedger.NOTE_MAX) return res.status(400).json({ error: `Keep the note under ${rcmLedger.NOTE_MAX} characters.`, code: 'RCM_NOTE_TOO_LONG' });
+    const files = await loadRows(RCM_FILES);
+    const f = files.find(x => x.id === req.params.id);
+    if (!f || f.type !== '999' || !(f.summary && f.summary.rejected)) return res.status(404).json({ error: 'Rejected file not found.', code: 'RCM_FILE_NOT_FOUND' });
+    if (f.handled) return res.status(409).json({ error: 'This file was already marked handled.', code: 'RCM_FILE_HANDLED' });
+    f.handled = { at: new Date().toISOString(), by: { id: req.user.id, name: req.user.name || req.user.email }, note };
+    await db.set(RCM_FILES, files);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_rejected_file_handled', 'rcm_file', f.id, {});
+    res.json({ message: 'Marked handled.', view: await rcmView() });
+  } catch (e) { console.error('RCM handled error:', e); res.status(500).json({ error: 'Server error' }); }
 });
 
 // A person uploaded an 837 from OpenEMR to Availity. These are the claims in it.
@@ -36224,6 +36332,16 @@ app.listen(PORT, () => {
   setInterval(sendDueTaskReminders, TASK_SWEEP_INTERVAL_MS).unref?.();
   // The Mia Desk digest: 7 AM and 5 PM Eastern, once per slot (miaDesk.js).
   setInterval(() => { miaDeskRouter.sweepDigest(); }, 60 * 1000).unref?.();
+  // The Availity mailbox: 999 / 277CA / 835 files pulled into the claim ledger
+  // (rcmMailbox.js). Does nothing until the mailbox user and password are set.
+  {
+    const mb = rcmMailbox.mailboxSettings();
+    if (mb.configured) {
+      setInterval(() => { runRcmMailbox().catch(err => console.error('Availity mailbox run failed:', err.message)); }, mb.intervalMinutes * 60 * 1000).unref?.();
+      setTimeout(() => { runRcmMailbox().catch(err => console.error('Availity mailbox run failed:', err.message)); }, 60 * 1000).unref?.();
+    }
+    console.log(`📬 Availity mailbox: ${mb.configured ? `checked every ${mb.intervalMinutes}m (${mb.host}, folder ${mb.receiveDir})` : mb.switchedOff ? 'switched off' : `not set up (missing ${mb.missing.join(', ')})`}`);
+  }
   // Mia's library of GFC's approved documents, read from Drive (miaKnowledge.js).
   if (process.env.NODE_ENV !== 'test') miaDeskRouter.startKnowledge();
   console.log(`🗒️  To-do reminder sweep started (every ${TASK_SWEEP_INTERVAL_MS / 1000}s; each to-do at its own time, ${clinicalTasks.TASK_EMAIL_SEND_HOUR_ET}:00 ET default)`);

@@ -333,9 +333,18 @@ test('12. no X12 or 271 parsing exists anywhere in the app', () => {
   };
   walk(root);
   assert.ok(files.length > 50);
+  // The claims side reads Availity's 999 / 277CA / 835 (RCM build, owner,
+  // 2026-12-04). That is claims, not eligibility: its probe carries X12
+  // fixtures, and the reader itself must never take on a 270 or 271.
+  const CLAIMS_SIDE = new Set(['scripts/verify_rcm.js']);
   for (const f of files) {
+    if (CLAIMS_SIDE.has(path.relative(root, f).split(path.sep).join('/'))) continue;
     const src = fs.readFileSync(f, 'utf8');
     assert.doesNotMatch(src, /ISA\*|['"`]EB\*|\bST\*27[01]\b|\bparse(?:X12|Edi|271|270)\b|x12-parser|node-x12|edi-parser/i, `${path.relative(root, f)} parses X12`);
+  }
+  for (const f of ['x12Responses.js', 'rcmMailbox.js', 'scripts/verify_rcm.js']) {
+    const src = fs.readFileSync(path.join(root, f), 'utf8');
+    assert.doesNotMatch(src, /['"`]EB\*|\bST\*27[01]\b|\b27[01]\b['"`]|parse27[01]/, `${f} must not read eligibility (270/271)`);
   }
 });
 
