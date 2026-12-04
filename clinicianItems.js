@@ -335,7 +335,7 @@ const LCL = [
     detail: 'Mapped from their protocol agreement, narrowed only with a reason, and co-signed by the supervising physician.' },
   { id: 'LCL-02', block: 'LCL', title: 'Clinical systems orientation',
     when: { lanes: ['CLINICAL'] }, owner: OW.SELF_PACED, action: A.EXTERNAL,
-    proof: 'App tour completion', module: 'TRN-004', gates: ['G2'], repeats: 'once',
+    proof: 'App sign-in training completion', module: 'TRN-010', gates: ['G2'], repeats: 'once',
     detail: 'App tour on first login, charting, orders, the results inbox, care management time, charge capture.' },
   { id: 'LCL-03', block: 'LCL', title: 'Live clinical session',
     when: { lanes: ['CLINICAL'] }, owner: OW.GFC, ownerRole: OR.CLINICAL_DIRECTOR,

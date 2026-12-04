@@ -22,7 +22,8 @@ test('the catalog covers every module and nothing else, and every policy resolve
     assert.ok(Object.keys(LC.NEXT).includes(c.next), id);
     assert.deepStrictEqual(Object.keys(LC.NEXT).sort(), [...TM.NEXT_STEPS].sort(), 'one vocabulary for next steps');
     if (c.policy) {
-      assert.ok(SOURCES[c.policy.doc], `${id} names a known document`);
+      // A source document, or (2026-12-04) a standalone SOP from the register.
+      assert.ok(SOURCES[c.policy.doc] || (c.policy.fileId && c.policy.sop), `${id} names a known document`);
       assert.match(LC.policyFor(id).url, /^https:\/\/drive\.google\.com\/file\/d\//);
     }
   }
@@ -72,11 +73,17 @@ test('staff see why a training matters; only the office sees the next step and t
   const h = await mount(t);
   assert.strictEqual((await h.call('PUT', `/api/onboarding/admin/people/${CG.id}/inputs`, { chapter: 'A' })).status, 200);
   const lib = (await h.call('GET', '/api/onboarding/admin/library')).data;
+  // Mandatory reporting now teaches its own SOP (SOP-RPT-01, 2026-12-04).
   const t216 = lib.modules.find(m => m.id === 'TRN-216');
   assert.strictEqual(t216.group, 'Every role');
-  assert.strictEqual(t216.nextStep, 'write');
-  assert.match(t216.officeNote, /Hole: 19\.2/);
-  assert.match(t216.policy.document, /Clinical Policies and Procedures Manual/);
+  assert.strictEqual(t216.nextStep, 'done');
+  assert.match(t216.policy.document, /SOP-RPT-01 Mandatory Reporting/);
+  assert.match(t216.policy.url, /^https:\/\/drive\.google\.com\/file\/d\/1PiL66HNb5D4H_JLfoF6d_qivFs6ITl9S\//);
+  // A training still waiting on its written procedure says so to the office.
+  const t009 = lib.modules.find(m => m.id === 'TRN-009');
+  assert.strictEqual(t009.nextStep, 'write');
+  assert.match(t009.officeNote, /KaiCare/);
+  assert.match(t009.policy.document, /Clinical Policies and Procedures Manual/);
   assert.ok(lib.referenceRows.some(r => /Care Courses/.test(r.title)));
 
   assert.strictEqual((await h.call('PUT', '/api/onboarding/admin/library/TRN-216/office', { nextStep: 'nope' })).status, 400);
@@ -150,11 +157,17 @@ test('the office can edit the policy line a training ties to, and staff see the 
 
 test('the app training and the office payroll SOP link the right Drive files (owner, 2026-11-11)', () => {
   const LC = require('../onboarding/libraryCatalog');
-  const p = LC.policyFor('TRN-004');
-  assert.match(p.document, /Administrative SOPs Set 1/);
-  assert.strictEqual(p.url, 'https://drive.google.com/file/d/17NPicra_9hLeM5I_A3MtEXn9q-R9UI7p/view');
-  assert.match(p.sections, /SOP-ACC-01.*SOP-ONB-01.*SOP-SIG-02/);
-  assert.match(LC.entryFor('TRN-004').note, /SOP-SCH-01/, 'scheduling is still owed');
+  // The app training was split into one module per SOP (owner, 2026-12-04).
+  const SET1 = 'https://drive.google.com/file/d/17NPicra_9hLeM5I_A3MtEXn9q-R9UI7p/view';
+  for (const [id, sop] of [['TRN-010', 'SOP-ACC-01'], ['TRN-011', 'SOP-ONB-01']]) {
+    const p = LC.policyFor(id);
+    assert.match(p.document, /Administrative SOPs Set 1/, id);
+    assert.strictEqual(p.url, SET1, id);
+    assert.match(p.sections, new RegExp(sop), id);
+  }
+  assert.match(LC.policyFor('TRN-012').sections, /SOP-SIG-02/);
+  assert.match(LC.policyFor('TRN-013').document, /SOP-SCH-01/, 'scheduling teaches its own SOP');
+  assert.strictEqual(LC.entryFor('TRN-004'), null, 'TRN-004 is retired from the Library');
   // SOP Set 3 (Gusto records) is retired and no longer listed (owner, 2026-11-30).
   assert.ok(!LC.referenceRows().some(r => r.id === 'SOP Set 3'));
 });

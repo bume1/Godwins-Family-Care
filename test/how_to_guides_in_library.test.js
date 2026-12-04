@@ -13,21 +13,21 @@ const LC = require('../onboarding/libraryCatalog');
 
 test('the staff guide to app updates is in the app training, and swappable from Policy & SOP Files', () => {
   assert.strictEqual(SOURCES.STAFF_APP_UPDATES_GUIDE.driveFileId, '1Q8YLuHuxhZoSdYJSZw-gErD1cQmjSgSau81J44L_YDY');
-  const links = TM.seedDefaults({}, 'T1').all['TRN-004'].links;
+  const links = TM.seedDefaults({}, 'T1').all['TRN-010'].links;
   const g = links.find(l => /Staff Guide to App Updates/.test(l.label));
-  assert.ok(g, 'on TRN-004');
+  assert.ok(g, 'on TRN-010, signing in to the app');
   assert.strictEqual(g.url, driveViewUrl('STAFF_APP_UPDATES_GUIDE'));
 });
 
-test('a live TRN-004 seeded before the guide existed gets it, once', () => {
+test('a live TRN-010 seeded before the guide existed gets it, once', () => {
   const all = TM.seedDefaults({}, 'T1').all;
-  all['TRN-004'] = Object.assign({}, all['TRN-004'], {
-    links: all['TRN-004'].links.filter(l => !/App Updates/.test(l.label)),
-    defaultKeysSeeded: all['TRN-004'].defaultKeysSeeded.filter(k => k !== 'app-updates')
+  all['TRN-010'] = Object.assign({}, all['TRN-010'], {
+    links: all['TRN-010'].links.filter(l => !/App Updates/.test(l.label)),
+    defaultKeysSeeded: all['TRN-010'].defaultKeysSeeded.filter(k => k !== 'app-updates')
   });
   const again = TM.seedDefaults(all, 'T2');
-  assert.ok(again.seeded.includes('TRN-004'));
-  assert.strictEqual(again.all['TRN-004'].links.filter(l => /App Updates/.test(l.label)).length, 1);
+  assert.ok(again.seeded.includes('TRN-010'));
+  assert.strictEqual(again.all['TRN-010'].links.filter(l => /App Updates/.test(l.label)).length, 1);
   assert.deepStrictEqual(TM.seedDefaults(again.all, 'T3').seeded, []);
 });
 

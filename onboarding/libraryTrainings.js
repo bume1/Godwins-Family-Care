@@ -28,7 +28,9 @@ const { SOURCES } = require('./sources');
 
 const COLLECTION = 'onboarding_library_trainings';
 
-const SHARED_MODULE_IDS = Object.freeze(['TRN-001', 'TRN-002', 'TRN-004', 'TRN-005', 'TRN-216', 'TRN-217']);
+// TRN-004 was split into TRN-010 to TRN-014 (owner, 2026-12-04), one module
+// per SOP, with completions of TRN-004 carried over (modules.progressFor).
+const SHARED_MODULE_IDS = Object.freeze(['TRN-001', 'TRN-002', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-013', 'TRN-014', 'TRN-005', 'TRN-216', 'TRN-217']);
 
 // Where training sits on each chapter's checklist. R1 (a supervising
 // physician under agreement, not on staff) takes no library training.
@@ -122,17 +124,29 @@ function sharedFor(id, chapterId) {
  * each with the phase it sits in. `alreadyIds` are the modules the chapter
  * already gives them, so nothing appears twice.
  */
-function extrasFor({ chapterId, accountType, rows, alreadyIds }) {
+function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes }) {
   const phase = TRAINING_PHASE[chapterId];
   if (!phase) return [];
   const have = new Set(alreadyIds || []);
+  // A person can wear a second hat (owner, 2026-12-04): a manager who is also
+  // the care coordinator gets the coordinator trainings too.
+  const types = [accountType].concat(alsoTypes || []).filter(Boolean);
+  const blocked = (m) => !!accountType && (m.notFor || []).includes(accountType);
   const out = [];
   for (const id of SHARED_MODULE_IDS) {
-    if (!have.has(id)) { out.push(Object.assign({ module: findModule(id), phase, shared: true }, sharedFor(id, chapterId))); have.add(id); }
+    const m = findModule(id);
+    if (!m || have.has(id) || blocked(m)) continue;
+    out.push(Object.assign({ module: m, phase, shared: true }, sharedFor(id, chapterId)));
+    have.add(id);
   }
-  // Catalog modules scoped to account types (TRN-009, TRN-501–503).
+  // Catalog modules scoped to account types (TRN-009, TRN-501–503, the office,
+  // coordinator and liaison modules), and clinical modules a role outside the
+  // clinician chapter also takes (`alsoFor`, the RN's clinical set).
   for (const m of MODULES) {
-    if (!m.audience || !accountType || !m.audience.includes(accountType) || have.has(m.id)) continue;
+    if (have.has(m.id) || blocked(m)) continue;
+    const byAudience = m.audience && types.some(t => m.audience.includes(t));
+    const byAlso = (m.alsoFor || []).some(t => types.includes(t));
+    if (!byAudience && !byAlso) continue;
     out.push({ module: m, phase, shared: false });
     have.add(m.id);
   }
@@ -187,7 +201,17 @@ const DEFAULT_CHAPTER = Object.freeze({ caregiver: 'A', rn: 'B', provider: 'C', 
 function whoGets(rows, baseFor) {
   const out = {};
   for (const t of STAFF_TYPES) {
-    const base = baseFor(DEFAULT_CHAPTER[t]) || [];
+    // The same type filters the checklist applies: a module not for this type
+    // is dropped, and a credential-gated one counts only where it is open to
+    // the type (TRN-211 for social work). A credential a person may hold
+    // (PMHNP, PSYCH) is not assumed for the whole type.
+    const base = (baseFor(DEFAULT_CHAPTER[t]) || []).filter(id => {
+      const m = findModule(id);
+      if (!m) return true;
+      if ((m.notFor || []).includes(t)) return false;
+      if ((m.credentials || []).length && !(m.openTo || []).includes(t)) return false;
+      return true;
+    });
     const ids = base.concat(extrasFor({ chapterId: DEFAULT_CHAPTER[t], accountType: t, rows, alreadyIds: base }).map(x => x.module.id));
     for (const id of ids) (out[id] = out[id] || []).push(t);
   }

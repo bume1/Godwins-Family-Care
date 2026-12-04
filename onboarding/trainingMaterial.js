@@ -224,19 +224,19 @@ const { SOURCES, driveViewUrl } = require('./sources');
 // The url is read when used, so a Document Links change (sources.js) reaches it.
 const fromSource = (key, sourceKey, suffix) => Object.freeze(Object.defineProperty({ key, kind: 'document', sourceKey,
   label: `${SOURCES[sourceKey].title}${suffix ? ` (${suffix})` : ''}` }, 'url', { enumerable: true, get: () => driveViewUrl(sourceKey) }));
-const DEFAULT_MATERIAL = Object.freeze({
+const HAND_MATERIAL = Object.freeze({
   // The app training (owner, 2026-11-11): the controlled SOP sets in Drive,
   // replacing the working SOP 1 Google Doc, which is retired (RETIRED_URLS).
   // Every Drive pointer comes from sources.js, the one place it is written:
   // the Staff Pay Guide here and on each onboarding list's pay setup step is
   // the same entry, so the two can never point at different files.
-  'TRN-004': Object.freeze([
-    fromSource('sop-set1', 'ADMIN_SOPS_SET1'),
-    fromSource('sop-set2', 'ADMIN_SOPS_SET2'),
-    fromSource('sop-set4', 'ADMIN_SOPS_SET4'),
-    fromSource('pay-guide', 'STAFF_PAY_GUIDE'),
-    fromSource('app-updates', 'STAFF_APP_UPDATES_GUIDE')
-  ]),
+  // TRN-004 "Application tour" was split into one module per SOP (owner,
+  // 2026-12-04). Each takes the document that teaches it; completions of
+  // TRN-004 carry over (modules.progressFor).
+  'TRN-010': Object.freeze([fromSource('sop-set1', 'ADMIN_SOPS_SET1', 'SOP-ACC-01'), fromSource('app-updates', 'STAFF_APP_UPDATES_GUIDE')]),
+  'TRN-011': Object.freeze([fromSource('sop-set1', 'ADMIN_SOPS_SET1', 'SOP-ONB-01')]),
+  'TRN-012': Object.freeze([fromSource('sop-set2', 'ADMIN_SOPS_SET2', 'SOP-SIG-02')]),
+  'TRN-014': Object.freeze([fromSource('sop-set4', 'ADMIN_SOPS_SET4', 'SOP-PAY-03'), fromSource('pay-guide', 'STAFF_PAY_GUIDE')]),
   // Material that already exists in Drive (owner's Training Material Tracker).
   // The Team Directory replaced Team Roles v2 (owner, 2026-11-30); the old
   // link is retired below.
@@ -252,6 +252,28 @@ const DEFAULT_MATERIAL = Object.freeze({
     fromSource('sop-set4', 'ADMIN_SOPS_SET4', 'your pay stub')
   ])
 });
+
+// Every module that teaches one SOP (`sop` in modules.js) also opens that
+// SOP's own file, read from the SOP register so the two cannot point at
+// different documents (owner, 2026-12-04). A document that is an onboarding
+// source follows Policy & SOP Files.
+function sopMaterial() {
+  const { MODULES } = require('./modules');
+  const REG = require('./sopRegister');
+  const out = {};
+  for (const m of MODULES) {
+    if (!m.sop) continue;
+    const d = REG.DEFAULT_DOCS.find(x => (x.procedures || []).some(p => p.id === m.sop));
+    if (!d) continue;
+    const already = (HAND_MATERIAL[m.id] || []).some(x => d.source && x.sourceKey === d.source);
+    if (already) continue;
+    const entry = d.source ? fromSource('sop', d.source, m.sop)
+      : Object.freeze({ key: 'sop', kind: 'document', label: `${m.sop} ${d.title}`, url: drive(d.fileId) });
+    out[m.id] = Object.freeze((HAND_MATERIAL[m.id] || []).concat([entry]));
+  }
+  return out;
+}
+const DEFAULT_MATERIAL = Object.freeze(Object.assign({}, HAND_MATERIAL, sopMaterial()));
 
 // A seeded default link keeps following its source document: its stored url is
 // what was current when it was seeded, so it is resolved again on every read.

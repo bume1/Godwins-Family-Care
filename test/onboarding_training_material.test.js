@@ -64,10 +64,15 @@ test('the four states are told apart, and only SOP or added material makes a mod
   const ids = new Set(WRITTEN);
   assert.strictEqual(TM.materialFor(findModule('TRN-207'), null, ids).status, 'SOP_WRITTEN');
   assert.strictEqual(TM.materialFor(findModule('TRN-207'), null, ids).ready, true);
-  const planned = TM.materialFor(findModule('TRN-201'), null, ids);
+  // Every planned SOP was written by 2026-12-04, so no catalog module is in
+  // this state today; it stays defined for the next one planned.
+  const planned = TM.materialFor({ id: 'TRN-X', sopRefs: [], plannedSop: 'SOP-NEW-01' }, null, ids);
   assert.strictEqual(planned.status, 'SOP_NOT_WRITTEN');
-  assert.strictEqual(planned.plannedSop, 'SOP-PAT-01');
+  assert.strictEqual(planned.plannedSop, 'SOP-NEW-01');
   assert.strictEqual(planned.ready, false);
+  // A standalone SOP is attached as material (seeded from the SOP register),
+  // never assumed: with nothing attached the module is not ready.
+  assert.strictEqual(TM.materialFor(findModule('TRN-201'), null, ids).status, 'NO_MATERIAL');
   assert.strictEqual(TM.materialFor(findModule('TRN-401'), null, ids).status, 'NO_MATERIAL');
   const added = TM.addLink(null, { label: 'Walkthrough', url: 'https://drive.google.com/x', kind: 'video' }, OFFICE, '2026-11-09T00:00:00Z', 'l1');
   const withLink = TM.materialFor(findModule('TRN-201'), added, ids);
@@ -90,7 +95,7 @@ test('an SOP the catalog names but Drive does not hold is reported missing; an u
 });
 
 test('staff are told ready or not, never which SOP is unwritten', () => {
-  const s = TM.forStaff(TM.materialFor(findModule('TRN-201'), null, new Set(WRITTEN)));
+  const s = TM.forStaff(TM.materialFor({ id: 'TRN-X', sopRefs: [], plannedSop: 'SOP-NEW-01' }, null, new Set(WRITTEN)));
   assert.deepStrictEqual(s, { ready: false });
 });
 
@@ -113,11 +118,15 @@ test('the SOP parser returns each procedure up to its check questions, never the
   assert.deepStrictEqual(s['SOP-EXM-01'].lines, ['Purpose. Examine.'], 'a planned SOP is not read as written');
 });
 
-test('today\'s catalog against today\'s Drive: 12 modules open on a written SOP, the rest greyed for staff', () => {
+test('today\'s catalog against today\'s Drive: 12 modules open on SOP Set 1, and every standalone SOP is seeded as material', () => {
   const ids = new Set(WRITTEN);
   const ready = MODULES.filter(m => TM.materialFor(m, null, ids).ready);
   assert.strictEqual(ready.length, 12, 'TRN-101 (SOP-EXM-01) was retired 2026-11-10');
-  assert.strictEqual(MODULES.filter(m => TM.materialFor(m, null, ids).status === 'SOP_NOT_WRITTEN').length, 10);
+  assert.strictEqual(MODULES.filter(m => TM.materialFor(m, null, ids).status === 'SOP_NOT_WRITTEN').length, 0, 'every planned SOP is written (2026-12-04)');
+  const seeded = TM.seedDefaults({}, 'T1').all;
+  for (const m of MODULES.filter(x => x.writtenSops.length || x.sop)) {
+    assert.strictEqual(TM.materialFor(m, seeded[m.id] || null, ids).ready, true, `${m.id} opens on its SOP`);
+  }
 });
 
 // Greyed out only while it waits on an SOP to be written (2026-11-10).
@@ -126,15 +135,16 @@ test('her door: a module waiting on its SOP is greyed out, carries nothing to re
   await h.startHer();
   h.as(NP);
   const me = await h.call('GET', '/api/onboarding/me');
-  const t216 = me.data.track.modules.find(m => m.id === 'TRN-216');
-  assert.deepStrictEqual(t216.material, { ready: false });
-  assert.strictEqual(t216.available, false);
-  assert.strictEqual(t216.waitingOnSop, true);
+  // TRN-009 (KaiCare) is the one module still waiting on a written procedure.
+  const t009 = me.data.track.modules.find(m => m.id === 'TRN-009');
+  assert.deepStrictEqual(t009.material, { ready: false });
+  assert.strictEqual(t009.available, false);
+  assert.strictEqual(t009.waitingOnSop, true);
   assert.ok(!JSON.stringify(me.data.track.modules).includes('SOP_NOT_WRITTEN'), 'the unwritten-SOP state is the office\'s');
-  const done = await h.call('POST', '/api/onboarding/me/modules/TRN-216/complete', {});
+  const done = await h.call('POST', '/api/onboarding/me/modules/TRN-009/complete', {});
   assert.strictEqual(done.data.code, 'MODULE_NO_MATERIAL');
-  assert.ok(!(h.store.onboarding_records[0].training || {})['TRN-216'], 'nothing was written');
-  const read = await h.call('GET', '/api/onboarding/me/modules/TRN-216/material');
+  assert.ok(!(h.store.onboarding_records[0].training || {})['TRN-009'], 'nothing was written');
+  const read = await h.call('GET', '/api/onboarding/me/modules/TRN-009/material');
   assert.strictEqual(read.data.code, 'MODULE_NO_MATERIAL');
 });
 
@@ -207,13 +217,15 @@ test('a file the office uploads is stored in Drive, opened through the app, and 
   assert.strictEqual(note.data.material.note, 'Watch, then practice.');
 });
 
-test('the office library names each module\'s state, including the unwritten SOP', async (t) => {
+test('the office library names each module\'s state, including the one still to be written', async (t) => {
   const h = await mount(t);
   h.as(OFFICE);
   const lib = await h.call('GET', '/api/onboarding/admin/library');
+  const t009 = lib.data.modules.find(m => m.id === 'TRN-009');
+  assert.strictEqual(t009.material.status, 'NO_MATERIAL');
+  assert.strictEqual(t009.nextStep, 'write', 'the office sees what is still to be written');
   const t201 = lib.data.modules.find(m => m.id === 'TRN-201');
-  assert.strictEqual(t201.material.status, 'SOP_NOT_WRITTEN');
-  assert.strictEqual(t201.material.plannedSop, 'SOP-PAT-01');
+  assert.match(t201.policy.document, /SOP-PAT-01/, 'a written standalone SOP is named on its training');
   assert.strictEqual(lib.data.sopDocument.version, '1.2');
 });
 

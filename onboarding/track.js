@@ -33,7 +33,7 @@ const ALL_ITEMS = Object.freeze(Array.from(new Map([].concat(...Object.values(CH
 const ALL_ACKS = Object.freeze(Object.values(Object.values(CHAPTERS).reduce((acc, ch) => {
   ch.ACKNOWLEDGMENTS.forEach(a => { if (!acc[a.id]) acc[a.id] = a; }); return acc;
 }, {})));
-const { MODULES } = require('./modules');
+const { MODULES, progressFor } = require('./modules');
 const LT = require('./libraryTrainings');
 const VF = require('./versionFlags');
 const { carryOver } = require('./legacy260');
@@ -127,6 +127,9 @@ function normalizeInputs(raw) {
     // A care coordinator gets the clinical scope items (owner, 2026-11-09).
     // Read from their account by the server, never set in Setup.
     careCoordinator: r.careCoordinator === true,
+    // The person's account type (owner, 2026-12-04): social work skips the
+    // medical modules, and TRN-211 opens to them. Set by buildTrack.
+    accountType: typeof r.accountType === 'string' && r.accountType ? r.accountType : null,
     startDate: isYmd(r.startDate) ? r.startDate : null
   };
 }
@@ -473,8 +476,11 @@ function recordAcknowledgment(item, state, ackId, version, actor, now, extra) {
 // ---- modules ---------------------------------------------------------------
 function moduleApplies(m, inputs) {
   const lanes = lanesOf(inputs);
+  const type = inputs.accountType || null;
+  if (type && (m.notFor || []).includes(type)) return false;
   if (m.lanes.length && !m.lanes.some(l => lanes.includes(l))) return false;
-  if (m.credentials.length && !m.credentials.some(c => inputs.credentials.includes(c))) return false;
+  if (m.credentials.length && !m.credentials.some(c => (inputs.credentials || []).includes(c))
+    && !(type && (m.openTo || []).includes(type))) return false;
   return true;
 }
 
@@ -545,7 +551,7 @@ function determinationStatus(det, inputs, record, flags) {
   const modules = determinationModules(det.id, inputs);
   const included = (det.includes || []).flatMap(id => determinationModules(id, inputs));
   const all = Array.from(new Map([...modules, ...included].map(m => [m.id, m])).values());
-  const outstandingModules = all.filter(m => !moduleState(m, (record.training || {})[m.id], flags[m.id]).complete)
+  const outstandingModules = all.filter(m => !moduleState(m, progressFor(m, record.training), flags[m.id]).complete)
     .map(m => m.id);
   return {
     id: det.id, title: det.title, label: det.label, serviceLine: det.serviceLine,
@@ -665,7 +671,7 @@ function applyItemOverrides(list, overrides, phases) {
 }
 
 function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersion, moduleReviews, legacy, packetRows, customTasks, libraryTrainings, accountType, materialReady, itemOverrides } = {}) {
-  const i = normalizeInputs(inputs);
+  const i = normalizeInputs(Object.assign({}, inputs || {}, accountType ? { accountType } : {}));
   const ch = chapterOf(i);
   const rec = record || {};
   const carried = carryOver(legacy && legacy.items, legacy && legacy.titles);
@@ -760,12 +766,15 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
   // type, in their chapter's training phase (libraryTrainings.js).
   const own = chapterTraining(ch);
   const base = MODULES.filter(m => !m.audience && (own ? own.has(m.id) : (ch === C || ch.CHAPTER.usesTrainingLibrary === true)) && moduleApplies(m, i));
-  const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id) });
+  const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id),
+    // A manager who is also a care coordinator gets the coordinator trainings (owner, 2026-12-04).
+    alsoTypes: i.careCoordinator ? ['coordinator'] : [] });
   const extraPhase = new Map(extras.map(x => [x.module.id, x.phase]));
   const extraOf = new Map(extras.map(x => [x.module.id, x]));
   const modules = base.concat(extras.map(x => x.module)).map(m => {
-    const s = moduleState(m, (rec.training || {})[m.id], flags[m.id]);
-    const rechecks = s.complete ? R.rechecksFor(m, (rec.training || {})[m.id], today || new Date()) : null;
+    const prog = progressFor(m, rec.training);
+    const s = moduleState(m, prog, flags[m.id]);
+    const rechecks = s.complete ? R.rechecksFor(m, prog, today || new Date()) : null;
     const out = {
       rechecks,
       id: m.id, title: (extraOf.get(m.id) || {}).title || m.title, phase: extraPhase.has(m.id) ? extraPhase.get(m.id) : (own ? own.get(m.id).phase : m.phase), stage: m.stage, format: m.format,
@@ -776,6 +785,8 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
       requiredFor: m.requiredFor, sopRefs: m.sopRefs, manualRefs: m.manualRefs,
       unlocksAfter: m.unlocksAfter, ref: m.libraryRef,
       carriedOver: carried.byModule[m.id] || [],
+      creditedFrom: prog && prog.creditedFrom ? prog.creditedFrom : null,
+      sop: m.sop || null,
       ...s
     };
     if (office) {

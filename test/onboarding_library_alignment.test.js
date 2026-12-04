@@ -88,8 +88,15 @@ test('the Library says who gets each training by the checklist\'s own rule', asy
   const who = (id) => (lib.find(m => m.id === id) || {}).forTypes || [];
   assert.deepStrictEqual(who('TRN-501'), ['caregiver']);
   assert.ok(who('TRN-009').includes('coordinator'));
-  assert.ok(!who('TRN-201').includes('rn'), 'an RN gets no clinician curriculum');
+  // An RN takes the clinical set that fits her work (owner, 2026-12-04), not
+  // the billing or psychiatric modules a provider takes.
+  assert.ok(who('TRN-201').includes('rn'), 'referral to first visit is the RN\'s work too');
   assert.ok(who('TRN-201').includes('provider'));
+  assert.ok(!who('TRN-215').includes('rn'), 'an RN bills nothing, so no coding module');
+  assert.ok(!who('TRN-212').includes('rn'), 'psychiatric visits are not an RN\'s');
+  assert.deepStrictEqual(who('TRN-701'), ['coordinator'], 'order coordination is the coordinator\'s');
+  assert.deepStrictEqual(who('TRN-601').slice().sort(), ['admin', 'manager'], 'office SOPs reach the office');
+  assert.ok(!who('TRN-601').includes('caregiver'));
   assert.strictEqual(who('TRN-216').length, LT.STAFF_TYPES.length);
   const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
   assert.match(page, /const forThis = \(m\) => !forRole \|\| \(m\.forTypes \|\| \[\]\)\.includes\(forRole\);/);
@@ -112,6 +119,9 @@ test('the page shows the Training tab for every role with trainings, and every o
 test('through the real route: a training with no material is not counted against the phase, on her screen and the office overview', async (t) => {
   const h = await mount(t);
   await h.call('PUT', `/api/onboarding/admin/people/${CG.id}/inputs`, { chapter: 'A' });
+  // TRN-216 has its SOP now; the office marking it "write" again puts it
+  // back in the state this test is about.
+  assert.strictEqual((await h.call('PUT', '/api/onboarding/admin/library/TRN-216/office', { nextStep: 'write' })).status, 200);
   h.as(CG);
   const mine = (await h.call('GET', '/api/onboarding/me')).data.track;
   const a7 = mine.phases.find(p => p.id === 'A.7');

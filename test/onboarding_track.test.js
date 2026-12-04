@@ -140,7 +140,8 @@ test('the office sees who acts and on what basis, and the version flags; her vie
   assert.ok(office.modules.find(m => m.id === 'TRN-207').versionFlag);
   assert.strictEqual(hers.modules.find(m => m.id === 'TRN-207').versionFlag, undefined);
   assert.deepStrictEqual(office.moduleFlags.flagged.slice().sort(), ['TRN-006', 'TRN-206', 'TRN-207', 'TRN-208']);
-  assert.ok(office.moduleFlags.pending.includes('TRN-210'));
+  assert.ok(office.moduleFlags.pending.includes('TRN-220'), 'a module still on draft references reads pending');
+  assert.ok(!office.moduleFlags.pending.includes('TRN-210'), 'TRN-210 now derives from SOP-EMR-01');
   assert.strictEqual(hers.moduleFlags, undefined);
 });
 

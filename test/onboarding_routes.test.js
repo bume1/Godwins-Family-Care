@@ -240,7 +240,13 @@ test('the admin team is onboarded on Chapter F: no clinical training, and a Fiel
   const p = await h.call('GET', `/api/onboarding/admin/people/${OFFICE.id}`);
   const tr = p.data.track;
   assert.strictEqual(tr.chapter.id, 'F');
-  assert.deepStrictEqual(tr.modules.map(m => m.id).sort(), [...require('../onboarding/libraryTrainings').SHARED_MODULE_IDS].sort(), 'only the general modules, never the clinical curriculum');
+  // The general modules plus the office's own SOP modules (owner, 2026-12-04),
+  // never the clinical curriculum.
+  const { MODULES } = require('../onboarding/modules');
+  const officeIds = MODULES.filter(m => (m.audience || []).includes('admin')).map(m => m.id);
+  assert.ok(officeIds.includes('TRN-601') && officeIds.includes('TRN-620'));
+  assert.deepStrictEqual(tr.modules.map(m => m.id).sort(), [...require('../onboarding/libraryTrainings').SHARED_MODULE_IDS, ...officeIds].sort(), 'only the general and office modules, never the clinical curriculum');
+  assert.ok(!tr.modules.some(m => /^TRN-2/.test(m.id) && !['TRN-216', 'TRN-217'].includes(m.id)), 'no clinical module');
   assert.ok(!tr.items.some(i => i.id === 'F.5.06'), 'no Field Addendum unless the role enters a client residence');
   assert.ok(!tr.items.some(i => i.id === 'F.6.01'), 'no out-of-state registration for a Georgia worker');
   const ack = tr.items.find(i => i.id === 'F.5.05').acknowledgments.find(a => a.id === 'ADMIN_MANUAL');
