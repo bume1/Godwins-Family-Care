@@ -540,6 +540,7 @@
       const [page, setPage] = useState(1);
       const [data, setData] = useState({ clients: [], counts: {}, totalPages: 1, total: 0 });
       const [loading, setLoading] = useState(true);
+      const [showDeactivated, setShowDeactivated] = useState(false);
       const [err, setErr] = useState('');
 
       const load = useCallback(() => {
@@ -626,6 +627,36 @@
               <button className="btn btn-ghost" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>Previous</button>
               <span className="text-sm text-gray-500">Page {page} of {data.totalPages}</span>
               <button className="btn btn-ghost" disabled={page >= data.totalPages} onClick={() => setPage(p => p + 1)}>Next</button>
+            </div>
+          )}
+
+          {/* Deactivated clients (owner, 2026-12-03): sent to the Super Admin
+              only, collapsed under the list so it reads like everyone else's. */}
+          {Array.isArray(data.deactivated) && data.deactivated.length > 0 && (
+            <div className="card overflow-hidden mt-6" data-testid="deactivated-clients">
+              <button type="button" className="w-full flex items-center justify-between px-4 py-3 text-left" onClick={() => setShowDeactivated(o => !o)} aria-expanded={showDeactivated}>
+                <span className="font-semibold text-gray-700">{showDeactivated ? '▾' : '▸'} Deactivated clients ({data.deactivated.length})</span>
+                <span className="text-xs text-gray-500">Only Super Admins and managers see these</span>
+              </button>
+              {showDeactivated && (
+                <div className="overflow-x-auto border-t">
+                  <table className="list w-full">
+                    <thead><tr><th>Name</th><th>DOB</th><th>Service line</th><th>Care tier</th><th>Status</th><th>Submitted</th></tr></thead>
+                    <tbody>
+                      {data.deactivated.map(c => (
+                        <tr key={c.id} onClick={() => onOpen(c.id)} style={{ opacity: 0.75 }}>
+                          <td className="font-medium text-gray-700">{c.name} <span className="badge bg-gray-100 text-gray-600 ml-2">Deactivated</span></td>
+                          <td>{c.dob || '—'}</td>
+                          <td>{c.serviceLine || '—'}</td>
+                          <td>{c.careTierLabel || '—'}</td>
+                          <td><span className={`badge ${STATE_BADGE[c.reviewState] || 'bg-gray-100 text-gray-600'}`}>{STATE_LABEL[c.reviewState] || c.reviewState}</span></td>
+                          <td>{c.submittedAt ? new Date(c.submittedAt).toLocaleDateString() : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

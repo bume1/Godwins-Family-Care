@@ -41,6 +41,7 @@ const quoSms = require('../quoSms');   // Care Team messages by text (owner, 202
 const phoneLogin = require('../phoneLogin');   // phone sign-in: update notices by text (owner, 2026-11-18)
 const chartComms = require('../chartCommunications');   // calls into the chart (owner, 2026-10-19)
 const textHandoff = require('../textHandoff');   // patient texts handed to the right coordinator (owner, 2026-12-03)
+const deactivated = require('../deactivated');   // deactivated clients are never offered (owner, 2026-12-03)
 const clinicalRoles = require('../clinicalRoles');
 const clinicalTasks = require('../clinicalTasks');
 
@@ -304,7 +305,7 @@ module.exports = function createMessagingRoutes(deps) {
     try {
       const users = await getUsers();
       const clients = users
-        .filter(u => u && u.role === ROLES.CLIENT && inScope(req.user, u))
+        .filter(u => u && u.role === ROLES.CLIENT && deactivated.isActive(u) && inScope(req.user, u))
         .map(u => ({ id: u.id, name: u.name || u.email || 'Client' }))
         .sort((a, b) => a.name.localeCompare(b.name));
       res.json({ role: msg.actorRole(req.user), scoped: !msg.isUnrestricted(req.user), clients });

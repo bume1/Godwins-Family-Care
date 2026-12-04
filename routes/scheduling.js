@@ -21,6 +21,7 @@
 
 const express = require('express');
 const links = require('../appLinks');   // where each person actually goes
+const deactivated = require('../deactivated');   // deactivated people are never offered (owner, 2026-12-03)
 const time = require('../public/gfc-time');   // every time shown is Eastern
 const { contentDisposition } = require('../contentDisposition');
 const sched = require('../schedulingRepository');
@@ -641,7 +642,8 @@ module.exports = function createSchedulingRoutes(deps) {
     try {
       const weeks = plannedHours.weeksFrom(todayGa());
       const users = new Map(((await getUsers()) || []).filter(Boolean).map(u => [String(u.id), u]));
-      const entries = (await readRows(PLANNED_HOURS)).filter(x => weeks.includes(x.weekStart)).map(x => {
+      // Someone deactivated drops off the office's planning view (owner, 2026-12-03).
+      const entries = (await readRows(PLANNED_HOURS)).filter(x => weeks.includes(x.weekStart) && !deactivated.isDeactivated(users.get(String(x.userId)))).map(x => {
         const u = users.get(String(x.userId));
         return { userId: x.userId, name: (u && (u.name || u.email)) || 'Former staff', staffType: u ? accountTypes.accountTypeLabel(u) : null,
           weekStart: x.weekStart, hours: x.hours, note: x.note, updatedAt: x.updatedAt };
@@ -4091,7 +4093,7 @@ module.exports = function createSchedulingRoutes(deps) {
     try {
       const users = await getUsers();
       res.json({
-        caregivers: users.filter(isSchedulable).map(u => ({
+        caregivers: users.filter(u => isSchedulable(u) && deactivated.isActive(u)).map(u => ({
           id: u.id, name: u.name,
           licenseLevel: cg.normalizeLevel(u.licenseLevel),
           licenseLabel: cg.LICENSE_LABELS[cg.normalizeLevel(u.licenseLevel)] || null,
@@ -4105,7 +4107,7 @@ module.exports = function createSchedulingRoutes(deps) {
           roleLabel: sched.staffRoleLabel(accountTypes.accountTypeOf(u))
         })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
         staffRoles: Object.entries(sched.STAFF_SHIFT_ROLES).map(([key, v]) => ({ key, label: v.label, clientVisits: v.clientVisits })),
-        clients: users.filter(u => u.role === ROLES.CLIENT).map(u => ({
+        clients: users.filter(u => u.role === ROLES.CLIENT && deactivated.isActive(u)).map(u => ({
           id: u.id, name: u.name, careTier: u.careTier || null,
           geofenceRadiusMeters: sched.geofenceRadiusFor(u),
           hasCoordinates: !!sched.clientCoords(u),

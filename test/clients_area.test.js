@@ -85,7 +85,8 @@ test('the address carries where you are, so back lands there', () => {
 
 test('User Management shows internal staff only: no client or family account anywhere on it', () => {
   assert.match(HUB, /const isStaffAccount = \(u\) => !!u && !\['client', 'family'\]\.includes\(u\.role\);/);
-  assert.match(HUB, /const filteredUsers = users\.filter\(isStaffAccount\)/, 'the list');
+  assert.match(HUB, /const matchingUsers = users\.filter\(isStaffAccount\)/, 'the list');
+  assert.match(HUB, /const filteredUsers = matchingUsers\.filter\(/, 'the list reads the staff-only set');
   assert.match(HUB, /Users \(\{users\.filter\(isStaffAccount\)/, 'the count');
   assert.match(HUB, /const exportData = users\.filter\(isStaffAccount\)/, 'the export');
   assert.match(HUB, /const staffResets = passwordResets\.filter\(r => isStaffAccount\(users\.find\(u => u\.id === r\.userId\)\)\);/, 'the reset requests');

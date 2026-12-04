@@ -26,6 +26,7 @@
 // ============================================================================
 
 const express = require('express');
+const deactivated = require('../deactivated');   // deactivated people are hidden (owner, 2026-12-03)
 const links = require('../appLinks');   // where each person actually goes
 const cg = require('../caregiverRepository');
 const wp = require('../welcomePacketRepository');
@@ -215,7 +216,8 @@ module.exports = function createCaregiverRoutes(deps) {
 
   const assignedClientsFor = async (caregiver) => {
     const users = await getUsers();
-    return users.filter(u => u.role === ROLES.CLIENT && cg.isAssignedToCaregiver(caregiver, u));
+    // A deactivated client leaves the caregiver's list (owner, 2026-12-03).
+    return users.filter(u => u.role === ROLES.CLIENT && deactivated.isActive(u) && cg.isAssignedToCaregiver(caregiver, u));
   };
 
   // ==========================================================================

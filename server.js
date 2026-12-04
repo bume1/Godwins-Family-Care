@@ -94,7 +94,8 @@ const addOnRules = require('./addOnRules');       // Phase 4.2: add-on codes and
 const dxSuggestion = require('./dxSuggestion');   // Phase 4.1: diagnosis wording from the note; OpenEMR supplies the codes
 const billableCodes = require('./billableCodes');         // gfc_billable_codes, the NCCI loader's code universe (2026-11-04)           // OpenEMR-owned CPT/HCPCS catalog cache (2026-10-28)
 const accountTypes = require('./accountTypes');   // one account type sets role, manager flag and clinical role (owner, 2026-10-15)
-const patientScope = require('./patientScope');   // care team scope: staff see only their assigned patients (owner, 2026-12-02)
+const patientScope = require('./patientScope');
+const deactivated = require('./deactivated');   // care team scope: staff see only their assigned patients (owner, 2026-12-02)
 const salesPortal = require('./salesPortal');   // the Sales Portal's content, moved off the website (owner, 2026-11-23)
 const userFinancial = require('./userFinancialFields');   // the user fields that move money (owner, 2026-11-03)
 const impersonation = require('./impersonation');      // "View as" for the Super Admin (2026-10-12)
@@ -3975,7 +3976,7 @@ app.get('/api/client-portals', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Admin access required' });
     }
     const users = await getUsers();
-    const clientUsers = users.filter(u => u.role === config.ROLES.CLIENT && u.slug);
+    const clientUsers = users.filter(u => u.role === config.ROLES.CLIENT && u.slug && deactivated.isActive(u));
     // Group by slug to get unique portals with member count
     const portalMap = {};
     for (const u of clientUsers) {
@@ -5568,7 +5569,9 @@ app.get('/api/users', authenticateToken, async (req, res) => {
     return res.status(403).json({ error: 'Access denied' });
   }
   try {
-    const users = await getUsers();
+    // Deactivated accounts (owner, 2026-12-03): only the Super Admin is sent
+    // them, and the page lists them apart in a collapsible Deactivated section.
+    const users = deactivated.visibleTo(req.user, await getUsers());
     const safeUsers = users.map(u => ({
       mfaEnrolled: mfa.isEnrolled(u),   // Session 5.3: the flag only — the secret and recovery hashes never leave the server
 
@@ -6473,8 +6476,9 @@ app.get('/api/team-members', authenticateToken, async (req, res) => {
     const { projectId } = req.query;
     const users = await getUsers();
 
-    // Include admins, team members, and client users (clients can be assigned to tasks)
-    let filteredUsers = users.filter(u =>
+    // Include admins, team members, and client users (clients can be assigned to tasks).
+    // Deactivated people are never offered (owner, 2026-12-03).
+    let filteredUsers = users.filter(u => deactivated.isActive(u)).filter(u =>
       u.role === config.ROLES.ADMIN ||
       u.role === config.ROLES.USER ||
       u.role === config.ROLES.CLIENT
@@ -6497,7 +6501,7 @@ app.get('/api/team-members', authenticateToken, async (req, res) => {
       });
       const alreadyIncluded = new Set(filteredUsers.map(u => u.email));
       const retroClients = users.filter(u =>
-        u.role === config.ROLES.CLIENT &&
+        u.role === config.ROLES.CLIENT && deactivated.isActive(u) &&
         ownerEmails.has(u.email) &&
         !alreadyIncluded.has(u.email)
       );
@@ -11046,7 +11050,7 @@ app.get('/api/clinical/emergency-access/search', authenticateToken, requireClini
     if (q.length < 3) return res.status(400).json({ error: 'Type at least three letters of the patient\'s name.', code: 'EMERGENCY_SEARCH_SHORT' });
     const users = await getUsers();
     const matches = users
-      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine))
+      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine) && deactivated.isActive(u))
       .filter(u => !patientScope.canSeePatient(req.user, u))
       .filter(u => String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q))
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
@@ -11168,10 +11172,12 @@ app.get('/api/clinical/patients', authenticateToken, requireClinicalRead, async 
     const users = await getUsersWithPatientCodes();
     // Care team scope (owner, 2026-12-02): a clinician or case manager lists
     // only the patients whose care team names them; the office lists everyone.
-    const rows = patientScope.filterPatients(req.user, users
-      .filter(u => u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine)))
-      .filter(u => !q || String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q) || String(u.openEmrRecordNumber || '').toLowerCase() === q || (u.patientCode && u.patientCode === patientCodes.normalize(q)))
-      .map(u => ({
+    // Deactivated patients (owner, 2026-12-03) leave the list for everyone;
+    // the Super Admin alone gets them back as `deactivatedPatients`.
+    const scoped = deactivated.split(req.user, patientScope.filterPatients(req.user, users
+      .filter(u => u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine))));
+    const matchesQ = (u) => !q || String(u.name || '').toLowerCase().includes(q) || String(u.preferredName || '').toLowerCase().includes(q) || String(u.openEmrRecordNumber || '').toLowerCase() === q || (u.patientCode && u.patientCode === patientCodes.normalize(q));
+    const toRow = (u) => ({
         id: u.id,
         name: u.name,
         preferredName: u.preferredName || null,
@@ -11202,9 +11208,14 @@ app.get('/api/clinical/patients', authenticateToken, requireClinicalRead, async 
         emergencyAccess: patientScope.isScoped(req.user)
           && !patientScope.careTeamIds(u).includes(String(req.user.id))
           && patientScope.hasEmergencyAccess(req.user, u)
-      }))
-      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-    res.json({ patients: rows, emrConfigured: openemr.isConfigured() });
+      });
+    const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
+    const rows = scoped.active.filter(matchesQ).map(toRow).sort(byName);
+    const body = { patients: rows, emrConfigured: openemr.isConfigured() };
+    if (deactivated.canSeeDeactivated(req.user)) {
+      body.deactivatedPatients = scoped.deactivated.filter(matchesQ).map(u => ({ ...toRow(u), deactivated: true })).sort(byName);
+    }
+    res.json(body);
   } catch (error) {
     console.error('Clinical patients list error:', error);
     res.status(500).json({ error: 'Server error' });
@@ -22720,7 +22731,7 @@ app.get('/api/clinical/nearby', authenticateToken, requireClinicalRead, async (r
     });
     // Care team scope: only patients this viewer may already see are offered.
     const candidates = patientScope.filterPatients(req.user, users
-      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine)))
+      .filter(u => u && u.role === config.ROLES.CLIENT && isClinicalServiceLine(u.serviceLine) && deactivated.isActive(u)))
       .map(u => ({
         clientId: u.id, name: u.name || null,
         coords: myDay.coordsOf(u),
@@ -25150,18 +25161,20 @@ app.get('/api/gfc/admin/enrollment/list', authenticateToken, requireEnrollmentSt
     const users = await getUsers();
     // Care team scope (owner, 2026-12-02): a clinician or case manager lists
     // only their own patients; whoever holds the Clients module lists everyone.
-    let clients = patientScope.filterPatients(req.user, users.filter(u => u.role === config.ROLES.CLIENT));
+    // Deactivated clients (owner, 2026-12-03) are left out of the list and its
+    // counts for everyone; the Super Admin gets them back as `deactivated`.
+    const split = deactivated.split(req.user, patientScope.filterPatients(req.user, users.filter(u => u.role === config.ROLES.CLIENT)));
+    let clients = split.active;
 
     // Search first (name or DOB), so the chip counts reflect the search scope.
     const query = String(req.query.q || '').trim().toLowerCase();
-    if (query) {
-      clients = clients.filter(c => {
-        const i = c.intake || {};
-        const name = enrollmentDisplayName(c).toLowerCase();
-        const dob = String(i.dob || c.dob || '').toLowerCase();
-        return name.includes(query) || dob.includes(query);
-      });
-    }
+    const matchesQuery = (c) => {
+      const i = c.intake || {};
+      const name = enrollmentDisplayName(c).toLowerCase();
+      const dob = String(i.dob || c.dob || '').toLowerCase();
+      return name.includes(query) || dob.includes(query);
+    };
+    if (query) clients = clients.filter(matchesQuery);
 
     // Chip counts across the searched set.
     const counts = { all: clients.length, intake_pending: 0, ready_for_review: 0, enrolled: 0, needs_followup: 0, awaiting_approval: 0 };
@@ -25195,7 +25208,11 @@ app.get('/api/gfc/admin/enrollment/list', authenticateToken, requireEnrollmentSt
       clients: rows.slice(start, start + pageSize),
       page, pageSize, total,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
-      counts
+      counts,
+      ...(deactivated.canSeeDeactivated(req.user) ? {
+        deactivated: split.deactivated.filter(c => !query || matchesQuery(c)).map(enrollmentListRow)
+          .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      } : {})
     });
   } catch (error) {
     console.error('GFC enrollment list error:', error);
@@ -25211,7 +25228,8 @@ app.get('/api/gfc/admin/signups', authenticateToken, requireEnrollmentStaff, asy
   try {
     const rows = ((await db.get('signup_requests')) || []).filter(r => r && (r.status === 'verified' || r.status === 'declined' || r.status === 'approved'));
     const users = await getUsers();
-    const clients = users.filter(u => u && u.role === config.ROLES.CLIENT);
+    // A deactivated client is offered as a match to the Super Admin only.
+    const clients = deactivated.visibleTo(req.user, users.filter(u => u && u.role === config.ROLES.CLIENT));
     const fold = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
     const matchesFor = (r) => {
       const who = r.who === 'self' ? { name: r.name, dob: r.dob } : { name: r.patient.name, dob: r.patient.dob };
@@ -25323,7 +25341,8 @@ app.get('/api/gfc/admin/assessments', authenticateToken, requireEnrollmentStaff,
   try {
     const rows = (await db.get('assessment_requests')) || [];
     const users = await getUsers();
-    const clients = users.filter(u => u && u.role === config.ROLES.CLIENT);
+    // A deactivated client is offered as a match to the Super Admin only.
+    const clients = deactivated.visibleTo(req.user, users.filter(u => u && u.role === config.ROLES.CLIENT));
     const fold = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
     // Same surname and first name as a client on file: likely a family that
     // already called, or a client asking for more help.

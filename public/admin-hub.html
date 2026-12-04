@@ -2533,6 +2533,7 @@
 
     const UsersPage = ({ token, isSuperAdmin, user: me }) => {
       const [users, setUsers] = useState([]);
+      const [showDeactivated, setShowDeactivated] = useState(false);
       const [projects, setProjects] = useState([]);
       const [clients, setClients] = useState([]);
       const [clientPortals, setClientPortals] = useState([]);
@@ -2715,7 +2716,8 @@
         // A GFC client IS a user with role 'client'. That list is already
         // loaded, so the picker reads it rather than a second endpoint that
         // can go missing without anyone noticing.
-        if (Array.isArray(usersRes)) setClients(usersRes.filter(u => u && u.role === 'client'));
+        // A deactivated client is never offered here (owner, 2026-12-03).
+        if (Array.isArray(usersRes)) setClients(usersRes.filter(u => u && u.role === 'client' && u.accountStatus !== 'inactive'));
         if (Array.isArray(portalsRes)) setClientPortals(portalsRes);
         setLoading(false);
       };
@@ -2965,15 +2967,17 @@
         loadData();
       };
 
+      // Super Admins and managers keep a Deactivated list (owner, 2026-12-03).
+      const canSeeGone = isSuperAdmin || me?.accountType === 'manager';
       const toggleAccountStatus = async (user) => {
         if (user.role === 'admin') return;
         const currentlyActive = user.accountStatus !== 'inactive';
         const action = currentlyActive ? 'deactivate' : 'reactivate';
-        if (!confirm(`Are you sure you want to ${action} ${user.name}'s account?${currentlyActive ? '\n\nThey will be unable to log in until reactivated.' : ''}`)) return;
+        if (!confirm(`Are you sure you want to ${action} ${user.name}'s account?${currentlyActive ? `\n\nThey will be unable to log in, and they will be hidden from every list and picker for all staff. ${canSeeGone ? 'You will find them under Deactivated staff at the bottom of this list.' : 'Only a Super Admin or manager can see or reactivate them after this.'}` : ''}`)) return;
         const newStatus = currentlyActive ? 'inactive' : 'active';
         const result = await api.updateUser(token, user.id, { accountStatus: newStatus });
         if (result.error) { setMessage(`Error: ${result.error}`); return; }
-        setMessage(`Account ${currentlyActive ? 'deactivated' : 'reactivated'} successfully.`);
+        setMessage(currentlyActive ? `${user.name} is deactivated${canSeeGone ? ' and moved to Deactivated staff at the bottom of the list' : ' and hidden from staff lists'}.` : `${user.name} is reactivated and back on the list.`);
         loadData();
       };
 
@@ -3119,13 +3123,89 @@
 
       // Reset requests from staff only; client and family ones are on /clients.
       const staffResets = passwordResets.filter(r => isStaffAccount(users.find(u => u.id === r.userId)));
-      const filteredUsers = users.filter(isStaffAccount).filter(user => isSuperAdmin || OFFICE_MANAGED_TYPES.includes(user.accountType)).filter(user => {
+      const matchingUsers = users.filter(isStaffAccount).filter(user => isSuperAdmin || OFFICE_MANAGED_TYPES.includes(user.accountType)).filter(user => {
         // String(): one record with a malformed name must not blank the whole list.
         const q = String(searchTerm || '').toLowerCase();
         const matchesSearch = String(user.name || '').toLowerCase().includes(q) || String(user.email || '').toLowerCase().includes(q);
         const matchesRole = roleFilter === 'all' || roleFilter === 'staff' || user.role === roleFilter;
         return matchesSearch && matchesRole;
       });
+
+      // Deactivated staff leave the working list (owner, 2026-12-03). Only the
+      // Super Admin is sent them at all; they are listed apart, collapsed.
+      const filteredUsers = matchingUsers.filter(u => u.accountStatus !== 'inactive');
+      const deactivatedUsers = matchingUsers.filter(u => u.accountStatus === 'inactive');
+      const userRow = (user) => (
+                        <tr key={user.id} className={`hover:bg-gray-50 ${user.accountStatus === 'inactive' ? 'opacity-60' : ''}`}>
+                          <td className="px-4 py-4">
+                            <div className="flex items-center gap-3">
+                              {user.logo && <img src={user.logo} alt="" className="h-8 w-8 rounded object-contain bg-gray-100" />}
+                              <div>
+                                <div className="font-medium text-gray-900">{user.name}</div>
+                                <div className="text-sm text-gray-500">{user.email}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-4 text-center">
+                            <span className={`inline-block px-3 py-1 text-xs rounded-full font-medium text-center whitespace-nowrap ${
+                              user.accountType === 'admin' ? 'bg-purple-100 text-purple-700' :
+                              (user.accountType === 'manager' || user.accountType === 'coordinator') ? 'bg-indigo-100 text-indigo-700' :
+                              ['provider', 'rn', 'lcsw', 'lmsw'].includes(user.accountType) ? 'bg-teal-100 text-teal-700' :
+                              user.accountType === 'caregiver' ? 'bg-green-100 text-green-700' :
+                              user.accountType === 'client' ? 'bg-blue-100 text-blue-700' :
+                              user.accountType === 'family' ? 'bg-yellow-100 text-yellow-700' :
+                              user.accountType ? 'bg-gray-100 text-gray-700' : 'bg-amber-100 text-amber-800'
+                            }`}>{accountTypeLabel(user)}</span>
+                          </td>
+                          <td className="px-4 py-4">
+                            <div className="flex flex-wrap gap-1 justify-center">
+                              {/* What this person can open, from the server (accountTypes.accessSummaryFor):
+                                  the same landing and hub areas they actually get. It used to be a lab-era
+                                  "Client" badge on every row (owner, 2026-11-09). */}
+                              {(user.accessSummary || []).length
+                                ? user.accessSummary.map(a => (
+                                  <span key={a} className="px-2 py-0.5 text-xs rounded bg-blue-50 text-blue-700 whitespace-nowrap">{a}</span>))
+                                : <span className="px-2 py-0.5 text-xs rounded bg-gray-100 text-gray-500 whitespace-nowrap">No access yet</span>}
+                            </div>
+                          </td>
+                          <td className="px-4 py-4 text-xs text-gray-500">
+                            {user.practiceName && <div><span className="font-medium">Practice:</span> {user.practiceName}</div>}
+                            {user.slug && <div><span className="font-medium">Slug:</span> {user.slug}</div>}
+                            {user.assignedProjects?.length > 0 && <div><span className="font-medium">Projects:</span> {user.assignedProjects.length}</div>}
+                            {user.emailUnsubscribed && (
+                              <div className="mt-1">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-700" title="This user has unsubscribed from automated emails">
+                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>
+                                  Unsubscribed{user.emailUnsubscribedAt ? ` ${new Date(user.emailUnsubscribedAt).toLocaleDateString('en-US', { timeZone: 'America/New_York' })}` : ''}
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-4 text-center">
+                            <button onClick={() => toggleAccountStatus(user)}
+                              disabled={user.role === 'admin'}
+                              className={`px-2.5 py-1 text-xs rounded-full font-medium transition ${user.accountStatus === 'inactive' ? 'bg-red-100 text-red-700 hover:bg-red-200' : 'bg-green-100 text-green-700 hover:bg-green-200'} ${user.role === 'admin' ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
+                              title={user.role === 'admin' ? 'Admin accounts cannot be deactivated' : `Click to ${user.accountStatus === 'inactive' ? 'reactivate' : 'deactivate'}`}>{user.accountStatus === 'inactive' ? 'Inactive' : 'Active'}</button>
+                          </td>
+                          <td className="px-4 py-4 text-sm text-gray-500">{new Date(user.createdAt).toLocaleDateString()}</td>
+                          <td className="px-4 py-4">
+                            <div className="flex gap-2">
+                              <button onClick={() => handleEdit(user)} className="p-1 text-primary hover:bg-primary/10 rounded" title="Edit">{Icons.edit}</button>
+                              {isSuperAdmin && user.role !== 'admin' && user.accountStatus !== 'inactive' && (
+                                <button onClick={() => startViewAs(token, user, setMessage)} className="px-2 py-0.5 text-xs font-medium text-primary border border-primary/40 rounded hover:bg-primary/10 whitespace-nowrap" title="See and use the app as this person">View as</button>
+                              )}
+                              <button
+                                onClick={() => toggleEmailSubscription(user)}
+                                className={`p-1 rounded ${user.emailUnsubscribed ? 'text-orange-600 hover:bg-orange-50' : 'text-gray-400 hover:bg-gray-100'}`}
+                                title={user.emailUnsubscribed ? 'Resubscribe to emails' : 'Unsubscribe from emails'}
+                              >
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                              </button>
+                              {isSuperAdmin && <button onClick={() => handleDelete(user.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="Delete">{Icons.trash}</button>}
+                            </div>
+                          </td>
+                        </tr>
+      );
 
       // A staff member being edited opens as a full-page RECORD (owner,
       // 2026-11-09); a new account, a client and a family contact keep the
@@ -3238,7 +3318,7 @@
             {/* Tabs */}
             <div className="mt-4 flex gap-2 border-b">
               <button onClick={() => setActiveTab('list')} className={`px-4 py-2 font-medium ${activeTab === 'list' ? 'border-b-2 border-primary text-primary' : 'text-gray-500'}`}>
-                Users ({users.filter(isStaffAccount).filter(u => isSuperAdmin || OFFICE_MANAGED_TYPES.includes(u.accountType)).length})
+                Users ({users.filter(isStaffAccount).filter(u => isSuperAdmin || OFFICE_MANAGED_TYPES.includes(u.accountType)).filter(u => u.accountStatus !== 'inactive').length})
               </button>
               {isSuperAdmin && <button onClick={() => setActiveTab('resets')} className={`px-4 py-2 font-medium ${activeTab === 'resets' ? 'border-b-2 border-primary text-primary' : 'text-gray-500'}`}>
                 Password Resets {staffResets.length > 0 && <span className="ml-1 bg-red-500 text-white text-xs px-2 py-0.5 rounded-full">{staffResets.length}</span>}
@@ -4186,79 +4266,25 @@
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-200">
-                      {filteredUsers.map(user => (
-                        <tr key={user.id} className={`hover:bg-gray-50 ${user.accountStatus === 'inactive' ? 'opacity-60' : ''}`}>
-                          <td className="px-4 py-4">
-                            <div className="flex items-center gap-3">
-                              {user.logo && <img src={user.logo} alt="" className="h-8 w-8 rounded object-contain bg-gray-100" />}
-                              <div>
-                                <div className="font-medium text-gray-900">{user.name}</div>
-                                <div className="text-sm text-gray-500">{user.email}</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-4 text-center">
-                            <span className={`inline-block px-3 py-1 text-xs rounded-full font-medium text-center whitespace-nowrap ${
-                              user.accountType === 'admin' ? 'bg-purple-100 text-purple-700' :
-                              (user.accountType === 'manager' || user.accountType === 'coordinator') ? 'bg-indigo-100 text-indigo-700' :
-                              ['provider', 'rn', 'lcsw', 'lmsw'].includes(user.accountType) ? 'bg-teal-100 text-teal-700' :
-                              user.accountType === 'caregiver' ? 'bg-green-100 text-green-700' :
-                              user.accountType === 'client' ? 'bg-blue-100 text-blue-700' :
-                              user.accountType === 'family' ? 'bg-yellow-100 text-yellow-700' :
-                              user.accountType ? 'bg-gray-100 text-gray-700' : 'bg-amber-100 text-amber-800'
-                            }`}>{accountTypeLabel(user)}</span>
-                          </td>
-                          <td className="px-4 py-4">
-                            <div className="flex flex-wrap gap-1 justify-center">
-                              {/* What this person can open, from the server (accountTypes.accessSummaryFor):
-                                  the same landing and hub areas they actually get. It used to be a lab-era
-                                  "Client" badge on every row (owner, 2026-11-09). */}
-                              {(user.accessSummary || []).length
-                                ? user.accessSummary.map(a => (
-                                  <span key={a} className="px-2 py-0.5 text-xs rounded bg-blue-50 text-blue-700 whitespace-nowrap">{a}</span>))
-                                : <span className="px-2 py-0.5 text-xs rounded bg-gray-100 text-gray-500 whitespace-nowrap">No access yet</span>}
-                            </div>
-                          </td>
-                          <td className="px-4 py-4 text-xs text-gray-500">
-                            {user.practiceName && <div><span className="font-medium">Practice:</span> {user.practiceName}</div>}
-                            {user.slug && <div><span className="font-medium">Slug:</span> {user.slug}</div>}
-                            {user.assignedProjects?.length > 0 && <div><span className="font-medium">Projects:</span> {user.assignedProjects.length}</div>}
-                            {user.emailUnsubscribed && (
-                              <div className="mt-1">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-700" title="This user has unsubscribed from automated emails">
-                                  <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" /></svg>
-                                  Unsubscribed{user.emailUnsubscribedAt ? ` ${new Date(user.emailUnsubscribedAt).toLocaleDateString('en-US', { timeZone: 'America/New_York' })}` : ''}
-                                </span>
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-4 text-center">
-                            <button onClick={() => toggleAccountStatus(user)}
-                              disabled={user.role === 'admin'}
-                              className={`px-2.5 py-1 text-xs rounded-full font-medium transition ${user.accountStatus === 'inactive' ? 'bg-red-100 text-red-700 hover:bg-red-200' : 'bg-green-100 text-green-700 hover:bg-green-200'} ${user.role === 'admin' ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}
-                              title={user.role === 'admin' ? 'Admin accounts cannot be deactivated' : `Click to ${user.accountStatus === 'inactive' ? 'reactivate' : 'deactivate'}`}>{user.accountStatus === 'inactive' ? 'Inactive' : 'Active'}</button>
-                          </td>
-                          <td className="px-4 py-4 text-sm text-gray-500">{new Date(user.createdAt).toLocaleDateString()}</td>
-                          <td className="px-4 py-4">
-                            <div className="flex gap-2">
-                              <button onClick={() => handleEdit(user)} className="p-1 text-primary hover:bg-primary/10 rounded" title="Edit">{Icons.edit}</button>
-                              {isSuperAdmin && user.role !== 'admin' && user.accountStatus !== 'inactive' && (
-                                <button onClick={() => startViewAs(token, user, setMessage)} className="px-2 py-0.5 text-xs font-medium text-primary border border-primary/40 rounded hover:bg-primary/10 whitespace-nowrap" title="See and use the app as this person">View as</button>
-                              )}
-                              <button
-                                onClick={() => toggleEmailSubscription(user)}
-                                className={`p-1 rounded ${user.emailUnsubscribed ? 'text-orange-600 hover:bg-orange-50' : 'text-gray-400 hover:bg-gray-100'}`}
-                                title={user.emailUnsubscribed ? 'Resubscribe to emails' : 'Unsubscribe from emails'}
-                              >
-                                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
-                              </button>
-                              {isSuperAdmin && <button onClick={() => handleDelete(user.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="Delete">{Icons.trash}</button>}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                      {filteredUsers.map(userRow)}
                     </tbody>
                   </table>
+                </div>
+              )}
+              {/* Deactivated staff (owner, 2026-12-03): the server sends them
+                  to the Super Admin only; they sit here, collapsed. */}
+              {!loading && deactivatedUsers.length > 0 && (
+                <div className="border-t" data-testid="deactivated-users">
+                  <button type="button" onClick={() => setShowDeactivated(o => !o)} aria-expanded={showDeactivated}
+                    className="w-full flex items-center justify-between px-4 py-3 text-left bg-gray-50 hover:bg-gray-100">
+                    <span className="font-semibold text-gray-700">{showDeactivated ? '▾' : '▸'} Deactivated staff ({deactivatedUsers.length})</span>
+                    <span className="text-xs text-gray-500">Only Super Admins and managers see these</span>
+                  </button>
+                  {showDeactivated && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full"><tbody className="divide-y divide-gray-200">{deactivatedUsers.map(userRow)}</tbody></table>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -4844,7 +4870,7 @@
         ]);
         if (!settingsData.error) setSettings(settingsData);
         if (!announcementsData.error) setAnnouncements(announcementsData);
-        if (!usersData.error) setClientUsers(usersData.filter(u => u.role === 'client'));
+        if (!usersData.error) setClientUsers(usersData.filter(u => u.role === 'client' && u.accountStatus !== 'inactive'));
         setLoading(false);
       };
 

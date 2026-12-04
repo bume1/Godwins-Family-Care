@@ -18,6 +18,7 @@
 'use strict';
 
 const express = require('express');
+const deactivated = require('../deactivated');   // deactivated people are hidden (owner, 2026-12-03)
 // Posting to CLIENTS is the Super Admin's alone, and this file must compare
 // against the same value server.js's requireClientPortalAdmin does.
 const config = require('../config');
@@ -317,7 +318,7 @@ module.exports = function createStaffPortalRoutes(deps) {
     return list.includes(String(client.id)) || (client.name && list.includes(String(client.name)));
   };
   router.get('/api/my/clients', authenticateToken, requireLiaison, async (req, res) => {
-    const mine = (await getUsers()).filter(u => u.role === 'client' && assignedTo(req.user, u));
+    const mine = (await getUsers()).filter(u => u.role === 'client' && deactivated.isActive(u) && assignedTo(req.user, u));
     const clients = mine.map(c => enrollmentSummary(c)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
     await logActivity(req.user.id, req.user.name, 'liaison_clients_read', 'client', null, { count: clients.length });
     return res.json({ clients });
@@ -640,7 +641,7 @@ module.exports = function createStaffPortalRoutes(deps) {
   router.get('/api/my/bio/headshot', authenticateToken, requireStaff, async (req, res) => sendHeadshot(res, (await profiles())[req.user.id], req.user.name));
   router.get('/api/my/admin/bios', authenticateToken, requireAdmin, async (req, res) => {
     const all = await profiles();
-    const team = (await getUsers()).filter(u => audienceOf(u)).map(u => Object.assign({ id: u.id, name: u.name || u.email, type: audienceOf(u), typeLabel: TYPE_LABELS[audienceOf(u)] }, publicBio(all[u.id])));
+    const team = (await getUsers()).filter(u => audienceOf(u) && deactivated.isActive(u)).map(u => Object.assign({ id: u.id, name: u.name || u.email, type: audienceOf(u), typeLabel: TYPE_LABELS[audienceOf(u)] }, publicBio(all[u.id])));
     return res.json({ team });
   });
   // One person's headshot and bio, for their User Management form (admin team).
@@ -657,7 +658,7 @@ module.exports = function createStaffPortalRoutes(deps) {
 
   // ---- managing shared folders (admin) ----------------------------------------
   router.get('/api/my/admin/folders', authenticateToken, requireAdmin, async (req, res) => {
-    const users = (await getUsers()).filter(u => audienceOf(u)).map(u => ({ id: u.id, name: u.name || u.email, type: audienceOf(u) }));
+    const users = (await getUsers()).filter(u => audienceOf(u) && deactivated.isActive(u)).map(u => ({ id: u.id, name: u.name || u.email, type: audienceOf(u) }));
     return res.json({ folders: await folders(), types: STAFF_TYPES.map(t => ({ id: t, label: TYPE_LABELS[t] })), people: users });
   });
   router.post('/api/my/admin/folders', authenticateToken, requireAdmin, async (req, res) => {

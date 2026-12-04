@@ -52,7 +52,7 @@
   // MFA) onto a family account with a POA link and gives the patient a
   // placeholder login; the POA signs in exactly as before.
   const PoaCutoverDialog = ({ token, client, users, onClose, onDone, initial }) => {
-    const familyUsers = users.filter(u => u.role === 'family');
+    const familyUsers = users.filter(u => u.role === 'family' && isActiveAccount(u));
     const start = initial || {};
     const [mode, setMode] = useState('move');
     const [targetId, setTargetId] = useState('');
@@ -245,18 +245,27 @@
   const Block = ({ title, children, id }) => (
     <div id={id} className="border-t pt-4 mt-4 first:border-t-0 first:pt-0 first:mt-0"><h4 className="font-semibold text-gray-800 mb-2">{title}</h4>{children}</div>
   );
-  // The care team pickers, the same lists User Management offered.
-  const careTeamChoices = (users) => ({
-    caregivers: users.filter(u => u.role === 'vendor'),
-    caseManagers: users.filter(u => (u.role === 'caseManager' && u.clinicalRole !== 'coordinator') || (u.role === 'user' && ['lmsw', 'lcsw'].includes(u.clinicalRole))),
-    fnps: users.filter(u => u.role === 'user' && u.hasClinicalAccess),
-    coordinators: users.filter(u => u.clinicalRole === 'coordinator' && u.accountStatus !== 'inactive')
-  });
+  // Deactivated people (owner, 2026-12-03) are never offered in a picker.
+  const isActiveAccount = (u) => !!u && u.accountStatus !== 'inactive';
+  // The care team pickers, the same lists User Management offered. Someone
+  // deactivated is left out, unless they are still named on this team, so the
+  // office can see the slot is held by a deactivated account and change it.
+  const careTeamChoices = (users, team) => {
+    const held = new Set(Object.values(team || {}).flat().filter(Boolean).map(String));
+    const usable = users.filter(u => isActiveAccount(u) || held.has(String(u.id)))
+      .map(u => (isActiveAccount(u) ? u : Object.assign({}, u, { name: `${u.name} (deactivated)` })));
+    return {
+      caregivers: usable.filter(u => u.role === 'vendor'),
+      caseManagers: usable.filter(u => (u.role === 'caseManager' && u.clinicalRole !== 'coordinator') || (u.role === 'user' && ['lmsw', 'lcsw'].includes(u.clinicalRole))),
+      fnps: usable.filter(u => u.role === 'user' && u.hasClinicalAccess),
+      coordinators: usable.filter(u => u.clinicalRole === 'coordinator')
+    };
+  };
   const EMPTY_TEAM = { assignedFNPs: [], assignedCaseManager: '', primaryCaregiver: '', backupCaregiver: '', careCoordinators: [], leadCaregivers: [] };
 
   const CareTeamFields = ({ team, setTeam, users }) => {
-    const c = careTeamChoices(users);
     const t = Object.assign({}, EMPTY_TEAM, team || {});
+    const c = careTeamChoices(users, t);
     // A lead caregiver must still be this client's caregiver: changing the
     // primary or backup drops anyone who is no longer either from the leads.
     const pick = (k, v) => {
@@ -656,7 +665,7 @@
 
   const FamilySection = ({ token, client, users, me, onChanged, onAddNew }) => {
     const linked = familyFor(users, client.id);
-    const others = users.filter(u => u.role === 'family' && !linked.some(x => x.id === u.id));
+    const others = users.filter(u => u.role === 'family' && isActiveAccount(u) && !linked.some(x => x.id === u.id));
     const [pick, setPick] = useState(''); const [rel, setRel] = useState(''); const [poa, setPoa] = useState(false);
     const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('');
     return (
@@ -858,7 +867,7 @@
   );
 
   const AddFamilyForm = ({ token, users, presetClientId, onCreated, onCancel, onOpenClient, onOpenFamily }) => {
-    const clients = users.filter(u => u.role === 'client');
+    const clients = users.filter(u => u.role === 'client' && isActiveAccount(u));
     const [f, setF] = useState({ name: '', email: '', phone: '', password: '', sendWelcomeEmail: true, noEmail: false,
       familyLinks: presetClientId ? [{ clientId: String(presetClientId), relationship: '', isPoa: false }] : [] });
     const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [clash, setClash] = useState(null);
@@ -909,7 +918,10 @@
 
   // A family account on its own: name, contact, links, status and recovery.
   const FamilyEditor = ({ token, family, users, me, onChanged, onClose, onDeleted }) => {
-    const clients = users.filter(u => u.role === 'client');
+    // A patient this contact is already linked to stays listed, so the link
+    // reads correctly even after that patient is deactivated.
+    const linkedIds = new Set(linksOf(family).map(l => String(l.clientId)));
+    const clients = users.filter(u => u.role === 'client' && (isActiveAccount(u) || linkedIds.has(String(u.id))));
     const [basic, setBasic] = useState({ name: family.name || '', email: family.emailIsPlaceholder ? '' : (family.email || ''), phone: family.phone || '' });
     const [links, setLinks] = useState(linksOf(family));
     const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('');
@@ -963,17 +975,14 @@
   // Every family account, with whom they can see.
   const FamilyList = ({ users, onEdit, onOpenClient }) => {
     const [q, setQ] = useState('');
-    const fam = users.filter(u => u.role === 'family' && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase())));
+    const [showDeactivated, setShowDeactivated] = useState(false);
+    const matching = users.filter(u => u.role === 'family' && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase())));
+    // Deactivated contacts (owner, 2026-12-03): only the Super Admin is sent
+    // them, and they sit in a collapsed list under the others.
+    const fam = matching.filter(isActiveAccount);
+    const gone = matching.filter(u => !isActiveAccount(u));
     const nameOf = (id) => (users.find(u => String(u.id) === String(id)) || {}).name || 'Unknown patient';
-    return (
-      <div>
-        <input className="input mb-3" style={{ maxWidth: 360 }} placeholder="Search family contacts" value={q} onChange={e => setQ(e.target.value)} />
-        <div className="card overflow-hidden"><div className="overflow-x-auto">
-          <table className="list w-full">
-            <thead><tr><th>Contact</th><th>Patients</th><th>Status</th><th>Created</th></tr></thead>
-            <tbody>
-              {fam.length === 0 && <tr><td colSpan="4" className="text-center text-gray-400 py-10">No family contacts.</td></tr>}
-              {fam.map(u => (
+    const famRow = (u) => (
                 <tr key={u.id} onClick={() => onEdit(u.id)}>
                   <td><div className="font-medium text-primary-500">{u.name}</div><div className="text-xs text-gray-500">{u.noLogin ? 'no login of their own' : (u.emailIsPlaceholder && u.loginPhone ? `signs in with ${u.loginPhone}` : u.email)}</div></td>
                   <td>{linksOf(u).length === 0 ? <span className="text-amber-700 text-sm">Not linked</span>
@@ -982,10 +991,28 @@
                     {u.emailUnsubscribed && <span className="badge bg-orange-50 text-orange-600 ml-1">Unsubscribed</span>}</td>
                   <td>{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—'}</td>
                 </tr>
-              ))}
+    );
+    return (
+      <div>
+        <input className="input mb-3" style={{ maxWidth: 360 }} placeholder="Search family contacts" value={q} onChange={e => setQ(e.target.value)} />
+        <div className="card overflow-hidden"><div className="overflow-x-auto">
+          <table className="list w-full">
+            <thead><tr><th>Contact</th><th>Patients</th><th>Status</th><th>Created</th></tr></thead>
+            <tbody>
+              {fam.length === 0 && <tr><td colSpan="4" className="text-center text-gray-400 py-10">No family contacts.</td></tr>}
+              {fam.map(famRow)}
             </tbody>
           </table>
         </div></div>
+        {gone.length > 0 && (
+          <div className="card overflow-hidden mt-4" data-testid="deactivated-family">
+            <button type="button" className="w-full flex items-center justify-between px-4 py-3 text-left" onClick={() => setShowDeactivated(o => !o)} aria-expanded={showDeactivated}>
+              <span className="font-semibold text-gray-700">{showDeactivated ? '▾' : '▸'} Deactivated family contacts ({gone.length})</span>
+              <span className="text-xs text-gray-500">Only Super Admins and managers see these</span>
+            </button>
+            {showDeactivated && <div className="overflow-x-auto border-t"><table className="list w-full"><tbody>{gone.map(famRow)}</tbody></table></div>}
+          </div>
+        )}
       </div>
     );
   };

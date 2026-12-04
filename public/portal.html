@@ -2946,7 +2946,7 @@
         try {
           const res = await fetch(`${API_URL}/api/users`, { headers: { 'Authorization': `Bearer ${token}` } });
           const data = await res.json();
-          setClients(Array.isArray(data) ? data.filter(u => u.role === 'client') : []);
+          setClients(Array.isArray(data) ? data.filter(u => u.role === 'client' && u.accountStatus !== 'inactive') : []);
         } catch (err) {
           console.error('Failed to load clients:', err);
         }
@@ -3253,7 +3253,7 @@
           try {
             const res = await fetch(`${API_URL}/api/users`, { headers: { 'Authorization': `Bearer ${token}` } });
             const data = await res.json();
-            setClients(Array.isArray(data) ? data.filter(u => u.role === 'client') : []);
+            setClients(Array.isArray(data) ? data.filter(u => u.role === 'client' && u.accountStatus !== 'inactive') : []);
           } catch (err) {
             console.error('Failed to load clients:', err);
           } finally {
