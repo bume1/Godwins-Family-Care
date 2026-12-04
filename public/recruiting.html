@@ -72,8 +72,8 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>Recruiting</h1>
-    <p class="lead">Applications from the website. Open one to read it and the resume, book a screening call, and move the candidate forward or close the application with a reason.</p>
+    <div class="row" style="align-items:center"><h1>Recruiting</h1><button class="btn" id="add-candidate" type="button">Add Candidate</button></div>
+    <p class="lead">Applications from the website, and candidates the office adds by hand. Open one to read it and the resume, book a screening call, and move the candidate forward or close the application with a reason.</p>
     <div class="bar">
       <nav class="tabs" id="tabs">
         <button data-view="open" class="on">Open</button>
@@ -178,7 +178,7 @@
     var rows = filtered();
     if (!rows.length) { listEl.appendChild(h('div', { className: 'note' }, state.data.applications.length ? 'Nothing matches.' : 'No applications yet. They appear here as soon as someone applies on the website.')); return; }
     rows.forEach(function (a) {
-      var meta = [a.roleLabel, a.licenseType, a.city, 'Applied ' + day(a.submittedAt)].filter(Boolean).join(' · ');
+      var meta = [a.roleLabel, a.licenseType || a.credentials, a.city, (a.source === 'office' ? 'Added ' : 'Applied ') + day(a.submittedAt)].filter(Boolean).join(' · ');
       listEl.appendChild(h('button', { className: 'item' + (state.selected === a.id ? ' on' : ''), onclick: function () { select(a.id); } }, [
         h('div', { className: 'row' }, [h('span', { className: 't' }, a.name), stagePill(a.stage, a.stageLabel)]),
         h('div', { className: 'mut' }, meta),
@@ -186,6 +186,7 @@
           a.screening ? h('span', { className: 'pill' }, 'Call ' + callWhen(a.screening.date, a.screening.time)) : null,
           a.flags ? h('span', { className: 'pill flag' }, a.flags + (a.flags === 1 ? ' flag' : ' flags')) : null,
           a.hasResume ? h('span', { className: 'pill' }, 'Resume') : null,
+          a.source === 'office' ? h('span', { className: 'pill' }, 'Added by office') : null,
           a.ownerName ? h('span', { className: 'mut' }, a.ownerName) : null
         ])
       ]));
@@ -352,10 +353,10 @@
     owner.onchange = function () { api('POST', '/api/recruiting/applications/' + encodeURIComponent(app.id) + '/owner', { ownerId: owner.value }).then(function (r) { if (r.ok) refresh(r.body.application); }); };
     top.appendChild(h('button', { className: 'btn ghost back', onclick: function () { layout.classList.remove('has-detail'); state.selected = null; history.replaceState(null, '', location.pathname); renderList(); } }, '← All applications'));
     top.appendChild(h('div', { className: 'row' }, [h('h2', {}, app.name), stagePill(app.stage, app.stageLabel)]));
-    top.appendChild(h('div', { className: 'mut' }, [app.roleLabel + ' · ' + app.ref + ' · Applied ' + when(app.submittedAt)]));
+    top.appendChild(h('div', { className: 'mut' }, [app.roleLabel + ' · ' + app.ref + (app.source === 'office' ? ' · Added by the office ' : ' · Applied ') + when(app.submittedAt)]));
     top.appendChild(h('div', { className: 'mut', style: 'margin-top:4px' }, [
-      h('a', { href: 'mailto:' + a.email }, a.email), ' · ', h('a', { href: 'tel:' + String(a.cell || '').replace(/[^0-9+]/g, '') }, a.cell),
-      a.smsOk ? ' · OK to text' : ' · Has not agreed to texts'
+      a.email ? h('a', { href: 'mailto:' + a.email }, a.email) : 'No email', ' · ', a.cell ? h('a', { href: 'tel:' + String(a.cell || '').replace(/[^0-9+]/g, '') }, a.cell) : 'No phone',
+      app.source === 'office' ? '' : (a.smsOk ? ' · OK to text' : ' · Has not agreed to texts')
     ]));
     top.appendChild(flash);
     if (next && next.text) top.appendChild(h('div', { className: 'next' }, [h('strong', {}, 'Next step: '), next.text + (next.date ? ', ' + callWhen(next.date, next.time) + (next.time ? ' Eastern' : '') : '')]));
@@ -373,7 +374,7 @@
     if (app.resume) {
       var rb = h('button', { className: 'btn ghost', onclick: function () { openResume(app, rb, rmsg); } }, 'Open Resume');
       rkids.push(h('div', { className: 'mut' }, app.resume.fileName + ' · ' + Math.max(1, Math.round(app.resume.size / 1024)) + ' KB'), rb, rmsg);
-    } else rkids.push(h('div', { className: 'mut' }, app.resumeError || 'No resume was uploaded. The work history below is what they gave.'));
+    } else rkids.push(h('div', { className: 'mut' }, app.resumeError || (app.source === 'office' ? 'No resume on file here. If they sent one elsewhere, it stays there until they apply on our form.' : 'No resume was uploaded. The work history below is what they gave.')));
     top.appendChild(section('Resume', rkids));
 
     // Actions
@@ -410,27 +411,34 @@
     // The application itself
     var appCard = h('div', { className: 'card' });
     appCard.appendChild(h('h2', { style: 'font-size:22px' }, 'Application'));
-    appCard.appendChild(section('Contact', [kv([['Address', [a.streetAddress, [a.city, a.state].filter(Boolean).join(', '), a.zip].filter(Boolean).join(' ')], ['Previous address', a.prevAddress], ['Heard about us', [q.source, q.sourceOther].filter(Boolean).join(': ')]])]));
-    var fam = app.family || 'caregiver';
-    function list(v) { return v && v.length ? v : ''; }
-    var idn = app.identity;
-    if (idn) appCard.appendChild(section('For onboarding (private)', [kv([['Date of birth', ymdText(idn.dob)], ['SSN', idn.ssnLast4 ? 'XXX-XX-' + idn.ssnLast4 : ''], ['Citizenship or work status', idn.citizenship], ['Driver\'s license', idn.hasDriversLicense === 'Yes' ? [idn.dlState, idn.dlNumber].filter(Boolean).join(' ') + (idn.dlExpiration ? ', expires ' + ymdText(idn.dlExpiration) : '') : idn.hasDriversLicense]]),
-      h('div', { className: 'mut', style: 'margin-top:6px' }, 'Kept in the app only. It never goes to the pipeline sheet or an email.')]));
-    appCard.appendChild(section('Eligibility', [kv([['18 or older', q.adult], ['Authorized to work in the U.S.', q.workEligible], ['Essential functions, with or without accommodation', q.essentialFunctions], ['Reliable transportation', q.reliableTransport]])]));
-    appCard.appendChild(section('Availability', [kv([['Days', list(q.daysAvailable)], ['Hours', q.hoursFrom || q.hoursTo ? (clock(q.hoursFrom) || '?') + ' to ' + (clock(q.hoursTo) || '?') : ''], ['Earliest start', ymdText(q.startDate)], ['Positions', list(q.positions)], ['Schedule wanted', list(q.employmentTypes)], ['Hours a week', q.weeklyHours], ['W-2 or 1099', q.payPreference], ['Area they can cover', q.serviceArea]])]));
-    if (app.role === 'caregiver_student') appCard.appendChild(section('Student', [kv([['School', q.school], ['Program', q.program], ['Expected graduation', q.expectedGraduation]])]));
-    if (q.licenseType) appCard.appendChild(section('License and credentials', [kv([['License', q.licenseType], ['State', q.licenseState], ['Number', q.licenseNumber], ['Expires', ymdText(q.licenseExpiration)], ['Other states', q.otherStates], ['NPI', q.npi], ['DEA', q.dea], ['Board certification', q.boardCert], ['Specialty', q.specialty], ['Current BLS', q.bls], ['Years of experience', q.yearsExperience], ['License action or program exclusion', q.licenseAction], ['Explanation', q.licenseActionExplain]])]));
-    if (fam === 'clinical' || fam === 'physician') appCard.appendChild(section('Clinical experience', [kv([['Home or house-call visits', q.homeVisits], ['C&P, IME or disability exams', q.cpExams], ['Private duty or continuous shifts', q.privateDuty], ['Has served as a delegating physician', q.npaExperience], ['Current NPA commitments', q.npaCount]])]));
-    if (fam === 'liaison') appCard.appendChild(section('Outreach experience', [kv([['Built facility referral relationships', q.referralExperience], ['Facility types', list(q.partnerTypes)], ['CRM tools', q.crmTools], ['In their words', q.outreachSummary]])]));
-    if (fam === 'caregiver') appCard.appendChild(section('Certification and skills', [kv([['Certification', q.certType], ['Number', q.certNumber], ['Expires', ymdText(q.certExpiration)], ['Other skills', q.otherLicenses]])]));
-    else if (q.otherLicenses) appCard.appendChild(section('Other skills and training', [kv([['Other skills', q.otherLicenses]])]));
-    if ((q.education || []).length) appCard.appendChild(section('Education', q.education.map(function (e) { return h('div', { className: 'sub' }, kv([['School', e.school], ['Location', e.location], ['Dates', [e.from, e.to].filter(Boolean).join(' to ')], ['Graduated', e.graduated], ['Degree', e.degree]])); })));
-    appCard.appendChild(section('Work history', (q.workHistory || []).length ? q.workHistory.map(function (j) {
-      return h('div', { className: 'sub' }, [h('div', { className: 't', style: 'font-size:15px' }, [j.title, j.employer].filter(Boolean).join(' · ')), kv([['Dates', [j.from, j.to].filter(Boolean).join(' to ')], ['Hours a week', j.hours], ['Supervisor', j.supervisor], ['Phone', j.phone], ['May we contact', j.mayContact], ['Duties', j.duties], ['Reason for leaving', j.leftBecause]])]);
-    }) : [h('div', { className: 'mut' }, 'None entered.')]));
-    appCard.appendChild(section('References', (q.references || []).length ? q.references.map(function (r) { return h('div', { className: 'sub' }, kv([['Name', r.name], ['Relationship', r.relationship], ['Phone', r.phone], ['Email', r.email]])); }) : [h('div', { className: 'mut' }, 'None entered.')]));
-    appCard.appendChild(section('Criminal history (last five years)', [kv([['Violence', q.crimeViolence], ['Dishonesty, theft or fraud', q.crimeDishonesty], ['Sexual offense', q.crimeSexual], ['Distribution of controlled substances', q.crimeSubstances], ['Explanation', q.crimeExplain]])]));
-    appCard.appendChild(section('Signature', [kv([['Background check authorized', q.bgConsent ? 'Yes' : 'No'], ['Certified true and complete', q.certAck ? 'Yes' : 'No'], ['Signed', q.sigName], ['Date', ymdText(q.sigDate)]])]));
+    if (app.source === 'office') {
+      // Added by the office: only what the office knew. The rest comes when
+      // the candidate fills in the application form.
+      appCard.appendChild(section('How they reached us', [kv([['Source', q.source || 'Not recorded'], ['First contact', ymdText(q.firstContact)], ['Credentials', q.credentials], ['City', [a.city, a.state].filter(Boolean).join(', ')], ['Added by', (app.history && app.history[0] && app.history[0].byName) || '']]),
+        h('div', { className: 'mut', style: 'margin-top:6px' }, 'They have not filled in our application form yet. Send them the link for their role from the Careers page before an offer.')]));
+    } else {
+      appCard.appendChild(section('Contact', [kv([['Address', [a.streetAddress, [a.city, a.state].filter(Boolean).join(', '), a.zip].filter(Boolean).join(' ')], ['Previous address', a.prevAddress], ['Heard about us', [q.source, q.sourceOther].filter(Boolean).join(': ')]])]));
+      var fam = app.family || 'caregiver';
+      function list(v) { return v && v.length ? v : ''; }
+      var idn = app.identity;
+      if (idn) appCard.appendChild(section('For onboarding (private)', [kv([['Date of birth', ymdText(idn.dob)], ['SSN', idn.ssnLast4 ? 'XXX-XX-' + idn.ssnLast4 : ''], ['Citizenship or work status', idn.citizenship], ['Driver\'s license', idn.hasDriversLicense === 'Yes' ? [idn.dlState, idn.dlNumber].filter(Boolean).join(' ') + (idn.dlExpiration ? ', expires ' + ymdText(idn.dlExpiration) : '') : idn.hasDriversLicense]]),
+        h('div', { className: 'mut', style: 'margin-top:6px' }, 'Kept in the app only. It never goes to the pipeline sheet or an email.')]));
+      appCard.appendChild(section('Eligibility', [kv([['18 or older', q.adult], ['Authorized to work in the U.S.', q.workEligible], ['Essential functions, with or without accommodation', q.essentialFunctions], ['Reliable transportation', q.reliableTransport]])]));
+      appCard.appendChild(section('Availability', [kv([['Days', list(q.daysAvailable)], ['Hours', q.hoursFrom || q.hoursTo ? (clock(q.hoursFrom) || '?') + ' to ' + (clock(q.hoursTo) || '?') : ''], ['Earliest start', ymdText(q.startDate)], ['Positions', list(q.positions)], ['Schedule wanted', list(q.employmentTypes)], ['Hours a week', q.weeklyHours], ['W-2 or 1099', q.payPreference], ['Area they can cover', q.serviceArea]])]));
+      if (app.role === 'caregiver_student') appCard.appendChild(section('Student', [kv([['School', q.school], ['Program', q.program], ['Expected graduation', q.expectedGraduation]])]));
+      if (q.licenseType) appCard.appendChild(section('License and credentials', [kv([['License', q.licenseType], ['State', q.licenseState], ['Number', q.licenseNumber], ['Expires', ymdText(q.licenseExpiration)], ['Other states', q.otherStates], ['NPI', q.npi], ['DEA', q.dea], ['Board certification', q.boardCert], ['Specialty', q.specialty], ['Current BLS', q.bls], ['Years of experience', q.yearsExperience], ['License action or program exclusion', q.licenseAction], ['Explanation', q.licenseActionExplain]])]));
+      if (fam === 'clinical' || fam === 'physician') appCard.appendChild(section('Clinical experience', [kv([['Home or house-call visits', q.homeVisits], ['C&P, IME or disability exams', q.cpExams], ['Private duty or continuous shifts', q.privateDuty], ['Has served as a delegating physician', q.npaExperience], ['Current NPA commitments', q.npaCount]])]));
+      if (fam === 'liaison') appCard.appendChild(section('Outreach experience', [kv([['Built facility referral relationships', q.referralExperience], ['Facility types', list(q.partnerTypes)], ['CRM tools', q.crmTools], ['In their words', q.outreachSummary]])]));
+      if (fam === 'caregiver') appCard.appendChild(section('Certification and skills', [kv([['Certification', q.certType], ['Number', q.certNumber], ['Expires', ymdText(q.certExpiration)], ['Other skills', q.otherLicenses]])]));
+      else if (q.otherLicenses) appCard.appendChild(section('Other skills and training', [kv([['Other skills', q.otherLicenses]])]));
+      if ((q.education || []).length) appCard.appendChild(section('Education', q.education.map(function (e) { return h('div', { className: 'sub' }, kv([['School', e.school], ['Location', e.location], ['Dates', [e.from, e.to].filter(Boolean).join(' to ')], ['Graduated', e.graduated], ['Degree', e.degree]])); })));
+      appCard.appendChild(section('Work history', (q.workHistory || []).length ? q.workHistory.map(function (j) {
+        return h('div', { className: 'sub' }, [h('div', { className: 't', style: 'font-size:15px' }, [j.title, j.employer].filter(Boolean).join(' · ')), kv([['Dates', [j.from, j.to].filter(Boolean).join(' to ')], ['Hours a week', j.hours], ['Supervisor', j.supervisor], ['Phone', j.phone], ['May we contact', j.mayContact], ['Duties', j.duties], ['Reason for leaving', j.leftBecause]])]);
+      }) : [h('div', { className: 'mut' }, 'None entered.')]));
+      appCard.appendChild(section('References', (q.references || []).length ? q.references.map(function (r) { return h('div', { className: 'sub' }, kv([['Name', r.name], ['Relationship', r.relationship], ['Phone', r.phone], ['Email', r.email]])); }) : [h('div', { className: 'mut' }, 'None entered.')]));
+      appCard.appendChild(section('Criminal history (last five years)', [kv([['Violence', q.crimeViolence], ['Dishonesty, theft or fraud', q.crimeDishonesty], ['Sexual offense', q.crimeSexual], ['Distribution of controlled substances', q.crimeSubstances], ['Explanation', q.crimeExplain]])]));
+      appCard.appendChild(section('Signature', [kv([['Background check authorized', q.bgConsent ? 'Yes' : 'No'], ['Certified true and complete', q.certAck ? 'Yes' : 'No'], ['Signed', q.sigName], ['Date', ymdText(q.sigDate)]])]));
+    }
     detailEl.appendChild(appCard);
 
     // Screening record, notes, history
@@ -453,6 +461,48 @@
     if (app.sheet) log.appendChild(h('p', { className: 'mut', style: 'margin-top:10px' }, app.sheet.synced ? 'Recruiting Pipeline sheet updated ' + when(app.sheet.at) + '.' : 'The Recruiting Pipeline sheet could not be updated (' + app.sheet.error + '). The app is the record; the sheet will catch up on the next change.'));
     detailEl.appendChild(log);
   }
+
+
+  // ------------------------------------------------------ add a candidate
+  // For someone who applied on Indeed, ZipRecruiter, by email or by phone.
+  function addForm() {
+    var d = state.data; if (!d) return;
+    state.selected = null; history.replaceState(null, '', location.pathname); renderList();
+    layout.classList.add('has-detail');
+    clear(detailEl);
+    function inp(attrs) { return h('input', attrs || {}); }
+    var f = { firstName: inp(), lastName: inp(), email: inp({ type: 'email' }), cell: inp({ type: 'tel' }), city: inp(), state: inp({ maxLength: '2', value: 'GA' }),
+      source: h('select', {}, ['Indeed', 'ZipRecruiter', 'Email', 'Phone call', 'Referral', 'In person', 'Careers fair or school', 'Other'].map(function (x) { return h('option', { value: x }, x); })),
+      firstContact: inp({ type: 'date' }), credentials: inp({ placeholder: 'For example: FNP-C, GA and TX licensed' }),
+      role: h('select', {}, [h('option', { value: '' }, 'Choose…')].concat(d.roles.map(function (r) { return h('option', { value: r.id }, r.label); }))),
+      stage: h('select', {}, d.stages.filter(function (st) { return !d.setByAction[st.id]; }).map(function (st) { return h('option', { value: st.id }, st.label); })),
+      reason: inp({ placeholder: 'Required for a closed stage' }), nextStep: inp({ placeholder: 'For example: Interview on Google Meet' }), nextStepDate: inp({ type: 'date' }),
+      note: h('textarea', { rows: '3', placeholder: 'What we know so far (calls, texts, interviews)' }) };
+    function field(label, el) { return h('div', {}, [h('label', {}, label), el]); }
+    var msg = h('div');
+    var btn = h('button', { className: 'btn', onclick: function () {
+      var body = {}; Object.keys(f).forEach(function (k) { body[k] = f[k].value; });
+      btn.disabled = true;
+      api('POST', '/api/recruiting/applications', body).then(function (r) {
+        btn.disabled = false;
+        if (!r.ok) return msgBox(msg, 'err', r.body.error || 'That did not save.');
+        state.flash = 'Added. The Recruiting Pipeline sheet is being updated.';
+        refresh(r.body.application);
+      });
+    } }, 'Add Candidate');
+    detailEl.appendChild(h('div', { className: 'card' }, [
+      h('button', { className: 'btn ghost back', onclick: function () { layout.classList.remove('has-detail'); clear(detailEl); } }, '← All applications'),
+      h('h2', {}, 'Add a candidate'),
+      h('p', { className: 'mut' }, 'For someone who applied somewhere other than our website. Enter what you know. They fill in the full application form later from the link for their role.'),
+      h('div', { className: 'grid2' }, [field('First name', f.firstName), field('Last name', f.lastName), field('Role', f.role), field('Credentials', f.credentials),
+        field('Email', f.email), field('Cell phone', f.cell), field('City', f.city), field('State', f.state),
+        field('Where they applied', f.source), field('First contact', f.firstContact), field('Stage now', f.stage), field('Reason (closed stages)', f.reason),
+        field('Next step', f.nextStep), field('Next step date', f.nextStepDate)]),
+      field('Note', f.note), msg, h('div', { className: 'btns', style: 'margin-top:10px' }, [btn])
+    ]));
+    if (window.innerWidth <= 900) window.scrollTo({ top: 0 });
+  }
+  document.getElementById('add-candidate').onclick = addForm;
 
   // ---------------------------------------------------------------- wiring
   function setTab() { Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (x) { x.className = x.getAttribute('data-view') === state.view ? 'on' : ''; }); }

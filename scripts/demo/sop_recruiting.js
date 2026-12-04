@@ -402,6 +402,33 @@ let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; 
   ok(clinRows.find(r => r[0] === 'Avery Collins')[11] === 'Interview', 'her Clinical & Liaison sheet row followed her to Interview');
   await op.selectOption('#role-filter', ''); await op.waitForTimeout(300);
 
+  // The office adds a candidate who applied on Indeed. The office already
+  // typed her into the Caregivers tab, so the app takes that row over.
+  console.log('ADD CANDIDATE');
+  sheetRows.push(['Morgan Price', '', '', '', '', '', '', 'Indeed', 'Contacted', 'Texted 11/30, interested', '', '', '', '', '']);
+  const before = sheetRows.length;
+  await op.click('#add-candidate'); await op.waitForTimeout(500);
+  const fld = (label) => op.locator('#detail div').filter({ has: op.locator(`label:text-is("${label}")`) }).last().locator('input, select, textarea').first();
+  await fld('First name').fill('Morgan'); await fld('Last name').fill('Price');
+  await fld('Role').selectOption('caregiver'); await fld('Credentials').fill('CNA, Georgia registry');
+  await fld('Email').fill('morgan.price@example.com'); await fld('Cell phone').fill('470-555-0123');
+  await fld('City').fill('Marietta'); await fld('Where they applied').selectOption('Indeed'); await fld('First contact').fill(plus(-4));
+  await fld('Stage now').selectOption('interview'); await fld('Next step').fill('Interview on Google Meet'); await fld('Next step date').fill(plus(3));
+  await fld('Note').fill('Applied on Indeed. Phone screen went well; booked a Meet interview.');
+  await shot(op, '21-add-candidate', '#detail .card');
+  await op.locator('#detail button:has-text("Add Candidate")').click(); await op.waitForTimeout(1800);
+  const morgan = STORE.get('job_applications').find(x => x.applicant.email === 'morgan.price@example.com');
+  ok(morgan && morgan.source === 'office' && morgan.stage === 'interview' && morgan.identity === null, 'the office-added candidate was stored at Interview with no identity fields');
+  ok(/Added by the office/.test(await op.locator('#detail').textContent()) && /Interview on Google Meet/.test(await op.locator('#detail').textContent()), 'her record says she was added by the office and shows the typed next step');
+  ok(!/Criminal history|Signature/.test(await op.locator('#detail').textContent()), 'and shows no empty form sections');
+  await shot(op, '22-added-candidate-open', '#detail');
+  await new Promise(r => setTimeout(r, 600));
+  ok(sheetRows.length === before && /Texted 11\/30, interested \| App ref /.test(sheetRows.find(r => r[0] === 'Morgan Price')[9]) && sheetRows.find(r => r[0] === 'Morgan Price')[11] === 'Interview', 'the office\'s own sheet row was taken over, its note kept, not duplicated');
+  await op.click('#add-candidate'); await op.waitForTimeout(400);
+  await fld('First name').fill('Morgan'); await fld('Last name').fill('Price'); await fld('Role').selectOption('caregiver');
+  await op.locator('#detail button:has-text("Add Candidate")').click(); await op.waitForTimeout(800);
+  ok(/already in the pipeline/.test(await op.locator('#detail').textContent()), 'adding her twice is refused');
+
   // Phone view of the queue
   const ph2 = await mk({ ...require('playwright').devices['iPhone 13'] });
   const qp = await ph2.newPage();
