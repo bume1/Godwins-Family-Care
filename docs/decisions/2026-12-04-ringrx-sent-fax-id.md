@@ -22,3 +22,6 @@ Sending worked, but the app stored no RingRx id for the send, so **Check Deliver
 
 ## Open
 Sends made before this change carry no id and cannot be checked. Only the 2026-12-04 test faxes are affected.
+
+## Also: the fax queue refreshes while open
+Inbound faxes reached the app on the first live test (webhook bound, PDFs stored and readable), but a queue left open from before they arrived still read "No faxes are waiting" until a reload. `IncomingFaxes` now checks again every 60 seconds and when the window regains focus, and clears both on unmount.
