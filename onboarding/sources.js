@@ -182,16 +182,8 @@ const RAW_SOURCES = Object.freeze({
     folder: '01 Company / Policies & Procedures / Current',
     transcribedFromVersion: '1.1'
   }),
-  // Client intake, inquiry to clinical handoff, for the office (owner, 2026-12-01).
-  ADMIN_SOPS_SET9: Object.freeze({
-    key: 'ADMIN_SOPS_SET9',
-    title: 'Administrative SOPs Set 9: Client Intake, First Inquiry to Enrollment',
-    docNumber: 'GFC-ADMIN-SOP-S9',
-    driveFileId: '1Ih1d1GL-WrPctaIO9PUo1sWhYUlVctKKualDIcj7wUM',
-    mimeType: 'application/vnd.google-apps.document',
-    folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.1'
-  }),
+  // Set 9 (client intake) was split into SOP-INT-01 to 04 (2026-12-04). Those
+  // live in the SOP register, so the old combined file is no longer listed here.
   STAFF_PAY_GUIDE: Object.freeze({
     key: 'STAFF_PAY_GUIDE',
     title: 'Staff Guide: Setting Up Your Pay',
