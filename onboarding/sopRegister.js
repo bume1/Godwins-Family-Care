@@ -117,7 +117,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-INT-04', 'From lead to enrolled client and the clinical handoff')] }),
   doc({ key: 'SOP_DSC_01', fileId: '1AT-zcpOCj945zjjOoIAM4i4tezGorYwL', title: 'Discharging a Client', roles: OFFICE.concat(['provider', 'rn', 'lcsw']), procedures: [
     P('SOP-DSC-01', 'Discharging and readmitting a client')] }),
-  doc({ key: 'SOP_REC_01', fileId: '1xYKIzl-1TsYkT42OEEPg_EKLY6uR6-ql', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
+  doc({ key: 'SOP_REC_01', fileId: '1js-qGA6MSBLnf1I7VEviye4WsdAGcGWu', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
     P('SOP-REC-01', 'Reviewing job applications, screening calls and handoff to onboarding')] }),
   doc({ key: 'SOP_RPT_01', fileId: '1PiL66HNb5D4H_JLfoF6d_qivFs6ITl9S', title: 'Mandatory Reporting', roles: ALL, procedures: [
     P('SOP-RPT-01', 'Recognize, report and document suspected abuse, neglect or exploitation; route other required reports')] }),
@@ -140,7 +140,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
   doc({ key: 'SOP_CPL_01', fileId: '1pwsk3gIpbV3h2IEKLCG0sVqVoLABzUIC', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-01', 'Care plan review')] }),
-  doc({ key: 'SOP_RCM_01', fileId: '17NqRi7abPjrpba5UmIe5NOapzASQhD5R', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
+  doc({ key: 'SOP_RCM_01', fileId: '1-Yohunw0aeHUVkqlXEhO5Fznc_Ptiu8e', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
     P('SOP-RCM-01', 'Claims and revenue cycle')] })
 ]);
 

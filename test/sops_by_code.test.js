@@ -204,3 +204,16 @@ test('the admin card renders before its data loads (no null read of roles)', () 
   assert.ok(start > 0 && end > start, 'card found');
   assert.ok(!/[^.\w]d\.roles\.map/.test(body), 'the role list is guarded while d is still null');
 });
+
+test('the staff "every role" view and the admin view are built from one register the same way', () => {
+  const fs = require('fs');
+  const src = fs.readFileSync(require('path').join(__dirname, '..', 'routes', 'onboarding.js'), 'utf8');
+  const staff = src.slice(src.indexOf("router.get('/api/onboarding/sops'"), src.indexOf('const sopAdminPayload'));
+  const admin = src.slice(src.indexOf('const sopAdminPayload'), src.indexOf("router.get('/api/onboarding/admin/sops'"));
+  assert.ok(/await sopRegister\(\)/.test(staff), 'staff view reads the shared register');
+  assert.ok(/SR\.view\(reg, \{ type, everyone \}\)/.test(staff));
+  assert.ok(/SR\.view\(reg, \{ everyone: true \}\)/.test(admin), 'admin view is every role, same builder');
+  const SR = require('../onboarding/sopRegister');
+  const reg = SR.build({});
+  assert.deepStrictEqual(SR.view(reg, { type: 'clinician', everyone: true }), SR.view(reg, { everyone: true }));
+});
