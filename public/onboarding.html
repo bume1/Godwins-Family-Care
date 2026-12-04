@@ -1085,9 +1085,12 @@ const AddTaskForm = ({ person, chapters, phase, phases, onAdded, onCancel }) => 
   const [f, setF] = useState({ title: '', details: '', who: person ? 'person' : 'chapter', chapter: (person && person.chapter) || '', phase: phase || '', review: false, askForFile: false, withDoc: false, docAction: 'sign' });
   const [docFile, setDocFile] = useState(null);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const set = (k, v) => setF(Object.assign({}, f, { [k]: v }));
+  // A task that names a pay form (2026-12-04): the server says where that form
+  // is really done, and the office creates the task anyway only on purpose.
+  const [payWarn, setPayWarn] = useState('');
+  const set = (k, v) => { setPayWarn(''); setF(Object.assign({}, f, { [k]: v })); };
   const chapterLabel = (id) => ((chapters || []).find(c => c[0] === id) || [id, id])[1];
-  const save = async () => {
+  const save = async (payFormOk) => {
     setBusy(true); setErr('');
     try {
       const scope = f.who === 'person' ? { userId: person.userId } : { chapter: f.chapter };
@@ -1101,13 +1104,16 @@ const AddTaskForm = ({ person, chapters, phase, phases, onAdded, onCancel }) => 
       }
       try {
         await call('/api/onboarding/admin/custom-tasks', { method: 'POST', body: { title: f.title, details: f.details, review: f.review, askForFile: f.askForFile,
-          phase: f.phase || null, scope, documentSendId: send ? send.id : undefined } });
+          phase: f.phase || null, scope, documentSendId: send ? send.id : undefined, payFormOk: payFormOk === true || undefined } });
       } catch (e) {
         if (send) await call(`/api/my/admin/document-sends/${encodeURIComponent(send.id)}`, { method: 'DELETE' }).catch(() => {});
         throw e;
       }
+      setPayWarn('');
       await onAdded();
-    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+    } catch (e) {
+      if (e.code === 'PAY_FORM_TASK') setPayWarn(e.message); else setErr(e.message);
+    } finally { setBusy(false); }
   };
   return (
     <div className="line-card" style={{ marginBottom: 12 }}>
@@ -1146,8 +1152,10 @@ const AddTaskForm = ({ person, chapters, phase, phases, onAdded, onCancel }) => 
         </div>
       )}
       {err && <div className="err">{err}</div>}
+      {payWarn && <div className="err" data-test="pay-form-task">{payWarn}</div>}
       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-        <button className="btn sm" disabled={busy || !f.title.trim() || (f.who === 'chapter' && !f.chapter) || (f.withDoc && !docFile)} onClick={save}>{busy ? 'Adding…' : 'Add Task'}</button>
+        <button className="btn sm" disabled={busy || !f.title.trim() || (f.who === 'chapter' && !f.chapter) || (f.withDoc && !docFile)} onClick={() => save(false)}>{busy ? 'Adding…' : 'Add Task'}</button>
+        {payWarn && <button className="btn ghost sm" disabled={busy} onClick={() => save(true)}>Add Task Anyway</button>}
         <button className="btn sm ghost" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
     </div>

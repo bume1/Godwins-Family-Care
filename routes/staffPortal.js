@@ -36,6 +36,8 @@ const DS = require('../staffDocumentSends');
 const signedDocument = require('../onboarding/signedDocument');
 const staffDocs = require('../staffDocuments');
 const announcements = require('../staffAnnouncements');
+const payFormGuard = require('../payFormGuard');  // a pay form signed outside Pay Setup (2026-12-04)
+const staffDocMatch = require('../staffDocMatch');
 
 const FOLDERS = 'staff_portal_folders';
 const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
@@ -975,6 +977,23 @@ module.exports = function createStaffPortalRoutes(deps) {
     await db.set('caregiver_documents', docs);
     rows.push({ id: uuidv4(), sendId: s.id, userId: me.userId, action: s.action, printedName, signedAt, ipHash, documentId, originalSha256: built.originalSha256 });
     await db.set(SIGNINGS, rows);
+    // A pay form signed here (2026-12-04) is filed as that form, so the
+    // office sees Use For → Mark On File on it. Signing it here does not put
+    // it on file in payroll. Read after the answer; a failed read changes nothing.
+    if (s.action === 'sign') {
+      const signedBytes = built.bytes;
+      setImmediate(async () => {
+        try {
+          const all = (await db.get('caregiver_documents')) || [];
+          const row = await payFormGuard.refileIfPayForm({ rows: all, docId: documentId, bytes: signedBytes, mimeType: 'application/pdf',
+            textOf: deps.staffDocTextOf || staffDocMatch.textOf, aiRead: null, at: nowIso() });
+          if (row) {
+            await db.set('caregiver_documents', all);
+            await logActivity(req.user.id, req.user.name || req.user.email, 'signed_document_is_pay_form', 'caregiver_document', documentId, { form: row.kind });
+          }
+        } catch (e) { console.error('Signed document pay-form read (non-fatal):', e.message); }
+      });
+    }
     // An onboarding task that carries this document is done when it is.
     await completeOnboardingTasks(s, me, req.user, signedAt, documentId);
     await logActivity(req.user.id, req.user.name || req.user.email, s.action === 'sign' ? 'document_signed' : 'document_acknowledged', 'staff_document', s.id, { documentId });
