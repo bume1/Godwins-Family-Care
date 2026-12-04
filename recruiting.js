@@ -25,13 +25,30 @@
 
 'use strict';
 
-// Roles a person can apply for. `open: false` roles are listed so phase two
-// can switch them on without a data change; the form only offers open roles.
+// Roles a person can apply for (phase two, owner 2026-12-04: "then you can
+// build the rest"). Every careers page now applies here. `family` decides
+// which questions the form asks and which the server requires:
+//   caregiver  - positions and a CNA/HHA/PCA certification;
+//   clinical   - LPN and nurse practitioners: a licence, BLS, home visits;
+//   physician  - the collaborating (delegating) physician under a Georgia NPA;
+//   liaison    - the remote Community Care Liaison: referral experience.
+// `transport` is whether the job means driving to clients; the liaison works
+// remotely and the physician is reached by phone, so neither is asked.
+// `sheetTab` is where the Recruiting Pipeline sheet keeps the candidate: the
+// office already tracks LPNs on the Caregivers tab.
 const ROLES = Object.freeze([
-  { id: 'caregiver', label: 'Caregiver (PCA / HHA / CNA)', family: 'caregiver', open: true, page: '/careers/pca-experienced' },
-  { id: 'caregiver_student', label: 'Student Caregiver', family: 'caregiver', open: true, page: '/careers/pca-student' }
+  { id: 'caregiver', label: 'Caregiver (PCA / HHA / CNA)', title: 'Caregiver Application', family: 'caregiver', open: true, page: '/careers/pca-experienced', transport: true, sheetTab: 'Caregivers' },
+  { id: 'caregiver_student', label: 'Student Caregiver', title: 'Student Caregiver Application', family: 'caregiver', open: true, page: '/careers/pca-student', transport: true, sheetTab: 'Caregivers' },
+  { id: 'lpn', label: 'Licensed Practical Nurse (LPN)', title: 'LPN Application', family: 'clinical', open: true, page: '/careers/lpn', transport: true, licenseTypes: Object.freeze(['LPN']), compact: true, sheetTab: 'Caregivers' },
+  { id: 'np_primary', label: 'Nurse Practitioner, Primary Care', title: 'Nurse Practitioner Application', family: 'clinical', open: true, page: '/careers/nurse-practitioner', transport: true, prescriber: true, contractOk: true, cpExams: true, minYears: 2, licenseTypes: Object.freeze(['FNP', 'AGPCNP', 'AGACNP', 'Other NP']), sheetTab: 'Clinical & Liaison' },
+  { id: 'pmhnp', label: 'Psychiatric Mental Health NP (PMHNP)', title: 'PMHNP Application', family: 'clinical', open: true, page: '/careers/nurse-practitioner-behavioral', transport: true, prescriber: true, contractOk: true, cpExams: true, minYears: 2, licenseTypes: Object.freeze(['PMHNP', 'Other NP']), sheetTab: 'Clinical & Liaison' },
+  { id: 'collaborating_physician', label: 'Collaborating Physician', title: 'Collaborating Physician Application', family: 'physician', open: true, page: '/careers/collaborating-physician', transport: false, prescriber: true, cpExams: true, licenseTypes: Object.freeze(['MD', 'DO']), sheetTab: 'Clinical & Liaison' },
+  { id: 'liaison', label: 'Community Care Liaison', title: 'Community Care Liaison Application', family: 'liaison', open: true, page: '/careers/community-care-liaison', transport: false, sheetTab: 'Clinical & Liaison' }
 ].map(Object.freeze));
 const roleOf = (id) => ROLES.find(r => r.id === id) || null;
+const isLicensed = (role) => !!(role && role.licenseTypes);
+const familyOf = (id) => (roleOf(id) || {}).family || 'caregiver';
+const sheetTabFor = (id) => (roleOf(id) || {}).sheetTab || 'Caregivers';
 
 // The stages. Their labels are the Recruiting Pipeline sheet's own Stage
 // dropdown (owner's sheet, 2026-11-28) where one exists, so the two never
@@ -72,6 +89,12 @@ const OUTCOMES = Object.freeze([
   { id: 'not_a_fit', label: 'Not a fit', stage: 'not_a_fit' },
   { id: 'no_show', label: 'Did not answer / no-show', stage: null }
 ].map(Object.freeze));
+// Licensed and liaison roles.
+const YEARS = Object.freeze(['Less than 1 year', '1 year', '2 years', '3 to 5 years', '6 to 10 years', 'More than 10 years']);
+const EMPLOYMENT_TYPES = Object.freeze(['Full-time', 'Part-time', 'PRN / as needed']);
+const PAY_PREFERENCES = Object.freeze(['W-2 employee', '1099 contractor', 'Either']);
+const DEA_STATUS = Object.freeze(['Yes, active', 'Applied', 'No']);
+const PARTNER_TYPES = Object.freeze(['Personal care homes', 'Skilled nursing', 'Hospital discharge or case management', 'Assisted or independent living', 'Adult day programs', 'Continuing care communities', 'Physician practices']);
 const CRIME_QUESTIONS = Object.freeze([
   { key: 'crimeViolence', label: 'Any crime involving violence to another person?' },
   { key: 'crimeDishonesty', label: 'Any crime involving dishonesty, theft, fraud, or embezzlement?' },
@@ -103,6 +126,21 @@ function parseMaybeJson(v, fallback) {
   try { return JSON.parse(String(v)); } catch (_) { return fallback; }
 }
 
+// An NPI carries a Luhn check digit computed with the 80840 prefix (CMS NPI
+// standard), so a mistyped number is caught before anyone looks it up.
+function npiValid(npi) {
+  const d = String(npi || '');
+  if (!/^\d{10}$/.test(d)) return false;
+  const digitsAll = ('80840' + d).split('').map(Number);
+  let sum = 0;
+  for (let i = digitsAll.length - 1, alt = false; i >= 0; i--, alt = !alt) {
+    let n = digitsAll[i];
+    if (alt) { n *= 2; if (n > 9) n -= 9; }
+    sum += n;
+  }
+  return sum % 10 === 0;
+}
+
 // Normalise and check one application. Returns { value } or { error, code,
 // missingFields }. `today` is Georgia's date (YYYY-MM-DD).
 function normalizeApplication(b, { today } = {}) {
@@ -110,6 +148,8 @@ function normalizeApplication(b, { today } = {}) {
   const role = roleOf(String(b.role || 'caregiver'));
   if (!role || !role.open) return { error: 'That role is not taking applications here yet. Please call the office.', code: 'APPLY_ROLE_CLOSED' };
   const student = role.id === 'caregiver_student';
+  const fam = role.family;
+  const careFam = fam === 'caregiver';
   const a = {
     firstName: clip(b.firstName, 60), middleName: clip(b.middleName, 60), lastName: clip(b.lastName, 60),
     email: clip(b.email, 200).toLowerCase(), cell: clip(b.cell, 30), phone: clip(b.phone, 30),
@@ -119,18 +159,56 @@ function normalizeApplication(b, { today } = {}) {
   };
   const q = {
     adult: pick(b.adult, YES_NO), workEligible: pick(b.workEligible, YES_NO),
-    essentialFunctions: pick(b.essentialFunctions, YES_NO), reliableTransport: pick(b.reliableTransport, YES_NO),
+    essentialFunctions: pick(b.essentialFunctions, YES_NO), reliableTransport: role.transport ? pick(b.reliableTransport, YES_NO) : '',
     daysAvailable: listOf(b.daysAvailable).filter(d => DAYS.includes(d)),
     hoursFrom: hhmm(b.hoursFrom), hoursTo: hhmm(b.hoursTo), startDate: ymd(b.startDate),
-    positions: listOf(b.positions).filter(p => POSITIONS.includes(p)),
-    certType: pick(b.certType, CERT_TYPES), certNumber: clip(b.certNumber, 60), certExpiration: ymd(b.certExpiration),
+    positions: careFam ? listOf(b.positions).filter(p => POSITIONS.includes(p)) : [],
+    certType: careFam ? pick(b.certType, CERT_TYPES) : '', certNumber: careFam ? clip(b.certNumber, 60) : '', certExpiration: careFam ? ymd(b.certExpiration) : '',
     otherLicenses: longText(b.otherLicenses, 1000),
     source: pick(b.source, SOURCES), sourceOther: clip(b.sourceOther, 120),
-    school: clip(b.studentSchool, 120), program: clip(b.studentProgram, 120), expectedGraduation: clip(b.expectedGraduation, 20),
+    school: student ? clip(b.studentSchool, 120) : '', program: student ? clip(b.studentProgram, 120) : '', expectedGraduation: student ? clip(b.expectedGraduation, 20) : '',
     crimeExplain: longText(b.crimeExplain, 1500),
     bgConsent: bool(b.bgConsent), certAck: bool(b.certAck), sigName: clip(b.sigName, 120), sigDate: ymd(b.sigDate) || today || ''
   };
   for (const c of CRIME_QUESTIONS) q[c.key] = pick(b[c.key], YES_NO);
+  // Role answers are kept only for the role applied for, so an answer the
+  // applicant typed under another role and then switched away from is not
+  // stored against this one.
+  if (isLicensed(role)) {
+    Object.assign(q, {
+      licenseType: pick(b.licenseType, role.licenseTypes),
+      licenseState: String(b.licenseState || 'GA').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2),
+      licenseNumber: clip(b.licenseNumber, 40), licenseExpiration: ymd(b.licenseExpiration),
+      otherStates: clip(b.otherStates, 200), boardCert: clip(b.boardCert, 150),
+      yearsExperience: pick(b.yearsExperience, YEARS),
+      licenseAction: pick(b.licenseAction, YES_NO), licenseActionExplain: longText(b.licenseActionExplain, 1500)
+    });
+    if (fam !== 'clinical' || role.prescriber) q.npi = digits(b.npi).slice(0, 10);
+    if (role.prescriber) q.dea = pick(b.dea, DEA_STATUS);
+    if (role.cpExams) q.cpExams = pick(b.cpExams, YES_NO);
+  }
+  if (fam === 'clinical') {
+    q.bls = pick(b.bls, YES_NO);
+    q.homeVisits = pick(b.homeVisits, YES_NO);
+    q.serviceArea = clip(b.serviceArea, 300);
+    if (role.id === 'lpn') q.privateDuty = pick(b.privateDuty, YES_NO);
+  }
+  if (fam === 'clinical' || fam === 'liaison') {
+    q.employmentTypes = listOf(b.employmentTypes).filter(t => EMPLOYMENT_TYPES.includes(t));
+    q.weeklyHours = clip(b.weeklyHours, 20);
+  }
+  if (role.contractOk) q.payPreference = pick(b.payPreference, PAY_PREFERENCES);
+  if (fam === 'physician') {
+    q.specialty = clip(b.specialty, 100);
+    q.npaExperience = pick(b.npaExperience, YES_NO);
+    q.npaCount = clip(b.npaCount, 40);
+  }
+  if (fam === 'liaison') {
+    q.referralExperience = pick(b.referralExperience, YES_NO);
+    q.partnerTypes = listOf(b.partnerTypes).filter(t => PARTNER_TYPES.includes(t));
+    q.crmTools = clip(b.crmTools, 200);
+    q.outreachSummary = longText(b.outreachSummary, 1500);
+  }
   const jobs = parseMaybeJson(b.workHistory, []);
   q.workHistory = (Array.isArray(jobs) ? jobs : []).slice(0, MAX_JOBS).map(j => ({
     title: clip(j && j.title, 100), employer: clip(j && j.employer, 120), from: clip(j && j.from, 20), to: clip(j && j.to, 20),
@@ -158,8 +236,16 @@ function normalizeApplication(b, { today } = {}) {
   if (!q.adult) missing.push('whether you are 18 or older');
   if (!q.workEligible) missing.push('whether you are authorized to work in the U.S.');
   if (!q.essentialFunctions) missing.push('the essential functions question');
-  if (!q.reliableTransport) missing.push('the transportation question');
+  if (role.transport && !q.reliableTransport) missing.push('the transportation question');
   if (student && !q.school) missing.push('your school');
+  if (isLicensed(role)) {
+    if (!q.licenseType) missing.push('your license type');
+    if (!q.licenseState) missing.push('the state that issued your license');
+    if (!q.licenseNumber) missing.push('your license number');
+    if (!q.yearsExperience) missing.push('your years of experience');
+    if (!q.licenseAction) missing.push('the license history question');
+  }
+  if (fam === 'physician' && !q.specialty) missing.push('your specialty');
   for (const c of CRIME_QUESTIONS) if (!q[c.key]) { missing.push('the criminal history questions'); break; }
   if (!q.bgConsent) missing.push('the background check authorization');
   if (!q.certAck) missing.push('the certification statement');
@@ -167,6 +253,7 @@ function normalizeApplication(b, { today } = {}) {
   if (missing.length) return { error: `Please complete: ${missing.join(', ')}.`, code: 'APPLY_INCOMPLETE', missingFields: missing };
   if (!isEmail(a.email)) return { error: 'That email address does not look right.', code: 'APPLY_BAD_EMAIL' };
   if (digits(a.cell).length < 10) return { error: 'Please enter a 10-digit cell phone number.', code: 'APPLY_BAD_PHONE' };
+  if (q.npi && !npiValid(q.npi)) return { error: 'That NPI does not look right. It is 10 digits; leave it blank if you are not sure.', code: 'APPLY_BAD_NPI' };
   // The signature must be the applicant's own name, or it is not a signature.
   const norm = (s) => s.toLowerCase().replace(/[^a-z]/g, '');
   if (!norm(q.sigName).includes(norm(a.firstName)) || !norm(q.sigName).includes(norm(a.lastName))) {
@@ -227,9 +314,23 @@ function reviewFlags(row) {
   if (q.essentialFunctions === 'No') f.push({ level: 'look', text: 'Says they cannot perform the essential functions even with reasonable accommodation. Talk with them about what the job involves before deciding; do not close on this answer alone.' });
   if (q.reliableTransport === 'No') f.push({ level: 'look', text: 'No reliable transportation.' });
   if (CRIME_QUESTIONS.some(c => q[c.key] === 'Yes')) f.push({ level: 'look', text: 'Answered Yes to a criminal history question. Read the explanation; the fingerprint check at onboarding decides eligibility.' });
+  const today = new Date().toISOString().slice(0, 10);
+  const role = roleOf(row && row.role) || {};
   const wantsCert = (q.positions || []).some(p => /CNA|HHA/.test(p));
   if (wantsCert && (!q.certType || q.certType === 'None')) f.push({ level: 'look', text: 'Applied for a CNA or HHA position with no certification listed.' });
-  if (q.certExpiration && q.certExpiration < new Date().toISOString().slice(0, 10)) f.push({ level: 'look', text: 'Certification has expired.' });
+  if (q.certExpiration && q.certExpiration < today) f.push({ level: 'look', text: 'Certification has expired.' });
+  if (isLicensed(role)) {
+    const inGa = q.licenseState === 'GA' || /\bGA\b|georgia/i.test(q.otherStates || '');
+    if (!inGa) f.push({ level: 'look', text: role.compact
+      ? 'No Georgia license listed. Georgia is in the Nurse Licensure Compact, so a multistate LPN license from another compact state also works. Ask which they hold.'
+      : 'No Georgia license listed. This role needs an active Georgia license; ask whether one is issued or in progress.' });
+    if (q.licenseExpiration && q.licenseExpiration < today) f.push({ level: 'look', text: 'License has expired.' });
+    if (q.licenseAction === 'Yes') f.push({ level: 'look', text: 'Reported a license action or a Medicare/Medicaid exclusion. Read the explanation, then check the licensing board and the OIG exclusion list before going further.' });
+    if (role.minYears && YEARS.indexOf(q.yearsExperience) >= 0 && YEARS.indexOf(q.yearsExperience) < 2) f.push({ level: 'look', text: `The role asks for at least ${role.minYears} years of post-licensure experience; they report ${q.yearsExperience.toLowerCase()}.` });
+    if (role.prescriber && q.dea === 'No') f.push({ level: 'info', text: 'No DEA registration yet.' });
+  }
+  if (q.bls === 'No') f.push({ level: 'look', text: 'No current BLS. The role requires it; it can be completed before the start date.' });
+  if (role.family === 'liaison' && q.referralExperience === 'No') f.push({ level: 'info', text: 'Has not built referral relationships with care facilities before.' });
   if (!(q.workHistory || []).length) f.push({ level: 'info', text: 'No work history entered.' });
   if (!(row && row.resume)) f.push({ level: 'info', text: 'No resume uploaded.' });
   return f;
@@ -243,7 +344,8 @@ function summary(row) {
     id: row.id, ref: row.ref, name: fullName(row), role: row.role, roleLabel: (roleOf(row.role) || {}).label || row.role,
     stage: row.stage, stageLabel: st ? st.label : row.stage, open: st ? st.open : true,
     submittedAt: row.submittedAt, updatedAt: row.updatedAt,
-    city: (row.applicant || {}).city || '', certType: q.certType || '', positions: q.positions || [],
+    city: (row.applicant || {}).city || '', certType: q.certType || '', licenseType: q.licenseType || '', positions: q.positions || [],
+    family: familyOf(row.role),
     hasResume: !!row.resume, ownerName: row.ownerName || null,
     screening: row.screening && row.screening.status === 'scheduled' ? { date: row.screening.date, time: row.screening.time, method: row.screening.method } : null,
     flags: reviewFlags(row).filter(f => f.level !== 'info').length
@@ -258,6 +360,8 @@ function detail(row) {
     ...rest,
     name: fullName(row),
     roleLabel: (roleOf(row.role) || {}).label || row.role,
+    family: familyOf(row.role),
+    screenQuestions: screenQuestionsFor(row.role),
     stageLabel: (stageOf(row.stage) || {}).label || row.stage,
     resume: row.resume ? { fileName: row.resume.fileName, size: row.resume.size, mime: row.resume.mime, at: row.resume.at } : null,
     resumeError: row.resumeError || null,
@@ -293,38 +397,68 @@ function normalizeScreening(b, { startsInFuture } = {}) {
 }
 
 // Questions the screener works through on the call, kept on the application
-// with the answers. The same short list every time, so candidates are
-// compared on the same things.
-const SCREEN_QUESTIONS = Object.freeze([
-  { key: 'interest', label: 'Why home care, and why GFC?' },
-  { key: 'experience', label: 'Hands-on experience: bathing, toileting, transfers, dementia care' },
-  { key: 'availability', label: 'Confirm days, hours, start date and travel area' },
-  { key: 'certification', label: 'Certification and registry status (if CNA or HHA)' },
-  { key: 'scenario', label: 'Scenario: a client refuses a bath and becomes upset. What do you do?' },
-  { key: 'questions', label: 'Their questions for us; pay range explained' }
-].map(Object.freeze));
+// with the answers. The same short list for every candidate in a family, so
+// candidates for one role are compared on the same things.
+const SCREEN_QUESTIONS_BY_FAMILY = Object.freeze({
+  caregiver: [
+    { key: 'interest', label: 'Why home care, and why GFC?' },
+    { key: 'experience', label: 'Hands-on experience: bathing, toileting, transfers, dementia care' },
+    { key: 'availability', label: 'Confirm days, hours, start date and travel area' },
+    { key: 'certification', label: 'Certification and registry status (if CNA or HHA)' },
+    { key: 'scenario', label: 'Scenario: a client refuses a bath and becomes upset. What do you do?' },
+    { key: 'questions', label: 'Their questions for us; pay range explained' }
+  ],
+  clinical: [
+    { key: 'interest', label: 'Why GFC, and which settings interest them (home visits, clinic, C&P exams)?' },
+    { key: 'experience', label: 'Clinical background: settings, patient population, home-based or exam experience' },
+    { key: 'license', label: 'Confirm license and state, BLS, and for NPs: DEA, NPI, board certification, other states' },
+    { key: 'availability', label: 'Days, hours, start date, counties they can cover, W-2 or 1099' },
+    { key: 'scenario', label: 'Scenario: a home-visit patient is newly confused and the family is worried. Walk through the first steps and when to escalate.' },
+    { key: 'questions', label: 'Their questions for us; pay and supervision or NPA framework explained' }
+  ],
+  physician: [
+    { key: 'interest', label: 'Why this role, and what drew them to GFC' },
+    { key: 'license', label: 'Confirm Georgia license, DEA, board certification and specialty' },
+    { key: 'npa', label: 'Delegating physician experience and current NPA commitments' },
+    { key: 'availability', label: 'How the APRN reaches them, and turnaround for chart review' },
+    { key: 'questions', label: 'Their questions; retainer and review schedule explained' }
+  ],
+  liaison: [
+    { key: 'interest', label: 'Why this role, and why home care' },
+    { key: 'experience', label: 'Referral relationships built: which facility types, and what came of them' },
+    { key: 'approach', label: 'Scenario: how would you earn a first meeting with a skilled nursing discharge planner?' },
+    { key: 'availability', label: 'Hours per week, remote setup and CRM tools used' },
+    { key: 'questions', label: 'Their questions; hourly pay and commission explained' }
+  ]
+});
+for (const k of Object.keys(SCREEN_QUESTIONS_BY_FAMILY)) { SCREEN_QUESTIONS_BY_FAMILY[k].forEach(Object.freeze); Object.freeze(SCREEN_QUESTIONS_BY_FAMILY[k]); }
+const SCREEN_QUESTIONS = SCREEN_QUESTIONS_BY_FAMILY.caregiver;
+const screenQuestionsFor = (roleId) => SCREEN_QUESTIONS_BY_FAMILY[familyOf(roleId)] || SCREEN_QUESTIONS;
 
-function normalizeOutcome(b) {
+function normalizeOutcome(b, roleId) {
   b = b || {};
   const outcome = OUTCOMES.find(o => o.id === b.outcome);
   if (!outcome) return { error: 'Choose how the call went.', code: 'OUTCOME_REQUIRED' };
   const answers = {};
-  for (const sq of SCREEN_QUESTIONS) answers[sq.key] = longText(b.answers && b.answers[sq.key], 1000);
+  for (const sq of screenQuestionsFor(roleId)) answers[sq.key] = longText(b.answers && b.answers[sq.key], 1000);
   const notes = longText(b.notes, 2000);
   if (outcome.id === 'not_a_fit' && !notes) return { error: 'Please say why in the notes. It is kept with the application.', code: 'OUTCOME_REASON_REQUIRED' };
   const rating = parseInt(b.rating, 10);
   return { value: { outcome: outcome.id, stage: outcome.stage, answers, notes, rating: rating >= 1 && rating <= 5 ? rating : null } };
 }
 
-// The row the Recruiting Pipeline sheet's Caregivers tab gets, in its own
-// column order: Name, Start Readiness, Credentials, Role / Track, Email,
+// The row the Recruiting Pipeline sheet gets (Caregivers tab, or Clinical &
+// Liaison for NPs, the physician and the liaison; see sheetTabFor), in the
+// Caregivers tab's own column order: Name, Start Readiness, Credentials, Role / Track, Email,
 // Phone, Location, Source, Status / Disposition, Notes, Resume / application,
 // Stage, Next step, Next step date, Owner.
 function sheetRow(row, appUrl) {
   const q = row.answers || {};
   const a = row.applicant || {};
   const st = stageOf(row.stage) || {};
-  const cred = q.certType && q.certType !== 'None' ? q.certType + (q.certNumber ? ` #${q.certNumber}` : '') : '';
+  const cred = q.licenseType
+    ? [q.licenseType, q.licenseState].filter(Boolean).join(' ') + (q.licenseNumber ? ` #${q.licenseNumber}` : '') + (q.npi ? `, NPI ${q.npi}` : '')
+    : (q.certType && q.certType !== 'None' ? q.certType + (q.certNumber ? ` #${q.certNumber}` : '') : '');
   const next = nextStep(row);
   return [
     fullName(row), '', cred, (roleOf(row.role) || {}).label || row.role, a.email || '', a.cell || '',
@@ -353,15 +487,19 @@ function nextStep(row) {
     case 'reviewing': return { text: 'Book a screening call or close', date: '' };
     case 'screen_scheduled': return { text: `${s && s.method === 'video' ? 'Video' : 'Phone'} screening call`, date: s ? s.date : '', time: s ? s.time : '' };
     case 'screened': return { text: 'Decide: interview, offer or close', date: '' };
-    case 'interview': return { text: 'In-person interview and skills check', date: '' };
-    case 'offer': return { text: 'Send the offer from Staff Onboarding', date: '' };
+    case 'interview': {
+      const fam = familyOf(row.role);
+      return { text: fam === 'caregiver' ? 'In-person interview and skills check' : fam === 'liaison' ? 'Interview with leadership' : 'Interview with the clinical lead', date: '' };
+    }
+    case 'offer': return { text: familyOf(row.role) === 'physician' ? 'Send the collaboration agreement from Staff Onboarding' : 'Send the offer from Staff Onboarding', date: '' };
     default: return { text: '', date: '' };
   }
 }
 
 module.exports = {
-  ROLES, roleOf, STAGES, STAGE_IDS, stageOf, NEEDS_REASON, SET_BY_ACTION,
+  ROLES, roleOf, familyOf, isLicensed, sheetTabFor, STAGES, STAGE_IDS, stageOf, NEEDS_REASON, SET_BY_ACTION,
   DAYS, POSITIONS, CERT_TYPES, SOURCES, YES_NO, SCREEN_METHODS, OUTCOMES, CRIME_QUESTIONS, SCREEN_QUESTIONS,
+  SCREEN_QUESTIONS_BY_FAMILY, screenQuestionsFor, YEARS, EMPLOYMENT_TYPES, PAY_PREFERENCES, DEA_STATUS, PARTNER_TYPES, npiValid,
   RESUME_MAX_BYTES, normalizeApplication, checkResume, makeRef, fullName, buildRow, reviewFlags, summary, detail,
   checkStageChange, normalizeScreening, normalizeOutcome, sheetRow, nextStep, callLabel
 };

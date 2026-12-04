@@ -36,9 +36,9 @@ const accountTypes = require('../accountTypes');
 const STORE = 'job_applications';
 const DONE = 'Thank you. We have your application and will be in touch within two business days.';
 // The office's Recruiting Pipeline sheet (owner's choice, 2026-11-28). New
-// applications are added to its Caregivers tab and their stage kept in step.
+// applications are added to the role's tab (Caregivers, or Clinical & Liaison;
+// see rec.sheetTabFor) and their stage kept in step.
 const DEFAULT_PIPELINE_SHEET = '1btbhnNCGrhFuONjfEp0Mqw6qxzb1JwnHW1l4B7DtkbE';
-const PIPELINE_TAB = 'Caregivers';
 
 module.exports = function createRecruitingRoutes(deps) {
   const { db, authenticateToken, uuidv4, logActivity, getUsers, getAppBaseUrl, sendEmail, emailTemplates, hashIp, makeLimiter, practiceToday } = deps;
@@ -87,17 +87,18 @@ module.exports = function createRecruitingRoutes(deps) {
       const sheets = await drive.getSheetsClient();
       const values = rec.sheetRow(row, await appUrl(row));
       const marker = `App ref ${row.ref}`;
-      const got = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `${PIPELINE_TAB}!A:O` });
+      const tab = `'${rec.sheetTabFor(row.role).replace(/'/g, "''")}'`;
+      const got = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `${tab}!A:O` });
       const all = (got && got.data && got.data.values) || [];
       const at = all.findIndex(r => String(r[9] || '').includes(marker));
       if (at >= 1) {
         // Only the columns the app owns move: Status, Stage, Next step, Next
         // step date, Owner. A note the office typed in the sheet stays.
         const n = at + 1;
-        await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${PIPELINE_TAB}!I${n}`, valueInputOption: 'RAW', requestBody: { values: [[values[8]]] } });
-        await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${PIPELINE_TAB}!L${n}:O${n}`, valueInputOption: 'RAW', requestBody: { values: [values.slice(11, 15)] } });
+        await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${tab}!I${n}`, valueInputOption: 'RAW', requestBody: { values: [[values[8]]] } });
+        await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${tab}!L${n}:O${n}`, valueInputOption: 'RAW', requestBody: { values: [values.slice(11, 15)] } });
       } else {
-        await sheets.spreadsheets.values.append({ spreadsheetId: id, range: `${PIPELINE_TAB}!A:O`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [values] } });
+        await sheets.spreadsheets.values.append({ spreadsheetId: id, range: `${tab}!A:O`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [values] } });
       }
       row.sheet = { synced: true, at: nowIso() };
     } catch (e) {
@@ -126,8 +127,9 @@ module.exports = function createRecruitingRoutes(deps) {
   // ======================================================================
   router.get('/api/website/apply/options', (req, res) => {
     res.json({
-      roles: rec.ROLES.filter(r => r.open).map(r => ({ id: r.id, label: r.label })),
+      roles: rec.ROLES.filter(r => r.open).map(r => ({ id: r.id, label: r.label, title: r.title, family: r.family, transport: !!r.transport, licenseTypes: r.licenseTypes || null })),
       days: rec.DAYS, positions: rec.POSITIONS, certTypes: rec.CERT_TYPES, sources: rec.SOURCES,
+      years: rec.YEARS, employmentTypes: rec.EMPLOYMENT_TYPES, payPreferences: rec.PAY_PREFERENCES, deaStatus: rec.DEA_STATUS, partnerTypes: rec.PARTNER_TYPES,
       crimeQuestions: rec.CRIME_QUESTIONS, maxResumeBytes: rec.RESUME_MAX_BYTES
     });
   });
@@ -206,7 +208,7 @@ module.exports = function createRecruitingRoutes(deps) {
     res.json({
       applications: all.map(rec.summary),
       stages: rec.STAGES, roles: rec.ROLES, team, me: req.user.id,
-      screenMethods: rec.SCREEN_METHODS, outcomes: rec.OUTCOMES, screenQuestions: rec.SCREEN_QUESTIONS,
+      screenMethods: rec.SCREEN_METHODS, outcomes: rec.OUTCOMES, screenQuestions: rec.SCREEN_QUESTIONS, screenQuestionsByFamily: rec.SCREEN_QUESTIONS_BY_FAMILY,
       needsReason: rec.NEEDS_REASON, setByAction: rec.SET_BY_ACTION
     });
   });
@@ -378,7 +380,7 @@ module.exports = function createRecruitingRoutes(deps) {
   router.post('/api/recruiting/applications/:id/screening/outcome', authenticateToken, requireRecruiter, async (req, res) => {
     const row = await load(req, res); if (!row) return;
     if (!row.screening || row.screening.status !== 'scheduled') return res.status(400).json({ error: 'Book the screening call first.', code: 'NO_SCREEN' });
-    const n = rec.normalizeOutcome(req.body);
+    const n = rec.normalizeOutcome(req.body, row.role);
     if (n.error) return res.status(400).json(n);
     const who = actor(req);
     const s = row.screening;

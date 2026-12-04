@@ -80,6 +80,7 @@
         <button data-view="closed">Closed</button>
         <button data-view="all">All</button>
       </nav>
+      <select class="search" id="role-filter" aria-label="Role" style="max-width:240px"><option value="">All roles</option></select>
       <input class="search" id="search" type="search" placeholder="Search name, city or reference">
     </div>
     <div class="bar" id="chips"></div>
@@ -106,7 +107,7 @@
   }
   detailEl.addEventListener('input', clearStaleError);
   detailEl.addEventListener('change', clearStaleError);
-  var state = { view: 'open', stage: '', q: '', data: null, selected: null, app: null };
+  var state = { view: 'open', stage: '', role: '', q: '', data: null, selected: null, app: null };
 
   function h(tag, attrs, kids) {
     var el = document.createElement(tag);
@@ -157,6 +158,7 @@
       if (state.view === 'open' && !a.open) return false;
       if (state.view === 'closed' && a.open) return false;
       if (state.stage && a.stage !== state.stage) return false;
+      if (state.role && a.role !== state.role) return false;
       if (q && (a.name + ' ' + a.city + ' ' + a.ref).toLowerCase().indexOf(q) < 0) return false;
       return true;
     });
@@ -164,7 +166,7 @@
   function renderChips() {
     var holder = document.getElementById('chips'); clear(holder);
     var d = state.data; if (!d) return;
-    var pool = d.applications.filter(function (a) { return state.view === 'all' || (state.view === 'open' ? a.open : !a.open); });
+    var pool = d.applications.filter(function (a) { return (state.view === 'all' || (state.view === 'open' ? a.open : !a.open)) && (!state.role || a.role === state.role); });
     d.stages.forEach(function (s) {
       var n = pool.filter(function (a) { return a.stage === s.id; }).length;
       if (!n && state.stage !== s.id) return;
@@ -176,7 +178,7 @@
     var rows = filtered();
     if (!rows.length) { listEl.appendChild(h('div', { className: 'note' }, state.data.applications.length ? 'Nothing matches.' : 'No applications yet. They appear here as soon as someone applies on the website.')); return; }
     rows.forEach(function (a) {
-      var meta = [a.roleLabel, a.city, 'Applied ' + day(a.submittedAt)].filter(Boolean).join(' · ');
+      var meta = [a.roleLabel, a.licenseType, a.city, 'Applied ' + day(a.submittedAt)].filter(Boolean).join(' · ');
       listEl.appendChild(h('button', { className: 'item' + (state.selected === a.id ? ' on' : ''), onclick: function () { select(a.id); } }, [
         h('div', { className: 'row' }, [h('span', { className: 't' }, a.name), stagePill(a.stage, a.stageLabel)]),
         h('div', { className: 'mut' }, meta),
@@ -194,6 +196,8 @@
     return api('GET', '/api/recruiting/applications').then(function (r) {
       if (!r.ok) { clear(listEl); listEl.appendChild(h('div', { className: 'err', role: 'alert' }, r.status === 403 ? 'Recruiting is for the office. Ask the Super Admin for the Recruiting module.' : (r.body.error || 'Applications could not be loaded.'))); return; }
       state.data = r.body;
+      var rf = document.getElementById('role-filter');
+      if (rf.options.length <= 1) (state.data.roles || []).forEach(function (x) { rf.appendChild(h('option', { value: x.id }, x.label)); });
       render();
       if (!state.selected) { clear(detailEl); detailEl.appendChild(h('div', { className: 'note' }, state.data.applications.length ? 'Choose an application to read it.' : 'When someone applies on the website, their application opens here.')); }
       var want = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
@@ -295,7 +299,7 @@
 
   function outcomeForm(app, holder) {
     var answers = {};
-    var qs = state.data.screenQuestions.map(function (q) { var ta = h('textarea', { rows: '2' }); answers[q.key] = ta; return h('div', {}, [h('label', {}, q.label), ta]); });
+    var qs = (app.screenQuestions || state.data.screenQuestions).map(function (q) { var ta = h('textarea', { rows: '2' }); answers[q.key] = ta; return h('div', {}, [h('label', {}, q.label), ta]); });
     var outcome = h('select', {}, [h('option', { value: '' }, 'Choose…')].concat(state.data.outcomes.map(function (o) { return h('option', { value: o.id }, o.label); })));
     var rating = h('select', {}, [h('option', { value: '' }, 'No rating')].concat([5, 4, 3, 2, 1].map(function (n) { return h('option', { value: String(n) }, n + (n === 5 ? ' (strong)' : n === 1 ? ' (weak)' : '')); })));
     var notes = h('textarea', { placeholder: 'Overall impression. Required if not a fit.' });
@@ -407,10 +411,16 @@
     var appCard = h('div', { className: 'card' });
     appCard.appendChild(h('h2', { style: 'font-size:22px' }, 'Application'));
     appCard.appendChild(section('Contact', [kv([['Address', [a.streetAddress, [a.city, a.state].filter(Boolean).join(', '), a.zip].filter(Boolean).join(' ')], ['Previous address', a.prevAddress], ['Heard about us', [q.source, q.sourceOther].filter(Boolean).join(': ')]])]));
+    var fam = app.family || 'caregiver';
+    function list(v) { return v && v.length ? v : ''; }
     appCard.appendChild(section('Eligibility', [kv([['18 or older', q.adult], ['Authorized to work in the U.S.', q.workEligible], ['Essential functions, with or without accommodation', q.essentialFunctions], ['Reliable transportation', q.reliableTransport]])]));
-    appCard.appendChild(section('Availability', [kv([['Days', q.daysAvailable], ['Hours', q.hoursFrom || q.hoursTo ? (clock(q.hoursFrom) || '?') + ' to ' + (clock(q.hoursTo) || '?') : ''], ['Earliest start', ymdText(q.startDate)], ['Positions', q.positions]])]));
+    appCard.appendChild(section('Availability', [kv([['Days', list(q.daysAvailable)], ['Hours', q.hoursFrom || q.hoursTo ? (clock(q.hoursFrom) || '?') + ' to ' + (clock(q.hoursTo) || '?') : ''], ['Earliest start', ymdText(q.startDate)], ['Positions', list(q.positions)], ['Schedule wanted', list(q.employmentTypes)], ['Hours a week', q.weeklyHours], ['W-2 or 1099', q.payPreference], ['Area they can cover', q.serviceArea]])]));
     if (app.role === 'caregiver_student') appCard.appendChild(section('Student', [kv([['School', q.school], ['Program', q.program], ['Expected graduation', q.expectedGraduation]])]));
-    appCard.appendChild(section('Certification and skills', [kv([['Certification', q.certType], ['Number', q.certNumber], ['Expires', ymdText(q.certExpiration)], ['Other skills', q.otherLicenses]])]));
+    if (q.licenseType) appCard.appendChild(section('License and credentials', [kv([['License', q.licenseType], ['State', q.licenseState], ['Number', q.licenseNumber], ['Expires', ymdText(q.licenseExpiration)], ['Other states', q.otherStates], ['NPI', q.npi], ['DEA', q.dea], ['Board certification', q.boardCert], ['Specialty', q.specialty], ['Current BLS', q.bls], ['Years of experience', q.yearsExperience], ['License action or program exclusion', q.licenseAction], ['Explanation', q.licenseActionExplain]])]));
+    if (fam === 'clinical' || fam === 'physician') appCard.appendChild(section('Clinical experience', [kv([['Home or house-call visits', q.homeVisits], ['C&P, IME or disability exams', q.cpExams], ['Private duty or continuous shifts', q.privateDuty], ['Has served as a delegating physician', q.npaExperience], ['Current NPA commitments', q.npaCount]])]));
+    if (fam === 'liaison') appCard.appendChild(section('Outreach experience', [kv([['Built facility referral relationships', q.referralExperience], ['Facility types', list(q.partnerTypes)], ['CRM tools', q.crmTools], ['In their words', q.outreachSummary]])]));
+    if (fam === 'caregiver') appCard.appendChild(section('Certification and skills', [kv([['Certification', q.certType], ['Number', q.certNumber], ['Expires', ymdText(q.certExpiration)], ['Other skills', q.otherLicenses]])]));
+    else if (q.otherLicenses) appCard.appendChild(section('Other skills and training', [kv([['Other skills', q.otherLicenses]])]));
     if ((q.education || []).length) appCard.appendChild(section('Education', q.education.map(function (e) { return h('div', { className: 'sub' }, kv([['School', e.school], ['Location', e.location], ['Dates', [e.from, e.to].filter(Boolean).join(' to ')], ['Graduated', e.graduated], ['Degree', e.degree]])); })));
     appCard.appendChild(section('Work history', (q.workHistory || []).length ? q.workHistory.map(function (j) {
       return h('div', { className: 'sub' }, [h('div', { className: 't', style: 'font-size:15px' }, [j.title, j.employer].filter(Boolean).join(' · ')), kv([['Dates', [j.from, j.to].filter(Boolean).join(' to ')], ['Hours a week', j.hours], ['Supervisor', j.supervisor], ['Phone', j.phone], ['May we contact', j.mayContact], ['Duties', j.duties], ['Reason for leaving', j.leftBecause]])]);
@@ -424,7 +434,7 @@
     var log = h('div', { className: 'card' });
     if (s && (s.status === 'done' || s.status === 'no_show')) {
       log.appendChild(section('Screening call', [kv([['When', callWhen(s.date, s.time)], ['By', s.interviewerName], ['Outcome', (d.outcomes.find(function (o) { return o.id === (s.outcome || s.status); }) || {}).label || s.status], ['Rating', s.rating ? s.rating + ' of 5' : ''], ['Notes', s.notes]]),
-        s.answers ? kv(d.screenQuestions.map(function (sq) { return [sq.label, s.answers[sq.key]]; })) : null]));
+        s.answers ? kv((app.screenQuestions || d.screenQuestions).map(function (sq) { return [sq.label, s.answers[sq.key]]; })) : null]));
     }
     var nt = h('textarea', { placeholder: 'Add a note (for example, left a voicemail)' });
     var nmsg = h('div');
@@ -447,6 +457,7 @@
     b.onclick = function () { state.view = b.getAttribute('data-view'); state.stage = ''; setTab(); render(); };
   });
   document.getElementById('search').oninput = function (e) { state.q = e.target.value || ''; renderList(); };
+  document.getElementById('role-filter').onchange = function (e) { state.role = e.target.value || ''; render(); };
   load();
 })();
 </script>
