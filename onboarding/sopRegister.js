@@ -65,7 +65,7 @@ const DEFAULT_CODES = Object.freeze([
   ['DOC', 'Clinical Documentation', 'Writing, signing and correcting clinical notes.', 'Clinical Director', 'clinical'],
   ['ORD', 'Orders, Imaging and Results', 'Placing and working orders, imaging, referrals and results, including care coordination.', 'Clinical Director', 'clinical'],
   ['RX', 'Prescriptions', 'Prescribing, iPrescribe and checking that prescriptions were filled.', 'Clinical Director', 'clinical'],
-  ['CPL', 'Care Plans', 'Reviewing and updating a client\'s plan of care on its review schedule.', 'Clinical Director', 'clinical'],
+  ['CPL', 'Care Plans', 'Writing, signing and reviewing a client\'s plan of care.', 'Clinical Director', 'clinical'],
   ['EXM', 'Independent Medical Examinations', 'Running and documenting independent medical examinations.', 'Clinical Director', 'clinical'],
   // Added 2026-12-04 with the standalone SOPs written to back the training map.
   ['PRV', 'Privacy and Security', 'Handling client information in GFC systems, devices and messages.', 'Chief Executive Officer', 'admin'],
@@ -150,7 +150,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
   doc({ key: 'SOP_ACC_02', fileId: '1BVuQ3dpyHd6I5kU4pt7i537koIwt4llU', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
-  doc({ key: 'SOP_CPL_01', fileId: '1pwsk3gIpbV3h2IEKLCG0sVqVoLABzUIC', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
+  doc({ key: 'SOP_CPL_01', fileId: '1gjtW9qN90JW3QT1EcohJB3BGDdvrX1Gc', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-01', 'Care plan review')] }),
   // The standalone SOPs written 2026-12-04 to back the onboarding training map.
   doc({ key: 'SOP_PAT_01', fileId: '1pa2vchgKp4NKgNeyVXm6CJUc9ESrZXnt', title: 'Referral to First Visit', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
@@ -181,6 +181,8 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-OPS-01', 'Working Mia Desk requests')] }),
   doc({ key: 'SOP_SAL_01', fileId: '1nOzivJawia09IlLJQ4PyPLmlPVB9bYhV', title: 'Sales Portal and Partner Outreach', roles: ['admin', 'manager', 'liaison'], procedures: [
     P('SOP-SAL-01', 'The Sales Portal and partner outreach')] }),
+  doc({ key: 'SOP_CPL_02', fileId: '10uR-uYdrNPExWIciziZBlKHjgLwRDgg2', title: 'Writing and Signing a Care Plan', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
+    P('SOP-CPL-02', 'Writing and signing a care plan, and writing a new version')] }),
   doc({ key: 'SOP_RCM_01', fileId: '1-Yohunw0aeHUVkqlXEhO5Fznc_Ptiu8e', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
     P('SOP-RCM-01', 'Claims and revenue cycle')] })
 ]);
