@@ -27,16 +27,44 @@ const GOOD = {
   payer: { billing_npi_used: '1538078357', billing_provider_name: 'GFC' },
   facilityInfo: { facilityListKnown: true, billingFacility: { id: '3', name: 'Vinings', fieldsRead: true, npi: '1538078357', ein: '12-3456789', taxonomy: '207Q00000X' } },
   catalog: { loaded: true, stale: false, fetchedAt: '2026-11-04T10:00:00Z' },
-  ncci: { ncciSourceVersion: { ptp: { quarter: '2026Q4' }, mue: { quarter: '2026Q4' } } }
+  ncci: { ncciSourceVersion: { ptp: { quarter: '2026Q4' }, mue: { quarter: '2026Q4' } } },
+  mailbox: { settings: { configured: true, intervalMinutes: 30, passwordExpiry: { expired: false } }, lastRun: { at: '2026-12-04T16:09:06Z', ok: true }, lastSuccessAt: '2026-12-04T16:09:06Z' }
 };
 const stateOf = (r, key) => (r.checks.find(c => c.key === key) || {}).state;
+const detailOf = (r, key) => (r.checks.find(c => c.key === key) || {}).detail || '';
 
-test('everything read and right is ready; the clearinghouse is stated, never claimed', () => {
+test('everything read and right is ready; the clearinghouse shows the mailbox and its last good check', () => {
   const r = buildBillingConnection(GOOD);
   assert.equal(r.ready, true);
-  for (const k of ['emr_signin', 'emr_scopes', 'billing_npi', 'billing_facility', 'code_catalog', 'ncci']) assert.equal(stateOf(r, k), STATES.OK, k);
-  assert.equal(stateOf(r, 'clearinghouse'), STATES.OUTSIDE, 'the app cannot see the clearinghouse, so it never reads ok');
-  assert.match(r.checks.find(c => c.key === 'clearinghouse').detail, /Billing Manager/);
+  for (const k of ['emr_signin', 'emr_scopes', 'billing_npi', 'billing_facility', 'code_catalog', 'ncci', 'clearinghouse']) assert.equal(stateOf(r, k), STATES.OK, k);
+  assert.match(detailOf(r, 'clearinghouse'), /Availity/);
+  assert.match(detailOf(r, 'clearinghouse'), /2026-12-04 16:09/);
+  assert.doesNotMatch(detailOf(r, 'clearinghouse'), /Set up/i, 'a connected clearinghouse never asks to be set up');
+});
+
+test('the clearinghouse row is never green without a good mailbox check', () => {
+  const g = GOOD.mailbox;
+  const cases = [
+    [null, STATES.BLOCKED],
+    [{ ...g, settings: { ...g.settings, configured: false } }, STATES.BLOCKED],
+    [{ ...g, settings: { ...g.settings, passwordExpiry: { expired: true } } }, STATES.BLOCKED],
+    [{ ...g, lastRun: { at: '2026-12-04T17:00:00Z', ok: false, error: 'Login refused' } }, STATES.BLOCKED],
+    [{ ...g, lastRun: null, lastSuccessAt: null }, STATES.UNKNOWN],
+    [{ ...g, settings: { ...g.settings, switchedOff: true } }, STATES.UNKNOWN]
+  ];
+  for (const [mailbox, want] of cases) {
+    const r = buildBillingConnection({ ...GOOD, mailbox });
+    assert.equal(stateOf(r, 'clearinghouse'), want, JSON.stringify(mailbox));
+    assert.equal(r.ready, false);
+  }
+  assert.match(detailOf(buildBillingConnection({ ...GOOD, mailbox: cases[3][0] }), 'clearinghouse'), /Login refused/);
+});
+
+test('the connection route reads the mailbox it reports on', () => {
+  const at = server.indexOf("app.get('/api/clinical/billing/connection'");
+  const body = server.slice(at, server.indexOf('\n});', at));
+  assert.match(body, /rcmMailboxView\(\)/);
+  assert.match(body, /buildBillingConnection\(\{[^}]*mailbox/);
 });
 
 test('not signed in to OpenEMR blocks, and says so', () => {

@@ -20086,7 +20086,8 @@ app.get('/api/clinical/billing/connection', authenticateToken, requireBilling, a
       settle(codeCatalogService.status()), settle(getNcciTables())
     ]);
     const snap = await settle(getFacilitySnapshot());
-    res.json({ ...billingConnection.buildBillingConnection({ emr, payer, facilityInfo, catalog, ncci }),
+    const mailbox = await settle(rcmMailboxView());
+    res.json({ ...billingConnection.buildBillingConnection({ emr, payer, facilityInfo, catalog, ncci, mailbox }),
       facilitiesSyncedAt: (snap && snap.syncedAt) || null });
   } catch (error) {
     console.error('Billing connection read error:', error);

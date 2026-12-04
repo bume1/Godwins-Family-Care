@@ -162,7 +162,7 @@ const posted = [];
   ok('A1 the billing page opens on the OpenEMR connection check', /OpenEMR Connection/.test(body), body.slice(0, 300));
   ok('A2 it names what is wrong: the sign-in and the missing EIN', /not signed in to OpenEMR/i.test(body) && /no federal EIN/.test(body));
   ok('A3 and offers Sign In to OpenEMR', await page.locator('button:has-text("Sign In to OpenEMR")').count() === 1);
-  ok('A4 the clearinghouse is stated as OpenEMR\'s, never as connected', /Clearinghouse/.test(body) && /Billing Manager/.test(body));
+  ok('A4 the clearinghouse row is shown and names Availity', /Clearinghouse \(Availity\)/.test(body));
   ok('A5 the worklist shows billing\'s stages only', /Awaiting Billing/.test(body) && /Hold Queue/.test(body) && /Released/.test(body) && !/Not Coded|Coded, Unsigned/.test(body));
 
   // --- B. A claim ------------------------------------------------------------

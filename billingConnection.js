@@ -24,7 +24,7 @@ const present = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 
 const check = (key, label, state, detail, fix) => ({ key, label, state, detail: detail || '', fix: fix || null });
 
-const buildBillingConnection = ({ emr, payer, facilityInfo, catalog, ncci } = {}) => {
+const buildBillingConnection = ({ emr, payer, facilityInfo, catalog, ncci, mailbox } = {}) => {
   const out = [];
   const e = emr || {};
 
@@ -110,11 +110,38 @@ const buildBillingConnection = ({ emr, payer, facilityInfo, catalog, ncci } = {}
       : check('ncci', 'NCCI edit tables', STATES.OK, `PTP ${n.ptp.quarter} · MUE ${n.mue.quarter}`));
   }
 
-  // 7. The clearinghouse. It is wired to OpenEMR's Billing Manager, not to
-  //    this app, and nothing here can see it. Said plainly, never claimed.
-  out.push(check('clearinghouse', 'Clearinghouse', STATES.OUTSIDE,
-    'Claims go to the clearinghouse from OpenEMR\'s Billing Manager, which this app cannot see. Generate claims there only for visits released here.',
-    'Set up the clearinghouse (Availity) in OpenEMR\'s X12 partners, then generate claims from Billing Manager.'));
+  // 7. The clearinghouse (Availity). OpenEMR's Billing Manager sends the 837;
+  //    the app sees the half it owns: the Availity mailbox it reads responses
+  //    from. A mailbox that has never connected, or whose last check failed,
+  //    is said plainly; a good check is shown with its time.
+  const mb = mailbox && mailbox.settings ? mailbox : null;
+  const lastRun = mb && mb.lastRun;
+  const lastOk = mb && mb.lastSuccessAt;
+  const when = (iso) => (iso ? String(iso).slice(0, 16).replace('T', ' ') + ' UTC' : '');
+  if (!mb || !mb.settings.configured) {
+    out.push(check('clearinghouse', 'Clearinghouse (Availity)', STATES.BLOCKED,
+      'The Availity mailbox is not connected, so claim responses and ERAs are not collected.',
+      'An admin presses Connect Mailbox on Payments and A/R.'));
+  } else if (mb.settings.switchedOff) {
+    out.push(check('clearinghouse', 'Clearinghouse (Availity)', STATES.UNKNOWN,
+      'The Availity mailbox is switched off on the server, so responses are not collected.',
+      'Turn AVAILITY_SFTP_ENABLED back on, or read response files by hand on Payments and A/R.'));
+  } else if (mb.settings.passwordExpiry && mb.settings.passwordExpiry.expired) {
+    out.push(check('clearinghouse', 'Clearinghouse (Availity)', STATES.BLOCKED,
+      'The Availity mailbox password has expired.',
+      'Reset it in Availity (Manage Your FTP Mailbox), then press Update Password on Payments and A/R and save it in OpenEMR.'));
+  } else if (lastRun && !lastRun.ok) {
+    out.push(check('clearinghouse', 'Clearinghouse (Availity)', STATES.BLOCKED,
+      `The last mailbox check failed${lastRun.at ? ` (${when(lastRun.at)})` : ''}: ${lastRun.error || 'no reason given'}.`,
+      'See the Availity Mailbox card on Payments and A/R.'));
+  } else if (!lastOk) {
+    out.push(check('clearinghouse', 'Clearinghouse (Availity)', STATES.UNKNOWN,
+      'The Availity mailbox sign-in is saved but has not been checked yet.',
+      'Press Check Now on Payments and A/R.'));
+  } else {
+    out.push(check('clearinghouse', 'Clearinghouse (Availity)', STATES.OK,
+      `Generate X12 in OpenEMR's Billing Manager for visits released here; OpenEMR sends the claims to Availity. The app collects Availity's responses every ${mb.settings.intervalMinutes || 30} minutes; last checked ${when(lastOk)}.`));
+  }
 
   const blocked = out.filter(x => x.state === STATES.BLOCKED).length;
   const unknown = out.filter(x => x.state === STATES.UNKNOWN).length;
