@@ -95,9 +95,9 @@ const DEFAULT_DOCS = Object.freeze([
   doc({ key: 'ADMIN_SOPS_SET6', source: 'ADMIN_SOPS_SET6', title: 'Running Payroll (Administrative Set 6)', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-05', 'Setting up the payroll system'),
     P('SOP-PAY-06', 'Running each pay period')] }),
-  doc({ key: 'SOP_PAY_07', fileId: '1FJOIBmLZaJfqvfghYw_3rpxuh1tylxBp', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_PAY_07', fileId: '1LVmEu3oftGaDqgFEda26Gy1HXB0j5yAb', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-PAY-07', 'Contractor time and pay')] }),
-  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1EnauABCSQwcybNoasSAFz4CbjX8jqSec', title: 'Contractor Time and Payment, Office (Administrative Set 8)', roles: PAYROLL_OFFICE, procedures: [
+  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1TPpMt1DrjYZgxCfJJlJH4GNdvQqBQHIe', title: 'Contractor Time and Payment, Office (Administrative Set 8)', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-08', 'Running the Apploye account and checking contractor time'),
     P('SOP-PAY-09', 'Paying contractors')] }),
   doc({ key: 'ADMIN_SOPS_SET10', fileId: '1IaUpsk0jSZvmfu6HXh4RD5VqgpK1gMev', title: 'Sending Pay Through PNC PINACLE (Administrative Set 10)', roles: PAYROLL_OFFICE, procedures: [
@@ -112,9 +112,9 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-INT-04', 'From lead to enrolled client and the clinical handoff')] }),
   doc({ key: 'SOP_REC_01', fileId: '1xYKIzl-1TsYkT42OEEPg_EKLY6uR6-ql', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
     P('SOP-REC-01', 'Reviewing job applications, screening calls and handoff to onboarding')] }),
-  doc({ key: 'SOP_RPT_01', fileId: '103bNlt8ONb6F3Yg1mMKvq4KzaSKJ4a_t', title: 'Mandatory Reporting', roles: ALL, procedures: [
+  doc({ key: 'SOP_RPT_01', fileId: '1amFQNDcE4Pl4GTB48cqEgVY9qO3wQXf5', title: 'Mandatory Reporting', roles: ALL, procedures: [
     P('SOP-RPT-01', 'Recognize, report and document suspected abuse, neglect or exploitation; route other required reports')] }),
-  doc({ key: 'SOP_INC_01', fileId: '1zJxarDXjzKOPLRxJtXWWqMUYnaMUjahp', title: 'Incidents and Near Misses', roles: ALL, procedures: [
+  doc({ key: 'SOP_INC_01', fileId: '1CIcmQVjUbkcvPAAPWMVl86AQ43JRELoT', title: 'Incidents and Near Misses', roles: ALL, procedures: [
     P('SOP-INC-01', 'Recognize, report, document and review incidents and near misses')] }),
   doc({ key: 'CLINICAL_SOPS_SET1', source: 'CLINICAL_SOPS_SET1', title: 'Before the First Exam and the First Patient (Clinical Set 1)', roles: CLINICAL, procedures: [
     P('SOP-SYS-01', 'Clinical systems of record'),
