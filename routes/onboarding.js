@@ -76,6 +76,7 @@ const { contentDisposition } = require('../contentDisposition');
 const staffDocs = require('../staffDocuments');
 const TM = require('../onboarding/trainingMaterial');
 const DL = require('../onboarding/documentLinks');
+const SR = require('../onboarding/sopRegister');
 const INV = require('../onboarding/inventorySheet');
 
 const RECORDS = 'onboarding_records';
@@ -1548,6 +1549,80 @@ module.exports = function createOnboardingRoutes(deps) {
     await logActivity(req.user.id, req.user.name, 'document_link_changed', 'document_links', key,
       { before, after: overrides[key] ? overrides[key].fileId : null });
     return res.json({ canEdit: true, rows: DL.catalog(T.ALL_ACKS, next) });
+  });
+  // ---- SOPs by code (owner, 2026-12-04) --------------------------------------
+  // Every SOP grouped by its domain code (SOP-ORD-03 sits in ORD) and shown to
+  // the roles it is for. Staff see their own role's; the office can see every
+  // role's. Only the Super Admin changes who an SOP is for, adds one, or
+  // retires one, as with document links. See onboarding/sopRegister.js.
+  async function sopRegister() {
+    const stored = (await db.get(SR.COLLECTION)) || {};
+    DL.apply((await db.get(DL.COLLECTION)) || {});
+    return { stored, reg: SR.build(stored) };
+  }
+  router.get('/api/onboarding/sops', authenticateToken, requireStaff, async (req, res) => {
+    const { reg } = await sopRegister();
+    const canSeeAll = isOffice(req.user);
+    const everyone = canSeeAll && String(req.query.all || '') === '1';
+    const type = accountTypes.accountTypeOf(req.user);
+    return res.json({ type, typeLabel: SR.TYPE_LABELS[type] || null, canSeeAll, everyone,
+      groups: SR.view(reg, { type, everyone }) });
+  });
+  const sopAdminPayload = (reg, user) => ({
+    canEdit: isSuperAdmin(user), roles: SR.STAFF_TYPES.map(t => ({ value: t, label: SR.TYPE_LABELS[t] })),
+    codes: reg.codes.slice().sort((a, b) => a.order - b.order), docs: reg.docs,
+    groups: SR.view(reg, { everyone: true }), collisions: SR.collisions(reg)
+  });
+  router.get('/api/onboarding/admin/sops', authenticateToken, requireOffice, async (req, res) => {
+    const { reg } = await sopRegister();
+    return res.json(sopAdminPayload(reg, req.user));
+  });
+  const SOP_SUPER_ADMIN = { error: 'Only the Super Admin changes the SOP register.', code: 'SOP_SUPER_ADMIN' };
+  router.post('/api/onboarding/admin/sops/docs', authenticateToken, requireOffice, async (req, res) => {
+    if (!isSuperAdmin(req.user)) return res.status(403).json(SOP_SUPER_ADMIN);
+    const v = SR.validateDoc(req.body, { isNew: true, parseDriveId: DL.parseDriveId });
+    if (!v.ok) return res.status(400).json({ error: v.error, code: v.code });
+    const { stored, reg } = await sopRegister();
+    const key = SR.newKey(v.patch.procedures, reg.docs.map(d => d.key));
+    const docs = Object.assign({}, stored.docs || {});
+    docs[key] = Object.assign({}, v.patch, { addedAt: nowIso(), at: nowIso(), byId: req.user.id, byName: req.user.name || req.user.email });
+    const next = Object.assign({}, stored, { docs });
+    await db.set(SR.COLLECTION, next);
+    await logActivity(req.user.id, req.user.name, 'sop_added', 'sop_register', key, { procedures: v.patch.procedures.map(p => p.id), roles: v.patch.roles });
+    return res.status(201).json(Object.assign({ key }, sopAdminPayload(SR.build(next), req.user)));
+  });
+  router.put('/api/onboarding/admin/sops/docs/:key', authenticateToken, requireOffice, async (req, res) => {
+    if (!isSuperAdmin(req.user)) return res.status(403).json(SOP_SUPER_ADMIN);
+    const key = String(req.params.key || '');
+    const { stored, reg } = await sopRegister();
+    const doc = reg.docs.find(d => d.key === key);
+    if (!doc) return res.status(404).json({ error: 'Unknown SOP.', code: 'SOP_UNKNOWN' });
+    const v = SR.validateDoc(req.body, { parseDriveId: DL.parseDriveId, hasSource: !!doc.source });
+    if (!v.ok) return res.status(400).json({ error: v.error, code: v.code });
+    const docs = Object.assign({}, stored.docs || {});
+    const entry = Object.assign({}, docs[key] || {});
+    const { retired, ...rest } = v.patch;
+    Object.assign(entry, rest);
+    if (retired === true) entry.retiredAt = entry.retiredAt || nowIso();
+    if (retired === false) delete entry.retiredAt;
+    Object.assign(entry, { at: nowIso(), byId: req.user.id, byName: req.user.name || req.user.email });
+    docs[key] = entry;
+    const next = Object.assign({}, stored, { docs });
+    await db.set(SR.COLLECTION, next);
+    await logActivity(req.user.id, req.user.name, 'sop_changed', 'sop_register', key, { fields: Object.keys(v.patch) });
+    return res.json(sopAdminPayload(SR.build(next), req.user));
+  });
+  router.put('/api/onboarding/admin/sops/codes/:code', authenticateToken, requireOffice, async (req, res) => {
+    if (!isSuperAdmin(req.user)) return res.status(403).json(SOP_SUPER_ADMIN);
+    const v = SR.validateCode(req.params.code, req.body);
+    if (!v.ok) return res.status(400).json({ error: v.error, code: v.code });
+    const { stored } = await sopRegister();
+    const codes = Object.assign({}, stored.codes || {});
+    codes[v.code] = Object.assign({}, v.patch, { at: nowIso(), byId: req.user.id, byName: req.user.name || req.user.email });
+    const next = Object.assign({}, stored, { codes });
+    await db.set(SR.COLLECTION, next);
+    await logActivity(req.user.id, req.user.name, 'sop_code_changed', 'sop_register', v.code, {});
+    return res.json(sopAdminPayload(SR.build(next), req.user));
   });
   // The Clinical Director records a review against the current manual, which
   // clears a flag; or confirms a module's drafted manual sections, which makes
