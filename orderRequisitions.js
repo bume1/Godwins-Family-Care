@@ -781,7 +781,9 @@ const applySend = ({ order, input, actor, at }) => {
   if (!order) return { error: 'Order not found', code: 'ORDER_NOT_FOUND', status: 404 };
   const internal = notForInternal(order, 'fax');
   if (internal) return internal;
-  if (!SENDABLE_STATUSES.includes(String(order.status))) {
+  // A lab drawn in-house can be faxed to its lab after the draw; it stays collected.
+  const labCollected = order.orderType === 'lab' && order.status === 'collected';
+  if (!SENDABLE_STATUSES.includes(String(order.status)) && !labCollected) {
     return { error: `An order that is "${order.status}" cannot be recorded as faxed.`, code: 'ORDER_NOT_SENDABLE', status: 409 };
   }
   if (isAgencyPending(order) && FAX_SEND_CHANNELS.includes(String((input || {}).channel || DEFAULT_SEND_CHANNEL))) {
@@ -798,7 +800,7 @@ const applySend = ({ order, input, actor, at }) => {
   const resend = (order.sends || []).length > 0;
   // A re-send of an order already SCHEDULED keeps the appointment: the centre
   // asked for the order again, it did not un-book the visit.
-  const status = order.status === 'scheduled' ? 'scheduled' : 'sent';
+  const status = order.status === 'scheduled' ? 'scheduled' : (labCollected ? 'collected' : 'sent');
   return {
     order: {
       ...order,
@@ -1019,8 +1021,22 @@ const DAY_MS = 86400000;
 const overdueThresholdFor = (orderType) => OVERDUE_DAYS[String(orderType)] ?? null;
 // An order is overdue when it is SENT (not merely ordered — nothing is waiting
 // on the outside world until it has gone) and no result has come back.
-const isAwaitingResult = (order) => !!order && ['sent', 'scheduled'].includes(String(order.status));
+// A lab is also waiting once it is entered in Quest or the specimen is drawn.
+const isAwaitingResult = (order) => !!order && (['sent', 'scheduled'].includes(String(order.status))
+  || (order.orderType === 'lab' && ['submitted', 'collected'].includes(String(order.status))));
+// For a lab the clock starts when the specimen was drawn, which is when the lab
+// has it; failing that, when it was entered in Quest.
+const labClockStart = (order) => {
+  if (!order || order.orderType !== 'lab' || !order.lab) return null;
+  if (order.lab.collectedAt) return `${order.lab.collectedAt}T${order.lab.collectedTime || '12:00'}:00`;
+  return order.lab.submittedAt || null;
+};
 const overdueAgeDays = (order, now) => {
+  const labStart = labClockStart(order);
+  if (labStart) {
+    const ms = new Date(now || Date.now()).getTime() - new Date(labStart).getTime();
+    return Number.isFinite(ms) ? Math.floor(ms / DAY_MS) : null;
+  }
   // The clock starts at the LAST send, not the first. A referral re-faxed to a
   // corrected number has been waiting since that fax, not since the one that
   // went nowhere — otherwise a corrected order reads as overdue on the day it
@@ -1051,7 +1067,10 @@ const buildOverdueList = (orders, now) => (Array.isArray(orders) ? orders : [])
       sentAt: o.lastSentAt || last.sentAt || null,
       ageDays: overdueAgeDays(o, now),
       thresholdDays: overdueThresholdFor(o.orderType),
-      recipientName: last.recipientName || defaultRecipientName(o) || null,
+      recipientName: last.recipientName || defaultRecipientName(o)
+        || (o.orderType === 'lab' && o.lab ? (o.lab.performingLab === 'quest' ? 'Quest Diagnostics' : o.lab.labName) : null) || null,
+      requisitionNumber: (o.lab && o.lab.requisitionNumber) || null,
+      collectedAt: (o.lab && o.lab.collectedAt) || null,
       recipientFax: last.recipientFax || defaultRecipientFax(o) || null,
       channel: last.channel || null,
       orderingClinician: o.orderingClinician || null,

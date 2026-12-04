@@ -189,7 +189,8 @@ test('A3: a referral has its OWN lifecycle — scheduled exists, resulted does n
   // And the repository resolves the right map per order, rather than every
   // consumer assuming the lab one.
   assert.deepEqual(clinicalRepo.transitionsFor({ orderType: 'referral' }), t);
-  assert.deepEqual(clinicalRepo.transitionsFor({ orderType: 'lab' }), clinicalRepo.ORDER_TRANSITIONS);
+  // A lab has its own map too (owner, 2026-11-30): entered in Quest, collected.
+  assert.deepEqual(clinicalRepo.transitionsFor({ orderType: 'lab' }), require('../labOrders').LAB_TRANSITIONS);
 });
 
 test('A3: a prior-authorization flag is a FLAG, so it can be chased and printed', () => {

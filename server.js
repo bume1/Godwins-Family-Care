@@ -112,7 +112,8 @@ const myDay = require('./myDay');                     // the day, the visit stam
                                                       // packet (4.12). Pure — the clock is passed in.
 // Session 4.10 — orders that leave the building. The app GENERATES, a person
 // TRANSMITS: there is no fax API here and there never claims to be one.
-const orderReq = require('./orderRequisitions');      // referrals, DME, requisitions, sends, overdue (4.10 A)
+const orderReq = require('./orderRequisitions');
+const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
 const referralDirectory = require('./referralDirectory'); // saved outside providers for referrals (2026-10-12)
 const controlled = require('./controlledSubstances'); // the Schedule II guard (4.10 B)
 const rxTransmission = require('./rxTransmission'); // entered here, sent in iPrescribe (2026-11-30)
@@ -10935,6 +10936,9 @@ app.post('/api/users/:userId/emr/disconnect', authenticateToken, requireAdmin, a
 app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (req, res) => {
   const payer = await getPayerCredentialing();
   res.json({
+    // Lab order choices and the lab values catalog, served once so every order
+    // form and result form reads the same lists the server validates against.
+    labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS },
     // 4.3: the API enforces the read/write split; this only tells the UI
     // which controls to render (case managers: read views, mutation UI hidden)
     // 4.8: the UI renders from the SAME matrix the API enforces, so a control
@@ -16074,6 +16078,8 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       documentOrderTypes: orderReq.DOCUMENT_ORDER_TYPES,
       sendChannels: orderReq.SEND_CHANNELS,
       sendChannelLabels: orderReq.SEND_CHANNEL_LABELS,
+      labOptions: labOrders.labOptions(),
+      labValueCatalog: clinicalResults.LAB_VALUE_CATALOG,
       defaultSendChannel: orderReq.DEFAULT_SEND_CHANNEL,
       faxSendChannels: orderReq.FAX_SEND_CHANNELS,
       destinationFields: orderReq.destinationFormFields(),
@@ -16754,6 +16760,7 @@ const orderForViewer = (o, user) => {
   const to = (internal && (o.referral || {}).assignedTo) || null;
   return {
     ...orderReq.publicOrder(o),
+    ...(labOrders.isLab(o) ? { labSummary: labOrders.labSummary(o) } : {}),
     can: {
       coordinate: !internal && clinicalRoles.canCoordinateOrder(user, o),
       // Cancelling is a clinical decision, so a care coordinator who works the
@@ -17690,6 +17697,8 @@ app.get('/api/clinical/patients/:clientId/orders', authenticateToken, requireCli
       referralTransitions: orderReq.REFERRAL_TRANSITIONS,
       sendChannels: orderReq.SEND_CHANNELS,
       sendChannelLabels: orderReq.SEND_CHANNEL_LABELS,
+      labOptions: labOrders.labOptions(),
+      labValueCatalog: clinicalResults.LAB_VALUE_CATALOG,
       defaultSendChannel: orderReq.DEFAULT_SEND_CHANNEL,
       faxSendChannels: orderReq.FAX_SEND_CHANNELS,
       resultInterpretations: clinicalResults.INTERPRETATIONS,
@@ -17996,6 +18005,49 @@ app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireCl
     res.status(500).json({ error: 'Server error' });
   }
 });
+
+// ── Lab orders: Quest requisition number, specimen collected, lab details ──
+// (owner, 2026-11-30). A Quest lab is placed in Quest Quanum, which prints the
+// requisition; there is no fax. The number is entered here because it is printed
+// on the report that comes back and is how that report finds its order.
+const labStep = (apply, activity, message) => async (req, res) => {
+  try {
+    const found = await loadOrderForActor(req.params.orderId, res, req);
+    if (!found) return;
+    const { rows, idx, order, client } = found;
+    if (refuseUnlessCoordinator(req, res, order)) return;
+    const applied = apply(order, req.body || {}, actorFromReq(req), rows);
+    if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
+    rows[idx] = applied.order;
+    await db.set('clinical_orders', rows);
+    const lab = labOrders.labOf(applied.order);
+    await logActivity(req.user.id, req.user.name || req.user.email, activity, 'client', client.id, {
+      orderId: order.id, orderReference: order.orderReference, requisitionNumber: lab.requisitionNumber,
+      ...(applied.changes ? { fields: applied.changes.map(c => c.field) } : {})
+    });
+    res.json({ message: message(applied), order: orderForViewer(applied.order, req.user) });
+  } catch (error) {
+    console.error(`Lab order ${activity} error:`, error);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+app.post('/api/clinical/orders/:orderId/lab-submitted', authenticateToken, requireClinicalDocumenter, requireOrderCoordinator,
+  labStep((order, body, actor, rows) => {
+    // ONE NUMBER, ONE ORDER. A Quest report is matched by this number, so two
+    // orders carrying it would put one patient's result on the other.
+    const number = labOrders.normalizeRequisitionNumber(body.requisitionNumber);
+    if (number) {
+      const other = rows.find(o => o && o.id !== order.id && labOrders.isLab(o) && labOrders.labOf(o).requisitionNumber === number);
+      if (other) return { error: `Requisition ${number} is already on another lab order (${other.orderReference}). Check the number on the Quanum printout.`, code: 'LAB_REQUISITION_IN_USE', status: 409 };
+    }
+    return labOrders.applyLabSubmitted({ order, requisitionNumber: body.requisitionNumber, actor });
+  }, 'lab_submitted_to_quest', (a) => a.corrected ? `Quest requisition corrected to ${a.requisitionNumber}` : `Entered in Quest, requisition ${a.requisitionNumber}`));
+app.post('/api/clinical/orders/:orderId/collected', authenticateToken, requireClinicalDocumenter, requireOrderCoordinator,
+  labStep((order, body, actor) => labOrders.applyLabCollected({ order, input: body, actor }),
+    'lab_specimen_collected', (a) => `Specimen collected ${a.order.lab.collectedAt}`));
+app.put('/api/clinical/orders/:orderId/lab-details', authenticateToken, requireClinicalDocumenter, requireOrderCoordinator,
+  labStep((order, body, actor) => labOrders.applyLabDetailsEdit({ order, input: body, actor }),
+    'lab_details_updated', (a) => `Lab details updated (${a.changes.length} change${a.changes.length === 1 ? '' : 's'})`));
 
 // ── Receiving a result ────────────────────────────────────────────────────
 //
@@ -18310,6 +18362,30 @@ app.post('/api/clinical/patients/:clientId/results', authenticateToken, requireC
         });
       }
       found = { order: rows[idx], rows, idx, client };
+    }
+    // A QUEST REPORT CARRIES THE QUANUM REQUISITION NUMBER, not our reference
+    // (owner, 2026-11-30). Matched the same way, with the same wrong-patient
+    // refusal: one patient's lab must never land on another's order.
+    const reqRaw = (req.body || {}).requisitionNumber;
+    if (!found.order && reqRaw && String(reqRaw).trim()) {
+      const rows = await loadRows('clinical_orders');
+      const hit = labOrders.findByRequisition(rows, reqRaw);
+      if (!hit.number) {
+        return res.status(400).json({ error: 'That does not look like a Quest requisition number (letters, numbers and dashes).', code: 'LAB_BAD_REQUISITION' });
+      }
+      if (hit.idx === -1) {
+        return res.status(404).json({
+          error: `No lab order carries Quest requisition ${hit.number}. Check the number on the report, or file it without one.`,
+          code: 'LAB_REQUISITION_NOT_FOUND'
+        });
+      }
+      if (rows[hit.idx].clientId !== client.id) {
+        return res.status(409).json({
+          error: `Requisition ${hit.number} belongs to a different patient's lab order. File it on that patient, or without a number.`,
+          code: 'LAB_REQUISITION_WRONG_PATIENT'
+        });
+      }
+      found = { order: rows[hit.idx], rows, idx: hit.idx, client };
     }
     await receiveClinicalResult(req, res, found);
   } catch (error) {
@@ -21842,7 +21918,9 @@ app.get('/api/clinical/patients/:clientId/results', authenticateToken, requireCl
         const rank = (x) => ({ critical: 0, abnormal: 1 }[String(x.interpretation)] ?? 2);
         return rank(a) - rank(b) || String(a.receivedAt || '').localeCompare(String(b.receivedAt || ''));
       });
-    res.json({ results, interpretations: clinicalResults.INTERPRETATIONS });
+    // Key lab values over time, for the chart's trends card. Staff only: this
+    // route is clinical read, and the patient portal never carries values.
+    res.json({ results, interpretations: clinicalResults.INTERPRETATIONS, trends: clinicalResults.buildLabTrends(results), labValueCatalog: clinicalResults.LAB_VALUE_CATALOG });
   } catch (error) {
     console.error('Patient results list error:', error);
     res.status(500).json({ error: 'Server error' });
