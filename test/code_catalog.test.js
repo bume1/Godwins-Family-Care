@@ -65,14 +65,14 @@ test('staleness is 24 hours, and an unloaded catalog is always stale', () => {
 test('a rule-list code missing or inactive in OpenEMR is named by code and file, and fails the check', () => {
   const rows = fullRows().filter(r => r.code !== '90791');
   rows.push(row('90791', 'CPT4', 0));
-  const cat = C.buildCatalog(rows.filter(r => r.code !== 'H0031'), NOW);
+  const cat = C.buildCatalog(rows.filter(r => r.code !== '96127'), NOW);
   const st = C.status(cat, NOW);
   assert.equal(st.ok, false);
   const byCode = Object.fromEntries(st.problems.map(p => [p.code, p]));
   assert.equal(byCode['90791'].state, 'inactive');
-  assert.equal(byCode.H0031.state, 'missing');
-  assert.equal(byCode.H0031.file, 'clinicalRoles.js');
-  assert.match(byCode.H0031.message, /H0031.*BEHAVIORAL_HEALTH_SERVICE_CODES.*clinicalRoles\.js.*missing/);
+  assert.equal(byCode['96127'].state, 'missing');
+  assert.equal(byCode['96127'].file, 'clinicalRoles.js');
+  assert.match(byCode['96127'].message, /96127.*BEHAVIORAL_HEALTH_SERVICE_CODES.*clinicalRoles\.js.*missing/);
   assert.equal(C.status(C.buildCatalog(fullRows(), NOW), NOW).ok, true, 'all present and active passes');
 });
 
