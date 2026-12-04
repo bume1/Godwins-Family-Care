@@ -3,8 +3,10 @@
 (owner, 2026-12-03; every role added 2026-12-04). Keeps the site's header and footer and the form's own
 look (its scoped .gfc-app styles), and replaces the form itself: it now posts
 to the app (POST /api/website/apply) with an optional resume, shows the
-server's own answer, and no longer asks for SSN digits, date of birth, a
-driver's licence number or citizenship.
+server's own answer. Caregivers (and student caregivers) also give their date
+of birth, the last 4 of their SSN, citizenship or work status and driver's
+licence for onboarding (owner, 2026-12-04); clinicians and liaisons do not.
+Those answers are kept private: never on the pipeline sheet or in an email.
 
 Run once from the repo root: python3 scripts/build_apply_page.py
 It is idempotent: it replaces whatever sits between <main ...> and </main>.
@@ -90,7 +92,7 @@ FORM = f"""
         <div class="privacy-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#F5CD85" stroke-width="2" width="22" height="22"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
         <div>
           <p class="privacy-title">Your information is confidential.</p>
-          <p class="privacy-body">It is used only to consider your application and is seen only by the GFC hiring team. We do not ask for your Social Security number or date of birth here. If we offer you a position, we collect what the background check needs at that point.</p>
+          <p class="privacy-body">It is used only to consider your application and is seen only by the GFC hiring team. Caregivers give a few onboarding details (date of birth, the last 4 of the SSN, work status and driver&rsquo;s license). These are kept private and are never shared outside the hiring team.</p>
         </div>
       </div>
 
@@ -123,8 +125,18 @@ FORM = f"""
         </div>
       </div>
 
+      <div class="section"{only(CARE)}>
+        <div class="section-head"><span class="section-num">03</span><h2>For Onboarding</h2></div>
+        <div class="section-body">
+          <p class="field-hint">We need these to set up your file and background check if you are hired. Only the hiring team sees them.</p>
+          <div class="grid-3">{inp('dob','Date of Birth','date',True,'autocomplete="bday"')}{inp('ssnLast4','Last 4 of SSN',req=True,extra='inputmode="numeric" maxlength="4" autocomplete="off"')}{sel('citizenship','Citizenship or work status',opts='<option value="">Select</option>')}</div>
+          <div class="grid-2">{sel('hasDriversLicense','Do you have a driver&rsquo;s license?')}</div>
+          <div class="grid-3" id="dl-detail" hidden>{inp('dlNumber',"Driver&rsquo;s License Number",req=True,extra='autocomplete="off"')}{inp('dlState','Issuing State',req=True,extra='maxlength="2" value="GA"')}{inp('dlExpiration','Expiration Date','date')}</div>
+        </div>
+      </div>
+
       <div class="section">
-        <div class="section-head"><span class="section-num">03</span><h2>Eligibility</h2></div>
+        <div class="section-head"><span class="section-num">04</span><h2>Eligibility</h2></div>
         <div class="section-body">
           <div class="grid-2">{sel('adult','Are you 18 or older?')}{sel('workEligible','Are you legally authorized to work in the United States?')}</div>
           <div class="grid-2">{sel('essentialFunctions','Can you perform the essential functions of this job, with or without reasonable accommodation?', hint='Caregiving includes standing, bending and helping clients move safely.')}{sel('reliableTransport','Do you have reliable transportation to clients&rsquo; homes?', roles=TRANSPORT)}</div>
@@ -304,6 +316,7 @@ SCRIPT = r"""
     employmentTypes: ['Full-time','Part-time','PRN / as needed'],
     payPreferences: ['W-2 employee','1099 contractor','Either'],
     deaStatus: ['Yes, active','Applied','No'],
+    citizenship: ['U.S. citizen','Noncitizen national of the U.S.','Lawful permanent resident','Noncitizen authorized to work'],
     partnerTypes: ['Personal care homes','Skilled nursing','Hospital discharge or case management','Assisted or independent living','Adult day programs','Continuing care communities','Physician practices'],
     roles: [
       { id: 'caregiver', title: 'Caregiver Application', family: 'caregiver', transport: true, licenseTypes: null },
@@ -334,6 +347,7 @@ SCRIPT = r"""
     $('source').innerHTML = '<option value="">Select</option>' + o.sources.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('');
     function opts(id, list) { var e = $(id), keep = e.value; e.innerHTML = '<option value="">Select</option>' + list.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join(''); e.value = keep; }
     function checks(id, name, list) { var keep = checkedVals(name); $(id).innerHTML = list.map(function (c) { return '<label class="check-item"><input type="checkbox" name="' + name + '" value="' + esc(c) + '"' + (keep.indexOf(c) >= 0 ? ' checked' : '') + '>' + esc(c) + '</label>'; }).join(''); }
+    opts('citizenship', o.citizenship);
     opts('yearsExperience', o.years); opts('payPreference', o.payPreferences); opts('dea', o.deaStatus);
     checks('employmentTypes', 'employmentTypes', o.employmentTypes); checks('partnerTypes', 'partnerTypes', o.partnerTypes);
     $('crime-list').innerHTML = o.crimeQuestions.map(function (q) {
@@ -419,8 +433,12 @@ SCRIPT = r"""
     function need(key, label) { var e = $(key); if (e && shown(e) && !v(key)) miss.push(label); }
     if (n === 0) {
       [['firstName', 'first name'], ['lastName', 'last name'], ['email', 'email'], ['cell', 'cell phone'], ['streetAddress', 'street address'], ['city', 'city'], ['zip', 'ZIP code'],
+       ['dob', 'your date of birth'], ['ssnLast4', 'the last 4 of your SSN'], ['citizenship', 'your citizenship or work status'], ['hasDriversLicense', 'whether you have a driver\'s license'],
+       ['dlNumber', 'your driver\'s license number'], ['dlState', 'the state that issued your driver\'s license'],
        ['adult', 'whether you are 18 or older'], ['workEligible', 'work authorization'], ['essentialFunctions', 'the essential functions question'], ['reliableTransport', 'the transportation question']]
         .forEach(function (f) { need(f[0], f[1]); });
+      if (shown($('ssnLast4')) && v('ssnLast4') && !/^\d{4}$/.test(v('ssnLast4'))) return 'Please enter the last 4 digits of your Social Security number.';
+      if (shown($('dlState')) && v('dlState') && !/^[A-Za-z]{2}$/.test(v('dlState'))) return 'Please enter the two-letter state that issued your driver\'s license, for example GA.';
       if (v('email') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('email'))) return 'That email address does not look right.';
       if (v('cell') && v('cell').replace(/\D/g, '').length < 10) return 'Please enter a 10-digit cell phone number.';
     }
@@ -457,7 +475,7 @@ SCRIPT = r"""
     var btn = $('btn-next'); btn.disabled = true; btn.textContent = 'Submitting…';
     var fd = new FormData();
     fd.append('role', role());
-    ['firstName','middleName','lastName','email','cell','streetAddress','city','state','zip','adult','workEligible','essentialFunctions','reliableTransport','source','sourceOther',
+    ['firstName','middleName','lastName','email','cell','streetAddress','city','state','zip','dob','ssnLast4','citizenship','hasDriversLicense','dlNumber','dlState','dlExpiration','adult','workEligible','essentialFunctions','reliableTransport','source','sourceOther',
      'hoursFrom','hoursTo','startDate','studentSchool','studentProgram','expectedGraduation','certType','certNumber','certExpiration','otherLicenses','crimeExplain','sigName','sigDate',
      'weeklyHours','payPreference','serviceArea','licenseType','licenseState','licenseNumber','licenseExpiration','otherStates','specialty','npi','dea','boardCert','yearsExperience','bls',
      'licenseAction','licenseActionExplain','homeVisits','cpExams','privateDuty','npaExperience','npaCount','referralExperience','crmTools','outreachSummary']
@@ -498,7 +516,7 @@ SCRIPT = r"""
     fetch('/api/website/apply/options').then(function (r) { return r.ok ? r.json() : null; }).then(function (o) {
       if (!o) return;
       // Keep any choices already made while the list loads.
-      ['days','positions','certTypes','sources','years','employmentTypes','payPreferences','deaStatus','partnerTypes','crimeQuestions'].forEach(function (k) { if (o[k] && o[k].length) DEFAULTS[k] = o[k]; });
+      ['days','positions','certTypes','sources','years','employmentTypes','payPreferences','deaStatus','partnerTypes','crimeQuestions','citizenship'].forEach(function (k) { if (o[k] && o[k].length) DEFAULTS[k] = o[k]; });
       if (o.roles && o.roles.length) DEFAULTS.roles = o.roles;
       fill(DEFAULTS); syncRole();
     }).catch(function () {});
@@ -514,6 +532,7 @@ SCRIPT = r"""
     $('btn-next').addEventListener('click', next);
     // An error goes away once the person starts fixing it.
     $('apply-form').addEventListener('input', function () { if ($('err-box').classList.contains('on')) showErr(''); });
+    $('hasDriversLicense').addEventListener('change', function () { $('dl-detail').hidden = v('hasDriversLicense') !== 'Yes'; });
     $('apply-form').addEventListener('change', function () { if ($('err-box').classList.contains('on')) showErr(''); });
     $('btn-back').addEventListener('click', function () { if (idx > 0 && !sending) go(idx - 1); });
     $('resume').addEventListener('change', function () {

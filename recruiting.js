@@ -12,15 +12,15 @@
 // the resume and tells people; this decides what an application is, what the
 // stages are, and what a reviewer should look at first.
 //
-// WHAT AN APPLICATION DOES NOT ASK FOR, ON PURPOSE. The old form required the
-// last four of the SSN and a date of birth, and asked for a driver's licence
-// number and citizenship. None of that is needed to decide whether to call
-// someone. The SSN and licence number are collected at onboarding, when the
-// background check is actually run; age is asked as "18 or older?"; and
-// citizenship is not asked at all, because the lawful question is whether the
-// person is authorised to work in the U.S. (verified on the I-9 at hire), and
-// asking citizenship invites a national-origin or citizenship discrimination
-// claim. A field that is never collected cannot leak.
+// ONBOARDING IDENTITY, CAREGIVERS ONLY (owner, 2026-12-04: "add back DOB,
+// last 4 of SSN at least and DL and citizenship, as these matter for
+// onboarding"). Phase one left these off the form; the owner put them back for
+// caregiver applicants. They live in `row.identity`, apart from the answers,
+// and they are (a) never copied to the pipeline sheet or any email, (b) never
+// read by reviewFlags, so they cannot steer who gets a call, and (c) shown
+// only on the application itself, to people who hold Recruiting. Citizenship
+// is asked in the I-9 Section 1 categories; it is for the I-9 at hire and must
+// not be used to screen anyone out (8 U.S.C. 1324b).
 // ============================================================================
 
 'use strict';
@@ -82,6 +82,8 @@ const POSITIONS = Object.freeze(['Companion / Sitter', 'Personal Care Assistant 
 const CERT_TYPES = Object.freeze(['CNA', 'HHA', 'PCA', 'None', 'Other']);
 const SOURCES = Object.freeze(['GFC website', 'Indeed', 'ZipRecruiter', 'Facebook or Instagram', 'School or career fair', 'Referred by someone at GFC', 'Other']);
 const YES_NO = Object.freeze(['Yes', 'No']);
+// The four I-9 Section 1 categories, worded as the form words them.
+const CITIZENSHIP = Object.freeze(['U.S. citizen', 'Noncitizen national of the U.S.', 'Lawful permanent resident', 'Noncitizen authorized to work']);
 const SCREEN_METHODS = Object.freeze([{ id: 'phone', label: 'Phone call' }, { id: 'video', label: 'Video call (Google Meet)' }]);
 const OUTCOMES = Object.freeze([
   { id: 'advance', label: 'Move to interview', stage: 'interview' },
@@ -225,6 +227,19 @@ function normalizeApplication(b, { today } = {}) {
     name: clip(r && r.name, 100), relationship: clip(r && r.relationship, 100), phone: clip(r && r.phone, 30), email: clip(r && r.email, 200)
   })).filter(r => r.name);
 
+  // Onboarding identity, caregiver roles only (see the header).
+  let identity = null;
+  if (careFam) {
+    const hasDl = pick(b.hasDriversLicense, YES_NO);
+    identity = {
+      dob: ymd(b.dob), ssnLast4: digits(b.ssnLast4).slice(0, 4), citizenship: pick(b.citizenship, CITIZENSHIP),
+      hasDriversLicense: hasDl,
+      dlNumber: hasDl === 'Yes' ? clip(b.dlNumber, 30).toUpperCase() : '',
+      dlState: hasDl === 'Yes' ? String(b.dlState || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) : '',
+      dlExpiration: hasDl === 'Yes' ? ymd(b.dlExpiration) : ''
+    };
+  }
+
   const missing = [];
   if (!a.firstName) missing.push('first name');
   if (!a.lastName) missing.push('last name');
@@ -246,6 +261,16 @@ function normalizeApplication(b, { today } = {}) {
     if (!q.licenseAction) missing.push('the license history question');
   }
   if (fam === 'physician' && !q.specialty) missing.push('your specialty');
+  if (identity) {
+    if (!identity.dob) missing.push('your date of birth');
+    if (!identity.ssnLast4) missing.push('the last 4 of your SSN');
+    if (!identity.citizenship) missing.push('your citizenship or work status');
+    if (!identity.hasDriversLicense) missing.push('whether you have a driver\'s license');
+    if (identity.hasDriversLicense === 'Yes') {
+      if (!identity.dlNumber) missing.push('your driver\'s license number');
+      if (!identity.dlState) missing.push('the state that issued your driver\'s license');
+    }
+  }
   for (const c of CRIME_QUESTIONS) if (!q[c.key]) { missing.push('the criminal history questions'); break; }
   if (!q.bgConsent) missing.push('the background check authorization');
   if (!q.certAck) missing.push('the certification statement');
@@ -253,13 +278,19 @@ function normalizeApplication(b, { today } = {}) {
   if (missing.length) return { error: `Please complete: ${missing.join(', ')}.`, code: 'APPLY_INCOMPLETE', missingFields: missing };
   if (!isEmail(a.email)) return { error: 'That email address does not look right.', code: 'APPLY_BAD_EMAIL' };
   if (digits(a.cell).length < 10) return { error: 'Please enter a 10-digit cell phone number.', code: 'APPLY_BAD_PHONE' };
+  if (identity) {
+    if (identity.ssnLast4.length !== 4) return { error: 'Please enter the last 4 digits of your Social Security number.', code: 'APPLY_BAD_SSN4' };
+    const age = ageOn(identity.dob, today);
+    if (age === null || age > 110) return { error: 'Please check your date of birth.', code: 'APPLY_BAD_DOB' };
+    if (age < 18) return { error: 'You must be 18 or older to apply for this role.', code: 'APPLY_UNDER_18' };
+  }
   if (q.npi && !npiValid(q.npi)) return { error: 'That NPI does not look right. It is 10 digits; leave it blank if you are not sure.', code: 'APPLY_BAD_NPI' };
   // The signature must be the applicant's own name, or it is not a signature.
   const norm = (s) => s.toLowerCase().replace(/[^a-z]/g, '');
   if (!norm(q.sigName).includes(norm(a.firstName)) || !norm(q.sigName).includes(norm(a.lastName))) {
     return { error: 'Please type your full legal name as your signature (first and last name).', code: 'APPLY_SIGNATURE_NAME' };
   }
-  return { value: { role: role.id, applicant: a, answers: q } };
+  return { value: { role: role.id, applicant: a, answers: q, identity } };
 }
 
 // Resume: PDF or Word only, read from the BYTES rather than the name or the
@@ -291,10 +322,19 @@ function fullName(row) {
   return [a.firstName, a.lastName].filter(Boolean).join(' ') || 'Applicant';
 }
 
+// Whole years between a YYYY-MM-DD birth date and today, or null.
+function ageOn(dob, today) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob || '')) return null;
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(today || '') ? today : new Date().toISOString().slice(0, 10);
+  if (dob > t) return null;
+  const [y1, m1, d1] = dob.split('-').map(Number), [y2, m2, d2] = t.split('-').map(Number);
+  return y2 - y1 - ((m2 < m1 || (m2 === m1 && d2 < d1)) ? 1 : 0);
+}
+
 function buildRow({ id, ref, value, at, ipHash }) {
   return {
     id, ref, role: value.role, stage: 'new', submittedAt: at, updatedAt: at,
-    applicant: value.applicant, answers: value.answers,
+    applicant: value.applicant, answers: value.answers, identity: value.identity || null,
     resume: null, ownerId: null, ownerName: null,
     notes: [], history: [{ at, by: null, byName: 'Website', from: null, to: 'new', reason: 'Applied on the website' }],
     screening: null, sheet: null, ipHash: ipHash || null, source: 'website'
@@ -501,5 +541,5 @@ module.exports = {
   DAYS, POSITIONS, CERT_TYPES, SOURCES, YES_NO, SCREEN_METHODS, OUTCOMES, CRIME_QUESTIONS, SCREEN_QUESTIONS,
   SCREEN_QUESTIONS_BY_FAMILY, screenQuestionsFor, YEARS, EMPLOYMENT_TYPES, PAY_PREFERENCES, DEA_STATUS, PARTNER_TYPES, npiValid,
   RESUME_MAX_BYTES, normalizeApplication, checkResume, makeRef, fullName, buildRow, reviewFlags, summary, detail,
-  checkStageChange, normalizeScreening, normalizeOutcome, sheetRow, nextStep, callLabel
+  checkStageChange, normalizeScreening, normalizeOutcome, sheetRow, nextStep, callLabel, CITIZENSHIP, ageOn
 };

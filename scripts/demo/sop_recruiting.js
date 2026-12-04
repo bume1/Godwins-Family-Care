@@ -88,7 +88,8 @@ let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; 
   // A second applicant straight over the API (no resume), used for the close path.
   const base = { firstName: 'Morgan', lastName: 'Lee', email: 'morgan.lee@example.com', cell: '(404) 555-0142', streetAddress: '12 Test Lane', city: 'Marietta', zip: '30060',
     adult: 'Yes', workEligible: 'Yes', essentialFunctions: 'Yes', reliableTransport: 'No', crimeViolence: 'No', crimeDishonesty: 'No', crimeSexual: 'No', crimeSubstances: 'No',
-    bgConsent: true, certAck: true, sigName: 'Morgan Lee', positions: ['Certified Nursing Assistant (CNA)'], certType: 'None', role: 'caregiver', source: 'Indeed' };
+    bgConsent: true, certAck: true, sigName: 'Morgan Lee', positions: ['Certified Nursing Assistant (CNA)'], certType: 'None', role: 'caregiver', source: 'Indeed',
+    dob: '1988-04-12', ssnLast4: '4321', citizenship: 'U.S. citizen', hasDriversLicense: 'No' };
   const m = await call('POST', '/api/website/apply', null, { ...base, sigName: 'Someone Else' });
   ok(m.status === 400 && m.body.code === 'APPLY_SIGNATURE_NAME', 'a signature that is not the applicant\'s own name is refused');
   const m2 = await call('POST', '/api/website/apply', null, base);
@@ -133,8 +134,10 @@ let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; 
   }
   await sp.goto(BASE + '/site/careers/apply?role=caregiver', { waitUntil: 'domcontentloaded' });
   ok(await sp.locator('#gfc-apply-fab').count() === 0, 'no floating button on the application itself');
-  ok(await sp.locator('#ssn, #dob, #dlNumber, #citizen').count() === 0, 'the form no longer asks for SSN digits, date of birth, licence number or citizenship');
+  ok(await sp.locator('#ssn, #citizen').count() === 0, 'the form never asks for a full SSN');
   await sp.waitForTimeout(800);
+  ok(await sp.locator('#dob').isVisible() && await sp.locator('#ssnLast4').isVisible(), 'a caregiver is asked for onboarding details');
+  ok(!(await sp.locator('#dlNumber').isVisible()), 'the licence number waits until they say they have one');
   await sp.locator('#gfc-app').scrollIntoViewIfNeeded();
   // Page 1
   await sp.click('#btn-next');
@@ -142,6 +145,8 @@ let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; 
   await sp.fill('#firstName', 'Jordan'); await sp.fill('#lastName', 'Ellis'); await sp.fill('#email', 'jordan.ellis@example.com');
   await sp.fill('#cell', '(470) 555-0199'); await sp.fill('#streetAddress', '45 Sample Street'); await sp.fill('#city', 'Kennesaw'); await sp.fill('#zip', '30144');
   await sp.check('#smsOk');
+  await sp.fill('#dob', '1994-06-15'); await sp.fill('#ssnLast4', '1234'); await sp.selectOption('#citizenship', 'U.S. citizen');
+  await sp.selectOption('#hasDriversLicense', 'Yes'); await sp.fill('#dlNumber', 'TEST0001'); await sp.fill('#dlState', 'GA'); await sp.fill('#dlExpiration', plus(900));
   for (const id of ['adult', 'workEligible', 'essentialFunctions', 'reliableTransport']) await sp.selectOption('#' + id, 'Yes');
   await sp.selectOption('#source', 'Indeed');
   await shot(sp, '02-application-page-1', '#gfc-app');
@@ -212,6 +217,11 @@ let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; 
   await shot(op, '08-queue', null, { clip: { x: 0, y: 0, width: 1440, height: 760 } });
   await op.locator('.item', { hasText: 'Jordan Ellis' }).click(); await op.waitForTimeout(1200);
   await shot(op, '09-application-open', '#detail');
+  ok(await op.locator('#detail', { hasText: 'XXX-XX-1234' }).count() === 1, 'the hiring team sees the onboarding details in the application');
+  const jRow = STORE.get('job_applications').find(r => (r.applicant || {}).lastName === 'Ellis');
+  ok(jRow && jRow.identity && jRow.identity.dlNumber === 'TEST0001' && !JSON.stringify(jRow.answers).includes('TEST0001') && !('ssnLast4' in jRow.answers), 'onboarding details are stored apart from the answers');
+  const onb = op.locator('#detail .block', { hasText: 'For onboarding (private)' }).first();
+  if (await onb.count()) { await onb.scrollIntoViewIfNeeded(); await shot(op, '09b-onboarding-private', '#detail .block:has-text("For onboarding (private)")'); } else ok(false, 'onboarding block shows');
   // Resume opens through the authenticated fetch
   const [popup] = await Promise.all([op.context().waitForEvent('page', { timeout: 5000 }).catch(() => null), op.click('button:has-text("Open Resume")')]);
   ok(!!popup, 'Open Resume opens the PDF in a new tab');

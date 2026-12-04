@@ -413,6 +413,9 @@
     appCard.appendChild(section('Contact', [kv([['Address', [a.streetAddress, [a.city, a.state].filter(Boolean).join(', '), a.zip].filter(Boolean).join(' ')], ['Previous address', a.prevAddress], ['Heard about us', [q.source, q.sourceOther].filter(Boolean).join(': ')]])]));
     var fam = app.family || 'caregiver';
     function list(v) { return v && v.length ? v : ''; }
+    var idn = app.identity;
+    if (idn) appCard.appendChild(section('For onboarding (private)', [kv([['Date of birth', ymdText(idn.dob)], ['SSN', idn.ssnLast4 ? 'XXX-XX-' + idn.ssnLast4 : ''], ['Citizenship or work status', idn.citizenship], ['Driver\'s license', idn.hasDriversLicense === 'Yes' ? [idn.dlState, idn.dlNumber].filter(Boolean).join(' ') + (idn.dlExpiration ? ', expires ' + ymdText(idn.dlExpiration) : '') : idn.hasDriversLicense]]),
+      h('div', { className: 'mut', style: 'margin-top:6px' }, 'Kept in the app only. It never goes to the pipeline sheet or an email.')]));
     appCard.appendChild(section('Eligibility', [kv([['18 or older', q.adult], ['Authorized to work in the U.S.', q.workEligible], ['Essential functions, with or without accommodation', q.essentialFunctions], ['Reliable transportation', q.reliableTransport]])]));
     appCard.appendChild(section('Availability', [kv([['Days', list(q.daysAvailable)], ['Hours', q.hoursFrom || q.hoursTo ? (clock(q.hoursFrom) || '?') + ' to ' + (clock(q.hoursTo) || '?') : ''], ['Earliest start', ymdText(q.startDate)], ['Positions', list(q.positions)], ['Schedule wanted', list(q.employmentTypes)], ['Hours a week', q.weeklyHours], ['W-2 or 1099', q.payPreference], ['Area they can cover', q.serviceArea]])]));
     if (app.role === 'caregiver_student') appCard.appendChild(section('Student', [kv([['School', q.school], ['Program', q.program], ['Expected graduation', q.expectedGraduation]])]));

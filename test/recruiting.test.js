@@ -15,18 +15,42 @@ const good = () => ({
   crimeViolence: 'No', crimeDishonesty: 'No', crimeSexual: 'No', crimeSubstances: 'No', bgConsent: 'true', certAck: 'true', sigName: 'Jordan Ellis',
   positions: 'Certified Nursing Assistant (CNA),Not a real position', daysAvailable: ['Monday', 'Funday'],
   workHistory: JSON.stringify([{ title: 'CNA', employer: 'Sample Co' }, { title: '', employer: '' }]),
-  ssn: '1234', dob: '1990-01-01', citizen: 'Yes', dlNumber: 'X1'
+  dob: '1990-01-01', ssnLast4: '12-34', citizenship: 'Lawful permanent resident', hasDriversLicense: 'Yes', dlNumber: 'ga123', dlState: 'g.a', dlExpiration: '2029-05-01',
+  ssn: '123-45-6789', citizen: 'Yes'
 });
 
-test('a complete application normalises, and the fields GFC no longer asks for are never kept', () => {
+test('a complete application normalises; caregiver onboarding details live only in identity', () => {
   const n = rec.normalizeApplication(good(), { today: '2026-12-03' });
   assert.ok(n.value, JSON.stringify(n));
   assert.equal(n.value.applicant.email, 'jordan.ellis@example.com');
   assert.deepEqual(n.value.answers.positions, ['Certified Nursing Assistant (CNA)'], 'only offered positions are kept');
   assert.deepEqual(n.value.answers.daysAvailable, ['Monday']);
   assert.equal(n.value.answers.workHistory.length, 1, 'an empty job block is dropped');
-  const all = JSON.stringify(n.value);
-  for (const k of ['ssn', 'dob', 'citizen', 'dlNumber', '1990-01-01']) assert.ok(!all.includes(k), `${k} must not be stored`);
+  assert.deepEqual(n.value.identity, { dob: '1990-01-01', ssnLast4: '1234', citizenship: 'Lawful permanent resident', hasDriversLicense: 'Yes', dlNumber: 'GA123', dlState: 'GA', dlExpiration: '2029-05-01' });
+  const rest = JSON.stringify({ applicant: n.value.applicant, answers: n.value.answers });
+  for (const k of ['1990-01-01', '1234', 'GA123', 'Lawful permanent', '6789']) assert.ok(!rest.includes(k), `${k} must not leave identity`);
+  assert.ok(!JSON.stringify(n.value).includes('6789'), 'a full SSN is never kept');
+  const row = rec.buildRow({ id: 'a1', ref: 'R1', value: n.value, at: '2026-12-03T12:00:00Z' });
+  const out = JSON.stringify([rec.summary(row), rec.sheetRow(row, 'https://x'), rec.reviewFlags(row)]);
+  for (const k of ['1990-01-01', '1234', 'GA123', 'Lawful permanent']) assert.ok(!out.includes(k), `${k} must not reach the list, sheet or flags`);
+  assert.equal(rec.detail(row).identity.ssnLast4, '1234', 'the application detail carries it for the hiring team');
+});
+
+test('caregiver onboarding details are required, checked, and never asked of clinicians', () => {
+  const miss = rec.normalizeApplication({ ...good(), dob: '', ssnLast4: '', citizenship: '', hasDriversLicense: '' }, { today: '2026-12-03' });
+  assert.equal(miss.code, 'APPLY_INCOMPLETE');
+  for (const m of ['your date of birth', 'the last 4 of your SSN', 'your citizenship or work status', "whether you have a driver's license"]) assert.ok(miss.missingFields.includes(m), m);
+  const dl = rec.normalizeApplication({ ...good(), dlNumber: '', dlState: '' }, { today: '2026-12-03' });
+  assert.ok(dl.missingFields.includes("your driver's license number"));
+  const noDl = rec.normalizeApplication({ ...good(), hasDriversLicense: 'No' }, { today: '2026-12-03' });
+  assert.equal(noDl.value.identity.dlNumber, '', 'a licence number is not kept when they said they have none');
+  assert.equal(rec.normalizeApplication({ ...good(), ssnLast4: '12' }, { today: '2026-12-03' }).code, 'APPLY_BAD_SSN4');
+  assert.equal(rec.normalizeApplication({ ...good(), dob: '2010-01-01' }, { today: '2026-12-03' }).code, 'APPLY_UNDER_18');
+  assert.equal(rec.normalizeApplication({ ...good(), citizenship: 'Martian' }, { today: '2026-12-03' }).code, 'APPLY_INCOMPLETE', 'an option we never offered is not an answer');
+  const clin = rec.normalizeApplication({ ...np(), dob: '1980-01-01', ssnLast4: '9999' }, { today: '2026-12-04' });
+  assert.ok(clin.value && clin.value.identity === null, 'a clinician is not asked and nothing is kept');
+  assert.ok(!JSON.stringify(clin.value).includes('9999'));
+  assert.equal(rec.ageOn('2008-12-04', '2026-12-03'), 17); assert.equal(rec.ageOn('2008-12-03', '2026-12-03'), 18);
 });
 
 test('missing answers are named; a closed role, a bad email, a short phone and a stranger\'s signature are refused', () => {
@@ -116,13 +140,17 @@ test('the website adds an Apply button to every page but the application itself'
   }
 });
 
-test('the application page posts to the app and asks for none of the dropped fields', () => {
+test('the application page posts to the app; only caregivers are asked onboarding details, never a full SSN', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'website', 'pages', 'careers__apply.html'), 'utf8');
   const main = src.slice(src.indexOf('<main'), src.indexOf('</main>'));
   assert.ok(main.includes("var ENDPOINT = '/api/website/apply'"));
   assert.ok(!/script\.google\.com/.test(main), 'no Apps Script');
   assert.ok(!/no-cors/.test(main), 'a failed send must be visible to the applicant');
-  for (const id of ['id="ssn"', 'id="dob"', 'id="dlNumber"', 'id="citizen"']) assert.ok(!main.includes(id), id);
+  for (const id of ['id="ssn"', 'id="citizen"']) assert.ok(!main.includes(id), id);
+  const onb = main.slice(main.indexOf('For Onboarding') - 200, main.indexOf('Eligibility</h2>'));
+  assert.ok(/data-roles="caregiver caregiver_student"/.test(onb), 'the onboarding section is for caregivers only');
+  for (const id of ['id="dob"', 'id="ssnLast4"', 'id="citizenship"', 'id="hasDriversLicense"', 'id="dlNumber"', 'id="dlState"']) assert.ok(onb.includes(id), id);
+  assert.ok(/id="ssnLast4"[^>]*maxlength="4"/.test(onb), 'four digits only');
   assert.ok(main.includes('with or without reasonable accommodation'), 'the ADA wording');
   for (const r of rec.ROLES.filter(x => x.open)) {
     assert.ok(main.includes(`name="role" value="${r.id}"`), `the form offers ${r.id}`);

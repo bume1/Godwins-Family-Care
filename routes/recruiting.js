@@ -130,7 +130,7 @@ module.exports = function createRecruitingRoutes(deps) {
       roles: rec.ROLES.filter(r => r.open).map(r => ({ id: r.id, label: r.label, title: r.title, family: r.family, transport: !!r.transport, licenseTypes: r.licenseTypes || null })),
       days: rec.DAYS, positions: rec.POSITIONS, certTypes: rec.CERT_TYPES, sources: rec.SOURCES,
       years: rec.YEARS, employmentTypes: rec.EMPLOYMENT_TYPES, payPreferences: rec.PAY_PREFERENCES, deaStatus: rec.DEA_STATUS, partnerTypes: rec.PARTNER_TYPES,
-      crimeQuestions: rec.CRIME_QUESTIONS, maxResumeBytes: rec.RESUME_MAX_BYTES
+      citizenship: rec.CITIZENSHIP, crimeQuestions: rec.CRIME_QUESTIONS, maxResumeBytes: rec.RESUME_MAX_BYTES
     });
   });
 
