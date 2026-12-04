@@ -151,13 +151,13 @@ function answerFor(index, query) {
 // here is only a fallback.
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const EXTRA_SOURCES = Object.freeze([
-  { key: 'ADMIN_SOPS_SET8', title: 'Administrative SOPs, Set 8', driveFileId: '1TPpMt1DrjYZgxCfJJlJH4GNdvQqBQHIe', mimeType: DOCX },
+  { key: 'ADMIN_SOPS_SET8', title: 'Administrative SOPs, Set 8', driveFileId: '1DXjYMhGS1_fA-vqgY0NVo8waZihLF_wW', mimeType: DOCX },
   { key: 'ADMIN_SOPS_SET10', title: 'Administrative SOPs, Set 10', driveFileId: '1IaUpsk0jSZvmfu6HXh4RD5VqgpK1gMev', mimeType: DOCX },
-  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1LVmEu3oftGaDqgFEda26Gy1HXB0j5yAb', mimeType: DOCX },
+  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1NM6EJLHpGZw-ElLbVi7I42JIJ8DUiRMC', mimeType: DOCX },
   { key: 'SOP_SCH_01', title: 'SOP-SCH-01 Staff Schedule and Availability', driveFileId: '1hnJL5p3zb4_6E4sxP1Rqm2msQUDDVVjk', mimeType: DOCX },
-  { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1CIcmQVjUbkcvPAAPWMVl86AQ43JRELoT', mimeType: DOCX },
-  { key: 'SOP_RPT_01', title: 'SOP-RPT-01 Mandatory Reporting', driveFileId: '1amFQNDcE4Pl4GTB48cqEgVY9qO3wQXf5', mimeType: DOCX },
-  { key: 'EMPLOYEE_HANDBOOK', title: 'Employee Handbook', driveFileId: '1vtWKH9K91jFUCJTuF-a-HQbLoFOk2WCN', mimeType: DOCX },
+  { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1Tplg1XgIznKZA3GA9L0dwVV4N64dye3G', mimeType: DOCX },
+  { key: 'SOP_RPT_01', title: 'SOP-RPT-01 Mandatory Reporting', driveFileId: '1PiL66HNb5D4H_JLfoF6d_qivFs6ITl9S', mimeType: DOCX },
+  { key: 'EMPLOYEE_HANDBOOK', title: 'Employee Handbook', driveFileId: '1ElUSh7DrndmdPPOnrThCJlPolyDK-LRu', mimeType: DOCX },
   { key: 'CODE_OF_CONDUCT', title: 'Staff Code of Conduct', driveFileId: '1WnFWH0xpec_wO3SpE_75OCnf2JnB3IsB', mimeType: DOCX },
   { key: 'CODE_OF_CONDUCT_FIELD', title: 'Code of Conduct Field Addendum', driveFileId: '1ouYGN0jUEZ3NfvfCALumIUeDXhN1gKBG', mimeType: DOCX },
   { key: 'REGULATORY_REFERENCE', title: 'Regulatory Compliance Reference', driveFileId: '1jJQSsrs1rEoEcNRNghINouwAZGct2hrjLM-betf7Du8', mimeType: 'application/vnd.google-apps.document' }

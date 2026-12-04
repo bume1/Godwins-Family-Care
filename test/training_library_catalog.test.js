@@ -152,7 +152,7 @@ test('the app training and the office payroll SOP link the right Drive files (ow
   const LC = require('../onboarding/libraryCatalog');
   const p = LC.policyFor('TRN-004');
   assert.match(p.document, /Administrative SOPs Set 1/);
-  assert.strictEqual(p.url, 'https://drive.google.com/file/d/19MoBTAqxB-_T0zFQUWxxlcnnOS3amJzT/view');
+  assert.strictEqual(p.url, 'https://drive.google.com/file/d/17NPicra_9hLeM5I_A3MtEXn9q-R9UI7p/view');
   assert.match(p.sections, /SOP-ACC-01.*SOP-ONB-01.*SOP-SIG-02/);
   assert.match(LC.entryFor('TRN-004').note, /SOP-SCH-01/, 'scheduling is still owed');
   // SOP Set 3 (Gusto records) is retired and no longer listed (owner, 2026-11-30).
