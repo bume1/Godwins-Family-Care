@@ -105,10 +105,13 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-PAY-10', 'Sending pay through PINACLE and recording it in the GFC app')] }),
   doc({ key: 'SOP_SCH_01', fileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', title: 'Staff Schedule and Availability', roles: ALL, procedures: [
     P('SOP-SCH-01', 'Read your schedule and accept shifts; submit availability; contractors\' planned hours; office team calendar')] }),
-  doc({ key: 'ADMIN_SOPS_SET9', source: 'ADMIN_SOPS_SET9', title: 'Client Intake, First Inquiry to Enrollment (Administrative Set 9)', roles: OFFICE, procedures: [
-    P('SOP-INT-01', 'Receiving an inquiry and working the free assessment queue'),
-    P('SOP-INT-02', 'The intake callback and booking the free in-home assessment'),
-    P('SOP-INT-03', 'Coverage and funding conversation'),
+  doc({ key: 'SOP_INT_01', fileId: '1UD9YQNhd7p3itsWy-k3axR4tVlNCnOf1Jw8FwBbhzBQ', title: 'Inquiries and Free Assessment Queue', roles: OFFICE, procedures: [
+    P('SOP-INT-01', 'Receiving an inquiry and working the free assessment queue')] }),
+  doc({ key: 'SOP_INT_02', fileId: '15OUWyRPVHuD3qpQ89k7ggXju7nrztdbB12E4UHsWZqA', title: 'Intake Callback and Assessment Booking', roles: OFFICE, procedures: [
+    P('SOP-INT-02', 'The intake callback and booking the free in-home assessment')] }),
+  doc({ key: 'SOP_INT_03', fileId: '16BrkMHqzVu1nuCVv_B2X93BsPYZWjXLj4fxhVHe1JpI', title: 'Coverage and Funding Conversation', roles: OFFICE, procedures: [
+    P('SOP-INT-03', 'Coverage and funding conversation')] }),
+  doc({ key: 'SOP_INT_04', fileId: '1QCNdL6Kzk-wOdn0gQhzD2IHErOaj3rjqLN6LoctTgoU', title: 'Lead to Enrolled Client and Clinical Handoff', roles: OFFICE, procedures: [
     P('SOP-INT-04', 'From lead to enrolled client and the clinical handoff')] }),
   doc({ key: 'SOP_REC_01', fileId: '1xYKIzl-1TsYkT42OEEPg_EKLY6uR6-ql', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
     P('SOP-REC-01', 'Reviewing job applications, screening calls and handoff to onboarding')] }),
