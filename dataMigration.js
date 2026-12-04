@@ -242,6 +242,7 @@ const COLLECTION_REGISTRY = Object.freeze([
   // The outside practices GFC refers to (owner, 2026-10-12). An address book of
   // other providers: no client id and nothing about who was referred.
   { key: 'referral_providers', phi: false, owner: 'referrals', note: 'saved outside providers: name, practice, specialty, fax, edit history' },
+  { key: 'order_templates', phi: false, owner: 'orders', note: 'saved pre-filled orders with no patient in them (home health referral, common labs); retired, never deleted' },
   // Portal P1: the patient-facing copies the portal reads. Patients never read
   // OpenEMR; these are written when a clinician signs, read by the portal.
   { key: 'patient_published_chart', phi: true, owner: 'portal-p1', note: 'one row per client: problems, allergies, meds, vitals, capped history' },

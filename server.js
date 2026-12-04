@@ -121,6 +121,7 @@ const ringrx = require('./ringrx');
 const faxCover = require('./faxCover');
 const inboundFax = require('./inboundFax');          // RingRx inbound faxes: the holding queue before a person files each one                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
 const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
+const orderTemplates = require('./orderTemplates'); // saved pre-filled orders, no patient in them (2026-12-04)
 const referralDirectory = require('./referralDirectory'); // saved outside providers for referrals (2026-10-12)
 const controlled = require('./controlledSubstances'); // the Schedule II guard (4.10 B)
 const rxTransmission = require('./rxTransmission'); // entered here, sent in iPrescribe (2026-11-30)
@@ -8549,6 +8550,24 @@ async function seedReferralProviders() {
     await db.set('referral_providers', seeded.entries);
     console.log(`[referrals] ${seeded.added.length} outside provider${seeded.added.length === 1 ? '' : 's'} added to the list from past referrals.`);
   }
+}
+
+// ── Order templates start with the home health referral (owner, 2026-12-04) ──
+// Seeded once, by name. Templates are never deleted, so a starter that was
+// edited or retired keeps its row and is never put back.
+async function seedOrderTemplates() {
+  const rows = await loadRows('order_templates');
+  const seededNames = rows.filter(r => r && r.seededFrom === 'starter').map(r => r.name);
+  const add = orderTemplates.missingStarters(rows, seededNames);
+  if (!add.length) return;
+  const now = new Date().toISOString();
+  for (const t of add) {
+    const v = orderTemplates.validate(JSON.parse(JSON.stringify(t)));
+    if (v.error) { console.error('[order templates] starter refused:', v.code); continue; }
+    rows.push({ ...orderTemplates.build({ id: uuidv4(), value: v.value, actor: { id: 'system', name: 'GFC (starter template)' }, now }), seededFrom: 'starter' });
+  }
+  await db.set('order_templates', rows);
+  console.log(`[order templates] ${add.length} starter template${add.length === 1 ? '' : 's'} added.`);
 }
 
 // SOP 1 as the app tour's material (owner, 2026-11-10). Once per module, never
@@ -17151,6 +17170,10 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
     }
     if (built.error) return res.status(400).json({ error: built.error, code: built.code, ...(built.windowStart ? { windowStart: built.windowStart, windowEnd: built.windowEnd } : {}) });
     if (submitKey) built.order.idempotencyKey = submitKey;
+    // Started from a saved template: keep which one (templates are never
+    // deleted, so the id always resolves). The template filled the form; the
+    // order itself was checked like any other.
+    if (typeof req.body.templateId === 'string' && /^[\w-]{1,64}$/.test(req.body.templateId)) built.order.templateId = req.body.templateId;
     const warnings = [];
 
     // ── Session 4.8: direct authority, or authority granted by a protocol ──
@@ -18197,6 +18220,78 @@ app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireCl
   }
 });
 
+// ── Order templates (owner, 2026-12-04) ────────────────────────────────────
+// A saved, pre-filled order with NO patient in it: "home health is just one
+// kind of referral", so a template is how a common referral becomes one pick.
+// Anyone who places or coordinates orders reads them; the same people who may
+// fix where an order goes (coordinator, office, case manager, licensed
+// clinician) may create, edit and retire them. A template never signs or
+// places anything: the order made from it goes through the normal form.
+app.get('/api/clinical/order-templates', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const rows = await loadRows('order_templates');
+    const all = req.query.all === '1' && clinicalRoles.canEditOrderDestination(req.user);
+    const list = rows.filter(r => r && (all || r.active !== false)).map(orderTemplates.forViewer)
+      .sort((a, b) => (a.active === b.active ? 0 : a.active ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
+    res.json({ templates: list, canManage: clinicalRoles.canEditOrderDestination(req.user), fields: orderTemplates.TEMPLATE_FIELDS });
+  } catch (error) {
+    console.error('Order templates read error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+app.post('/api/clinical/order-templates', authenticateToken, requireOrderDestinationEditor, async (req, res) => {
+  try {
+    const v = orderTemplates.validate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error, code: v.code });
+    const rows = await loadRows('order_templates');
+    if (rows.some(r => r && r.active !== false && String(r.name).toLowerCase() === v.value.name.toLowerCase())) {
+      return res.status(409).json({ error: `A template called "${v.value.name}" already exists. Edit that one, or give this a different name.`, code: 'TEMPLATE_NAME_TAKEN' });
+    }
+    const row = orderTemplates.build({ id: uuidv4(), value: v.value, actor: req.user, now: new Date().toISOString() });
+    rows.push(row);
+    await db.set('order_templates', rows);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'order_template_created', 'order_template', row.id, { name: row.name, orderType: row.orderType });
+    res.status(201).json({ template: orderTemplates.forViewer(row) });
+  } catch (error) {
+    console.error('Order template create error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+app.put('/api/clinical/order-templates/:id', authenticateToken, requireOrderDestinationEditor, async (req, res) => {
+  try {
+    const rows = await loadRows('order_templates');
+    const idx = rows.findIndex(r => r && r.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: 'Template not found', code: 'TEMPLATE_NOT_FOUND' });
+    if (rows[idx].active === false) return res.status(409).json({ error: 'This template is retired. Make a new one instead.', code: 'TEMPLATE_RETIRED' });
+    const v = orderTemplates.validate(req.body, rows[idx]);
+    if (v.error) return res.status(400).json({ error: v.error, code: v.code });
+    if (rows.some((r, i) => i !== idx && r && r.active !== false && String(r.name).toLowerCase() === v.value.name.toLowerCase())) {
+      return res.status(409).json({ error: `A template called "${v.value.name}" already exists.`, code: 'TEMPLATE_NAME_TAKEN' });
+    }
+    rows[idx] = orderTemplates.applyEdit(rows[idx], v.value, req.user, new Date().toISOString());
+    await db.set('order_templates', rows);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'order_template_updated', 'order_template', rows[idx].id, { name: rows[idx].name, changed: rows[idx].history.slice(-1)[0].changed });
+    res.json({ template: orderTemplates.forViewer(rows[idx]) });
+  } catch (error) {
+    console.error('Order template update error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+app.post('/api/clinical/order-templates/:id/retire', authenticateToken, requireOrderDestinationEditor, async (req, res) => {
+  try {
+    const rows = await loadRows('order_templates');
+    const idx = rows.findIndex(r => r && r.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: 'Template not found', code: 'TEMPLATE_NOT_FOUND' });
+    if (rows[idx].active === false) return res.json({ template: orderTemplates.forViewer(rows[idx]) });
+    rows[idx] = orderTemplates.retire(rows[idx], req.user, new Date().toISOString());
+    await db.set('order_templates', rows);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'order_template_retired', 'order_template', rows[idx].id, { name: rows[idx].name });
+    res.json({ template: orderTemplates.forViewer(rows[idx]) });
+  } catch (error) {
+    console.error('Order template retire error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
 // ── Lab orders: Quest requisition number, specimen collected, lab details ──
 // (owner, 2026-11-30). A Quest lab is placed in Quest Quanum, which prints the
 // requisition; there is no fax. The number is entered here because it is printed
@@ -36938,6 +37033,11 @@ app.listen(PORT, () => {
       await seedDefaultTrainingMaterial();
     } catch (err) {
       console.error('Training material seed failed (non-fatal):', err.message);
+    }
+    try {
+      await seedOrderTemplates();
+    } catch (err) {
+      console.error('Order template seed failed (non-fatal):', err.message);
     }
     try {
       await seedReferralProviders();
