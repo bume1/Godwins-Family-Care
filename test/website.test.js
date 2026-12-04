@@ -165,3 +165,13 @@ test('the website router is mounted before the app login at /', () => {
   const root = src.indexOf("app.get('/', (req, res) => {");
   assert.ok(mount > 0 && root > mount);
 });
+
+test('every team headshot the About page links to is committed in the repo', () => {
+  // Team photos live in website/static/wp-content/gfc-team (committed), not in
+  // uploads, which is fetched from the old site and would not have them.
+  const html = fs.readFileSync(path.join(__dirname, '..', 'website', 'pages', 'about.html'), 'utf8');
+  const shots = [...html.matchAll(/\/wp-content\/gfc-team\/[a-z0-9-]+\.webp/g)].map(m => m[0]);
+  assert.ok(shots.length >= 2, 'About page links the team headshots');
+  for (const s of shots) assert.ok(fs.existsSync(path.join(__dirname, '..', 'website', 'static', s)), s + ' is missing');
+  assert.doesNotMatch(html, /Headshot — pending photo/);
+});
