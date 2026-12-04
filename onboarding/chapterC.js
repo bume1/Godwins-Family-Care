@@ -109,7 +109,7 @@ const PHASES = Object.freeze([
 // cannot differ between chapters. An entry with no `action` is acknowledged.
 const ACKNOWLEDGMENTS = require('./sources').linkAll([
   { id: 'EMPLOYEE_HANDBOOK', action: 'sign', title: 'Employee Handbook and its acknowledgment', version: '2.0', ref: P('R3.3'),
-    driveFileIds: ['1vtWKH9K91jFUCJTuF-a-HQbLoFOk2WCN', '1vzrAibg1lFOXh3qM142XG2SiwU8VW5tk'] },
+    driveFileIds: ['1ElUSh7DrndmdPPOnrThCJlPolyDK-LRu', '1vzrAibg1lFOXh3qM142XG2SiwU8VW5tk'] },
   { id: 'CODE_OF_CONDUCT', action: 'sign', title: 'Staff Code of Conduct', version: '2.0', ref: P('R3.3'),
     driveFileIds: ['1WnFWH0xpec_wO3SpE_75OCnf2JnB3IsB'] },
   { id: 'FIELD_ADDENDUM', action: 'sign', title: 'Field Addendum to the Staff Code of Conduct', version: '1.0', ref: P('R3.3'),
@@ -118,7 +118,7 @@ const ACKNOWLEDGMENTS = require('./sources').linkAll([
     driveFileIds: ['14EH51ldVGQZXWt_bSoSI8kYUWLLkJYAP'] },
   { id: 'CLINICAL_MANUAL', title: 'Clinical Policies and Procedures', version: '2.2', source: 'CLINICAL_MANUAL',
     ref: P('R3.3'), playbookStates: '2.0', versionSetBy: 'Owner decision, 2026-11-08',
-    driveFileIds: ['1BihR4gUBCBmpymP8nv5gbzSTiO9-vegN'] },
+    driveFileIds: ['1kJSUsvkN-eNdJEn-8qvjZ-bQErZD6tis'] },
   // No canonical job description is in Current; the office files the one for
   // the role.
   { id: 'JOB_DESCRIPTION', title: 'Job description for the assigned role', version: 'Current', ref: P('R3.3'),

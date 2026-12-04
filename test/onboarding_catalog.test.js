@@ -23,7 +23,7 @@ test('every source carries a Drive file id and a transcribed-from version', () =
     // A live Google Doc (the Team Directory) has no version to pin; a file does.
     if (s.mimeType !== 'application/vnd.google-apps.document') assert.match(s.transcribedFromVersion, /^\d+\.\d+$/, s.key);
   }
-  assert.match(driveViewUrl('CLINICAL_MANUAL'), /^https:\/\/drive\.google\.com\/file\/d\/1BihR4/);
+  assert.match(driveViewUrl('CLINICAL_MANUAL'), /^https:\/\/drive\.google\.com\/file\/d\/1kJSUsvkN/);
   assert.throws(() => ref('NOPE', '1'), /Unknown onboarding source/);
   assert.throws(() => ref('PLAYBOOK', ''), /needs a section/);
 });
@@ -295,7 +295,7 @@ test('readiness gates sit under GFC\'s three service lines, never presented as l
 
 test('acknowledged documents link their canonical copies in Policies / Current, never #260\'s duplicates', () => {
   const ids = C.ACKNOWLEDGMENTS.flatMap(a => a.driveFileIds || []);
-  assert.ok(ids.includes('1BihR4gUBCBmpymP8nv5gbzSTiO9-vegN'), 'Clinical P&P v2.3');
+  assert.ok(ids.includes('1kJSUsvkN-eNdJEn-8qvjZ-bQErZD6tis'), 'Clinical P&P v2.3');
   assert.ok(!ids.includes('1R9PhvBNaqmebOKKm_i6kPbGd5DK0OAVU'), 'the superseded Clinical P&P v2.0 copy');
   assert.ok(!ids.includes('1ZOdrECrlD1C7k5byIyE77K5XFT7fypz3bEnBbvHV-eU'), 'the Employee Handbook duplicate');
 });
