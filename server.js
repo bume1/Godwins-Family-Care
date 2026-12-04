@@ -18390,10 +18390,39 @@ app.get('/api/clinical/order-templates', authenticateToken, requireClinicalRead,
     res.status(500).json({ error: 'Server error' });
   }
 });
+// Save a past order as a template (owner, 2026-12-04). This only READS the
+// order and answers what a template made from it would hold; nothing is saved
+// until the person has checked the words and pressed Create Template, which
+// posts to the route below with `fromOrderId`.
+app.get('/api/clinical/orders/:orderId/as-template', authenticateToken, requireClinicalRead, requireOrderDestinationEditor, async (req, res) => {
+  try {
+    const found = await loadOrderForActor(req.params.orderId, res, req);
+    if (!found) return;
+    const t = orderTemplates.fromOrder(found.order);
+    if (t.error) return res.status(400).json({ error: t.error, code: t.code });
+    res.json({ template: t.value, patientDetails: orderTemplates.patientDetailsIn(t.value.fields, found.client) });
+  } catch (error) {
+    console.error('Order as template read error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
 app.post('/api/clinical/order-templates', authenticateToken, requireOrderDestinationEditor, async (req, res) => {
   try {
     const v = orderTemplates.validate(req.body);
     if (v.error) return res.status(400).json({ error: v.error, code: v.code });
+    // Started from a placed order: the words were written for one patient, so
+    // the save is refused while they still carry that patient's identifiers.
+    let fromOrder = null;
+    const fromOrderId = req.body && req.body.fromOrderId ? String(req.body.fromOrderId) : '';
+    if (fromOrderId) {
+      const found = await loadOrderForActor(fromOrderId, res, req);
+      if (!found) return;
+      const left = orderTemplates.patientDetailsIn({ ...v.value.fields, templateName: v.value.name, templateDescription: v.value.description }, found.client);
+      if (left.length) {
+        return res.status(422).json({ error: `Take this patient's ${left.join(', ')} out of the template first. A template is used for every patient.`, code: 'TEMPLATE_HAS_PATIENT_DETAILS', patientDetails: left });
+      }
+      fromOrder = { orderId: found.order.id, orderReference: found.order.orderReference || null };
+    }
     const rows = await loadRows('order_templates');
     if (rows.some(r => r && r.active !== false && String(r.name).toLowerCase() === v.value.name.toLowerCase())) {
       return res.status(409).json({ error: `A template called "${v.value.name}" already exists. Edit that one, or give this a different name.`, code: 'TEMPLATE_NAME_TAKEN' });
@@ -18401,7 +18430,7 @@ app.post('/api/clinical/order-templates', authenticateToken, requireOrderDestina
     const row = orderTemplates.build({ id: uuidv4(), value: v.value, actor: req.user, now: new Date().toISOString() });
     rows.push(row);
     await db.set('order_templates', rows);
-    await logActivity(req.user.id, req.user.name || req.user.email, 'order_template_created', 'order_template', row.id, { name: row.name, orderType: row.orderType });
+    await logActivity(req.user.id, req.user.name || req.user.email, 'order_template_created', 'order_template', row.id, { name: row.name, orderType: row.orderType, ...(fromOrder ? { fromOrderReference: fromOrder.orderReference } : {}) });
     res.status(201).json({ template: orderTemplates.forViewer(row) });
   } catch (error) {
     console.error('Order template create error:', error);
