@@ -103,10 +103,45 @@ test('the status is read as RingRx wrote it, from the shapes the API may use', a
   assert.strictEqual(pickId({ voicemail: { id: 7 } }), '7');
   assert.strictEqual(pickId({}), null);
   assert.deepStrictEqual(pickStatus({ voicemail: { status: 'delivered', retry: 0, history: ['a'] } }), { status: 'delivered', retry: '0', history: ['a'] });
-  const f = fakeFetch((url) => url.endsWith('/auth/token') ? res(200, { access_token: 'A', expires_in: 9_999_999_999 }) : res(200, { id: 'm1', status: 'failed', retry: 3 }));
-  const out = await createRingRx({ env: ENV, fetchImpl: f }).getFax('m1');
-  assert.strictEqual(out.status, 'failed');
-  assert.strictEqual(f.calls[1].url, 'https://portal.example.test/voicemails/m1');
+});
+
+// Shapes copied from the live account's test fax, 2026-12-04 (values changed).
+const LIVE_SEND_REPLY = { _id: 'cb71bd79e477d433e6fc7c86249bfcc4', _rev: '1-abc', fax_svc_id: 95296, message_folder: 'outbox', message_type: 'fax', status: 'new', history: [] };
+
+test('the send reply carries its id as _id, and the app keeps it', async () => {
+  assert.strictEqual(pickId(LIVE_SEND_REPLY), 'cb71bd79e477d433e6fc7c86249bfcc4');
+  assert.strictEqual(pickId({ id: 'x1', _id: 'y2' }), 'x1');
+  const f = fakeFetch((url) => url.endsWith('/auth/token') ? res(200, { access_token: 'A', expires_in: 9_999_999_999 }) : res(200, LIVE_SEND_REPLY));
+  const out = await createRingRx({ env: ENV, fetchImpl: f }).sendFax({ pdf: Buffer.from('%PDF-1.4'), toNumber: '4045551234' });
+  assert.strictEqual(out.messageId, 'cb71bd79e477d433e6fc7c86249bfcc4');
+  assert.strictEqual(out.status, 'new');
+});
+
+test('a sent fax is found by listing its folder, since RingRx has no read-by-id route', async () => {
+  const sentRow = { id: 'cb71bd79e477d433e6fc7c86249bfcc4', message_folder: 'sent', message_type: 'fax', status: 'sent', history: [{ event_body: 'fax message downloaded' }] };
+  const f = fakeFetch((url) => {
+    if (url.endsWith('/auth/token')) return res(200, { access_token: 'A', expires_in: 9_999_999_999 });
+    if (/\/voicemails\/[^?]/.test(url)) return res(404, { errors: ['Route not found'] });
+    if (url.includes('message_folder=outbox')) return res(200, []);
+    if (url.includes('message_folder=sent')) return res(200, [{ id: 'other', status: 'sent' }, sentRow]);
+    return res(200, []);
+  });
+  const out = await createRingRx({ env: ENV, fetchImpl: f }).getFax('cb71bd79e477d433e6fc7c86249bfcc4');
+  assert.strictEqual(out.status, 'sent');
+  assert.strictEqual(out.folder, 'sent');
+  assert.ok(f.calls.every(c => !/\/voicemails\/cb71/.test(c.url)), 'never asks the read-by-id route');
+  assert.ok(f.calls.some(c => c.url === 'https://portal.example.test/voicemails?message_folder=outbox'));
+});
+
+test('a fax still in the outbox reads as RingRx wrote it, and a missing one is named', async () => {
+  const f = fakeFetch((url) => url.endsWith('/auth/token') ? res(200, { access_token: 'A', expires_in: 9_999_999_999 })
+    : url.includes('outbox') ? res(200, [{ id: 'q1', status: 'new', retry: 0 }]) : res(200, []));
+  const rr = createRingRx({ env: ENV, fetchImpl: f });
+  assert.strictEqual((await rr.getFax('q1')).status, 'new');
+  await assert.rejects(() => rr.getFax('nope'), e => e.code === 'RINGRX_FAX_NOT_FOUND');
+  await assert.rejects(() => rr.getFax(null), e => e.code === 'RINGRX_NO_MESSAGE_ID');
+  const down = fakeFetch((url) => url.endsWith('/auth/token') ? res(200, { access_token: 'A', expires_in: 9_999_999_999 }) : res(500, { errors: ['x'] }));
+  await assert.rejects(() => createRingRx({ env: ENV, fetchImpl: down }).getFax('q1'), e => e.code === 'RINGRX_STATUS_FAILED');
 });
 
 test('a send the app made carries its RingRx id, and a status check updates only that row', () => {

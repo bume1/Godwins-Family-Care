@@ -9896,6 +9896,7 @@
         </div>
       );
     };
+    const INBOUND_FAX_REFRESH_MS = 60 * 1000;
     const IncomingFaxes = ({ onOpenChart, onChanged }) => {
       const [d, setD] = useState(null);
       const [err, setErr] = useState('');
@@ -9908,6 +9909,14 @@
         api.inboundFaxes().then(r => { setD(r); setErr(''); }).catch(e => setErr(e.message));
       }, []);
       useEffect(() => { load(); api.patients('').then(r => setPatients(r.patients || [])).catch(() => setPatients([])); }, [load]);
+      // A fax that lands while this screen is open must show without a reload:
+      // check again every minute and whenever the window regains focus.
+      useEffect(() => {
+        const t = setInterval(load, INBOUND_FAX_REFRESH_MS);
+        const onFocus = () => load();
+        window.addEventListener('focus', onFocus);
+        return () => { clearInterval(t); window.removeEventListener('focus', onFocus); };
+      }, [load]);
       const done = (m) => { setMode({}); setMsg(m); load(); onChanged && onChanged(); };
       const act = async (key, fn) => {
         setBusy(key); setRowErr({});

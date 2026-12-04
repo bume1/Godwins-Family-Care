@@ -20,11 +20,14 @@
 // number, and the GFC order reference (an order number, which is how a returned
 // result finds its order).
 //
-// WHAT IS NOT DOCUMENTED, AND SO IS READ DEFENSIVELY: the send response's id
-// field and the sent fax's status values. The id is looked for in the shapes an
-// API like this uses; the status is stored as RingRx wrote it, never mapped to a
-// meaning this module cannot observe. A test fax on the live account settles
-// both (open item 4 in the RingRx integration notes).
+// SETTLED BY A LIVE TEST FAX (2026-12-04): the send response carries the new
+// message's id as `_id` (a 32-character hex string) and no `id`. The fax then
+// moves from message_folder `outbox` to `sent` (or another folder), where the
+// list endpoint returns it with that same value as `id`. There is NO route that
+// reads one message by id (`GET /voicemails/{id}` answers 404 "Route not
+// found"), so a sent fax is found by listing its folder and matching the id.
+// The status is still stored as RingRx wrote it, never mapped to a meaning this
+// module cannot observe.
 
 const REFRESH_MARGIN_MS = 30 * 1000;   // ask again 30 s before expiry
 const FALLBACK_LIFETIME_MS = 4 * 60 * 1000;
@@ -50,7 +53,7 @@ const trimSlash = (s) => String(s || '').trim().replace(/\/+$/, '');
 // The id of a message, in whichever shape the response carries it.
 const pickId = (body) => {
   if (!body || typeof body !== 'object') return null;
-  const candidates = [body.id, body.uuid, body.voicemail && body.voicemail.id, body.message && body.message.id,
+  const candidates = [body.id, body._id, body.uuid, body.voicemail && body.voicemail.id, body.message && body.message.id,
     body.data && body.data.id, Array.isArray(body) && body[0] && body[0].id,
     Array.isArray(body.voicemails) && body.voicemails[0] && body.voicemails[0].id];
   const hit = candidates.find(v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() !== '');
@@ -179,15 +182,26 @@ const createRingRx = ({ env = process.env, fetchImpl = (...a) => fetch(...a), no
     return { messageId: pickId(body.json), ...pickStatus(body.json) };
   };
 
-  // Reads one sent fax's record.
+  // Reads one sent fax's record. RingRx has no read-by-id route, so the fax is
+  // found by listing the folders a sent fax moves through and matching its id.
+  // The default list returns the inbox only, which is why the folders are named.
+  const SENT_FOLDERS = ['outbox', 'sent', 'failed'];
   const getFax = async (messageId) => {
     if (!messageId) throw new RingRxError('This send has no RingRx message id to look up.', { code: 'RINGRX_NO_MESSAGE_ID' });
-    const { res, body } = await authed(`/voicemails/${encodeURIComponent(messageId)}`, { method: 'GET' });
-    if (!res.ok) {
-      throw new RingRxError(`RingRx could not return that fax (${res.status}${errorText(body) ? `: ${errorText(body)}` : ''}).`,
-        { code: res.status === 404 ? 'RINGRX_FAX_NOT_FOUND' : 'RINGRX_STATUS_FAILED', status: res.status });
+    const want = String(messageId);
+    for (const folder of SENT_FOLDERS) {
+      const { res, body } = await authed(`/voicemails?message_folder=${encodeURIComponent(folder)}`, { method: 'GET' });
+      if (!res.ok) {
+        throw new RingRxError(`RingRx could not list its ${folder} faxes (${res.status}${errorText(body) ? `: ${errorText(body)}` : ''}).`,
+          { code: 'RINGRX_STATUS_FAILED', status: res.status });
+      }
+      const json = body.json;
+      const rows = Array.isArray(json) ? json : (json && Array.isArray(json.voicemails) ? json.voicemails : []);
+      const hit = rows.find(r => r && (String(r.id) === want || String(r._id) === want));
+      if (hit) return { ...pickStatus(hit), folder: hit.message_folder ? String(hit.message_folder).slice(0, 40) : folder };
     }
-    return pickStatus(body.json);
+    throw new RingRxError('RingRx has no sent fax with that id. It may have been deleted from the RingRx mailbox.',
+      { code: 'RINGRX_FAX_NOT_FOUND', status: 404 });
   };
 
   // Reads one received fax's PDF back from the RingRx mailbox. This is the

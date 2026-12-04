@@ -227,3 +227,13 @@ test('the queue is registered as PHI, and the page draws the tab from the server
   assert.match(PAGE, /inboxTab === 'faxes' && access\.inboundFaxDesk && <IncomingFaxes/);
   assert.match(SERVER, /inboundFaxDesk: isFaxDesk\(req\.user\)/);
 });
+
+test('the fax queue checks again while it is open, so a new fax shows without a reload', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  const start = src.indexOf('const IncomingFaxes = (');
+  const body = src.slice(start, src.indexOf('if (err) return', start));
+  assert.match(body, /setInterval\(load, INBOUND_FAX_REFRESH_MS\)/);
+  assert.match(body, /addEventListener\('focus'/);
+  assert.match(body, /clearInterval\(t\)/);
+  assert.match(src, /const INBOUND_FAX_REFRESH_MS = 60 \* 1000;/);
+});
