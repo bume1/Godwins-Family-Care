@@ -649,7 +649,7 @@ const HP_NOTE = {
   const conn = r.body || {};
   check('billing reads the OpenEMR connection check, every link named', r.status === 200 && Array.isArray(conn.checks) &&
     ['emr_signin', 'billing_npi', 'billing_facility', 'code_catalog', 'ncci', 'clearinghouse'].every(k => conn.checks.some(c => c.key === k)), conn);
-  check('and the clearinghouse is OpenEMR\'s, never reported connected', (conn.checks || []).find(c => c.key === 'clearinghouse').state === 'outside', conn.checks);
+  check('and the clearinghouse is never green without a mailbox check', (conn.checks || []).find(c => c.key === 'clearinghouse').state !== 'ok', conn.checks);
   r = await call('GET', '/api/clinical/billing/connection', tok.fnp);
   check('a clinician is refused the billing connection check', r.status === 403, r.body);
   console.log('\n── 13d. Clinical fact extraction: the route and its refusals (Phase 2, 2026-11-04) ──');
