@@ -18038,7 +18038,7 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
       const reqSettings = await getRequisitionSettings();
       const covered = await faxCover.withCover(built.buffer, {
         toName: dry.send.recipientName, toFax: dry.send.recipientFax,
-        from: { name: consentText.ORG.name, address: consentText.ORG.address, phone: consentText.ORG.phone, fax: reqSettings.returnFax },
+        from: { name: consentText.ORG.name, address: consentText.ORG.address, phone: consentText.ORG.phone, fax: reqSettings.returnFax, web: 'godwinsfamilycarellc.com' },
         // The ordering provider of record (the authorizing provider under a
         // standing order), from the order and their user record.
         provider: await (async () => {

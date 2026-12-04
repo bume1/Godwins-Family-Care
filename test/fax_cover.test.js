@@ -95,3 +95,21 @@ test('the cover is fax-safe: black ink only', async () => {
 test('Eastern time, whatever the server clock', () => {
   assert.strictEqual(faxCover.easternStamp('2026-12-05T02:30:00Z'), 'December 4, 2026 at 9:30 PM ET');
 });
+
+test('the branded letterhead: the practice logo is on the cover, in solid black, with the contact lines beside it', async () => {
+  const fs = require('fs');
+  assert.ok(fs.existsSync(faxCover.LOGO_PATH), 'the fax logo file ships with the app');
+  const bytes = await faxCover.buildCoverPage({ ...INPUT, from: { ...INPUT.from, web: 'godwinsfamilycarellc.com' }, totalPages: 2 });
+  assert.match(bytes.toString('latin1'), /\/Subtype \/Image/, 'the logo is embedded');
+  const { text } = await textOf(bytes, 0);
+  assert.match(text, /godwinsfamilycarellc\.com/);
+  assert.match(text, /Fax 404-555-0100/);
+  // Every opaque pixel of the fax logo is pure black: a fax prints grey as speckle.
+  const { PNG } = (() => { try { return require('pngjs'); } catch { return {}; } })();
+  if (PNG) {
+    const png = PNG.sync.read(fs.readFileSync(faxCover.LOGO_PATH));
+    for (let i = 0; i < png.data.length; i += 4) {
+      if (png.data[i + 3] > 0) assert.ok(png.data[i] === 0 && png.data[i + 1] === 0 && png.data[i + 2] === 0, 'logo pixel is black');
+    }
+  }
+});
