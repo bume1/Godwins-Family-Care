@@ -158,6 +158,9 @@
     // Answered by the server, like every other control here.
     const useCanEditOrderDestination = () => !!useContext(AccessContext).canEditOrderDestination;
     // Lab choices and the lab values catalog, served by /api/clinical/status.
+    // Whether the server can fax through RingRx: the SERVER's answer, so a
+    // button is never offered that the route would refuse as not connected.
+    const useRingRxFax = () => useContext(AccessContext).ringrxFax || { configured: false, reason: null };
     const useLabMeta = () => useContext(AccessContext).labMeta || { options: { performers: [], collections: [], billTo: [], abn: [] }, valueCatalog: [], valueFlags: [] };
     const useCan = (capability) => {
       const ctx = useContext(AccessContext);
@@ -432,6 +435,9 @@
       // reach them any other way, and neither can a curl.
       updateOrderDestination: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/destination`, { method: 'PUT', body: JSON.stringify(body) }),
       markOrderSent: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/sent`, { method: 'POST', body: JSON.stringify(body) }),
+      // The app sends the requisition itself through RingRx, then records it.
+      faxOrder: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/fax`, { method: 'POST', body: JSON.stringify(body || {}) }),
+      faxOrderStatus: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/fax-status`, { method: 'POST', body: '{}' }),
       markReferralScheduled: (orderId, appointmentDate, appointmentTime) => authedFetch(`/api/clinical/orders/${orderId}/scheduled`, { method: 'POST', body: JSON.stringify({ appointmentDate, appointmentTime: appointmentTime || null }) }),
       addOrderNote: (orderId, text) => authedFetch(`/api/clinical/orders/${orderId}/notes`, { method: 'POST', body: JSON.stringify({ text }) }),
       addOrderFile: (orderId, formData) => authedUpload(`/api/clinical/orders/${orderId}/files`, formData),
@@ -2672,6 +2678,8 @@
                 onAccept={() => run('act', () => api.acceptReferral(order.id))}
                 onComplete={(note) => run('act', () => api.completeReferral(order.id, note))}
                 onSent={(body) => run('act', () => api.markOrderSent(order.id, body))}
+                onFax={(body) => run('act', () => api.faxOrder(order.id, body))}
+                onFaxStatus={() => run('act', () => api.faxOrderStatus(order.id))}
                 onScheduled={(date, time) => run('act', () => api.markReferralScheduled(order.id, date, time))}
                 onLabSubmitted={(req) => run('act', () => api.labSubmitted(order.id, req))}
                 onCollected={(body) => run('act', () => api.labCollected(order.id, body))}
@@ -9050,9 +9058,12 @@
     };
 
     const OrderActions = ({ order, channels, channelLabels, defaultChannel, faxChannels, interpretations, onSent, onScheduled, onResult, busy,
-      destinationFields, editableStatuses, onDestination, onCancel, onAccept, onComplete, onLabSubmitted, onCollected, onLabDetails }) => {
+      destinationFields, editableStatuses, onDestination, onCancel, onAccept, onComplete, onLabSubmitted, onCollected, onLabDetails, onFax, onFaxStatus }) => {
       const [mode, setMode] = useState('');
       const labMeta = useLabMeta();
+      const ringrxFax = useRingRxFax();
+      const [faxNote, setFaxNote] = useState('');
+      const [labFax, setLabFax] = useState({ name: '', fax: '' });
       // A Quest lab is placed in Quest Quanum, which prints the requisition, so
       // it has no fax and no requisition of ours (owner, 2026-11-30).
       const isLab = order.orderType === 'lab';
@@ -9109,6 +9120,8 @@
       const [res, setRes] = useState({ interpretation: '', resultDate: todayYmd(), performedBy: isQuest ? 'Quest Diagnostics' : (isLab && lab.labName) || '', summary: '', file: null, values: [] });
       const isFax = (faxChannels || []).includes(send.channel);
       const sends = order.sends || [];
+      // Only the newest send the app made gets a Check Delivery link.
+      const lastAppSend = sends.reduce((at, sd, i) => (sd && sd.ringrx ? i : at), -1);
       // Every hook is above this line, so the early return keeps hook order.
       if (order.orderType === 'referral' && (order.referral || {}).destination === 'internal') {
         return <InternalReferralActions order={order} busy={busy} onAccept={onAccept} onComplete={onComplete} onCancel={onCancel} />;
@@ -9142,6 +9155,10 @@
             {!agencyPending && !isQuest && <a className="chip border bg-white text-primary border-stone-200" href={api.requisitionUrl(order.id)} target="_blank" rel="noopener noreferrer">
               <i className="ti ti-file-text" /> Open Requisition
             </a>}
+            {canAdvance && ringrxFax.configured && onFax && !agencyPending && !isQuest && (faxOk(sendTo().fax) || isLab) && (['ordered', 'sent', 'scheduled'].includes(order.status) || (isLab && order.status === 'collected')) &&
+              <button className="chip border bg-primary text-white border-primary" onClick={() => { if (mode !== 'fax') { setFaxNote(''); setLabFax({ name: (isLab && lab.labName) || ((sends[sends.length - 1] || {}).recipientName) || '', fax: ((sends[sends.length - 1] || {}).recipientFax) || '' }); } setMode(mode === 'fax' ? '' : 'fax'); }}>
+                <i className="ti ti-send" /> {sends.length ? 'Resend by RingRx' : 'Send by RingRx'}
+              </button>}
             {canAdvance && !agencyPending && !isQuest && (['ordered', 'sent', 'scheduled'].includes(order.status) || (isLab && order.status === 'collected')) &&
               <button className="chip border bg-white text-primary border-stone-200" onClick={() => {
                 // Re-read the destination each time it opens: it can have been
@@ -9220,13 +9237,43 @@
             <div key={i} className="text-[11px] text-stone-500 mt-1">
               {i === 0 ? 'Sent' : 'Re-sent'} {fmtTs(sd.sentAt)} · {channelLabels && channelLabels[sd.channel] || sd.channel} → {sd.recipientName}
               {sd.recipientFax ? ` at ${sd.recipientFax.replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3')}` : ''} · by {sd.sentBy && sd.sentBy.name}
+              {sd.ringrx && <span> · sent by the app{sd.ringrx.status ? `, RingRx says "${sd.ringrx.status}"` : ''}{sd.ringrx.checkedAt ? ` (checked ${fmtTs(sd.ringrx.checkedAt)})` : ''}</span>}
+              {sd.ringrx && i === lastAppSend && canAdvance && ringrxFax.configured && onFaxStatus && sd.ringrx.messageId &&
+                <button className="ml-1.5 underline text-primary" disabled={busy} onClick={() => onFaxStatus()}>Check Delivery</button>}
             </div>
           ))}
+
+          {mode === 'fax' && (
+            <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
+              {isLab && !faxOk(sendTo().fax) ? (<>
+                <p className="text-[12px] text-stone-700">The app faxes this lab order's requisition through RingRx, with a cover page, and records the send.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Field label="Lab it goes to"><input className="inp" value={labFax.name} onChange={e => setLabFax({ ...labFax, name: e.target.value })} /></Field>
+                  <Field label="Lab fax number">
+                    <input className="inp" inputMode="tel" value={labFax.fax} onChange={e => setLabFax({ ...labFax, fax: e.target.value })} />
+                    {labFax.fax && !faxOk(labFax.fax) && <p className="text-[11px] text-amber-700 mt-1">Ten digits. A wrong fax number is a wrong disclosure.</p>}
+                  </Field>
+                </div>
+              </>) : (<>
+              <p className="text-[12px] text-stone-700">
+                The app faxes this order's requisition to <b>{sendTo().name || 'the destination'}</b> at <b>{String(sendTo().fax).replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3')}</b> through RingRx, with a cover page, and records the send.
+              </p>
+              <p className="text-[11px] text-stone-600">Wrong place or number? Fix it with {isImaging ? 'Update Imaging Centre' : 'Update Destination'} first; the fax goes where the order says.</p>
+              </>)}
+              <Field label="Note for the order record (optional, not on the fax)"><input className="inp" value={faxNote} onChange={e => setFaxNote(e.target.value)} /></Field>
+              <div className="flex justify-end">
+                <button className="btn !py-1.5" disabled={busy || (isLab && !faxOk(sendTo().fax) && (!labFax.name.trim() || !faxOk(labFax.fax)))}
+                  onClick={() => onFax(isLab && !faxOk(sendTo().fax) ? { note: faxNote, recipientName: labFax.name, recipientFax: labFax.fax } : { note: faxNote }).then(r => { if (r) setMode(''); })}>{busy ? 'Sending…' : 'Send Fax'}</button>
+              </div>
+            </div>
+          )}
 
           {mode === 'send' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
               <p className="text-[11px] text-stone-600">
-                Open the requisition, fax it from RingRx, then record it here. This does not send anything. It records that you did.
+                {ringrxFax.configured
+                  ? 'For a fax sent outside the app (or by phone, portal or by hand). This does not send anything. It records that you did. To have the app fax it, use Send by RingRx.'
+                  : 'Open the requisition, fax it from RingRx, then record it here. This does not send anything. It records that you did.'}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Channel">
@@ -11098,6 +11145,8 @@
                       onAccept={() => run(`o${o.id}`, () => api.acceptReferral(o.id))}
                       onComplete={(note) => run(`o${o.id}`, () => api.completeReferral(o.id, note))}
                       onSent={(body) => run(`o${o.id}`, () => api.markOrderSent(o.id, body))}
+                      onFax={(body) => run(`o${o.id}`, () => api.faxOrder(o.id, body))}
+                      onFaxStatus={() => run(`o${o.id}`, () => api.faxOrderStatus(o.id))}
                       onScheduled={(date, time) => run(`o${o.id}`, () => api.markReferralScheduled(o.id, date, time))}
                       onLabSubmitted={(req) => run(`o${o.id}`, () => api.labSubmitted(o.id, req))}
                       onCollected={(body) => run(`o${o.id}`, () => api.labCollected(o.id, body))}
@@ -11119,7 +11168,7 @@
                     })).then(onOk(() => { setShowOrder(false); setOrderEnrollmentWarning(null); }))} />}
                 {!locked && !canOrderDirect && canOrderStanding && <Hint className="mt-2">You place orders under a signed standing order. Pick the protocol, then the test it permits. A referral needs no protocol.</Hint>}
                 {!locked && !canOrderDirect && !canOrderStanding && canRefer && <Hint className="mt-2">You can refer this patient{canReferExternal ? '' : ' to someone on the team'}. Tests and equipment are ordered by a provider.</Hint>}
-                <Hint className="mt-2">The app generates; a person transmits. Open the requisition, fax it from RingRx, then record the send here — that is what moves an order to sent. Attaching the result is what moves it to resulted. Both still work after the encounter is signed.</Hint>
+                <Hint className="mt-2">The app generates; a person transmits. Send by RingRx faxes the requisition and records it; when RingRx is not connected, open the requisition, fax it from RingRx, then record the send here. A recorded send is what moves an order to sent. Attaching the result is what moves it to resulted. Both still work after the encounter is signed.</Hint>
               </div>
             </div>
           </div>}
@@ -12025,7 +12074,8 @@
         careTeamScoped: !!(emrStatus && emrStatus.access && emrStatus.access.careTeamScoped),
         canEndEmergencyAccess: !!(emrStatus && emrStatus.access && emrStatus.access.canEndEmergencyAccess),
         emergencyAccessHours: (emrStatus && emrStatus.access && emrStatus.access.emergencyAccessHours) || 4,
-        labMeta: (emrStatus && emrStatus.labMeta) || null
+        labMeta: (emrStatus && emrStatus.labMeta) || null,
+        ringrxFax: (emrStatus && emrStatus.ringrxFax) || null
       };
       // A home care client's care plan, on its own page (no chart).
       const standaloneCarePlanId = new URLSearchParams(window.location.search).get('carePlan');

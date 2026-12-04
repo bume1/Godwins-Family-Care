@@ -194,8 +194,11 @@ test('an internal referral is never faxed, scheduled, re-addressed, or filed to 
   const post = route.indexOf('ctx.emr.postOrder(');
   assert.ok(skip !== -1 && post !== -1 && skip < post, 'the internal check comes before the OpenEMR write');
   assert.match(route.slice(skip, post), /\} else if \(!providerId\) \{/, 'and the OpenEMR write sits in its else branch');
-  const req = sliceBetween(SERVER, "app.get('/api/clinical/orders/:orderId/requisition.pdf'", 'catch (error)');
-  assert.match(req, /if \(orderReq\.isInternalReferral\(order\)\)/, 'no requisition for an internal referral');
+  const helper = sliceBetween(SERVER, 'const requisitionRefusal = (order) =>', '};');
+  assert.match(helper, /if \(orderReq\.isInternalReferral\(order\)\)/, 'no requisition for an internal referral');
+  for (const r of ["app.get('/api/clinical/orders/:orderId/requisition.pdf'", "app.post('/api/clinical/orders/:orderId/fax',"]) {
+    assert.match(sliceBetween(SERVER, r, 'catch (error)'), /if \(refused\) return/, `${r} uses the refusal: no requisition or fax for an internal referral`);
+  }
 });
 
 test('only the colleague it went to accepts or completes it, and completing needs a note', () => {

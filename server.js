@@ -113,6 +113,7 @@ const myDay = require('./myDay');                     // the day, the visit stam
 // Session 4.10 — orders that leave the building. The app GENERATES, a person
 // TRANSMITS: there is no fax API here and there never claims to be one.
 const orderReq = require('./orderRequisitions');
+const ringrx = require('./ringrx');                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
 const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
 const referralDirectory = require('./referralDirectory'); // saved outside providers for referrals (2026-10-12)
 const controlled = require('./controlledSubstances'); // the Schedule II guard (4.10 B)
@@ -10946,6 +10947,9 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
   res.json({
     // Lab order choices and the lab values catalog, served once so every order
     // form and result form reads the same lists the server validates against.
+    // Whether the app can fax through RingRx. Only the yes/no and the reason;
+    // never a setting's value.
+    ringrxFax: (() => { const st = ringrx.status(); return { configured: st.configured, reason: st.reason }; })(),
     labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS },
     // 4.3: the API enforces the read/write split; this only tells the UI
     // which controls to render (case managers: read views, mutation UI hidden)
@@ -17782,6 +17786,105 @@ const loadOrderForActor = async (orderId, res, req) => {
   return { rows, idx, order, client };
 };
 
+// Why an order has no requisition to open or fax, or null.
+const requisitionRefusal = (order) => {
+  // A referral inside the team is never faxed, so it has no requisition.
+  if (orderReq.isInternalReferral(order)) {
+    return { error: 'This referral went to someone on the team, so there is no requisition to fax.', code: 'ORDER_INTERNAL_REFERRAL' };
+  }
+  // No agency, no fax number: a requisition with a blank "send to" is a
+  // document nobody can send. Refused by name, pointing at the fix.
+  if (orderReq.isAgencyPending(order)) {
+    return {
+      error: order.orderType === 'imaging'
+        ? 'No imaging centre is chosen yet, so there is no requisition to send. Add the centre and its fax with Add Imaging Centre first.'
+        : 'The receiving agency is not confirmed yet, so there is no requisition to send. Add the agency and fax with Update destination first.',
+      code: 'ORDER_AGENCY_PENDING'
+    };
+  }
+  return null;
+};
+// The requisition, built once for both doors: opening it (GET …/requisition.pdf)
+// and the app faxing it through RingRx. Two builders would be two documents,
+// and the one faxed must be the one the chart holds.
+const renderOrderRequisition = async (req, order, client) => {
+  const [settings, users, billing] = await Promise.all([
+    getRequisitionSettings(), getUsers(), loadRows('encounter_billing')
+  ]);
+  // The ordering clinician OF RECORD — under a standing order that is the
+  // authorizing provider, whose NPI and credential live on THEIR user record.
+  const oc = order.orderingClinician || {};
+  const ocUser = users.find(u => u && u.id === oc.id) || null;
+  const orderingClinician = {
+    name: oc.name || (ocUser && ocUser.name) || null,
+    licenseLevel: oc.licenseLevel || (ocUser && ocUser.licenseLevel) || null,
+    npi: oc.npi || (ocUser && ocUser.npi) || null
+  };
+  // ICD-10 code PLUS DESCRIPTION. A bare code on a requisition makes the
+  // performing lab look it up, and a wrong lookup is a wrong medical necessity
+  // justification. The descriptions are the ones the clinician coded on this
+  // encounter.
+  const record = findBillingRecord(billing, order.encounterUuid);
+  const dxByCode = new Map(((record && record.diagnoses) || []).map(d => [d.code, d.description || '']));
+  const diagnoses = (order.diagnosisCodes || []).map(c => ({ code: c, description: dxByCode.get(c) || '' }));
+  let standingOrder = null;
+  if (order.standingOrder && order.standingOrder.id) {
+    standingOrder = (await loadRows('standing_orders')).find(o => o && o.id === order.standingOrder.id) || order.standingOrder;
+  }
+  // Referral attachments — chart items the clinician chose, appended after the
+  // letter in the order they picked them.
+  const attachments = [];
+  for (const a of ((order.referral && order.referral.attachments) || [])) {
+    if (a.kind !== 'result') continue;
+    try {
+      const results = await loadRows('clinical_results');
+      const r = results.find(x => x && x.id === a.id && x.clientId === client.id);
+      if (r && r.document && r.document.emrDocumentId && client.openEmrPatientId && openemr.isConfigured()) {
+        const read = await openemr.forActor(req.user).getPatientDocument(client.openEmrPatientId, r.document.emrDocumentId);
+        if (read && read.doc && read.doc.buffer) attachments.push(read.doc.buffer);
+      }
+    } catch { /* an attachment that cannot be fetched is skipped, not fatal */ }
+  }
+
+  const generatedAt = new Date().toISOString();
+  // A REQUISITION_NO_NPI refusal propagates to the caller, which names it.
+  const buffer = await pdfGenerator.generateRequisitionPDF({
+    order, client, orderingClinician, requisitionSettings: settings, diagnoses, standingOrder, attachments, generatedAt
+  });
+
+  return { buffer, generatedAt, fileName: orderReq.requisitionFileName(order, client), attachmentCount: attachments.length };
+};
+const fileAndStampRequisition = async (req, { rows, idx, order, client }, built) => {
+  const { buffer, generatedAt, fileName } = built;
+  // THE CHART MUST HOLD EXACTLY WHAT WAS SENT. Regenerating after an edit files
+  // a NEW copy and the old one is kept — a superseded requisition is evidence
+  // of what the supplier was holding at the time.
+  let emrFiled = false;
+  if (client.openEmrPatientId && openemr.isConfigured()) {
+    try {
+      await openemr.forActor(req.user).uploadPatientDocument(
+        client.openEmrPatientId, fileName, buffer, 'application/pdf', orderReq.REQUISITION_CATEGORY);
+      emrFiled = true;
+    } catch (e) {
+      console.error('Requisition chart filing failed:', e.message);
+    }
+  }
+  rows[idx] = {
+    ...order,
+    requisitionGeneratedAt: generatedAt,
+    requisitionGeneratedBy: { id: req.user.id, name: req.user.name },
+    requisitionCount: (order.requisitionCount || 0) + 1,
+    requisitionFiledInChart: emrFiled || !!order.requisitionFiledInChart,
+    updatedAt: generatedAt
+  };
+  await db.set('clinical_orders', rows);
+  await logActivity(req.user.id, req.user.name || req.user.email, 'order_requisition_generated', 'client', client.id, {
+    orderId: order.id, orderType: order.orderType, orderReference: order.orderReference,
+    filedInChart: emrFiled, pageAttachments: built.attachmentCount
+  });
+  return { buffer, fileName, emrFiled, order: rows[idx] };
+};
+
 // ── GET …/orders/:orderId/requisition.pdf — the fax-ready document ────────
 //
 // ON A PHONE THIS MUST OPEN IN THE BROWSER'S PDF VIEWER so the SHARE SHEET is
@@ -17793,64 +17896,11 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
     const found = await loadOrderForActor(req.params.orderId, res, req);
     if (!found) return;
     const { rows, idx, order, client } = found;
-    // A referral inside the team is never faxed, so it has no requisition.
-    if (orderReq.isInternalReferral(order)) {
-      return res.status(409).json({ error: 'This referral went to someone on the team, so there is no requisition to fax.', code: 'ORDER_INTERNAL_REFERRAL' });
-    }
-    // No agency, no fax number: a requisition with a blank "send to" is a
-    // document nobody can send. Refused by name, pointing at the fix.
-    if (orderReq.isAgencyPending(order)) {
-      return res.status(409).json({
-        error: order.orderType === 'imaging'
-          ? 'No imaging centre is chosen yet, so there is no requisition to send. Add the centre and its fax with Add Imaging Centre first.'
-          : 'The receiving agency is not confirmed yet, so there is no requisition to send. Add the agency and fax with Update destination first.',
-        code: 'ORDER_AGENCY_PENDING'
-      });
-    }
-    const [settings, users, billing] = await Promise.all([
-      getRequisitionSettings(), getUsers(), loadRows('encounter_billing')
-    ]);
-    // The ordering clinician OF RECORD — under a standing order that is the
-    // authorizing provider, whose NPI and credential live on THEIR user record.
-    const oc = order.orderingClinician || {};
-    const ocUser = users.find(u => u && u.id === oc.id) || null;
-    const orderingClinician = {
-      name: oc.name || (ocUser && ocUser.name) || null,
-      licenseLevel: oc.licenseLevel || (ocUser && ocUser.licenseLevel) || null,
-      npi: oc.npi || (ocUser && ocUser.npi) || null
-    };
-    // ICD-10 code PLUS DESCRIPTION. A bare code on a requisition makes the
-    // performing lab look it up, and a wrong lookup is a wrong medical necessity
-    // justification. The descriptions are the ones the clinician coded on this
-    // encounter.
-    const record = findBillingRecord(billing, order.encounterUuid);
-    const dxByCode = new Map(((record && record.diagnoses) || []).map(d => [d.code, d.description || '']));
-    const diagnoses = (order.diagnosisCodes || []).map(c => ({ code: c, description: dxByCode.get(c) || '' }));
-    let standingOrder = null;
-    if (order.standingOrder && order.standingOrder.id) {
-      standingOrder = (await loadRows('standing_orders')).find(o => o && o.id === order.standingOrder.id) || order.standingOrder;
-    }
-    // Referral attachments — chart items the clinician chose, appended after the
-    // letter in the order they picked them.
-    const attachments = [];
-    for (const a of ((order.referral && order.referral.attachments) || [])) {
-      if (a.kind !== 'result') continue;
-      try {
-        const results = await loadRows('clinical_results');
-        const r = results.find(x => x && x.id === a.id && x.clientId === client.id);
-        if (r && r.document && r.document.emrDocumentId && client.openEmrPatientId && openemr.isConfigured()) {
-          const read = await openemr.forActor(req.user).getPatientDocument(client.openEmrPatientId, r.document.emrDocumentId);
-          if (read && read.doc && read.doc.buffer) attachments.push(read.doc.buffer);
-        }
-      } catch { /* an attachment that cannot be fetched is skipped, not fatal */ }
-    }
-
-    const generatedAt = new Date().toISOString();
-    let buffer;
+    const refused = requisitionRefusal(order);
+    if (refused) return res.status(409).json(refused);
+    let built;
     try {
-      buffer = await pdfGenerator.generateRequisitionPDF({
-        order, client, orderingClinician, requisitionSettings: settings, diagnoses, standingOrder, attachments, generatedAt
-      });
+      built = await renderOrderRequisition(req, order, client);
     } catch (e) {
       // A REFUSAL, NAMED. A requisition with no signature is a document a lab
       // cannot act on and a supplier cannot bill against; handing one over reads
@@ -17858,34 +17908,7 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
       if (e.code === 'REQUISITION_NO_NPI') return res.status(409).json({ error: e.message, code: e.code });
       throw e;
     }
-
-    // THE CHART MUST HOLD EXACTLY WHAT WAS SENT. Regenerating after an edit files
-    // a NEW copy and the old one is kept — a superseded requisition is evidence
-    // of what the supplier was holding at the time.
-    let emrFiled = false;
-    const fileName = orderReq.requisitionFileName(order, client);
-    if (client.openEmrPatientId && openemr.isConfigured()) {
-      try {
-        await openemr.forActor(req.user).uploadPatientDocument(
-          client.openEmrPatientId, fileName, buffer, 'application/pdf', orderReq.REQUISITION_CATEGORY);
-        emrFiled = true;
-      } catch (e) {
-        console.error('Requisition chart filing failed:', e.message);
-      }
-    }
-    rows[idx] = {
-      ...order,
-      requisitionGeneratedAt: generatedAt,
-      requisitionGeneratedBy: { id: req.user.id, name: req.user.name },
-      requisitionCount: (order.requisitionCount || 0) + 1,
-      requisitionFiledInChart: emrFiled || !!order.requisitionFiledInChart,
-      updatedAt: generatedAt
-    };
-    await db.set('clinical_orders', rows);
-    await logActivity(req.user.id, req.user.name || req.user.email, 'order_requisition_generated', 'client', client.id, {
-      orderId: order.id, orderType: order.orderType, orderReference: order.orderReference,
-      filedInChart: emrFiled, pageAttachments: attachments.length
-    });
+    const { buffer, fileName } = await fileAndStampRequisition(req, { rows, idx, order, client }, built);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', contentDisposition('inline', fileName));
     res.setHeader('X-GFC-Order-Reference', order.orderReference || '');
@@ -17938,6 +17961,128 @@ app.post('/api/clinical/orders/:orderId/sent', authenticateToken, requireClinica
     });
   } catch (error) {
     console.error('Order send error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── POST …/orders/:orderId/fax — the app sends the requisition by RingRx ──
+// The same disclosure record as Mark Faxed, made by the app instead of a
+// person, AFTER RingRx accepts the fax: a send that RingRx refused is not a
+// disclosure and is not recorded. Inert until the RingRx settings are on the
+// server; the page offers it only when /api/clinical/status says so.
+// A Quest lab is placed in Quanum and has no requisition of ours to fax.
+app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinicalDocumenter,
+  requireOrderCoordinator, async (req, res) => {
+  try {
+    const st = ringrx.status();
+    if (!st.configured) return res.status(503).json({ error: st.reason, code: 'RINGRX_NOT_CONFIGURED' });
+    const found = await loadOrderForActor(req.params.orderId, res, req);
+    if (!found) return;
+    const { rows, idx, order, client } = found;
+    if (refuseUnlessCoordinator(req, res, order)) return;
+    if (labOrders.isLab(order) && labOrders.labOf(order).performingLab === 'quest') {
+      return res.status(409).json({ error: 'A Quest lab is placed in Quest Quanum, which prints its own requisition. There is nothing of ours to fax.', code: 'ORDER_QUEST_NO_FAX' });
+    }
+    const refused = requisitionRefusal(order);
+    if (refused) return res.status(409).json(refused);
+    const actor = actorFromReq(req);
+    // THE FAX GOES WHERE THE ORDER SAYS. An order with a destination on it
+    // (referral, imaging, DME) is faxed to that number and no other; a change
+    // is made with Update Destination, which keeps its own history. A lab sent
+    // to a non-Quest lab has no destination fields, so its number is typed here.
+    const b = req.body || {};
+    const destFax = orderReq.defaultRecipientFax(order);
+    const input = destFax
+      ? { note: b.note, channel: 'ringrx' }
+      : { note: b.note, recipientName: b.recipientName, recipientFax: b.recipientFax, channel: 'ringrx' };
+    // Checked BEFORE anything is faxed: the same validator the recorded send
+    // runs, so the fax goes only where a recorded send could say it went.
+    const dry = orderReq.applySend({ order, input, actor });
+    if (dry.error) return res.status(dry.status || 400).json({ error: dry.error, code: dry.code });
+
+    let built;
+    try {
+      built = await renderOrderRequisition(req, order, client);
+    } catch (e) {
+      if (e.code === 'REQUISITION_NO_NPI') return res.status(409).json({ error: e.message, code: e.code });
+      throw e;
+    }
+    let delivery;
+    try {
+      delivery = await ringrx.sendFax({
+        pdf: built.buffer, fileName: built.fileName,
+        toNumber: dry.send.recipientFax, toName: dry.send.recipientName,
+        // The cover page carries no PHI: the order reference is an order
+        // number, and it is how the returned result finds this order.
+        subject: `GFC order ${order.orderReference || ''}`.trim(),
+        companyName: consentText.ORG.name, contactPhone: consentText.ORG.phone
+      });
+    } catch (e) {
+      await logActivity(req.user.id, req.user.name || req.user.email, 'order_fax_failed', 'client', client.id, {
+        orderId: order.id, orderReference: order.orderReference, code: e.code || null, httpStatus: e.status || null
+      });
+      return res.status(e.code === 'RINGRX_NOT_CONFIGURED' ? 503 : 502).json({
+        error: `${e.message} Nothing was recorded as sent.`, code: e.code || 'RINGRX_ERROR'
+      });
+    }
+    // The chart copy and the requisition stamp, then the send row on the order
+    // as it now stands.
+    const stamped = await fileAndStampRequisition(req, { rows, idx, order, client }, built);
+    const sentAt = new Date().toISOString();
+    const applied = orderReq.applySend({ order: stamped.order, input, actor, at: sentAt });
+    if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
+    rows[idx] = orderReq.withRingRxDelivery({ order: applied.order, delivery, at: sentAt });
+    await db.set('clinical_orders', rows);
+    const warnings = [];
+    if (!delivery.messageId) warnings.push('RingRx accepted the fax but did not return a message id, so its delivery cannot be checked from here. Check it in the RingRx portal.');
+    if (applied.order.emrOrderId && client.openEmrPatientId && openemr.isConfigured()) {
+      try {
+        await openemr.forActor(req.user).updateOrderStatus(
+          client.openEmrPatientId, applied.order.encounterUuid, applied.order.emrOrderId, clinicalRepo.orderStatusToEmr('sent'));
+      } catch (e) { warnings.push(`Recorded in the chart but OpenEMR's copy did not follow (${e.message.slice(0, 140)}).`); }
+    }
+    await logActivity(req.user.id, req.user.name || req.user.email, 'order_sent', 'client', client.id, {
+      orderId: order.id, orderType: order.orderType, orderReference: order.orderReference,
+      channel: 'ringrx', sentByApp: true, ringrxMessageId: delivery.messageId || null,
+      recipientName: applied.send.recipientName, recipientFax: applied.send.recipientFax, resend: applied.resend
+    });
+    const sent = rows[idx].sends[rows[idx].sends.length - 1];
+    res.json({
+      message: `${applied.resend ? 'Re-sent' : 'Sent'} by RingRx to ${applied.send.recipientName}. RingRx is delivering it now.`,
+      order: orderForViewer(rows[idx], req.user), send: sent, resend: applied.resend, warnings
+    });
+  } catch (error) {
+    console.error('RingRx fax error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── POST …/orders/:orderId/fax-status — read the newest app fax's status ──
+// A POST because it writes what it read onto the send row.
+app.post('/api/clinical/orders/:orderId/fax-status', authenticateToken, requireClinicalDocumenter,
+  requireOrderCoordinator, async (req, res) => {
+  try {
+    const st = ringrx.status();
+    if (!st.configured) return res.status(503).json({ error: st.reason, code: 'RINGRX_NOT_CONFIGURED' });
+    const found = await loadOrderForActor(req.params.orderId, res, req);
+    if (!found) return;
+    const { rows, idx, order } = found;
+    if (refuseUnlessCoordinator(req, res, order)) return;
+    const index = orderReq.latestRingRxSendIndex(order);
+    if (index < 0) return res.status(404).json({ error: 'This order has no fax the app sent through RingRx.', code: 'RINGRX_NO_APP_SEND' });
+    let reading;
+    try {
+      reading = await ringrx.getFax(order.sends[index].ringrx.messageId);
+    } catch (e) {
+      return res.status(e.code === 'RINGRX_NO_MESSAGE_ID' ? 409 : 502).json({ error: e.message, code: e.code || 'RINGRX_ERROR' });
+    }
+    const applied = orderReq.applyRingRxStatus({ order, index, reading });
+    if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
+    rows[idx] = applied.order;
+    await db.set('clinical_orders', rows);
+    res.json({ order: orderForViewer(rows[idx], req.user), send: applied.send });
+  } catch (error) {
+    console.error('RingRx status error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });
@@ -36046,6 +36191,13 @@ app.listen(PORT, () => {
       `${driveState.rootFolderId ? ` → folder ${driveState.rootFolderId}` : ' (no root folder set)'}`);
     console.log(`         Credential parses; run scripts/verify_drive_access.js to prove Google accepts it.`);
   }
+  // RingRx fax: names what is missing, never a value. Configured means the
+  // settings are present, not that RingRx accepts the key; the first Send by
+  // RingRx proves that.
+  const faxState = ringrx.status();
+  console.log(faxState.configured
+    ? `📠 RingRx fax: settings present; Send by RingRx is offered on orders`
+    : `📠 RingRx fax: NOT CONNECTED — ${faxState.reason} Orders keep the Mark Faxed record.`);
   // And the Google clinical calendar visits are mirrored onto.
   const calState = googleCalendar.calendarStatus();
   console.log(calState.configured

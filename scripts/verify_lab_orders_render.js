@@ -85,7 +85,8 @@ const run = async (viewer, label, scenario, opts = {}) => {
   // Fresh orders for every run: a Quest A1c lab, and one going to another lab.
   const ORDERS = [
     build('o-quest', { orderType: 'lab', tests: ['Hemoglobin A1c'], lab: { performingLab: 'quest', fasting: true, billTo: 'insurance' } }),
-    build('o-other', { orderType: 'lab', tests: ['Heavy metals panel'], lab: { performingLab: 'other', labName: 'Peachtree Reference Lab' } })
+    build('o-other', { orderType: 'lab', tests: ['Heavy metals panel'], lab: { performingLab: 'other', labName: 'Peachtree Reference Lab' } }),
+    ...(opts.ringrx ? [build('o-img', { orderType: 'imaging', tests: ['MRI lumbar spine w/o contrast'], facilityName: 'Northside Imaging', facilityFax: '4045550100' })] : [])
   ];
   const posted = [];
   const srv = http.createServer((req, res) => {
@@ -93,6 +94,14 @@ const run = async (viewer, label, scenario, opts = {}) => {
     if (url === '/' || url === '/clinical') {
       let html = fs.readFileSync(path.join(root, 'public', 'clinical.html'), 'utf8');
       for (const [file, , re] of CDN_FILES) html = html.replace(re, `/cdn/${file}`);
+      // The local Tailwind copy is v4, which ignores tailwind.config; the live
+      // page loads v3, which honours it. Restate the page's palette as a v4
+      // theme so the screenshots show the colours the clinician actually sees.
+      html = html.replace('</head>', `<style type="text/tailwindcss">@theme {
+        --color-primary: #033D50; --color-primary-50: #e8f0f4; --color-primary-100: #c5d9e3; --color-primary-500: #033D50; --color-primary-600: #02334a; --color-primary-700: #022A38;
+        --color-accent: #C9A44A; --color-cream: #FAF7F2; --color-creamdeep: #efe9db;
+        --color-stone-50: #FCFAF6; --color-stone-100: #F1ECE2; --color-stone-200: #E8E0D2; --color-stone-300: #D9CFBE; --color-stone-400: #8E9BA1;
+        --color-stone-500: #5b6b73; --color-stone-600: #4a5a62; --color-stone-700: #34444c; --color-stone-800: #1a2a32; --color-stone-900: #11202a; }</style></head>`);
       res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return;
     }
     if (url.startsWith('/cdn/')) { res.writeHead(200, { 'Content-Type': 'application/javascript' }); res.end(fs.readFileSync(path.join(CDN, path.basename(url)))); return; }
@@ -125,6 +134,24 @@ const run = async (viewer, label, scenario, opts = {}) => {
       posted.push({ path: p, method: req.method(), body });
       // The lab steps are applied by the real module, as the server applies them.
       const m = p.match(/^\/api\/clinical\/orders\/([^/]+)\/(lab-submitted|collected|lab-details)$/);
+      // RingRx: the send is applied by the real module, as the server applies it after RingRx accepts.
+      const fx = p.match(/^\/api\/clinical\/orders\/([^/]+)\/(fax|fax-status)$/);
+      if (fx) {
+        const idx = ORDERS.findIndex(o => o.id === fx[1]);
+        const order = ORDERS[idx];
+        if (fx[2] === 'fax-status') {
+          const checked = orderReq.applyRingRxStatus({ order, index: orderReq.latestRingRxSendIndex(order), reading: { status: 'delivered', history: ['sent 1 of 1 pages'] }, at: new Date().toISOString() });
+          ORDERS[idx] = checked.order;
+          return json({ order: forViewer(checked.order, viewer), send: checked.send });
+        }
+        const destFax = order.facilityFax || (order.referral && order.referral.receivingFax) || (order.dme && order.dme.supplierFax);
+        const input = destFax ? { note: body.note, channel: 'ringrx' } : { note: body.note, recipientName: body.recipientName, recipientFax: body.recipientFax, channel: 'ringrx' };
+        const applied = orderReq.applySend({ order, input, actor: viewer });
+        if (applied.error) return json({ error: applied.error, code: applied.code }, applied.status || 400);
+        const withD = orderReq.withRingRxDelivery({ order: applied.order, delivery: { messageId: '5001', status: 'queued' }, at: new Date().toISOString() });
+        ORDERS[idx] = withD;
+        return json({ message: 'Faxed by RingRx.', order: forViewer(withD, viewer), send: withD.sends[withD.sends.length - 1], warnings: [] });
+      }
       if (m) {
         const idx = ORDERS.findIndex(o => o.id === m[1]);
         const order = ORDERS[idx];
@@ -138,6 +165,7 @@ const run = async (viewer, label, scenario, opts = {}) => {
       return json({ message: 'Report filed.', warnings: [] });
     }
     if (p === '/api/clinical/status') return json({ configured: true, connected: true, emr: { connected: true },
+      ringrxFax: opts.ringrx ? { configured: true, reason: null } : { configured: false, reason: 'RingRx fax is not connected.' },
       labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS },
       access: { canWrite: roles.canClinicalWrite(viewer), canDocument: roles.canDocumentClinically(viewer), isCoordinator: roles.isCoordinator(viewer),
         clinicalRole: roles.resolveClinicalRole(viewer), capabilities: roles.capabilitiesFor(viewer), credentialCeiling: roles.ceilingFor(viewer),
@@ -319,7 +347,53 @@ const noSideScroll = (page) => page.evaluate(() => document.documentElement.scro
     await openOrder(page, 'Heavy metals panel');
     ok('E1 another lab offers Open Requisition and Mark Faxed, not a Quest number',
       await page.locator('a:has-text("Open Requisition")').count() === 1 && await chip(page, 'Mark Faxed').count() === 1 && await chip(page, 'Enter Quest Requisition #').count() === 0);
+    ok('E2 with RingRx not connected there is no Send by RingRx', await chip(page, 'Send by RingRx').count() === 0);
   });
+
+  await run(COORD, 'R. RingRx sends an order from the app', async (page, posted, ORDERS) => {
+    await openOrder(page, 'MRI lumbar spine');
+    ok('R1 an imaging order offers Send by RingRx beside Mark Faxed', await chip(page, 'Send by RingRx').count() === 1 && await chip(page, 'Mark Faxed').count() === 1);
+    await chip(page, 'Send by RingRx').first().click();
+    await page.waitForTimeout(200);
+    const b = await body(page);
+    ok('R2 the form names the centre and its number, with no number box to type into', /Northside Imaging/.test(b) && /404/.test(b) && await page.locator('input[inputmode="tel"]').count() === 0, b.slice(0, 1500));
+    await shot(page, '14-ringrx-form');
+    await page.locator('label:has-text("Note for the order record") input').first().fill('Called ahead');
+    await chip(page, 'Send Fax').first().click();
+    await page.waitForTimeout(400);
+    const sent = posted.find(x => x.path.endsWith('/o-img/fax'));
+    ok('R3 Send Fax posts to the fax route and no fax number', !!sent && !('recipientFax' in sent.body), JSON.stringify(sent && sent.body));
+    const o = ORDERS.find(x => x.id === 'o-img');
+    ok('R4 the order is sent with a RingRx send row', o.status === 'sent' && o.sends.length === 1 && o.sends[0].ringrx.messageId === '5001');
+    ok('R5 the send row says the app sent it and offers Check Delivery', /RingRx/.test(await body(page)) && await page.locator('button:has-text("Check Delivery")').count() === 1);
+    await shot(page, '15-ringrx-sent');
+    await page.locator('button:has-text("Check Delivery")').first().click();
+    await page.waitForTimeout(400);
+    ok('R6 Check Delivery shows RingRx\'s word', /delivered/i.test(await body(page)));
+    ok('R7 the button now reads Resend by RingRx', await chip(page, 'Resend by RingRx').count() === 1);
+    await shot(page, '16-ringrx-delivered');
+  }, { ringrx: true });
+
+  await run(COORD, 'S. RingRx for another lab asks for the number', async (page, posted, ORDERS) => {
+    await openOrder(page, 'Heavy metals panel');
+    await chip(page, 'Send by RingRx').first().click();
+    await page.waitForTimeout(200);
+    ok('S2 the form for another lab asks for the lab and its fax number', await page.locator('input[inputmode="tel"]').count() === 1 && /lab fax number/i.test(await body(page)), (await body(page)).slice(0, 1200));
+    ok('S3 Send Fax waits for a ten-digit number', await chip(page, 'Send Fax').first().isDisabled());
+    await shot(page, '17-ringrx-other-lab');
+    await page.locator('input[inputmode="tel"]').first().fill('(678) 555-0199');
+    await chip(page, 'Send Fax').first().click();
+    await page.waitForTimeout(400);
+    const sent = posted.find(x => x.path.endsWith('/o-other/fax'));
+    ok('S4 the typed lab and number go with the send', !!sent && sent.body.recipientName === 'Peachtree Reference Lab' && /678/.test(sent.body.recipientFax), JSON.stringify(sent && sent.body));
+    const o = ORDERS.find(x => x.id === 'o-other');
+    ok('S5 the lab order is recorded sent to that number', o.status === 'sent' && o.sends[0].recipientFax === '6785550199', JSON.stringify(o.sends));
+  }, { ringrx: true });
+
+  await run(COORD, 'T. RingRx is never offered for a Quest lab', async (page) => {
+    await openOrder(page, 'Hemoglobin A1c');
+    ok('T1 a Quest lab never offers Send by RingRx, even when RingRx is connected', await chip(page, 'Send by RingRx').count() === 0 && await chip(page, 'Enter Quest Requisition #').count() === 1);
+  }, { ringrx: true });
 
   await run(PROVIDER, 'F. a provider places a lab order', async (page) => {
     await page.locator('.tabbtn:text-is("Orders")').first().click();

@@ -473,10 +473,17 @@ test('AGENCY PENDING (route): the case manager fills in a pending order and the 
 });
 
 test('AGENCY PENDING (wiring): requisition refused while pending, waiting list served, page shows it', () => {
-  const start = SERVER.indexOf("app.get('/api/clinical/orders/:orderId/requisition.pdf'");
-  const reqRoute = SERVER.slice(start, start + 1500);
-  assert.match(reqRoute, /orderReq\.isAgencyPending\(order\)/);
-  assert.match(reqRoute, /ORDER_AGENCY_PENDING/);
+  // The refusal lives in one helper that both the requisition route and the
+  // RingRx send route call, so a pending order can neither print nor be faxed.
+  const h = SERVER.indexOf('const requisitionRefusal = (order) =>');
+  const helper = SERVER.slice(h, h + 1200);
+  assert.match(helper, /orderReq\.isAgencyPending\(order\)/);
+  assert.match(helper, /ORDER_AGENCY_PENDING/);
+  for (const r of ["app.get('/api/clinical/orders/:orderId/requisition.pdf'", "app.post('/api/clinical/orders/:orderId/fax',"]) {
+    const start = SERVER.indexOf(r);
+    assert.ok(start > 0, r);
+    assert.match(SERVER.slice(start, start + 2500), /const refused = requisitionRefusal\(order\);\s*\n\s*if \(refused\) return/, `${r} refuses a pending order`);
+  }
   const od = SERVER.indexOf("app.get('/api/clinical/orders/overdue'");
   assert.match(SERVER.slice(od, od + 2500), /agencyPending: waiting/);
   assert.match(PAGE, /Agency not confirmed yet/);
