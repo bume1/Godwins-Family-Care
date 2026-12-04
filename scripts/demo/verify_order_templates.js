@@ -126,7 +126,7 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   await tplSel.selectOption(hhId); await pg.waitForTimeout(1200);
   expect(await seen('Filled from "Home health referral"'), 'the form says it was filled from the template');
   const ta = panel.locator('textarea').first();
-  expect(/Homebound status/.test(await ta.inputValue().catch(() => '')) || /Homebound status/.test(await panel.innerText()), 'clinical summary scaffold is in the form');
+  expect(/homebound due to/.test(await ta.inputValue().catch(() => '')) || /homebound due to/.test(await panel.innerText()), 'clinical summary scaffold is in the form');
   await shot('T3_form_from_template', panel);
 
   // E. Save the draft and read it back: the stored payload carries the
@@ -145,8 +145,8 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   if (d) {
     const p = d.payload || {};
     expect(p.templateId === hhId, 'the stored draft keeps the template id');
-    expect(p.orderType === 'referral' && p.specialty === 'Home health' && p.agencyPending === true, 'the stored draft is a home health referral with the agency pending');
-    expect(/Homebound status/.test(p.clinicalSummary || ''), 'the stored draft carries the clinical summary scaffold');
+    expect(p.orderType === 'referral' && p.specialty === 'Home Health' && p.agencyPending === true, 'the stored draft is a home health referral with the agency pending');
+    expect(/homebound due to/.test(p.clinicalSummary || ''), 'the stored draft carries the clinical summary scaffold');
     expect(d.signer && String(d.signer.id) === String(jordan.id) && d.preparedBy && d.preparedBy.name === 'Riley Brooks', 'signer is Jordan, prepared by Riley');
   }
   expect(await seen('waits for Jordan Ellis to sign'), 'the coordinator is told who signs it');

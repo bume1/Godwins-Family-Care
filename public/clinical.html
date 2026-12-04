@@ -502,6 +502,7 @@
       createOrderTemplate: (body) => authedFetch('/api/clinical/order-templates', { method: 'POST', body: JSON.stringify(body) }),
       updateOrderTemplate: (id, body) => authedFetch(`/api/clinical/order-templates/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       retireOrderTemplate: (id) => authedFetch(`/api/clinical/order-templates/${id}/retire`, { method: 'POST' }),
+      orderAsTemplate: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/as-template`),
       addReferralProvider: (body) => authedFetch('/api/clinical/referral-providers', { method: 'POST', body: JSON.stringify(body) }),
       updateReferralProvider: (id, body) => authedFetch(`/api/clinical/referral-providers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       acceptReferral: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/accept`, { method: 'POST', body: '{}' }),
@@ -2696,6 +2697,18 @@
       const [note, setNote] = useState('');
       const [fileLabel, setFileLabel] = useState('');
       const fileRef = useRef(null);
+      // Save as Template (owner, 2026-12-04): reuse this order's wording for
+      // the next patient. The server reads the order through the template
+      // allow-list; the person edits out anything about this patient first.
+      const [asTemplate, setAsTemplate] = useState(null);
+      const canSaveAsTemplate = canAnnotate && ['referral', 'lab', 'imaging'].includes(order.orderType)
+        && !(order.orderType === 'referral' && (order.referral || {}).destination === 'internal');
+      const startTemplate = async () => {
+        setBusy('tpl'); setErr(''); setMsg('');
+        try { const r = await api.orderAsTemplate(order.id); setAsTemplate(r); }
+        catch (e) { setErr(e.message || 'That did not open.'); }
+        finally { setBusy(''); }
+      };
       const run = async (key, fn, ok) => {
         setBusy(key); setErr(''); setMsg('');
         try { const r = await fn(); if (r && r.message) setMsg(r.message); if (ok) ok(); onChanged(); return r; }
@@ -2742,7 +2755,7 @@
             {dx.length > 0 && <div className="text-[12px] text-stone-600 mt-1">Diagnoses: {dx.join(', ')}</div>}
             {facts.length > 0 && (
               <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[12.5px]">
-                {facts.map(([k, v]) => <div key={k}><dt className="inline text-stone-500">{k}: </dt><dd className="inline">{v}</dd></div>)}
+                {facts.map(([k, v]) => <div key={k}><dt className="inline text-stone-500">{k}: </dt><dd className="inline whitespace-pre-line">{v}</dd></div>)}
               </dl>
             )}
             <div className="mt-2">
@@ -2763,6 +2776,21 @@
                 onLabDetails={(body) => run('act', () => api.labDetails(order.id, body))}
                 onResult={(r) => run('act', () => api.attachResult(order.id, resultFormData(r)))} />
             </div>
+            {canSaveAsTemplate && !asTemplate && (
+              <div className="mt-2">
+                <button type="button" className="chip border bg-white text-primary border-stone-200" disabled={busy === 'tpl'} onClick={startTemplate}>
+                  <i className="ti ti-template" /> {busy === 'tpl' ? 'Opening…' : 'Save as Template'}
+                </button>
+              </div>
+            )}
+            {asTemplate && (
+              <div className="mt-3">
+                <OrderTemplateEditor key={`from-${order.id}`} initial={asTemplate.template} fromOrderId={order.id}
+                  patientDetails={asTemplate.patientDetails}
+                  onClose={() => setAsTemplate(null)}
+                  onSaved={(t) => { setAsTemplate(null); setMsg(`Saved as the template "${t.name}". It is in the template picker on every new order.`); }} />
+              </div>
+            )}
           </div>
 
           {order.orderType !== 'referral' || (order.referral || {}).destination !== 'internal' ? (
@@ -12161,7 +12189,7 @@
     // saved templates. A template is retired, never deleted, because an order
     // placed from one keeps its id.
     const TEMPLATE_TYPE_LABEL = { referral: 'Referral', lab: 'Lab', imaging: 'Imaging' };
-    const OrderTemplateEditor = ({ initial, onSaved, onClose }) => {
+    const OrderTemplateEditor = ({ initial, onSaved, onClose, fromOrderId, patientDetails }) => {
       const editing = !!(initial && initial.id);
       const [t, setT] = useState(() => ({
         name: (initial && initial.name) || '', orderType: (initial && initial.orderType) || 'referral',
@@ -12177,7 +12205,7 @@
       const save = async () => {
         setBusy(true); setErr('');
         try {
-          const body = { name: t.name, priority: t.priority, description: t.description, fields: t.fields, ...(editing ? {} : { orderType: t.orderType }) };
+          const body = { name: t.name, priority: t.priority, description: t.description, fields: t.fields, ...(editing ? {} : { orderType: t.orderType }), ...(fromOrderId ? { fromOrderId } : {}) };
           const r = editing ? await api.updateOrderTemplate(initial.id, body) : await api.createOrderTemplate(body);
           onSaved(r.template);
         } catch (e) { setErr(e.message || 'That did not save.'); }
@@ -12188,10 +12216,16 @@
       return (
         <div className="grid gap-2 p-3 rounded border border-stone-200 bg-stone-50">
           <p className="text-[11.5px] text-stone-600">A template holds no patient. Whoever uses it adds the patient, links the diagnoses and checks every field before the order is recorded or signed.</p>
+          {fromOrderId && (
+            <div className="rounded border border-amber-300 bg-amber-50 p-2.5 text-[12px] text-amber-900">
+              Copied from this order without the patient, diagnoses, dates or signature. The words were written for this patient, so take out anything about them (name, age, history, dates) and keep the wording you want on every order.
+              {(patientDetails || []).length > 0 && <div className="font-semibold mt-1">When this opened, the text had this patient's {patientDetails.join(', ')}. It cannot be saved until that is removed.</div>}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Field label="Template name"><input className="inp" value={t.name} onChange={e => setT({ ...t, name: e.target.value })} placeholder="e.g. Home health referral" /></Field>
             <Field label="Order type">
-              <select className="inp" value={t.orderType} disabled={editing} onChange={e => setT({ ...t, orderType: e.target.value, fields: {} })}>
+              <select className="inp" value={t.orderType} disabled={editing || !!fromOrderId} onChange={e => setT({ ...t, orderType: e.target.value, fields: {} })}>
                 {Object.keys(TEMPLATE_TYPE_LABEL).map(k => <option key={k} value={k}>{TEMPLATE_TYPE_LABEL[k]}</option>)}
               </select>
             </Field>
