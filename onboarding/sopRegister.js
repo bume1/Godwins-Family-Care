@@ -129,7 +129,9 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
   doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1wWp0KGUMQDkJPQ2LS-ejqfbzFMgSK8OE', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
-  doc({ key: 'SOP_RCM_01', fileId: '1bH_R_yQG-jcRVzvdAt_WKn_AClwDYRWQ', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
+  doc({ key: 'SOP_ACC_02', fileId: '1BVuQ3dpyHd6I5kU4pt7i537koIwt4llU', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-ACC-02', 'OpenEMR accounts')] }),
+  doc({ key: 'SOP_RCM_01', fileId: '17NqRi7abPjrpba5UmIe5NOapzASQhD5R', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
     P('SOP-RCM-01', 'Claims and revenue cycle')] })
 ]);
 
