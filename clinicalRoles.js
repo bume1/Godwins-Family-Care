@@ -282,10 +282,13 @@ const BEHAVIORAL_HEALTH_SERVICE_CODES = Object.freeze([
   '90832', '90834', '90837',                      // psychotherapy, 30 / 45 / 60 min
   '90833', '90836', '90838',                      // psychotherapy add-on
   '90839', '90840',                               // psychotherapy for crisis
-  '90846', '90847', '90849', '90853',             // family / group psychotherapy
+  '90846', '90847', '90853',                      // family / group psychotherapy
   '96127',                                        // brief emotional/behavioural assessment
-  '96156', '96158', '96159', '96164', '96165', '96167', '96168', // health behaviour assessment/intervention
-  'H0031', 'H0032', 'H0034', 'H0038'              // HCPCS behavioural health
+  '96156', '96158', '96159', '96164', '96165', '96167', '96168' // health behaviour assessment/intervention
+  // 90849 (multiple-family group) and the HCPCS H0031/H0032/H0034/H0038 were
+  // dropped 2026-12-04: 90849 is inactive in OpenEMR and the H codes are not in
+  // its catalog (Medicare does not pay them). OpenEMR is the source of truth;
+  // re-add a code here only after it is active there.
 ]);
 // Codes GFC never offers, whatever OpenEMR's catalog holds (owner, 2026-10-28):
 // partial hospitalization and CORF services, out of scope for this practice.
