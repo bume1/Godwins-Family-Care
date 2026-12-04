@@ -60,6 +60,11 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     route.fulfill({ status: 200, body: fs.readFileSync(f), contentType: TYPES[path.extname(f)] || 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } });
   });
   await ctx.addInitScript(() => { window.tailwind = window.tailwind || { config: {} }; });
+  // The local Tailwind is the v4 browser build, which ignores the page's v3
+  // tailwind.config, so the brand colours are added here to match the live app.
+  await ctx.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const st = document.createElement('style'); st.textContent =
+    '.bg-primary{background-color:#033D50!important}.text-primary{color:#033D50}.border-primary{border-color:#033D50}.bg-primary-50{background-color:#e8f0f4}.text-accent{color:#C9A44A}.bg-cream{background-color:#FAF7F2}';
+    document.head.appendChild(st); }); });
   let pg;
   const hide = () => pg.evaluate(() => { for (const b of document.querySelectorAll('b')) if (/^OpenEMR is not configured/.test(b.textContent)) { const w = b.closest('div.bg-amber-50'); if (w) w.style.display = 'none'; } });
   const shot = async (name, loc) => { await pg.waitForTimeout(700); await hide(); if (loc) await loc.scrollIntoViewIfNeeded().catch(() => {}); await (loc || pg).screenshot({ path: path.join(OUT, `${name}.png`) }); console.log('SHOT', name); };
@@ -68,7 +73,15 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   const signIn = async (email) => {
     pg = await ctx.newPage();
     pg.on('pageerror', e => { problems.push('PAGEERR ' + e.message); console.log('PAGEERR', e.message); });
-    await pg.goto(BASE + '/login'); await pg.fill('input[autocomplete=username]', email); await pg.fill('input[type=password]', 'DemoPass!2026'); await pg.click('button[type=submit]'); await pg.waitForTimeout(2500);
+    await ctx.clearCookies();
+    for (let i = 0; i < 6; i++) {
+      await pg.goto(BASE + '/login').catch(() => {});
+      await pg.waitForTimeout(600);
+      await pg.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }).catch(() => {});
+      await pg.goto(BASE + '/login').catch(() => {});
+      if (await pg.locator('input[autocomplete=username]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) break;
+    }
+    await pg.fill('input[autocomplete=username]', email); await pg.fill('input[type=password]', 'DemoPass!2026'); await pg.click('button[type=submit]'); await pg.waitForTimeout(2500);
   };
   const draw = async (canvas) => {
     const b = await canvas.boundingBox();
@@ -139,7 +152,20 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   await sel2.selectOption({ index: 2 }).catch(() => {});
   const vf = pg.locator('input[placeholder="e.g. 2 visits / week"]');
   if (await vf.count()) await vf.fill('1 visit / month');
-  await draw(pg.locator('canvas').first());
+  // Medication management: who manages the medicines day to day.
+  const medSel = pg.locator('xpath=//input[@placeholder="Pharmacy"]/preceding-sibling::select[1]').first();
+  if (await medSel.count()) await medSel.selectOption({ index: 1 });
+  await pg.locator('input[placeholder="Pharmacy"]').first().fill('Test Pharmacy, Marietta').catch(() => {});
+  // An outside provider.
+  if (!(await pg.locator('input[placeholder="Organization"]').count())) await pg.locator('button:has-text("Add Provider")').click();
+  await pg.locator('input[placeholder="Name"]').first().fill('Dr. Sample Cardiology');
+  await pg.locator('input[placeholder="Role"]').first().fill('Cardiologist');
+  await pg.locator('input[placeholder="Organization"]').first().fill('Test Heart Clinic');
+  const reqNow = await pg.locator('text=/To save, this clinical plan needs/').first().textContent().catch(() => '');
+  console.log('REQS AFTER FILL', reqNow);
+  await shot('CPA10b_outside_team', pg.locator('div.card div', { has: pg.locator('button:has-text("Add Provider")') }).last());
+  const pad = pg.locator('canvas').last(); await pad.scrollIntoViewIfNeeded();
+  await draw(pad);
   await pg.locator('button:has-text("Sign & Save")').click(); await pg.waitForTimeout(3500);
   const errText = await pg.locator('p.text-red-600').first().textContent().catch(() => null);
   if (errText) console.log('SAVE ERROR', errText);
