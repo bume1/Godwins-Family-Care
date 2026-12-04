@@ -153,7 +153,7 @@ const createRingRx = ({ env = process.env, fetchImpl = (...a) => fetch(...a), no
   };
 
   // Sends one fax. Returns { messageId, response } or throws a RingRxError.
-  const sendFax = async ({ pdf, fileName, toNumber, toName, subject, companyName, contactPhone }) => {
+  const sendFax = async ({ pdf, fileName, toNumber, toName, subject, companyName, contactPhone, ringrxCover = true }) => {
     const digits = String(toNumber || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
     if (!/^\d{10}$/.test(digits)) throw new RingRxError('A valid 10-digit fax number is required.', { code: 'RINGRX_BAD_NUMBER' });
     if (!pdf || !pdf.length) throw new RingRxError('There is no document to fax.', { code: 'RINGRX_NO_DOCUMENT' });
@@ -161,10 +161,16 @@ const createRingRx = ({ env = process.env, fetchImpl = (...a) => fetch(...a), no
     form.append('faxfiles[]', new Blob([pdf], { type: 'application/pdf' }), fileName || 'requisition.pdf');
     form.append('called_number', `1${digits}`);
     if (toName) form.append('called_name', String(toName).slice(0, 80));
-    if (subject) form.append('subject', String(subject).slice(0, 80));
-    if (companyName) form.append('company_name', String(companyName).slice(0, 80));
-    if (contactPhone) form.append('contact_phone_number', String(contactPhone).replace(/\D/g, '').slice(0, 15));
-    form.append('cover', 'true');
+    // The app normally draws its own cover (faxCover.js) and puts it in front
+    // of the document, so RingRx is asked for none: two covers is noise, and
+    // only ours carries the confidentiality notice. The RingRx cover fields
+    // are sent only when a caller asks RingRx to draw one.
+    if (ringrxCover) {
+      if (subject) form.append('subject', String(subject).slice(0, 80));
+      if (companyName) form.append('company_name', String(companyName).slice(0, 80));
+      if (contactPhone) form.append('contact_phone_number', String(contactPhone).replace(/\D/g, '').slice(0, 15));
+      form.append('cover', 'true');
+    }
     const { res, body } = await authed('/voicemails/fax', { method: 'POST', body: form });
     if (!res.ok) {
       throw new RingRxError(`RingRx did not accept the fax (${res.status}${errorText(body) ? `: ${errorText(body)}` : ''}).`,

@@ -88,8 +88,23 @@ const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${na
   ok('A send answers 200', a.status === 200, a.body);
   ok('A RingRx got one fax with the PDF attached', fake.faxes.length === 1 && fake.faxes[0].hasPdf && /multipart\/form-data/.test(fake.faxes[0].contentType));
   ok('A the fax went to the ORDER\'s number, not one in the body', fake.faxes[0] && fake.faxes[0].called === '14045550100', fake.faxes[0] && fake.faxes[0].called);
-  ok('A cover page on, recipient named, our company named', fake.faxes[0] && fake.faxes[0].cover === 'true' && fake.faxes[0].calledName === 'Northside Imaging' && /Godwins/.test(fake.faxes[0].company || ''));
-  ok('A the cover subject is the order reference, no patient name', fake.faxes[0] && /GFC order GFC-ORD-/.test(fake.faxes[0].subject) && !/PatientOne/.test(fake.faxes[0].subject));
+  ok('A RingRx asked for NO cover of its own (ours is in the PDF), recipient named', fake.faxes[0] && fake.faxes[0].cover === null && fake.faxes[0].subject === null && fake.faxes[0].calledName === 'Northside Imaging');
+  // The faxed PDF read back: page 1 is the GFC cover, the requisition follows.
+  const faxed = await (async () => {
+    const raw = fake.faxes[0] ? fake.faxes[0].raw : '';
+    const start = raw.indexOf('%PDF-'); const end = raw.lastIndexOf('%%EOF');
+    if (start < 0 || end < 0) return null;
+    const lib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const doc = await lib.getDocument({ data: new Uint8Array(Buffer.from(raw.slice(start, end + 5), 'latin1')), disableFontFace: true, isEvalSupported: false, verbosity: 0 }).promise;
+    const pageText = async (n) => (await (await doc.getPage(n)).getTextContent()).items.map(i => i.str).join(' ').replace(/\s+/g, ' ');
+    const out = { pages: doc.numPages, cover: await pageText(1), second: doc.numPages > 1 ? await pageText(2) : '' };
+    await doc.destroy();
+    return out;
+  })();
+  ok('A page 1 is the GFC cover: recipient, GFC, provider, order number, confidentiality notice', faxed && /FAX/.test(faxed.cover) && /Northside Imaging/.test(faxed.cover)
+    && /Godwins Family Care/.test(faxed.cover) && /Provider/.test(faxed.cover) && /GFC order GFC-ORD-/.test(faxed.cover) && /CONFIDENTIALITY NOTICE/.test(faxed.cover), faxed && faxed.cover);
+  ok('A the cover names no patient', faxed && !/PatientOne/.test(faxed.cover), faxed && faxed.cover);
+  ok('A page count on the cover includes the cover, and the requisition follows', faxed && faxed.cover.includes(`${faxed.pages} including this cover`) && faxed.pages >= 2 && faxed.second.length > 0, faxed && faxed.pages);
   const imgRow = order('o-img');
   const sd = imgRow.sends && imgRow.sends[0];
   ok('A stored: status sent, one send by ringrx', imgRow.status === 'sent' && imgRow.sends.length === 1 && sd.channel === 'ringrx');

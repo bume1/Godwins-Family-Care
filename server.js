@@ -114,6 +114,7 @@ const myDay = require('./myDay');                     // the day, the visit stam
 // TRANSMITS: there is no fax API here and there never claims to be one.
 const orderReq = require('./orderRequisitions');
 const ringrx = require('./ringrx');
+const faxCover = require('./faxCover');
 const inboundFax = require('./inboundFax');          // RingRx inbound faxes: the holding queue before a person files each one                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
 const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
 const referralDirectory = require('./referralDirectory'); // saved outside providers for referrals (2026-10-12)
@@ -18007,13 +18008,30 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
     }
     let delivery;
     try {
-      delivery = await ringrx.sendFax({
-        pdf: built.buffer, fileName: built.fileName,
-        toNumber: dry.send.recipientFax, toName: dry.send.recipientName,
-        // The cover page carries no PHI: the order reference is an order
-        // number, and it is how the returned result finds this order.
+      // The GFC cover page goes in front of the FAXED copy only (the chart
+      // keeps the requisition without it). It carries no PHI: the order
+      // reference is an order number, and it is how the returned result finds
+      // this order. Its return fax is the same settings value the requisition
+      // prints, never a literal.
+      const reqSettings = await getRequisitionSettings();
+      const covered = await faxCover.withCover(built.buffer, {
+        toName: dry.send.recipientName, toFax: dry.send.recipientFax,
+        from: { name: consentText.ORG.name, address: consentText.ORG.address, phone: consentText.ORG.phone, fax: reqSettings.returnFax },
+        // The ordering provider of record (the authorizing provider under a
+        // standing order), from the order and their user record.
+        provider: await (async () => {
+          const oc = order.orderingClinician || {};
+          const u = (await getUsers()).find(x => x && x.id === oc.id) || {};
+          return { name: oc.name || u.name || null, credential: u.prescriberCredential || oc.licenseLevel || u.licenseLevel || null, npi: oc.npi || u.npi || null };
+        })(),
+        sentBy: actor.name || null,
         subject: `GFC order ${order.orderReference || ''}`.trim(),
-        companyName: consentText.ORG.name, contactPhone: consentText.ORG.phone
+        note: b.coverNote
+      });
+      delivery = await ringrx.sendFax({
+        pdf: covered.pdf, fileName: built.fileName,
+        toNumber: dry.send.recipientFax, toName: dry.send.recipientName,
+        ringrxCover: false
       });
     } catch (e) {
       await logActivity(req.user.id, req.user.name || req.user.email, 'order_fax_failed', 'client', client.id, {
