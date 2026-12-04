@@ -198,7 +198,7 @@ const CAREGIVER = {
 };
 
 (async () => {
-  STORE.set('users', [CLIENT, LINKED_CLIENT, STAFF, CAREGIVER, RN, COORD, MGR]);
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([CLIENT, LINKED_CLIENT, STAFF, CAREGIVER, RN, COORD, MGR]));
   EMR_CONNECTED.add(STAFF.id);
   require(path.join(__dirname, '..', 'server.js'));
   await new Promise(r => setTimeout(r, 2500));

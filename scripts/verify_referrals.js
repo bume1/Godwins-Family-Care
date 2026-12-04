@@ -83,6 +83,9 @@ const fax = (n) => `404${String(5550000 + ((STAMP + n) % 9999)).padStart(7, '0')
   const client = await makeUser(admin, 'Juanita Guess', 'client', {});
   const lined = await call('PUT', `/api/gfc/admin/enrollment/${client.id}/service-line`, admin, { serviceLine: 'IHPC' });
   ok('the client is on the clinical line', lined.status === 200, lined.body);
+  // Since PR #375 a clinician reaches only the patients on their care team.
+  // The case manager is left off on purpose: a referral to her adds her.
+  await require('./lib/probeCareTeams').assignOverHttp(call, admin, { only: [lmsw.id, lcsw.id, rn.id, ro.id] });
 
   const tokens = {
     lmsw: await login(lmsw.email, PW), lcsw: await login(lcsw.email, PW),
@@ -173,3 +176,4 @@ const fax = (n) => `404${String(5550000 + ((STAMP + n) % 9999)).padStart(7, '0')
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
+

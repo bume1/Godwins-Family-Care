@@ -49,7 +49,7 @@ const login = async (email, password) => {
 
 const STAMP = Date.now();
 const PW = 'Probe12345!';
-const makeUser = async (token, name, role, clinicalRole) => {
+const makeUserRaw = async (token, name, role, clinicalRole) => {
   const email = `probe.${clinicalRole || 'none'}.${STAMP}@example.test`;
   const r = await call('POST', '/api/users', token, {
     email, password: PW, name: `${name} (TEST DATA)`, role, clinicalRole,
@@ -127,9 +127,11 @@ const makeUser = async (token, name, role, clinicalRole) => {
   console.log('\n--- 3. prescribing is a provider\'s ---');
   const rxPath = '/api/clinical/patients/no-such-client/encounters/no-such-encounter/prescriptions';
   const rnRx = await call('POST', rxPath, rnToken, { drug: 'Lisinopril', dose: '10mg' });
-  ok('an rn calling the prescriptions endpoint gets 403', rnRx.status === 403, rnRx.status);
-  ok('  with a CREDENTIAL code, not a generic refusal', rnRx.body.code === 'CLINICAL_CREDENTIAL', rnRx.body);
-  ok('  naming the credential the work needs', /provider/i.test(rnRx.body.error || ''), rnRx.body.error);
+  // An RN enters a REQUEST for the iPrescribe licence holder to send (owner,
+  // 2026-11-30), so the credential gate lets them through to the patient. The
+  // RN is never the prescriber of record: rxTransmission.decideEntry decides
+  // that, and its unit tests hold it.
+  ok('an rn passes the entry gate, to request for the licence holder', rnRx.body.code !== 'CLINICAL_CREDENTIAL', rnRx.body);
   const lmswRx = await call('POST', rxPath, lmswToken, {});
   ok('an lmsw is refused too', lmswRx.status === 403 && lmswRx.body.code === 'CLINICAL_CREDENTIAL', lmswRx.body);
   const provRx = await call('POST', rxPath, providerToken, {});
@@ -255,3 +257,11 @@ const makeUser = async (token, name, role, clinicalRole) => {
   console.log(`\n${pass} passed, ${fail} failed  (${pass + fail} assertions)`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error('PROBE ERROR', e); process.exit(1); });
+
+// Since PR #375 a clinician reaches only the patients on their care team, so
+// every user this probe makes is put on every patient's team (fixture only).
+async function makeUser(token, ...rest) {
+  const u = await makeUserRaw(token, ...rest);
+  await require('./lib/probeCareTeams').assignOverHttp(call, token);
+  return u;
+}

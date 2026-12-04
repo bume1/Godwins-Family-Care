@@ -75,7 +75,7 @@ const PW = 'Probe12345!';
 const DEA = 'AB1234563';
 const PDF_BYTES = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n', 'latin1');
 
-const makeUser = async (token, name, role, extra = {}) => {
+const makeUserRaw = async (token, name, role, extra = {}) => {
   const email = `probe.410.${name.replace(/\W+/g, '').toLowerCase()}.${STAMP}@example.test`;
   const r = await call('POST', '/api/users', token, {
     email, password: PW, name: `${name} (TEST DATA)`, role, sendWelcomeEmail: false,
@@ -99,7 +99,7 @@ const usersById = async (token) => {
   // ══════════════════════════════════════════════════════════════════════
   const np = await makeUser(admin, 'Bethel Godwins', 'user', {
     clinicalRole: 'provider', licenseLevel: 'FNP-BC', npi: '1902310568',
-    prescriberCredential: 'NP', deaNumber: DEA, deaSchedules: ['CIII', 'CIV'], deaExpiresAt: '2028-01-31',
+    prescriberCredential: 'NP', protocolNumber: '341150-TEST', protocolEffectiveDate: '2026-01-01', deaNumber: DEA, deaSchedules: ['CIII', 'CIV'], deaExpiresAt: '2028-01-31',
     medicareEnrollment: { status: 'pending', effectiveDate: '2026-01-01' }
   });
   ok('a provider is created with a prescriber credential, a DEA and a Medicare status', np.status === 200 || np.status === 201, np.body);
@@ -200,7 +200,12 @@ const usersById = async (token) => {
   // ══════════════════════════════════════════════════════════════════════
   console.log('\n--- D. the Schedule II guard, end to end over HTTP ---');
   // ══════════════════════════════════════════════════════════════════════
-  const rxPath = '/api/clinical/patients/no-such-client/encounters/no-such-encounter/prescriptions';
+  // A real clinical patient on the prescribers' care team (PR #375), so the
+  // guard is tested on the path a real chart takes. The encounter is made up:
+  // every check below runs before the encounter is resolved.
+  const rxClient = await makeUser(admin, 'Rx Probe Client', 'client');
+  await call('PUT', `/api/gfc/admin/enrollment/${rxClient.id}/service-line`, admin, { serviceLine: 'IHPC' });
+  const rxPath = `/api/clinical/patients/${rxClient.id}/encounters/no-such-encounter/prescriptions`;
   const rxBody = (extra) => ({ drug: 'Oxycodone 5mg', dose: '5 mg', frequency: 'q6h prn', route: 'oral', quantity: 30, ...extra });
 
   const npCii = await call('POST', rxPath, npToken, rxBody({ schedule: 'CII', pdmp: { checked: true, checkedOn: '2026-09-22' } }));
@@ -455,3 +460,11 @@ const usersById = async (token) => {
   console.log('EMR-linked patient exists, to close that half.');
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error('PROBE ERROR', e); process.exit(1); });
+
+// Since PR #375 a clinician reaches only the patients on their care team, so
+// every user this probe makes is put on every patient's team (fixture only).
+async function makeUser(token, ...rest) {
+  const u = await makeUserRaw(token, ...rest);
+  await require('./lib/probeCareTeams').assignOverHttp(call, token);
+  return u;
+}

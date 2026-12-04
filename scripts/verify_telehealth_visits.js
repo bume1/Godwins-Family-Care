@@ -190,7 +190,7 @@ const COUSIN = {
 
 (async () => {
   const hash = await bcrypt.hash(PW, 4);
-  STORE.set('users', [PATIENT, POA, COUSIN, FNP, NOMAIL, ADMIN].map(u => ({ ...u, password: hash })));
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([PATIENT, POA, COUSIN, FNP, NOMAIL, ADMIN].map(u => ({ ...u, password: hash }))));
   STORE.set('gfc_payer_credentialing', { billing_npi_used: '1234567893', billing_provider_name: 'GFC' });
   const fresh = new Date().toISOString();
   STORE.set('gfc_ncci_source_version', { ptp: { quarter: '2026Q4', loadedAt: fresh }, mue: { quarter: '2026Q4', loadedAt: fresh } });
@@ -253,14 +253,26 @@ const COUSIN = {
   console.log('\n── B. The clinician starts the visit, and that stamps it ──');
   r = await call('GET', `/api/clinical/visits/${eid1}/video`, tok.fnp);
   check('the room reads back for the clinician', r.status === 200 && r.body.video && r.body.video.meetingUri === link1.meetingUri, r.body);
+  // Opening the room days ahead is a test join, not the visit (owner,
+  // 2026-11-18): the room opens and nothing is stamped.
   r = await call('POST', `/api/clinical/visits/${eid1}/video/start`, tok.fnp);
-  check('starting it returns the join link', r.status === 200 && r.body.video.meetingUri === link1.meetingUri, r.body);
+  check('opening the room days early returns the join link', r.status === 200 && r.body.video.meetingUri === link1.meetingUri, r.body);
+  check('but does NOT mark the visit started, and says why', !(timing(eid1) && timing(eid1).startedAt) && /not marked as started/.test(r.body.timingNote || ''), r.body.timingNote);
+  // Move the visit to now, inside its window, and open the room again.
+  const nowGa = practiceTime.zonedParts(new Date());
+  const apptRow = EMR.appts.get(String(eid1));
+  const apptWas = { pc_eventDate: apptRow.pc_eventDate, pc_startTime: apptRow.pc_startTime };
+  apptRow.pc_eventDate = nowGa.isoDate;
+  apptRow.pc_startTime = `${String(nowGa.hour).padStart(2, '0')}:${String(nowGa.minute).padStart(2, '0')}:00`;
+  r = await call('POST', `/api/clinical/visits/${eid1}/video/start`, tok.fnp);
+  check('starting it at the visit time returns the join link', r.status === 200 && r.body.video.meetingUri === link1.meetingUri, r.body);
   check('and STAMPS the visit as started', !!(timing(eid1) && timing(eid1).startedAt), timing(eid1));
   const firstStart = timing(eid1).startedAt;
   r = await call('POST', `/api/clinical/visits/${eid1}/video/start`, tok.fnp);
   check('rejoining still opens the room', r.status === 200 && !!r.body.video.meetingUri);
   check('and does NOT move the recorded start', timing(eid1).startedAt === firstStart, { firstStart, now: timing(eid1).startedAt });
   check('the clinician is told it was already running', /already started/i.test(r.body.timingNote || ''), r.body.timingNote);
+  Object.assign(apptRow, apptWas);   // back to its booked slot, so later sections can book today
   r = await call('POST', `/api/clinical/visits/${eidNoHost}/video/start`, tok.fnp);
   check('a visit with no room is refused by name', r.status === 409 && r.body.code === 'MEET_NO_ROOM', r.body);
   check('nothing was stamped on it', !timing(eidNoHost));

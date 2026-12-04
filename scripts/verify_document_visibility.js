@@ -162,10 +162,10 @@ const CLINICIAN = {
   id: 'rn_vis_1', role: 'user', hasClinicalAccess: true, clinicalRole: 'rn', clinicalRoleConfirmed: true,
   email: 'visrn@example.test', name: 'Vis Nurse'
 };
-const CASE_MANAGER = { id: 'cm_vis_1', role: 'caseManager', email: 'viscm@example.test', name: 'Vis Case Manager' };
+const CASE_MANAGER = { id: 'cm_vis_1', role: 'caseManager', clinicalRole: 'readOnly', caseManagerLmswMigration: { version: '2026-10-12' }, email: 'viscm@example.test', name: 'Vis Case Manager' };
 
 (async () => {
-  STORE.set('users', [CLIENT, ADMIN, MANAGER, CLINICIAN, CASE_MANAGER]);
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([CLIENT, ADMIN, MANAGER, CLINICIAN, CASE_MANAGER]));
   require(path.join(__dirname, '..', 'server.js'));
   await new Promise(r => setTimeout(r, 2500));
 
@@ -214,11 +214,11 @@ const CASE_MANAGER = { id: 'cm_vis_1', role: 'caseManager', email: 'viscm@exampl
   r = await call('GET', P, at);
   check('an admin is told they may remove and share', r.body.access && r.body.access.canRemove === true && r.body.access.canShare === true, JSON.stringify(r.body.access));
   r = await call('GET', P, cmt);
-  check('a case manager may do neither', r.body.access && r.body.access.canRemove === false && r.body.access.canShare === false, JSON.stringify(r.body.access));
+  check('a read-only case manager may do neither', r.body.access && r.body.access.canRemove === false && r.body.access.canShare === false, JSON.stringify(r.body.access));
 
   console.log('\n── Sharing ──');
   r = await call('PUT', `${P}/${staffId}/share`, cmt, { shared: true });
-  check('a case manager cannot share', r.status === 403, String(r.status));
+  check('a read-only case manager cannot share', r.status === 403, String(r.status));
   r = await call('PUT', `${P}/${staffId}/share`, rt, { shared: 'yes' });
   check('the flag must be true or false', r.status === 400 && r.body.code === 'SHARE_FLAG_REQUIRED', JSON.stringify(r.body));
   r = await call('PUT', `${P}/${ownId}/share`, rt, { shared: false });

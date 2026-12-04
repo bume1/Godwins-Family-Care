@@ -33,7 +33,7 @@ const login = async (email, password) => {
 };
 const STAMP = Date.now();
 const PW = 'Probe12345!';
-const makeUser = async (token, name, role, clinicalRole, extra) => {
+const makeUserRaw = async (token, name, role, clinicalRole, extra) => {
   const slug = String(name).toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
   const email = `tasks.${slug}.${STAMP}@example.test`;
   const r = await call('POST', '/api/users', token, {
@@ -133,3 +133,11 @@ const makeUser = async (token, name, role, clinicalRole, extra) => {
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
+
+// Since PR #375 a clinician reaches only the patients on their care team, so
+// every user this probe makes is put on every patient's team (fixture only).
+async function makeUser(token, ...rest) {
+  const u = await makeUserRaw(token, ...rest);
+  await require('./lib/probeCareTeams').assignOverHttp(call, token);
+  return u;
+}
