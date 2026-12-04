@@ -35,6 +35,7 @@ const multer = require('multer');
 const hubspot = require('./hubspot');
 const googledrive = require('./googledrive');
 const docRules = require('./clientDocuments');   // who may see and remove a client document (2026-09-29)
+const docFiling = require('./clientDocumentFiling'); // where a client file goes in Drive, named in upload order (2026-12-04)
 const pdfGenerator = require('./pdf-generator');
 const changelogGenerator = require('./changelog-generator');
 const config = require('./config');
@@ -8523,6 +8524,20 @@ async function migrateIntakeUploads() {
   return { carried: rows.length, lost };
 }
 
+// Paper packet scans and paper consent scans that were kept only as Drive
+// links on the client record (2026-12-04). See legacyFileMigration.js.
+async function migrateLegacyClientFiles() {
+  const users = await getUsers();
+  const existing = (await db.get('client_document_uploads')) || [];
+  const consentTitles = GFC_CONSENT_DEFS.reduce((m, d) => { m[d.type] = d.title; return m; }, {});
+  const rows = require('./legacyFileMigration').plan(users, existing, { clientRole: config.ROLES.CLIENT, consentTitles });
+  if (rows.length) {
+    await db.set('client_document_uploads', [...existing, ...rows]);
+    console.log(`[client files] ${rows.length} older packet/consent scan link(s) added to the client document list.`);
+  }
+  return rows.length;
+}
+
 // ── Family links (owner, 2026-10-20) ─────────────────────────────────────
 // Writes `familyLinks` onto every family account that still carries only the
 // single linked-client field. Readers do not depend on it (linksOf reads the
@@ -9319,6 +9334,23 @@ const GFC_EXPECTED_DOCUMENTS = [
     label: 'Physician order or plan of care',
     hint: 'A signed order for services — home health, therapy, or a plan of care from a physician.' },
 
+  // ── Filed records (owner, 2026-12-04) ──────────────────────────────────
+  // `scope: 'RECORD'` is a document the app files on its own while a wizard
+  // runs: a signed record release the client scanned, a paper consent staff
+  // recorded, the paper intake packet from offline onboarding. Each used to
+  // land only in Drive (or nowhere, when Drive failed) and never on the
+  // record. They are never CHASED, so they never show as missing; once a file
+  // exists the checklist lists it with everything else, in upload order.
+  { kind: 'recordRelease',     scope: 'RECORD', required: false,
+    label: 'Signed record release',
+    hint: 'A signed authorization to release records, scanned or photographed.' },
+  { kind: 'signedConsentScan', scope: 'RECORD', required: false,
+    label: 'Signed paper consent',
+    hint: 'The scan of a consent the client signed on paper.' },
+  { kind: 'intakePacket',      scope: 'RECORD', required: false,
+    label: 'Paper intake packet',
+    hint: 'Scans of the paper enrollment packet, filed when the client was added offline.' },
+
   // ── Per-visit documents (Session 4.12, owner 2026-09-23) ────────────────
   // `scope: 'VISIT'` means these belong to ONE ENCOUNTER, not to the client's
   // standing file, so they never appear on the client's checklist. That
@@ -9395,7 +9427,7 @@ const expectedDocumentsForServiceLine = (serviceLine) => {
     // checklist. Excluded FIRST, because the BOTH branch below answers `true`
     // for everything — without this, a dual-lane client would be asked to
     // produce their own discharge summary.
-    d.scope !== 'VISIT' &&
+    d.scope !== 'VISIT' && d.scope !== 'RECORD' &&
     (d.scope === 'ALL' || (line === 'BOTH' ? true : d.scope === line)));
 };
 
@@ -9425,6 +9457,9 @@ const buildDocumentChecklist = (client, uploads, requests, opts = {}) => {
     const accepted = files.some(u => u.status === 'accepted');
     return {
       kind: def.kind,
+      // A filed record (scope RECORD) is written by its own wizard step and is
+      // never chased; the staff screen labels it so and offers no "File a scan".
+      filedRecord: def.scope === 'RECORD',
       label: (ask && ask.label) || def.label,
       hint: (ask && ask.note) || def.hint || '',
       required: !!def.required,
@@ -9436,7 +9471,9 @@ const buildDocumentChecklist = (client, uploads, requests, opts = {}) => {
         ? ask.reminders[ask.reminders.length - 1].at : null,
       // received = we have it; accepted = a person has looked at it.
       status: accepted ? 'accepted' : (files.length ? 'received' : 'missing'),
-      files: files.concat(rejected).filter(u => !forPatient || docRules.patientCanSee(u)).map(u => ({
+      // In the order they arrived (owner, 2026-12-04), rejected ones included
+      // in their place, so a resend reads as following the file it replaced.
+      files: files.concat(rejected).sort(docFiling.byUploadOrder).filter(u => !forPatient || docRules.patientCanSee(u)).map(u => ({
         id: u.id, fileName: u.fileName, uploadedAt: u.uploadedAt,
         status: u.status, rejectionReason: u.rejectionReason || null,
         // Who filed it, and whether the patient can see it — staff screens
@@ -9457,6 +9494,13 @@ const buildDocumentChecklist = (client, uploads, requests, opts = {}) => {
   const rows = expectedDocumentsForServiceLine(line)
     .filter(d => d.conditional !== 'poa' || hasPoa || asks.some(a => a.kind === d.kind))
     .map(d => rowFor(d, asks.find(a => a.kind === d.kind)));
+
+  // Filed records: listed once something is on file, never as missing. The
+  // patient's copy lists one only when they can see a file in it.
+  for (const def of GFC_EXPECTED_DOCUMENTS.filter(d => d.scope === 'RECORD')) {
+    const row = rowFor(def, null);
+    if (row.files.length) rows.push(row);
+  }
 
   // Staff one-offs that are not registry entries get their own rows.
   const known = new Set(rows.map(r => r.kind));
@@ -9505,6 +9549,13 @@ app.get('/api/gfc/documents', authenticateToken, requireEnrolledClient, async (r
     // rather than a link that always fails.
     const registryTypes = new Set(GFC_CONSENT_DEFS.map(d => d.type));
     const canOpenCopy = await isClientOrPoa(req.user);
+    const uploadsForScans = docRules.liveUploads((await db.get('client_document_uploads')) || []);
+    const paperScanUrlFor = (k) => {
+      const meta = (client.consentMeta || {})[k] || {};
+      const row = uploadsForScans.find(u => u.clientId === client.id && u.kind === 'signedConsentScan' &&
+        (u.id === meta.scanDocumentId || (u.consentType === k && (u.legacyUrl === meta.scanUrl || !meta.scanDocumentId))));
+      return row && docRules.patientCanSee(row) ? `/api/gfc/documents/uploads/${row.id}/file` : null;
+    };
     const signedConsents = Object.keys(consents)
       .filter(k => ['signed', 'signed_offline', 'optin_recorded'].includes(consents[k]))
       .map(k => ({
@@ -9519,12 +9570,19 @@ app.get('/api/gfc/documents', authenticateToken, requireEnrolledClient, async (r
         // For a paper signature, the copy above is a RE-RENDERED PDF from the
         // stored text and metadata — it never carried the actual scan. This is
         // the original file staff uploaded, when Drive filing succeeded.
-        scanUrl: (client.consentMeta && client.consentMeta[k] && client.consentMeta[k].scanUrl) || null
+        // Since 2026-12-04 the scan is a document on the client's list, opened
+        // through the app once the office shares it. The raw Drive link was
+        // private, so a patient following it got Google's "request access".
+        scanUrl: paperScanUrlFor(k)
       }));
 
     // The paper intake packet, when this client was created through offline
     // onboarding. Filenames were never kept, only the Drive links.
-    const offlinePacketFiles = (Array.isArray(client.offlinePacketDriveUrls) ? client.offlinePacketDriveUrls : [])
+    // A scan that has moved onto the document list (2026-12-04) is listed
+    // there, under the sharing rules, and not a second time here.
+    const offlinePacketFiles = require('./legacyFileMigration').unmigrated(
+      Array.isArray(client.offlinePacketDriveUrls) ? client.offlinePacketDriveUrls : [],
+      (await db.get('client_document_uploads')) || [])
       .map((url, i) => ({ id: `offline-packet-${i}`, title: `Intake packet scan ${i + 1}`, url }));
 
     // Documents shared with this client via the existing client-documents store (Drive-backed).
@@ -9547,6 +9605,14 @@ app.get('/api/gfc/documents', authenticateToken, requireEnrolledClient, async (r
 
     // The other direction: what we still need FROM them, and what they sent.
     const uploads = (await db.get('client_document_uploads')) || [];
+    // A release the client scanned is listed as the file itself (2026-12-04),
+    // so the bare "signed" line for it, which has no copy to open, is dropped.
+    const scannedRelease = docRules.liveUploads(uploads)
+      .some(u => u.clientId === client.id && u.kind === 'recordRelease' && docRules.patientCanSee(u));
+    if (scannedRelease) {
+      const i = signedConsents.findIndex(sc => sc.key === 'roiTransfer' && !sc.copyUrl && !sc.scanUrl);
+      if (i !== -1) signedConsents.splice(i, 1);
+    }
     const requests = (await db.get('client_document_requests')) || [];
     const checklist = buildDocumentChecklist(client, uploads, requests, { audience: 'patient' });
     const links = (await db.get('client_upload_links')) || [];
@@ -9595,6 +9661,20 @@ app.get('/api/gfc/documents', authenticateToken, requireEnrolledClient, async (r
 // The mechanics live here once. Two copies of "what a valid document upload
 // is" is how one door starts accepting what the other refuses — and this one
 // decides what reaches a patient's file.
+// Every client/patient file goes to one place in Drive, in a section chosen by
+// its kind, named date-first so the folder reads in upload order
+// (clientDocumentFiling.js, owner 2026-12-04). Throws when Drive refuses;
+// callers refuse the upload rather than record a file that is not there.
+const documentKindLabel = (kind) => {
+  const def = GFC_EXPECTED_DOCUMENTS.find(d => d.kind === kind);
+  return String((def && def.label) || kind || 'Document').split(' — ')[0];
+};
+const storeClientFile = async ({ client, kind, label, fileName, buffer, mimeType, at }) => {
+  const stored = await googledrive.uploadClientDocumentFile(
+    client.name || 'Client', { kind, label: label || documentKindLabel(kind), fileName, at: at || new Date() }, buffer, mimeType);
+  return { stored, safeName: (stored && stored.fileName) || String(fileName) };
+};
+
 const prepareClientDocument = ({ kind, fileName, fileDataB64 }) => {
   if (!kind || !fileName || !fileDataB64) {
     return { error: 'kind, fileName and fileDataB64 are required', status: 400 };
@@ -9615,8 +9695,12 @@ const prepareClientDocument = ({ kind, fileName, fileDataB64 }) => {
 
 // A kind nobody asked for lands in a bucket no checklist reads, so nobody ever
 // sees it. Known registry kind, or an open staff request, or refused.
-const resolveDocumentKind = (kind, clientId, requests) => {
-  const known = new Set(GFC_EXPECTED_DOCUMENTS.map(d => d.kind));
+const resolveDocumentKind = (kind, clientId, requests, opts = {}) => {
+  // A filed-record kind is written by its own wizard (the release, the paper
+  // consent, the offline packet), or filed by staff. A client door naming one
+  // would skip the step that wizard records, so it is refused there.
+  const known = new Set(GFC_EXPECTED_DOCUMENTS
+    .filter(d => opts.staff || d.scope !== 'RECORD').map(d => d.kind));
   const openAsk = (requests || []).find(r => r.clientId === clientId && r.kind === kind && r.status === 'open');
   if (!known.has(kind) && !openAsk) {
     return { error: 'Unknown document type', code: 'DOCUMENT_KIND_UNKNOWN', status: 400 };
@@ -9681,10 +9765,9 @@ const handleClientDocumentUpload = async (req, res, { kind: kindIn } = {}) => {
     if (resolved.error) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code });
     const openAsk = resolved.openAsk;
 
-    const safeName = `${kind}_${(client.slug || client.id)}_${Date.now()}_${String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    let stored;
+    let stored, safeName;
     try {
-      stored = await googledrive.uploadClientDocumentFile(client.name || 'Client', safeName, buffer, sniffedType);
+      ({ stored, safeName } = await storeClientFile({ client, kind, fileName, buffer, mimeType: sniffedType }));
     } catch (e) {
       console.error('[DOCUMENTS] Drive upload failed:', e.message);
       return res.status(502).json({
@@ -18300,8 +18383,9 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }, opt
   result.patientNote = null;
   result.patientCopy = null;
   try {
-    const safeName = `result_${(client.slug || client.id)}_${Date.now()}_${String(result.document.fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const stored = await googledrive.uploadClientDocumentFile(client.name || 'Client', safeName, req.file.buffer, mime);
+    // Filed in the patient's "04 Results and Orders" section, date-first (2026-12-04).
+    const stored = await googledrive.uploadClientDocumentFile(client.name || 'Client',
+      { kind: 'result', label: 'Result', fileName: result.document.fileName, at: new Date() }, req.file.buffer, mime);
     result.patientCopy = { storageRef: stored.fileId, fileName: result.document.fileName, mimeType: mime };
   } catch (e) {
     console.error('Result patient copy not stored:', e.message);
@@ -18450,7 +18534,7 @@ app.post('/api/clinical/orders/:orderId/files', authenticateToken, requireOrderA
     let stored;
     try {
       stored = await googledrive.uploadClientDocumentFile(client.name || 'Client',
-        `order_${order.orderReference || order.id}_${Date.now()}_${fileName}`, req.file.buffer, mime);
+        { kind: 'orderFile', label: `Order ${order.orderReference || order.id}`, fileName, at: new Date() }, req.file.buffer, mime);
     } catch (e) {
       console.error('[ORDER FILES] Drive upload failed:', e.message);
       return res.status(502).json({ error: 'We could not store that file. Please try again.', code: 'ORDER_FILE_STORAGE_UNAVAILABLE' });
@@ -25880,13 +25964,12 @@ app.post('/api/gfc/admin/enrollment/:clientId/documents/upload', authenticateTok
     if (!pairing.ok) return res.status(400).json({ error: pairing.error, code: pairing.code });
 
     const requests = (await db.get('client_document_requests')) || [];
-    const resolved = resolveDocumentKind(kind, client.id, requests);
+    const resolved = resolveDocumentKind(kind, client.id, requests, { staff: true });
     if (resolved.error) return res.status(resolved.status).json({ error: resolved.error, code: resolved.code });
 
-    const safeName = `${kind}_${(client.slug || client.id)}_${Date.now()}_${String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    let stored;
+    let stored, safeName;
     try {
-      stored = await googledrive.uploadClientDocumentFile(client.name || 'Client', safeName, prepared.buffer, prepared.sniffedType);
+      ({ stored, safeName } = await storeClientFile({ client, kind, fileName, buffer: prepared.buffer, mimeType: prepared.sniffedType }));
     } catch (e) {
       // A Drive failure REFUSES the upload. A row pointing at a file that does
       // not exist is worse than no row: the checklist would tick and the
@@ -28661,10 +28744,9 @@ app.post('/api/gfc/upload/:token', async (req, res) => {
       });
     }
 
-    const safeName = `${kind}_${(client.slug || client.id)}_${Date.now()}_${String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    let stored;
+    let stored, safeName;
     try {
-      stored = await googledrive.uploadClientDocumentFile(client.name || 'Client', safeName, prepared.buffer, prepared.sniffedType);
+      ({ stored, safeName } = await storeClientFile({ client, kind, fileName, buffer: prepared.buffer, mimeType: prepared.sniffedType }));
     } catch (e) {
       console.error('[DOCUMENTS] Link upload Drive failure:', e.message);
       return res.status(502).json({
@@ -28896,22 +28978,40 @@ app.post('/api/gfc/admin/enrollment/offline', authenticateToken, requireEnrollme
     const randomPw = uuidv4() + uuidv4();
     const hashedPassword = await bcrypt.hash(randomPw, config.BCRYPT_SALT_ROUNDS);
 
-    // Upload paper-packet scans to Drive (best-effort — no-op if Drive unconfigured in dev).
-    const offlinePacketDriveUrls = [];
-    const driveOk = await googledrive.testConnection().then(r => r && r.connected).catch(() => false);
-    if (driveOk && Array.isArray(req.files)) {
-      for (const file of req.files) {
-        try {
-          const result = await googledrive.uploadOfflinePacketFile(
-            `${d.firstName} ${d.lastName}`.trim(), file.originalname, file.buffer, file.mimetype
-          );
-          const url = result && (result.webViewLink || result.webContentLink);
-          if (url) offlinePacketDriveUrls.push(url);
-        } catch (e) {
-          console.error('Offline packet upload failed (non-fatal):', e.message);
+    // Paper-packet scans (2026-12-04). They used to go to a separate
+    // "GFC Offline Intake Packets" folder, best-effort: when Drive was down
+    // the client was created anyway and the scans were simply gone. Now each
+    // scan is typed by its bytes and stored in the client's own folder BEFORE
+    // the client is created; if any cannot be stored, nothing is created and
+    // the office is told, so the packet is never silently lost.
+    const packetFiles = Array.isArray(req.files) ? req.files.filter(f => f && f.buffer && f.buffer.length) : [];
+    const packetTyped = packetFiles.map(f => ({ file: f, mime: detectFileType(f.buffer) }));
+    const badScan = packetTyped.find(p => !p.mime);
+    if (badScan) {
+      return res.status(400).json({ error: `${badScan.file.originalname || 'A scan'} is not a PDF, JPG or PNG. Nothing was created.`, code: 'PACKET_FILE_BAD_TYPE' });
+    }
+    const packetClient = { name: `${d.firstName} ${d.lastName}`.trim() };
+    const packetStored = [];
+    for (const p of packetTyped) {
+      try {
+        const at = new Date();
+        const { stored, safeName } = await storeClientFile({
+          client: packetClient, kind: 'intakePacket', fileName: p.file.originalname || 'packet scan',
+          buffer: p.file.buffer, mimeType: p.mime, at });
+        packetStored.push({ ...p, stored, safeName });
+      } catch (e) {
+        console.error('Offline packet upload failed:', e.message);
+        for (const done of packetStored) {
+          try { await googledrive.deleteFile(done.stored.fileId); } catch (_) { /* left for the office to tidy; logged above */ }
         }
+        return res.status(502).json({
+          error: 'The packet scans could not be stored, so the client was not created. Try again in a few minutes.',
+          code: 'DOCUMENT_STORAGE_UNAVAILABLE'
+        });
       }
     }
+    // Kept for older readers; new packets live on the document list instead.
+    const offlinePacketDriveUrls = [];
 
     // Consent checklist → statuses, PER TYPE (Scope D). A client may have signed
     // eight of nine paper documents, so this is never a blanket flag. The
@@ -29034,7 +29134,7 @@ app.post('/api/gfc/admin/enrollment/offline', authenticateToken, requireEnrollme
 
     // Audit trail — one entry for creation, plus one per signed-offline consent.
     await logActivity(req.user.id, req.user.name || req.user.email, 'offline_patient_created', 'enrollment', clientId, {
-      source: 'legacy_offline', serviceLine, careTier, packetFiles: offlinePacketDriveUrls.length
+      source: 'legacy_offline', serviceLine, careTier, packetFiles: packetStored.length
     });
     for (const [type, status] of Object.entries(consents)) {
       if (status === 'pending') continue;
@@ -29043,7 +29143,17 @@ app.post('/api/gfc/admin/enrollment/offline', authenticateToken, requireEnrollme
       });
     }
 
-    res.json({ message: 'Offline patient created', clientId, offlinePacketDriveUrls, enrollmentStatus: newClient.enrollmentStatus });
+    if (packetStored.length) {
+      const savedClient = (await getUsers()).find(u => u.id === clientId) || { ...packetClient, id: clientId };
+      const packetRows = packetStored.map(p => buildClientDocumentRow({
+        client: savedClient, kind: 'intakePacket', fileName: p.file.originalname || 'packet scan',
+        stored: p.stored, safeName: p.safeName, buffer: p.file.buffer, sniffedType: p.mime,
+        actor: req.user, source: 'staff'
+      }));
+      const uploadsNow = (await db.get('client_document_uploads')) || [];
+      await db.set('client_document_uploads', [...uploadsNow, ...packetRows]);
+    }
+    res.json({ message: 'Offline patient created', clientId, offlinePacketDriveUrls, packetFilesFiled: packetStored.length, enrollmentStatus: newClient.enrollmentStatus });
   } catch (error) {
     console.error('GFC offline onboarding error:', error);
     res.status(500).json({ error: 'Server error' });
@@ -29632,27 +29742,39 @@ app.post('/api/gfc/admin/enrollment/:clientId/consent/:type/offline', authentica
     }
     const signedAt = (req.body && req.body.signedAt) || '';
     if (!signedAt) return res.status(400).json({ error: 'Enter the date the client signed it.', code: 'CONSENT_SIGNED_DATE_REQUIRED' });
-    const signedDate = new Date(signedAt);
+    // A bare date is the day in Georgia, not UTC midnight, which read back as
+    // the day before ("signed 12/1" showed as 11/30). Noon, local time.
+    const signedDate = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(signedAt)) ? `${signedAt}T12:00:00` : signedAt);
     if (isNaN(signedDate.getTime()) || signedDate.getTime() > Date.now()) {
       return res.status(400).json({ error: 'The signing date must be a real date, and not in the future.', code: 'CONSENT_SIGNED_DATE_INVALID' });
     }
 
-    // File the scan to HIPAA Drive. Best-effort in dev (no-op when Drive is
-    // unconfigured), but the record always says whether a copy landed.
-    let scanUrl = null;
+    // A paper consent is recorded FROM the document (2026-12-04), so the scan
+    // is stored first, in the client's own folder, and the consent is not
+    // recorded if it cannot be. It used to be best-effort into a separate
+    // packet folder, which marked a consent signed with no copy on file.
+    const scanMime = detectFileType(req.file.buffer);
+    if (!scanMime) return res.status(400).json({ error: 'The scan must be a PDF, JPG or PNG.', code: 'CONSENT_SCAN_BAD_TYPE' });
+    let scanStored, scanSafeName;
     try {
-      const driveOk = await googledrive.testConnection().then(r => r && (r.success || r.connected)).catch(() => false);
-      if (driveOk) {
-        const result = await googledrive.uploadOfflinePacketFile(
-          consentRender.clientName(client) || client.id,
-          `${def.title.replace(/[^A-Za-z0-9]+/g, '-')}-signed-${signedAt}-${req.file.originalname}`,
-          req.file.buffer, req.file.mimetype
-        );
-        scanUrl = (result && (result.webViewLink || result.webContentLink)) || null;
-      }
+      ({ stored: scanStored, safeName: scanSafeName } = await storeClientFile({
+        client, kind: 'signedConsentScan', label: `Signed ${def.title}`,
+        fileName: req.file.originalname || 'scan', buffer: req.file.buffer, mimeType: scanMime }));
     } catch (e) {
-      console.error('Signed-consent scan upload failed (non-fatal):', e.message);
+      console.error('Signed-consent scan upload failed:', e.message);
+      return res.status(502).json({
+        error: 'The scan could not be stored, so the paper signature was not recorded. Try again.',
+        code: 'DOCUMENT_STORAGE_UNAVAILABLE'
+      });
     }
+    const scanUrl = scanStored.webViewLink || scanStored.webContentLink || null;
+    const scanRow = {
+      ...buildClientDocumentRow({
+        client, kind: 'signedConsentScan', fileName: req.file.originalname || 'scan', stored: scanStored,
+        safeName: scanSafeName, buffer: req.file.buffer, sniffedType: scanMime, actor: req.user, source: 'staff'
+      }),
+      consentType: type
+    };
 
     const nowIso = new Date().toISOString();
     client.consents = { ...(client.consents || {}), [type]: 'signed_offline' };
@@ -29669,7 +29791,8 @@ app.post('/api/gfc/admin/enrollment/:clientId/consent/:type/offline', authentica
         version: (req.body && req.body.version) || def.bodyVersion,
         scanUrl,
         scanFileName: req.file.originalname,
-        scanFiled: !!scanUrl
+        scanDocumentId: scanRow.id,
+        scanFiled: true
       }
     };
     // Clears its line on both admin flags — this consent is now satisfied.
@@ -29686,6 +29809,8 @@ app.post('/api/gfc/admin/enrollment/:clientId/consent/:type/offline', authentica
     users[idx] = client;
     await db.set('users', users);
     invalidateUsersCache();
+    const scanUploads = (await db.get('client_document_uploads')) || [];
+    await db.set('client_document_uploads', [...scanUploads, scanRow]);
     await logActivity(req.user.id, req.user.name || req.user.email, 'consent_recorded_offline', 'consent', type, {
       clientId: client.id, signedAt: signedDate.toISOString(), scanFiled: !!scanUrl
     });
@@ -29965,6 +30090,23 @@ const handleRoiUpload = async (req, res, ctx) => {
     const client = users[idx];
     if (ctx.checkIdentity) { const refused = await ctx.checkIdentity(client); if (refused) return; }
 
+    // The scan is stored FIRST, in the client's own folder (2026-12-04). It
+    // used to go to one shared folder holding every client's releases, and a
+    // Drive failure still marked the release signed with no copy anywhere.
+    // If we cannot store it, nothing is recorded and the client is told.
+    let stored, storedName;
+    try {
+      ({ stored, safeName: storedName } = await storeClientFile({
+        client, kind: 'recordRelease', fileName, buffer, mimeType: sniffedType }));
+    } catch (e) {
+      console.error('[ROI] upload to Drive failed:', e.message);
+      return res.status(502).json({
+        error: 'We could not store that file, so the release was not recorded. Please try again.',
+        code: 'DOCUMENT_STORAGE_UNAVAILABLE'
+      });
+    }
+    const driveUrl = stored.webViewLink || stored.webContentLink || null;
+
     const ipHash = roiRepo.hashIp(clientIpFrom(req), JWT_SECRET);
     const event = await roiStore.insertConsentEvent({
       client_id: client.id,
@@ -29975,14 +30117,17 @@ const handleRoiUpload = async (req, res, ctx) => {
       channel: ctx.viaLink ? 'link' : 'portal'
     });
 
-    // Write the uploaded scan to Drive (best-effort; non-fatal in dev).
-    let driveUrl = null, storedName = fileName;
-    try {
-      const safeName = `ROI_upload_${(client.slug || client.id)}_${Date.now()}_${String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-      const result = await googledrive.uploadProviderROIFile(config.ROI_DRIVE_FOLDER_NAME, safeName, buffer, sniffedType);
-      driveUrl = result && (result.webViewLink || result.webContentLink) || null;
-      storedName = safeName;
-    } catch (e) { console.error('[ROI] upload to Drive failed (non-fatal):', e.message); }
+    // On the client's document list, where the office reviews it with every
+    // other file they sent, in the order it arrived.
+    const docRow = {
+      ...buildClientDocumentRow({
+        client, kind: 'recordRelease', fileName, stored, safeName: storedName, buffer, sniffedType,
+        actor: { id: ctx.actor.id, name: ctx.actor.name }, source: 'client', channel: ctx.viaLink ? 'link' : 'app'
+      }),
+      consentEventId: event.id
+    };
+    const allUploads = (await db.get('client_document_uploads')) || [];
+    await db.set('client_document_uploads', [...allUploads, docRow]);
 
     // Rollup status on the client profile.
     client.consents = { ...(client.consents || {}), roiTransfer: 'signed' };
@@ -36917,6 +37062,11 @@ app.listen(PORT, () => {
       await migrateIntakeUploads();
     } catch (err) {
       console.error('Intake upload migration failed (non-fatal):', err.message);
+    }
+    try {
+      await migrateLegacyClientFiles();
+    } catch (err) {
+      console.error('Legacy client file migration failed (non-fatal):', err.message);
     }
     try {
       await migrateFamilyLinks();
