@@ -66,9 +66,15 @@ test('every default SOP has a real code, a role and a file; codes come from the 
   for (const c of reg.codes) assert.ok(c.name && c.covers && c.owner, `${c.code} has a name, scope and owner`);
 });
 
-test('the two reused procedure numbers are reported, not hidden', () => {
-  const ids = SR.collisions(SR.build({})).map(c => c.id);
-  assert.deepStrictEqual(ids, ['SOP-PAY-09', 'SOP-RX-01']);
+test('no procedure number is used twice, and a reuse is reported rather than hidden', () => {
+  // Renumbered 2026-12-04: Set 10's PINACLE login is PAY-11, the iPrescribe SOP is RX-02.
+  const reg = SR.build({});
+  assert.deepStrictEqual(SR.collisions(reg), []);
+  const set10 = reg.docs.find(d => d.key === 'ADMIN_SOPS_SET10');
+  assert.ok(set10.procedures.some(p => p.id === 'SOP-PAY-11'));
+  assert.ok(reg.docs.find(d => d.key === 'SOP_RX_IPRESCRIBE').procedures.some(p => p.id === 'SOP-RX-02'));
+  const reused = { docs: reg.docs.concat([{ title: 'Copy', procedures: [{ id: 'SOP-RX-01' }] }]) };
+  assert.deepStrictEqual(SR.collisions(reused).map(c => c.id), ['SOP-RX-01']);
 });
 
 test('a caregiver sees only the SOPs for her role; clinical and office codes stay out', () => {
@@ -141,7 +147,7 @@ test('the Super Admin retargets, adds, retires and renames; a manager reads but 
   h.as(MANAGER);
   let r = await h.call('GET', '/api/onboarding/admin/sops');
   assert.strictEqual(r.status, 200); assert.strictEqual(r.data.canEdit, false);
-  assert.strictEqual(r.data.collisions.length, 2);
+  assert.strictEqual(r.data.collisions.length, 0);
   r = await h.call('PUT', '/api/onboarding/admin/sops/docs/SOP_REC_01', { roles: ['caregiver'] });
   assert.strictEqual(r.status, 403); assert.strictEqual(r.data.code, 'SOP_SUPER_ADMIN');
 
@@ -164,7 +170,7 @@ test('the Super Admin retargets, adds, retires and renames; a manager reads but 
   assert.strictEqual(r.status, 201);
   const key = r.data.key;
   assert.ok(r.data.groups.some(g => g.code === 'WND'), 'an unknown code still shows under its own code');
-  r = await h.call('PUT', '/api/onboarding/admin/sops/codes/WND', { name: 'Wound Care', covers: 'Wound assessment and photos', owner: 'Clinical Director' });
+  r = await h.call('PUT', '/api/onboarding/admin/sops/codes/WND', { name: 'Wound Care', covers: 'Wound assessment and photos', owner: 'Clinical and Medical Director' });
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.data.codes.find(c => c.code === 'WND').name, 'Wound Care');
   h.as(NP);

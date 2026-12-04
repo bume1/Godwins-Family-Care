@@ -272,7 +272,7 @@ const ITEMS = Object.freeze([
   { id: 'C.7.05', phase: 'C.7', title: 'Competency evaluation', ref: P('C.7'),
     steps: [step(A.NEW_HIRE, X.COMPLETE, STATED), step(A.CLINICAL_DIRECTOR, X.OBSERVE, STATED)],
     repeats: 'annually',
-    classifications: [cls('Internal policy', 'Annual competency assessment of each clinician by the Clinical Director', M('1.6'))] },
+    classifications: [cls('Internal policy', 'Annual competency assessment of each clinician by the Clinical and Medical Director', M('1.6'))] },
 
   // ---- C.9 · Supervised Practice ------------------------------------------
   { id: 'C.9.01', phase: 'C.9', title: 'First encounters observed or paired, with a same-day debriefing', ref: P('C.9'),

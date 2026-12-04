@@ -49,24 +49,24 @@ const CODE_RE = /^[A-Z]{2,4}$/;
 // The code index: what each code covers and who owns it. Administrative codes
 // first, then clinical, in the order a new hire meets them.
 const DEFAULT_CODES = Object.freeze([
-  ['ACC', 'Accounts and Sign-In', 'Signing in to the GFC app, two-step sign-in and account recovery.', 'Executive Director', 'admin'],
-  ['ONB', 'Staff Onboarding and Training', 'Your own onboarding checklist and training, and the office running onboarding and the Training Library.', 'Executive Director', 'admin'],
-  ['SIG', 'Documents to Sign', 'Sending, signing and acknowledging documents in the app.', 'Executive Director', 'admin'],
-  ['PAY', 'Pay, Payroll and Contractor Payment', 'Pay stubs, running payroll, contractor time and invoices, and sending pay.', 'Executive Director', 'admin'],
-  ['SCH', 'Scheduling and Availability', 'Your schedule and shifts, submitting availability, and the office team calendar.', 'Executive Director', 'admin'],
-  ['INT', 'Client Intake', 'First inquiry, the free assessment, coverage conversations and enrollment handoff.', 'Executive Director', 'admin'],
+  ['ACC', 'Accounts and Sign-In', 'Signing in to the GFC app, two-step sign-in and account recovery.', 'Chief Executive Officer', 'admin'],
+  ['ONB', 'Staff Onboarding and Training', 'Your own onboarding checklist and training, and the office running onboarding and the Training Library.', 'Chief Executive Officer', 'admin'],
+  ['SIG', 'Documents to Sign', 'Sending, signing and acknowledging documents in the app.', 'Chief Executive Officer', 'admin'],
+  ['PAY', 'Pay, Payroll and Contractor Payment', 'Pay stubs, running payroll, contractor time and invoices, and sending pay.', 'Chief Executive Officer', 'admin'],
+  ['SCH', 'Scheduling and Availability', 'Your schedule and shifts, submitting availability, and the office team calendar.', 'Chief Executive Officer', 'admin'],
+  ['INT', 'Client Intake', 'First inquiry, the free assessment, coverage conversations and enrollment handoff.', 'Chief Executive Officer', 'admin'],
   ['REC', 'Recruiting and Hiring', 'Reviewing job applications, screening calls and handoff to onboarding.', 'Founder', 'admin'],
-  ['RPT', 'Mandatory Reporting', 'Suspected abuse, neglect or exploitation, and other reports GFC must make outside the organization.', 'Clinical Director and Executive Director', 'shared'],
-  ['INC', 'Incidents and Near Misses', 'Recognizing, reporting and reviewing clinical, home care, privacy and staff safety incidents.', 'Clinical Director and Executive Director', 'shared'],
-  ['SYS', 'Clinical Systems of Record', 'Which system holds which clinical record and how clinicians use them.', 'Clinical Director', 'clinical'],
-  ['ESC', 'Clinical Escalation', 'When and how a clinical concern is escalated.', 'Clinical Director', 'clinical'],
-  ['VIS', 'Visit Execution', 'Running a home or telehealth visit, infection prevention and field safety.', 'Clinical Director', 'clinical'],
-  ['DOC', 'Clinical Documentation', 'Writing, signing and correcting clinical notes.', 'Clinical Director', 'clinical'],
-  ['ORD', 'Orders, Imaging and Results', 'Placing and working orders, imaging, referrals and results, including care coordination.', 'Clinical Director', 'clinical'],
-  ['RX', 'Prescriptions', 'Prescribing, iPrescribe and checking that prescriptions were filled.', 'Clinical Director', 'clinical'],
-  ['EXM', 'Independent Medical Examinations', 'Running and documenting independent medical examinations.', 'Clinical Director', 'clinical'],
+  ['RPT', 'Mandatory Reporting', 'Suspected abuse, neglect or exploitation, and other reports GFC must make outside the organization.', 'Clinical and Medical Director, with the Chief Executive Officer', 'shared'],
+  ['INC', 'Incidents and Near Misses', 'Recognizing, reporting and reviewing clinical, home care, privacy and staff safety incidents.', 'Clinical and Medical Director, with the Chief Executive Officer', 'shared'],
+  ['SYS', 'Clinical Systems of Record', 'Which system holds which clinical record and how clinicians use them.', 'Clinical and Medical Director', 'clinical'],
+  ['ESC', 'Clinical Escalation', 'When and how a clinical concern is escalated.', 'Clinical and Medical Director', 'clinical'],
+  ['VIS', 'Visit Execution', 'Running a home or telehealth visit, infection prevention and field safety.', 'Clinical and Medical Director', 'clinical'],
+  ['DOC', 'Clinical Documentation', 'Writing, signing and correcting clinical notes.', 'Clinical and Medical Director', 'clinical'],
+  ['ORD', 'Orders, Imaging and Results', 'Placing and working orders, imaging, referrals and results, including care coordination.', 'Clinical and Medical Director', 'clinical'],
+  ['RX', 'Prescriptions', 'Prescribing, iPrescribe and checking that prescriptions were filled.', 'Clinical and Medical Director', 'clinical'],
+  ['EXM', 'Independent Medical Examinations', 'Running and documenting independent medical examinations.', 'Clinical and Medical Director', 'clinical'],
   // Reserved 2026-12-04 for the in-house claims and billing SOPs being written.
-  ['RCM', 'Billing and Revenue Cycle', 'Claims, Availity submission, remittances, denials and patient statements.', 'Executive Director', 'billing']
+  ['RCM', 'Billing and Revenue Cycle', 'Claims, Availity submission, remittances, denials and patient statements.', 'Chief Executive Officer', 'billing']
 ].map(([code, name, covers, owner, area], i) => Object.freeze({ code, name, covers, owner, area, order: i })));
 
 const P = (id, title) => Object.freeze({ id, title });
@@ -100,8 +100,8 @@ const DEFAULT_DOCS = Object.freeze([
   doc({ key: 'ADMIN_SOPS_SET8', fileId: '1EnauABCSQwcybNoasSAFz4CbjX8jqSec', title: 'Contractor Time and Payment, Office (Administrative Set 8)', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-08', 'Running the Apploye account and checking contractor time'),
     P('SOP-PAY-09', 'Paying contractors')] }),
-  doc({ key: 'ADMIN_SOPS_SET10', fileId: '1ZHaY5dyKGxpjbqy5IOvihhELcyFeFCnd', title: 'Sending Pay Through PNC PINACLE (Administrative Set 10)', roles: PAYROLL_OFFICE, procedures: [
-    P('SOP-PAY-09', 'Getting into PINACLE: login, PINACLE Pass token and payment permissions'),
+  doc({ key: 'ADMIN_SOPS_SET10', fileId: '1IaUpsk0jSZvmfu6HXh4RD5VqgpK1gMev', title: 'Sending Pay Through PNC PINACLE (Administrative Set 10)', roles: PAYROLL_OFFICE, procedures: [
+    P('SOP-PAY-11', 'Getting into PINACLE: login, PINACLE Pass token and payment permissions'),
     P('SOP-PAY-10', 'Sending pay through PINACLE and recording it in the GFC app')] }),
   doc({ key: 'SOP_SCH_01', fileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', title: 'Staff Schedule and Availability', roles: ALL, procedures: [
     P('SOP-SCH-01', 'Read your schedule and accept shifts; submit availability; contractors\' planned hours; office team calendar')] }),
@@ -127,8 +127,8 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-EXM-01', 'Independent medical examinations')] }),
   doc({ key: 'SOP_ORD_03', fileId: '1lDyOSO2zHoyQBhYReKI0KrMyV67k7U3C', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
-  doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '102hMdbg2vzAvRH78_L5wFvQdzTxSba6V', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
-    P('SOP-RX-01', 'Prescriptions in iPrescribe and the fill check')] })
+  doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1wWp0KGUMQDkJPQ2LS-ejqfbzFMgSK8OE', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
+    P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] })
 ]);
 
 const clean = (v, n) => String(v === undefined || v === null ? '' : v).trim().slice(0, n);

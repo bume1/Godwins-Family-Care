@@ -220,7 +220,7 @@ test('the overview counts whose turn it is and lists everyone not yet set up, wi
   assert.strictEqual((await h.call('GET', '/api/onboarding/admin/overview')).status, 403);
 });
 
-test('the Clinical Director confirms a pending module\'s sections, and they then drive its flag', async (t) => {
+test('the Clinical and Medical Director confirms a pending module\'s sections, and they then drive its flag', async (t) => {
   const h = await mount(t);
   h.as(OFFICE);
   const r = await h.call('POST', '/api/onboarding/admin/library/TRN-210/review', { confirmedManualRefs: ['18.1'] });

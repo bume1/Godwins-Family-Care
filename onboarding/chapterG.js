@@ -10,7 +10,7 @@
 //     plus the collateral it lists and the Liaison Playbook issued with it.
 //   * G.3: six to twelve pre-approved hours, availability two weeks ahead.
 //   * G.4 replaces F.9's generic reviews with its own three review points,
-//     verified by the supervisor; the Executive Director delivers training.
+//     verified by the supervisor; the Chief Executive Officer delivers training.
 //   * G.5: the F.8 variable-compensation conditions apply IN FULL, so the
 //     counsel-review item is always on (F gates it on `variableComp`).
 //   * G.6: the escalation table, acknowledged.
@@ -87,10 +87,10 @@ const OWN = [
   { id: 'G.5.01', phase: 'G.2', title: 'Compensation schedule, with the plan reviewed by counsel before the first commission', ref: P('G.5'),
     steps: fItem('F.8.01').steps },
   { id: 'G.6.01', phase: 'G.2', title: 'Escalation pathways', ref: P('G.6'),
-    elements: ['On-site activity from a booked meeting: Executive Director',
-      'Clinical question from a family or facility: Clinical Director (the liaison gives no clinical guidance)',
-      'Service concern from an existing account: Executive Director',
-      'Suspected privacy or security incident: Executive Director, immediately'],
+    elements: ['On-site activity from a booked meeting: Chief Executive Officer',
+      'Clinical question from a family or facility: Clinical and Medical Director (the liaison gives no clinical guidance)',
+      'Service concern from an existing account: Chief Executive Officer',
+      'Suspected privacy or security incident: Chief Executive Officer, immediately'],
     steps: [step(A.NEW_HIRE, X.ACKNOWLEDGE, INFERRED)] },
 
   // ---- G.4 · Review points (verified by the supervisor) --------------------

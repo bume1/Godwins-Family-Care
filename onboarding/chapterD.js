@@ -31,7 +31,7 @@
 // classifications are copied from C.2 with that citation. Classifications are
 // never assigned here. Chapter D has no classification table of its own.
 //
-// D.3 names the Executive Director, the Clinical Director, the delegating
+// D.3 names the Chief Executive Officer, the Clinical and Medical Director, the delegating
 // physician and the credentialing owner. Any other actor is INFERRED for the
 // owner to confirm.
 //
@@ -79,7 +79,7 @@ const PHASES = Object.freeze([
 ].map(Object.freeze));
 
 // D.8. HIPAA is not in the list; confidentiality is in the agreement (D.4).
-// The standards acknowledgment is a document the Clinical Director writes
+// The standards acknowledgment is a document the Clinical and Medical Director writes
 // into the agreement; no canonical copy is in Policies / Current, so the
 // office files the one for the engagement, as with a job description.
 const ACKNOWLEDGMENTS = require('./sources').linkAll([
@@ -94,7 +94,7 @@ const ITEMS = Object.freeze([
     classifications: [], classificationNote: NO_CLASS },
   { id: 'D.4.02', phase: 'D.4', title: 'Independent contractor agreement', ref: P('D.4'),
     // D.4: counsel reviews before execution. Counsel is not a platform actor;
-    // the Executive Director records the review as part of executing.
+    // the Chief Executive Officer records the review as part of executing.
     counselReview: true,
     steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, STATED), step(A.NEW_HIRE, X.SIGN, INFERRED)],
     classifications: [], classificationNote: NO_CLASS },

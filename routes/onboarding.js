@@ -1159,7 +1159,7 @@ module.exports = function createOnboardingRoutes(deps) {
     if (!s) return res.status(400).json({ error: 'That document was not found. Send it again.', code: 'ITEM_DOCUMENT_UNKNOWN' });
     if (!s.scope || String(s.scope.userId) !== String(rec.userId)) return res.status(400).json({ error: 'That document was not sent to this person.', code: 'ITEM_DOCUMENT_NOT_THEIRS' });
     // Attaching it is the office issuing it: any office step before hers
-    // (e.g. "Executive Director issues" the offer letter) is recorded now.
+    // (e.g. "Chief Executive Officer issues" the offer letter) is recorded now.
     // One function, shared with the offer route (routes/staffOffers.js).
     require('./staffOffers').attachToItem(rec, item, s, officeActorOf(req), nowIso());
     await save(rec);
@@ -1196,7 +1196,7 @@ module.exports = function createOnboardingRoutes(deps) {
     return doRecheck(req, res, rec, officeActorOf(req));
   });
   // The C.9 recurring duties are the office's to record (credentialing owner,
-  // delegating physician, Clinical Director).
+  // delegating physician, Clinical and Medical Director).
   router.post('/api/onboarding/admin/people/:userId/recurring/:recurringId', authenticateToken, requireOffice, notOwnRecord, async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
     try {
@@ -1624,7 +1624,7 @@ module.exports = function createOnboardingRoutes(deps) {
     await logActivity(req.user.id, req.user.name, 'sop_code_changed', 'sop_register', v.code, {});
     return res.json(sopAdminPayload(SR.build(next), req.user));
   });
-  // The Clinical Director records a review against the current manual, which
+  // The Clinical and Medical Director records a review against the current manual, which
   // clears a flag; or confirms a module's drafted manual sections, which makes
   // them drive the flag from then on.
   router.post('/api/onboarding/admin/library/:moduleId/review', authenticateToken, requireOffice, async (req, res) => {

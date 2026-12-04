@@ -880,7 +880,7 @@ const Readiness = ({ track, base, office, onChanged }) => {
 
 // ---- Training (both views) --------------------------------------------------
 const FORMAT = { LIBRARY: 'GFC Training', VIDEO: 'Video', READ: 'Read', LIVE: 'Live Session', EXTERNAL: 'Outside Training', OBSERVED: 'Observed', SHADOW: 'Shadowing', IN_APP: 'In the App', 'VIDEO + OBSERVED': 'Video and Observed', 'READ + OBSERVED': 'Read and Observed', 'VIDEO + READ': 'Video and Reading' };
-const HOST = { EXECUTIVE_DIRECTOR: 'Executive Director', CLINICAL_DIRECTOR: 'Clinical Director', CLINICAL_OPS_COORDINATOR: 'Clinical Ops Coordinator', SELF_PACED: 'Self-paced', SYSTEM: 'Automatic' };
+const HOST = { EXECUTIVE_DIRECTOR: 'Chief Executive Officer', CLINICAL_DIRECTOR: 'Clinical and Medical Director', CLINICAL_OPS_COORDINATOR: 'Clinical Ops Coordinator', SELF_PACED: 'Self-paced', SYSTEM: 'Automatic' };
 
 // The label says what is actually attached (owner, 2026-11-16). The server
 // decides it from the material (TM.shownFormat), so every screen agrees.
@@ -1353,7 +1353,7 @@ const CountersignPanel = ({ userId, o, onDone }) => {
           <label className="f">Your full name</label>
           <input type="text" value={name} maxLength={160} onChange={e => setName(e.target.value)} autoComplete="name" />
           <label className="f">Your title (printed on any Title line)</label>
-          <input type="text" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} placeholder="e.g. Co-Owner & Executive Director" />
+          <input type="text" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} placeholder="e.g. Co-Owner & Chief Executive Officer" />
           <label className="f">Your signature</label>
           {Pad ? <Pad onChange={setSig} /> : <div className="note">Loading the signature pad…</div>}
           {err && <div className="err">{err}</div>}
@@ -1648,7 +1648,7 @@ const Setup = ({ userId, inputs, onSaved }) => {
   const [f, setF] = useState(Object.assign({ serviceLines: [], credentials: [], startDate: '', chapter: 'C', workState: 'GA' }, inputs || {}));
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   const toggle = (k, v) => setF(Object.assign({}, f, { [k]: f[k].includes(v) ? f[k].filter(x => x !== v) : f[k].concat([v]) }));
-  const flag = (k) => <label style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={!!f[k]} onChange={e => setF(Object.assign({}, f, { [k]: e.target.checked }))} />{({ controlledSubstances: 'Prescribes controlled substances', prescribes: 'Prescribes', drives: 'Drives to patients', telehealth: 'Does telehealth visits', outsideEmployment: 'Holds another clinical job', residenceUnderPhc: 'Works in client homes under the private home care license', entersResidence: 'Role involves entering a client residence', federallyReimbursed: 'Role supports a Medicare or Medicaid service line', variableComp: 'Has a commission or bonus', supervisoryDelegation: 'Clinical Director delegates supervisory visits and caregiver competency checks', directsTraining: 'Directs the forty-hour PCA training program', baaRequired: 'Access or role requires a business associate agreement', legacyPatients: 'Brings legacy patients (Schedule 1)', fortyHourRoute: 'Qualifies as a PCA through the GFC forty-hour training program' })[k]}</label>;
+  const flag = (k) => <label style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={!!f[k]} onChange={e => setF(Object.assign({}, f, { [k]: e.target.checked }))} />{({ controlledSubstances: 'Prescribes controlled substances', prescribes: 'Prescribes', drives: 'Drives to patients', telehealth: 'Does telehealth visits', outsideEmployment: 'Holds another clinical job', residenceUnderPhc: 'Works in client homes under the private home care license', entersResidence: 'Role involves entering a client residence', federallyReimbursed: 'Role supports a Medicare or Medicaid service line', variableComp: 'Has a commission or bonus', supervisoryDelegation: 'Clinical and Medical Director delegates supervisory visits and caregiver competency checks', directsTraining: 'Directs the forty-hour PCA training program', baaRequired: 'Access or role requires a business associate agreement', legacyPatients: 'Brings legacy patients (Schedule 1)', fortyHourRoute: 'Qualifies as a PCA through the GFC forty-hour training program' })[k]}</label>;
   const save = async () => {
     setErr(''); setMsg('');
     try { await call(`/api/onboarding/admin/people/${userId}/inputs`, { method: 'PUT', body: f }); setMsg('Saved. Her checklist updates to match.'); await onSaved(); } catch (e) { setErr(e.message); }

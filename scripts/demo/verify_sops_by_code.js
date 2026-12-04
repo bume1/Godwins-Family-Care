@@ -36,7 +36,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok -'
   const cg = await codesFor('tasha.reed@example.com'); ok(cg.includes('PAY') && !cg.includes('ORD') && !cg.includes('INT'), `caregiver sees ${cg.join(',')}`);
   const np = await codesFor('jordan.ellis@example.com'); ok(np.includes('ORD') && np.includes('RX') && !np.includes('REC'), `provider sees ${np.join(',')}`);
   const co = await codesFor('riley.brooks@example.com'); ok(co.includes('REC') && co.includes('ORD') && co.includes('INT'), `coordinator sees ${co.join(',')}`);
-  const adm = await call('GET', '/api/onboarding/admin/sops', a.token); ok(adm.body.canEdit && adm.body.collisions.length === 2, 'admin register with 2 collisions');
+  const adm = await call('GET', '/api/onboarding/admin/sops', a.token); ok(adm.body.canEdit && adm.body.collisions.length === 0, 'admin register, no procedure number used twice');
   ok(adm.body.codes.some(c => c.code === 'RCM'), 'RCM reserved in the index');
 
   const { browser, context, page } = await open({ width: 1280, height: 900 });
@@ -69,7 +69,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok -'
   await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
   await page.goto(BASE + '/admin'); await page.waitForTimeout(3000);
   await page.locator('text=Policy & SOP Files').first().click(); await page.waitForSelector('[data-sop-index]', { timeout: 15000 });
-  ok(await page.$('[data-sop-collisions]'), 'collision warning shows');
+  ok(!(await page.$('[data-sop-collisions]')), 'no collision warning once renumbered');
   await page.screenshot({ path: path.join(OUT, '3_admin_index.png'), fullPage: false });
   // Retarget REC-01 to caregivers through the screen.
   await page.click('[data-sop-doc="SOP_REC_01"] >> text=Edit');
