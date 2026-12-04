@@ -497,6 +497,10 @@
       inbox: () => authedFetch('/api/clinical/inbox'),
       // ── Referrals to the team or to a saved outside provider (2026-10-12) ──
       referralTargets: (clientId) => authedFetch(`/api/clinical/patients/${clientId}/referral-targets`),
+      orderTemplates: (all) => authedFetch(`/api/clinical/order-templates${all ? '?all=1' : ''}`),
+      createOrderTemplate: (body) => authedFetch('/api/clinical/order-templates', { method: 'POST', body: JSON.stringify(body) }),
+      updateOrderTemplate: (id, body) => authedFetch(`/api/clinical/order-templates/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+      retireOrderTemplate: (id) => authedFetch(`/api/clinical/order-templates/${id}/retire`, { method: 'POST' }),
       addReferralProvider: (body) => authedFetch('/api/clinical/referral-providers', { method: 'POST', body: JSON.stringify(body) }),
       updateReferralProvider: (id, body) => authedFetch(`/api/clinical/referral-providers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       acceptReferral: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/accept`, { method: 'POST', body: '{}' }),
@@ -8577,7 +8581,7 @@
               </div>
               <Field label="Reason for referral"><input className="inp" value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
               <Field label="What do you need from them?">
-                <textarea className="inp" rows={3} value={f.clinicalSummary || ''} onChange={e => setF({ ...f, clinicalSummary: e.target.value })} />
+                <textarea className="inp" rows={Math.min(10, Math.max(3, String(f.clinicalSummary || "").split("\n").length + 1))} value={f.clinicalSummary || ''} onChange={e => setF({ ...f, clinicalSummary: e.target.value })} />
               </Field>
             </React.Fragment>
           )}
@@ -8632,7 +8636,7 @@
               )}
               <Field label="Reason for referral"><input className="inp" value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
               <Field label="Clinical summary — the question you want answered">
-                <textarea className="inp" rows={3} value={f.clinicalSummary || ''} onChange={e => setF({ ...f, clinicalSummary: e.target.value })} />
+                <textarea className="inp" rows={Math.min(10, Math.max(3, String(f.clinicalSummary || "").split("\n").length + 1))} value={f.clinicalSummary || ''} onChange={e => setF({ ...f, clinicalSummary: e.target.value })} />
               </Field>
               <label className="flex items-start gap-2 text-xs">
                 <input type="checkbox" className="mt-0.5" checked={!!f.priorAuthRequired} onChange={e => setF({ ...f, priorAuthRequired: e.target.checked })} />
@@ -8744,6 +8748,64 @@
       );
     };
 
+    // ── Order templates (owner, 2026-12-04) ──────────────────────────────
+    // A saved, pre-filled order with no patient in it. Picking one fills the
+    // form; the person still links the diagnoses and checks every field, and
+    // the order is placed or signed like any other. The server decides what a
+    // template may carry (orderTemplates.TEMPLATE_FIELDS), never this page.
+    const applyOrderTemplate = (f, t, savedProviders) => {
+      const fl = (t && t.fields) || {};
+      const next = { ...f, orderType: t.orderType, priority: t.priority || f.priority, templateId: t.id, standingOrderId: '' };
+      if (t.orderType === 'referral') {
+        const saved = fl.referralProviderId ? (savedProviders || []).find(e => e.id === fl.referralProviderId) : null;
+        Object.assign(next, BLANK_EXTERNAL, {
+          destination: 'external', assigneeId: '', confirmDistinct: false,
+          specialty: fl.specialty || '', reason: fl.reason || '', clinicalSummary: fl.clinicalSummary || '',
+          urgency: fl.urgency || '', priorAuthRequired: !!fl.priorAuthRequired
+        });
+        if (saved) {
+          Object.assign(next, { referTo: `saved:${saved.id}`, referralProviderId: saved.id, saveProvider: false,
+            receivingPractice: saved.practice || '', receivingProvider: saved.name || '', receivingFax: saved.fax || '', receivingPhone: saved.phone || '', agencyPending: false });
+        } else {
+          Object.assign(next, { referTo: 'new', referralProviderId: '',
+            receivingPractice: fl.receivingPractice || '', receivingProvider: fl.receivingProvider || '',
+            receivingFax: fl.receivingFax || '', receivingPhone: fl.receivingPhone || '',
+            agencyPending: !fl.receivingFax && fl.agencyPending !== false, saveProvider: !!fl.receivingFax });
+        }
+        return next;
+      }
+      next.tests = fl.tests || '';
+      next.notes = fl.notes || '';
+      if (t.orderType === 'lab') {
+        if (fl.collection != null) next.collection = fl.collection;
+        if (fl.fasting != null) next.fasting = !!fl.fasting;
+        if (fl.specimenNotes != null) next.specimenNotes = fl.specimenNotes;
+      }
+      if (t.orderType === 'imaging') {
+        next.facilityName = fl.facilityName || ''; next.facilityFax = fl.facilityFax || ''; next.facilityPhone = fl.facilityPhone || '';
+      }
+      return next;
+    };
+
+    const TemplatePicker = ({ typeOptions, onPick, chosenId }) => {
+      const [list, setList] = useState(null);
+      const [err, setErr] = useState('');
+      useEffect(() => { api.orderTemplates().then(r => setList(r.templates || [])).catch(e => setErr(e.message || 'Templates did not load.')); }, []);
+      const usable = (list || []).filter(t => (typeOptions || []).includes(t.orderType));
+      if (err) return <p className="text-[11px] text-amber-700">{err}</p>;
+      if (!list || usable.length === 0) return null;
+      const chosen = usable.find(t => t.id === chosenId);
+      return (
+        <Field label="Start from a template (optional)">
+          <select className="inp" value={chosenId || ''} onChange={e => { const t = usable.find(x => x.id === e.target.value); if (t) onPick(t); }}>
+            <option value="">{chosen ? chosen.name : 'Choose a template…'}</option>
+            {usable.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+          {chosen && <p className="text-[11px] text-stone-500 mt-1">Filled from "{chosen.name}". Check every field and link the diagnoses before you record it.{chosen.description ? ` ${chosen.description}` : ''}</p>}
+        </Field>
+      );
+    };
+
     const OrderForm = ({ clientId, diagnoses: savedDiagnoses, types, priorities, onSave, busy, standingOrders: standingOrdersIn, requireStandingOrder: requireStandingOrderIn, docTypes, enrollmentWarning, initialType, diagnosesLocked, dxNotice, canAddDx, draftMode, initial, saveLabel }) => {
       // DRAFT MODE (2026-12-03): the care coordinator fills in the same form
       // for a clinician to sign. Every order type is offered and no protocol,
@@ -8823,8 +8885,16 @@
         : f.destination === 'external'
           ? !!(f.specialty && f.reason && f.clinicalSummary && (f.agencyPending && !String(f.receivingFax || '').trim() ? true : faxOk(f.receivingFax)))
           : false);
+      const pickTemplate = async (t) => {
+        let saved = (targets && targets.external) || [];
+        if (t.orderType === 'referral' && t.fields && t.fields.referralProviderId && !targets && clientId) {
+          try { const r = await api.referralTargets(clientId); setTargets(r); saved = r.external || []; } catch (_) { /* typed fields stand in */ }
+        }
+        setF(p => applyOrderTemplate(p, t, saved));
+      };
       return (
         <div className="grid gap-2 border-t border-stone-100 pt-3">
+          {!picked && <TemplatePicker typeOptions={typeOptions} onPick={pickTemplate} chosenId={f.templateId} />}
           {(protocols.length > 0 || (requireStandingOrder && !canRefer)) && (
             <Field label={requireStandingOrder && !canRefer ? 'Standing order (required)' : 'Standing order (optional)'}>
               <select className="inp" value={f.standingOrderId}
@@ -11965,6 +12035,142 @@
       </>
     );
 
+    // ── Order templates manager (owner, 2026-12-04) ─────────────────────
+    // Coordinators, the office, case managers and licensed clinicians keep the
+    // saved templates. A template is retired, never deleted, because an order
+    // placed from one keeps its id.
+    const TEMPLATE_TYPE_LABEL = { referral: 'Referral', lab: 'Lab', imaging: 'Imaging' };
+    const OrderTemplateEditor = ({ initial, onSaved, onClose }) => {
+      const editing = !!(initial && initial.id);
+      const [t, setT] = useState(() => ({
+        name: (initial && initial.name) || '', orderType: (initial && initial.orderType) || 'referral',
+        priority: (initial && initial.priority) || 'routine', description: (initial && initial.description) || '',
+        fields: { ...((initial && initial.fields) || {}) }
+      }));
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState('');
+      const labMeta = useLabMeta();
+      const fl = t.fields;
+      const setFl = (k, v) => setT({ ...t, fields: { ...t.fields, [k]: v } });
+      const faxBad = (v) => !!String(v || '').trim() && !faxOk(v);
+      const save = async () => {
+        setBusy(true); setErr('');
+        try {
+          const body = { name: t.name, priority: t.priority, description: t.description, fields: t.fields, ...(editing ? {} : { orderType: t.orderType }) };
+          const r = editing ? await api.updateOrderTemplate(initial.id, body) : await api.createOrderTemplate(body);
+          onSaved(r.template);
+        } catch (e) { setErr(e.message || 'That did not save.'); }
+        finally { setBusy(false); }
+      };
+      const ready = t.name.trim() && (t.orderType === 'referral' ? String(fl.specialty || '').trim() : String(fl.tests || '').trim())
+        && !faxBad(fl.receivingFax) && !faxBad(fl.facilityFax);
+      return (
+        <div className="grid gap-2 p-3 rounded border border-stone-200 bg-stone-50">
+          <p className="text-[11.5px] text-stone-600">A template holds no patient. Whoever uses it adds the patient, links the diagnoses and checks every field before the order is recorded or signed.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <Field label="Template name"><input className="inp" value={t.name} onChange={e => setT({ ...t, name: e.target.value })} placeholder="e.g. Home health referral" /></Field>
+            <Field label="Order type">
+              <select className="inp" value={t.orderType} disabled={editing} onChange={e => setT({ ...t, orderType: e.target.value, fields: {} })}>
+                {Object.keys(TEMPLATE_TYPE_LABEL).map(k => <option key={k} value={k}>{TEMPLATE_TYPE_LABEL[k]}</option>)}
+              </select>
+            </Field>
+            <Field label="Priority"><select className="inp" value={t.priority} onChange={e => setT({ ...t, priority: e.target.value })}>{['routine', 'urgent', 'stat'].map(x => <option key={x} value={x}>{x}</option>)}</select></Field>
+          </div>
+          <Field label="What it is for (shown when someone picks it)"><input className="inp" value={t.description} onChange={e => setT({ ...t, description: e.target.value })} /></Field>
+          {t.orderType === 'referral' ? (
+            <React.Fragment>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Field label="Specialty or service"><input className="inp" value={fl.specialty || ''} onChange={e => setFl('specialty', e.target.value)} placeholder="e.g. Home health" /></Field>
+                <Field label="Reason"><input className="inp" value={fl.reason || ''} onChange={e => setFl('reason', e.target.value)} /></Field>
+              </div>
+              <Field label="Clinical summary (a starting point the clinician completes)"><textarea className="inp" rows={6} value={fl.clinicalSummary || ''} onChange={e => setFl('clinicalSummary', e.target.value)} /></Field>
+              <label className="flex items-center gap-2 text-[12.5px]"><input type="checkbox" checked={fl.agencyPending !== false && !String(fl.receivingFax || '').trim()} disabled={!!String(fl.receivingFax || '').trim()} onChange={e => setFl('agencyPending', e.target.checked)} /> Agency not chosen yet (the office confirms it on each order)</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Field label="Agency or practice"><input className="inp" value={fl.receivingPractice || ''} onChange={e => setFl('receivingPractice', e.target.value)} /></Field>
+                <Field label="Contact"><input className="inp" value={fl.receivingProvider || ''} onChange={e => setFl('receivingProvider', e.target.value)} /></Field>
+                <Field label="Fax">
+                  <input className="inp" inputMode="tel" value={fl.receivingFax || ''} onChange={e => setFl('receivingFax', e.target.value)} />
+                  {faxBad(fl.receivingFax) && <p className="text-[11px] text-amber-700 mt-1">Ten digits, or leave it blank.</p>}
+                </Field>
+                <Field label="Phone"><input className="inp" inputMode="tel" value={fl.receivingPhone || ''} onChange={e => setFl('receivingPhone', e.target.value)} /></Field>
+              </div>
+              <label className="flex items-center gap-2 text-[12.5px]"><input type="checkbox" checked={!!fl.priorAuthRequired} onChange={e => setFl('priorAuthRequired', e.target.checked)} /> Prior authorization usually needed</label>
+            </React.Fragment>
+          ) : (
+            <React.Fragment>
+              <Field label="Tests / studies (one per line)"><textarea className="inp" rows={3} value={fl.tests || ''} onChange={e => setFl('tests', e.target.value)} /></Field>
+              <Field label="Notes"><input className="inp" value={fl.notes || ''} onChange={e => setFl('notes', e.target.value)} /></Field>
+              {t.orderType === 'lab' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Field label="Draw site">
+                    <select className="inp" value={fl.collection || ''} onChange={e => setFl('collection', e.target.value)}>
+                      <option value="">Decide on each order</option>
+                      {((labMeta.options && labMeta.options.collections) || []).map(x => <option key={x.value} value={x.value}>{x.label}</option>)}
+                    </select>
+                  </Field>
+                  <label className="flex items-center gap-2 text-[12.5px] mt-5"><input type="checkbox" checked={!!fl.fasting} onChange={e => setFl('fasting', e.target.checked)} /> Fasting</label>
+                </div>
+              )}
+              {t.orderType === 'imaging' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Field label="Imaging centre"><input className="inp" value={fl.facilityName || ''} onChange={e => setFl('facilityName', e.target.value)} /></Field>
+                  <Field label="Fax">
+                    <input className="inp" inputMode="tel" value={fl.facilityFax || ''} onChange={e => setFl('facilityFax', e.target.value)} />
+                    {faxBad(fl.facilityFax) && <p className="text-[11px] text-amber-700 mt-1">Ten digits, or leave it blank.</p>}
+                  </Field>
+                  <Field label="Phone"><input className="inp" inputMode="tel" value={fl.facilityPhone || ''} onChange={e => setFl('facilityPhone', e.target.value)} /></Field>
+                </div>
+              )}
+            </React.Fragment>
+          )}
+          {err && <p className="text-[11.5px] text-red-600">{err}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn ghost !py-1.5" onClick={onClose}>Cancel</button>
+            <button type="button" className="btn !py-1.5" disabled={busy || !ready} onClick={save}>{busy ? 'Saving…' : editing ? 'Save Template' : 'Create Template'}</button>
+          </div>
+        </div>
+      );
+    };
+
+    const OrderTemplatesManager = () => {
+      const [data, setData] = useState(null);
+      const [err, setErr] = useState('');
+      const [edit, setEdit] = useState(null);
+      const [showRetired, setShowRetired] = useState(false);
+      const load = () => api.orderTemplates(true).then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message || 'Templates did not load.'));
+      useEffect(() => { load(); }, []);
+      if (err) return <div className="card p-4 mb-4 text-sm text-red-600">{err}</div>;
+      if (!data || !data.canManage) return null;
+      const list = (data.templates || []).filter(t => showRetired || t.active !== false);
+      const retire = (t) => api.retireOrderTemplate(t.id).then(load).catch(e => setErr(e.message));
+      return (
+        <div className="card mb-4">
+          <div className="card-h"><h2>Order Templates</h2>
+            {!edit && <button className="btn !py-1.5" onClick={() => setEdit({})}><i className="ti ti-plus" /> New Template</button>}
+          </div>
+          <div className="p-5 text-[13.5px] text-stone-700 space-y-3">
+            <p>Saved orders anyone placing or drafting an order can start from, such as a home health referral. They hold no patient and never sign anything.</p>
+            {edit && <OrderTemplateEditor key={edit.id || 'new'} initial={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />}
+            {list.length === 0 && <p className="text-stone-500">No templates yet.</p>}
+            <div className="divide-y divide-stone-100">
+              {list.map(t => (
+                <div key={t.id} className="py-2 flex flex-wrap items-center gap-2">
+                  <div className="flex-1 min-w-[12rem]">
+                    <div className="font-semibold text-primary">{t.name} <span className="chip bg-stone-100 text-stone-600 ml-1">{TEMPLATE_TYPE_LABEL[t.orderType] || t.orderType}</span>{t.active === false && <span className="chip bg-stone-100 text-stone-500 ml-1">Retired</span>}</div>
+                    {t.description && <div className="text-[12px] text-stone-500">{t.description}</div>}
+                    <div className="text-[11px] text-stone-400">Last changed by {(t.updatedBy && t.updatedBy.name) || 'GFC'} on {String(t.updatedAt || '').slice(0, 10)}</div>
+                  </div>
+                  {t.active !== false && <button className="chip border bg-white text-primary border-stone-200" onClick={() => setEdit(t)}><i className="ti ti-pencil" /> Edit</button>}
+                  {t.active !== false && <button className="chip border bg-white text-red-700 border-red-200" onClick={() => retire(t)}><i className="ti ti-archive" /> Retire</button>}
+                </div>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 text-[12px] text-stone-500"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> Show retired templates</label>
+          </div>
+        </div>
+      );
+    };
+
     // Who every prescription is written under. Admin only; the server refuses
     // anyone who is not a provider with a prescriber credential.
     const IprescribeSettings = () => {
@@ -12010,6 +12216,7 @@
         <h1 className="cw-title mb-5">Settings</h1>
         {access.role === 'admin' && <div className="rounded-xl overflow-hidden mb-4"><SetupChecks emrStatus={emrStatus} access={access} /></div>}
         {access.role === 'admin' && <IprescribeSettings />}
+        <OrderTemplatesManager />
         <div className="card mb-4">
           <div className="card-h"><h2>Your Account</h2></div>
           <div className="p-5 flex items-center gap-4">
