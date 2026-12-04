@@ -128,6 +128,29 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
   const ta = panel.locator('textarea').first();
   expect(/Homebound status/.test(await ta.inputValue().catch(() => '')) || /Homebound status/.test(await panel.innerText()), 'clinical summary scaffold is in the form');
   await shot('T3_form_from_template', panel);
+
+  // E. Save the draft and read it back: the stored payload carries the
+  // template's fields and the template id, and the signer is the one chosen.
+  await panel.locator('label', { has: pg.locator('span.lblu', { hasText: 'Clinician To Sign' }) }).locator('select').selectOption(jordan.id);
+  await panel.locator('button:has-text("+ Add Diagnosis")').click(); await pg.waitForTimeout(500);
+  const dxIn = panel.locator('input[placeholder^="Search code or description"]').first();
+  await dxIn.fill('Z74.09'); await pg.waitForTimeout(1500);
+  await panel.locator('button:has-text("Z74.09")').first().click(); await pg.waitForTimeout(500);
+  const saveBtn = panel.locator('button:has-text("Save Draft For Signature")');
+  expect(await saveBtn.isEnabled(), 'Save Draft For Signature is enabled once a signer and diagnosis are set');
+  await saveBtn.click(); await pg.waitForTimeout(2500);
+  const drafts = STORE.get('draft_orders') || [];
+  const d = drafts[drafts.length - 1];
+  expect(!!d, 'a draft was stored');
+  if (d) {
+    const p = d.payload || {};
+    expect(p.templateId === hhId, 'the stored draft keeps the template id');
+    expect(p.orderType === 'referral' && p.specialty === 'Home health' && p.agencyPending === true, 'the stored draft is a home health referral with the agency pending');
+    expect(/Homebound status/.test(p.clinicalSummary || ''), 'the stored draft carries the clinical summary scaffold');
+    expect(d.signer && String(d.signer.id) === String(jordan.id) && d.preparedBy && d.preparedBy.name === 'Riley Brooks', 'signer is Jordan, prepared by Riley');
+  }
+  expect(await seen('waits for Jordan Ellis to sign'), 'the coordinator is told who signs it');
+  await shot('T4_draft_saved', panel);
   console.log(problems.length ? 'PROBLEMS ' + JSON.stringify(problems) : 'ALL CHECKS PASSED');
   await browser.close(); process.exit(problems.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
