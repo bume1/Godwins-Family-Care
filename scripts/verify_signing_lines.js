@@ -147,9 +147,9 @@ const RN = { id: 'u_rn', role: 'user', accountType: 'rn', clinicalRole: 'rn', ha
   check('it waits for GFC to countersign', r.status === 200 && q.some(x => x.documentId === signedRow.id && x.lines === 3), r.body);
   r = await call('GET', '/api/my/admin/countersign', null, rnTok);
   check('a nurse cannot see the countersign list', r.status === 403, r.status);
-  r = await call('POST', `/api/my/admin/documents/${signedRow.id}/countersign`, { printedName: 'GFC Admin', title: 'Executive Director', signaturePng: SIG }, adminTok);
+  r = await call('POST', `/api/my/admin/documents/${signedRow.id}/countersign`, { printedName: 'GFC Admin', title: 'Chief Executive Officer', signaturePng: SIG }, adminTok);
   check('countersigning needs the review tick', r.status === 400 && r.body.code === 'ACK_REQUIRED', r.body);
-  r = await call('POST', `/api/my/admin/documents/${signedRow.id}/countersign`, { printedName: 'GFC Admin', title: 'Executive Director', signaturePng: SIG, acknowledged: true }, adminTok);
+  r = await call('POST', `/api/my/admin/documents/${signedRow.id}/countersign`, { printedName: 'GFC Admin', title: 'Chief Executive Officer', signaturePng: SIG, acknowledged: true }, adminTok);
   check('the admin countersigns', r.status === 200, r.body);
   const exec = docs().find(d => d.id === r.body.documentId);
   const eText = exec ? await textOf(await fileOf(exec)) : '';

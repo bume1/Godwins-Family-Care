@@ -10904,7 +10904,8 @@ const SERVER_STARTED_AT = new Date().toISOString();
 // ============================================================
 app.get('/api/emr/connect', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
-    const { url } = await emrAuth.beginAuthorization(req.user, { returnTo: req.query.return === 'billing' ? 'billing' : 'clinical' });
+    const ret = ['billing', 'account'].includes(req.query.return) ? req.query.return : 'clinical';
+    const { url } = await emrAuth.beginAuthorization(req.user, { returnTo: ret });
     await logActivity(req.user.id, req.user.name || req.user.email, 'emr_connect_started', 'openemr:oauth', req.user.id, { role: req.user.role });
     res.json({ url });
   } catch (err) {
@@ -10913,7 +10914,12 @@ app.get('/api/emr/connect', authenticateToken, requireClinicalRead, async (req, 
 });
 app.get('/oauth/callback', async (req, res) => {
   // The landing page comes from the state row, never from the query string.
-  const back = (q, to) => res.redirect(`${to || '/clinical'}?${new URLSearchParams(q).toString()}`);
+  // A return path may carry a #fragment (/my#account); the query has to sit
+  // before it, or the browser reads the result as part of the fragment.
+  const back = (q, to) => {
+    const [path, hash] = String(to || '/clinical').split('#');
+    res.redirect(`${path}?${new URLSearchParams(q).toString()}${hash ? `#${hash}` : ''}`);
+  };
   try {
     const result = await emrAuth.completeAuthorization({
       state: req.query.state, code: req.query.code, error: req.query.error, errorDescription: req.query.error_description
@@ -18061,7 +18067,7 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
       const reqSettings = await getRequisitionSettings();
       const covered = await faxCover.withCover(built.buffer, {
         toName: dry.send.recipientName, toFax: dry.send.recipientFax,
-        from: { name: consentText.ORG.name, address: consentText.ORG.address, phone: consentText.ORG.phone, fax: reqSettings.returnFax },
+        from: { name: consentText.ORG.name, address: consentText.ORG.address, phone: consentText.ORG.phone, fax: reqSettings.returnFax, web: 'godwinsfamilycarellc.com' },
         // The ordering provider of record (the authorizing provider under a
         // standing order), from the order and their user record.
         provider: await (async () => {
@@ -20678,12 +20684,40 @@ app.get('/api/clinical/patients/:clientId/insurance', authenticateToken, require
     if (!client) return res.status(404).json({ error: 'Client not found' });
     const events = ((await db.get(INSURANCE_EVENTS)) || []).filter(r => r && r.clientId === client.id)
       .sort((a, b) => String(b.recordedAt).localeCompare(String(a.recordedAt))).slice(0, 20);
-    res.json({ ...insuranceView(client), history: events });
+    res.json({ ...insuranceView(client), history: events, canFileToEmr: await mayFileCoverageToEmr(req.user) });
   } catch (error) {
     console.error('Insurance read error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });
+
+// WHO FILES COVERAGE IN OPENEMR (owner, 2026-12-04): only the Super Admin,
+// managers and the billing person have OpenEMR accounts. A care coordinator
+// records the Availity check in the app and never touches OpenEMR; the person
+// with an OpenEMR sign-in files the coverage row afterwards. The page reads
+// this answer rather than guessing from the account type.
+const mayFileCoverageToEmr = async (user) => {
+  if (!user || !openemr.isConfigured()) return false;
+  const type = accountTypes.accountTypeOf(user);
+  if (type === 'admin' || type === 'manager') return true;
+  return emrAuth.statusFor(user.id).then(st => !!st.connected).catch(() => false);
+};
+
+// Write one verified payer to the patient's OpenEMR chart as the acting user.
+// Returns the emrInsurance record; never throws (the verification stands).
+const fileCoverageToEmr = async ({ client, entry, companyId, prior, actor, now }) => {
+  const built2 = insurance.buildOpenEmrInsuranceRow({ entry, client, companyId, assignmentSigned: insuranceAssignmentSigned(client) });
+  if (built2.error) return { written: false, code: built2.code, error: built2.error, companyId, at: now };
+  if (!client.openEmrPatientId) return { written: false, code: 'NOT_LINKED', error: 'This client is not linked to an OpenEMR chart yet.', companyId, at: now };
+  if (!openemr.isConfigured()) return { written: false, code: 'EMR_NOT_CONFIGURED', error: 'OpenEMR is not configured.', companyId, at: now };
+  try {
+    const saved = await openemr.forActor(actor).writePatientInsurance(client.openEmrPatientId, built2.row, prior && prior.uuid);
+    return { written: true, uuid: saved.uuid, companyId, type: built2.row.type, at: now, byName: actor.name || actor.email || null };
+  } catch (e) {
+    return { written: false, code: e.code || 'EMR_INSURANCE_WRITE_FAILED', error: String(e.message || e).slice(0, 400), companyId, at: now,
+      uuid: prior && prior.uuid ? prior.uuid : null };
+  }
+};
 
 // OpenEMR's insurance-company list, so the biller can pick the row the
 // patient's coverage is filed under. Its numeric id is OpenEMR's own row id,
@@ -20722,23 +20756,12 @@ app.post('/api/clinical/patients/:clientId/insurance-verification', authenticate
     const companyId = body.openEmrInsuranceCompanyId == null ? '' : String(body.openEmrInsuranceCompanyId).trim();
     const warnings = [];
     if (companyId && v.status === 'verified') {
-      const built2 = insurance.buildOpenEmrInsuranceRow({ entry: current, client, companyId, assignmentSigned: insuranceAssignmentSigned(client) });
-      if (built2.error) {
-        emrInsurance = { written: false, code: built2.code, error: built2.error, companyId, at: now };
-      } else if (!client.openEmrPatientId) {
-        emrInsurance = { written: false, code: 'NOT_LINKED', error: 'This client is not linked to an OpenEMR chart yet.', companyId, at: now };
-      } else if (!openemr.isConfigured()) {
-        emrInsurance = { written: false, code: 'EMR_NOT_CONFIGURED', error: 'OpenEMR is not configured.', companyId, at: now };
+      if (!(await mayFileCoverageToEmr(req.user))) {
+        warnings.push('Saved in the app. Filing it in OpenEMR is done by billing, who has an OpenEMR sign-in.');
       } else {
-        try {
-          const saved = await openemr.forActor(req.user).writePatientInsurance(client.openEmrPatientId, built2.row, prior.emrInsurance && prior.emrInsurance.uuid);
-          emrInsurance = { written: true, uuid: saved.uuid, companyId, type: built2.row.type, at: now };
-        } catch (e) {
-          emrInsurance = { written: false, code: e.code || 'EMR_INSURANCE_WRITE_FAILED', error: String(e.message || e).slice(0, 400), companyId, at: now,
-            uuid: prior.emrInsurance && prior.emrInsurance.uuid ? prior.emrInsurance.uuid : null };
-        }
+        emrInsurance = await fileCoverageToEmr({ client, entry: current, companyId, prior: prior.emrInsurance, actor: req.user, now });
+        if (!emrInsurance.written) warnings.push(`Saved in the app, not written to OpenEMR: ${emrInsurance.error}`);
       }
-      if (!emrInsurance.written) warnings.push(`Saved in the app, not written to OpenEMR: ${emrInsurance.error}`);
     } else if (companyId && v.status !== 'verified') {
       warnings.push('Nothing was written to OpenEMR: only verified coverage goes on the chart.');
     }
@@ -20758,7 +20781,42 @@ app.post('/api/clinical/patients/:clientId/insurance-verification', authenticate
       emrWritten: emrInsurance ? !!emrInsurance.written : null
     });
     if (v.autoMismatch) warnings.unshift(`Recorded as a MISMATCH: intake says ${insurance.KIND_LABELS[v.recorded.kind]}, the check found ${insurance.KIND_LABELS[v.planTypeAsFound]}. Correct the coverage on the enrollment record, then check it again.`);
-    res.json({ message: v.status === 'verified' ? 'Coverage verified' : `Recorded as ${v.status}`, verification: stored, warnings, ...insuranceView(client) });
+    res.json({ message: v.status === 'verified' ? 'Coverage verified' : `Recorded as ${v.status}`, verification: stored, warnings, ...insuranceView(client), canFileToEmr: await mayFileCoverageToEmr(req.user) });
+  } catch (error) {
+    console.error('Insurance verification error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Billing files an already-verified payer in OpenEMR, without re-running the
+// check. The coordinator's verification is left exactly as recorded.
+app.post('/api/clinical/patients/:clientId/insurance-verification/:rank/openemr', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const rank = insurance.readRank(req.params.rank);
+    if (!rank) return res.status(400).json({ error: 'Unknown payer rank', code: 'INSURANCE_RANK_INVALID' });
+    if (!(await mayFileCoverageToEmr(req.user))) {
+      return res.status(403).json({ error: 'Filing coverage in OpenEMR is done by billing, who has an OpenEMR sign-in.', code: 'EMR_FILER_ONLY' });
+    }
+    const companyId = String((req.body || {}).openEmrInsuranceCompanyId || '').trim();
+    if (!companyId) return res.status(400).json({ error: 'Choose the OpenEMR insurance company.', code: 'EMR_COMPANY_REQUIRED' });
+    const users = await getUsers();
+    const idx = users.findIndex(u => u && u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found' });
+    const client = users[idx];
+    const stored = ((client.insuranceVerification || {})[rank]) || null;
+    if (!stored || stored.status !== 'verified') {
+      return res.status(409).json({ error: 'Only verified coverage goes on the OpenEMR chart. Record a verified eligibility check first.', code: 'INSURANCE_NOT_VERIFIED' });
+    }
+    const entry = insurance.normalizePayers(client).entries.find(e => e.rank === rank) || null;
+    const now = new Date().toISOString();
+    const emrInsurance = await fileCoverageToEmr({ client, entry, companyId, prior: stored.emrInsurance, actor: req.user, now });
+    client.insuranceVerification = { ...(client.insuranceVerification || {}), [rank]: { ...stored, emrInsurance } };
+    users[idx] = client;
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'insurance_filed_to_openemr', 'client', client.id, { rank, emrWritten: !!emrInsurance.written });
+    if (!emrInsurance.written) return res.status(502).json({ error: `Not written to OpenEMR: ${emrInsurance.error}`, code: emrInsurance.code, ...insuranceView(client) });
+    res.json({ message: 'Filed on the OpenEMR chart', ...insuranceView(client), canFileToEmr: true });
   } catch (error) {
     console.error('Insurance verification error:', error);
     res.status(500).json({ error: 'Server error' });

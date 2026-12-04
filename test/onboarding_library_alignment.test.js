@@ -61,7 +61,7 @@ test('a clinician\'s own curriculum still holds the phase open without material'
   assert.ok(c7.outstandingModules.includes('TRN-005'), 'the chapter\'s own module still blocks');
 });
 
-test('mandatory reporting and incidents: the Executive Director for non-clinical staff, the Clinical Director for clinicians', () => {
+test('mandatory reporting and incidents: the Chief Executive Officer for non-clinical staff, the Clinical and Medical Director for clinicians', () => {
   const cg = T.buildTrack({ inputs: { chapter: 'A' }, record: { userId: 'c1' }, accountType: 'caregiver' });
   const admin = T.buildTrack({ inputs: { chapter: 'F' }, record: { userId: 'f1' }, accountType: 'admin' });
   const np = T.buildTrack({ inputs: { chapter: 'C', serviceLines: ['IME'], credentials: ['FNP'] }, record: { userId: 'n1' }, accountType: 'provider' });

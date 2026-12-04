@@ -1,0 +1,311 @@
+// ============================================================================
+// SOPS BY CODE (owner, 2026-12-04): "how can we organize these SOPs so they
+// are available to the right staff members? and organized by ... SOP-XXX"
+// ============================================================================
+// Every SOP document GFC has issued, grouped by the domain code in its
+// procedure ids (SOP-ORD-03 is in ORD, SOP-REC-01 in REC), and tagged with the
+// staff account types that need it. Staff see the SOPs for their own role in
+// the Training Library; the office sees all of them, with who each is for.
+//
+// WHAT IS A DEFAULT HERE AND WHAT THE OFFICE CHANGES. The entries below are the
+// register as it stood on 2026-12-04. The Super Admin edits it in the Admin Hub
+// (Policy & SOP Files): who an SOP is for, its title and procedures, the file
+// it opens, retiring it, adding a new SOP, and each code's name, scope and
+// owner. Those choices live in `sop_register` and sit on top of these defaults,
+// so nothing here needs a code change when a new SOP is issued (owner rule,
+// 2026-11-30: training content and links are managed in the app, not
+// hard-coded).
+//
+// THE FILE. An SOP that is also an onboarding source document (sources.js)
+// follows that source, so one Policy & SOP Files change moves both. Any other
+// SOP carries its own default file id here and its own stored override.
+//
+// A DOCUMENT CAN SIT IN SEVERAL CODES. The older sets hold more than one
+// domain (Clinical Set 1 holds SYS, ESC, VIS, DOC, ORD, RX and EXM), so a
+// document is listed under every code its procedures carry. Codes are derived
+// from the procedure ids, never typed separately, so the two cannot disagree.
+//
+// An identifier used by two documents is reported to the office (owner rule:
+// a procedure id is assigned once and never reused).
+//
+// Pure: no I/O.
+// ============================================================================
+
+'use strict';
+
+const S = require('./sources');
+
+const COLLECTION = 'sop_register';
+
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+const ALL = STAFF_TYPES;
+const OFFICE = Object.freeze(['admin', 'manager', 'coordinator']);
+const PAYROLL_OFFICE = Object.freeze(['admin', 'manager']);
+const CLINICAL = Object.freeze(['provider', 'rn', 'lcsw', 'lmsw', 'coordinator']);
+
+const PROCEDURE_ID = /^SOP-([A-Z]{2,4})-(\d{2})$/;
+const CODE_RE = /^[A-Z]{2,4}$/;
+
+// The code index: what each code covers and who owns it. Administrative codes
+// first, then clinical, in the order a new hire meets them.
+const DEFAULT_CODES = Object.freeze([
+  ['ACC', 'Accounts and Sign-In', 'Signing in to the GFC app, two-step sign-in and account recovery.', 'Chief Executive Officer', 'admin'],
+  ['ONB', 'Staff Onboarding and Training', 'Your own onboarding checklist and training, and the office running onboarding and the Training Library.', 'Chief Executive Officer', 'admin'],
+  ['SIG', 'Documents to Sign', 'Sending, signing and acknowledging documents in the app.', 'Chief Executive Officer', 'admin'],
+  ['PAY', 'Pay, Payroll and Contractor Payment', 'Pay stubs, running payroll, contractor time and invoices, and sending pay.', 'Chief Executive Officer', 'admin'],
+  ['SCH', 'Scheduling and Availability', 'Your schedule and shifts, submitting availability, and the office team calendar.', 'Chief Executive Officer', 'admin'],
+  ['INT', 'Client Intake', 'First inquiry, the free assessment, coverage conversations and enrollment handoff.', 'Chief Executive Officer', 'admin'],
+  ['REC', 'Recruiting and Hiring', 'Reviewing job applications, screening calls and handoff to onboarding.', 'Founder', 'admin'],
+  ['RPT', 'Mandatory Reporting', 'Suspected abuse, neglect or exploitation, and other reports GFC must make outside the organization.', 'Clinical and Medical Director, with the Chief Executive Officer', 'shared'],
+  ['INC', 'Incidents and Near Misses', 'Recognizing, reporting and reviewing clinical, home care, privacy and staff safety incidents.', 'Clinical and Medical Director, with the Chief Executive Officer', 'shared'],
+  ['SYS', 'Clinical Systems of Record', 'Which system holds which clinical record and how clinicians use them.', 'Clinical and Medical Director', 'clinical'],
+  ['ESC', 'Clinical Escalation', 'When and how a clinical concern is escalated.', 'Clinical and Medical Director', 'clinical'],
+  ['VIS', 'Visit Execution', 'Running a home or telehealth visit, infection prevention and field safety.', 'Clinical and Medical Director', 'clinical'],
+  ['DOC', 'Clinical Documentation', 'Writing, signing and correcting clinical notes.', 'Clinical and Medical Director', 'clinical'],
+  ['ORD', 'Orders, Imaging and Results', 'Placing and working orders, imaging, referrals and results, including care coordination.', 'Clinical and Medical Director', 'clinical'],
+  ['RX', 'Prescriptions', 'Prescribing, iPrescribe and checking that prescriptions were filled.', 'Clinical and Medical Director', 'clinical'],
+  ['EXM', 'Independent Medical Examinations', 'Running and documenting independent medical examinations.', 'Clinical and Medical Director', 'clinical'],
+  // Reserved 2026-12-04 for the in-house claims and billing SOPs being written.
+  ['RCM', 'Billing and Revenue Cycle', 'Claims, Availity submission, remittances, denials and patient statements.', 'Chief Executive Officer', 'billing']
+].map(([code, name, covers, owner, area], i) => Object.freeze({ code, name, covers, owner, area, order: i })));
+
+const P = (id, title) => Object.freeze({ id, title });
+const doc = (o) => Object.freeze(Object.assign({}, o, { roles: Object.freeze(o.roles.slice()), procedures: Object.freeze(o.procedures) }));
+
+// The register as issued on 2026-12-04, read from each document's own
+// procedure index in Drive (01 Company / Policies & Procedures / Current).
+const DEFAULT_DOCS = Object.freeze([
+  doc({ key: 'ADMIN_SOPS_SET1', source: 'ADMIN_SOPS_SET1', title: 'Signing In, Onboarding and Training (Administrative Set 1)', roles: ALL, procedures: [
+    P('SOP-ACC-01', 'Signing in, two-step sign-in, and account recovery'),
+    P('SOP-ONB-01', 'Welcome packet, pay setup, and onboarding checklist'),
+    P('SOP-ONB-02', 'Client and family enrollment in the application'),
+    P('SOP-ONB-03', 'Completing your training and using the Training Library, by role'),
+    P('SOP-ONB-04', 'Managing the Training Library and policy files, and signing off training')] }),
+  doc({ key: 'ADMIN_SOPS_SET7', source: 'ADMIN_SOPS_SET7', title: 'Running Staff Onboarding (Administrative Set 7)', roles: OFFICE, procedures: [
+    P('SOP-ONB-05', 'Starting and working a person\'s onboarding checklist'),
+    P('SOP-ONB-06', 'Clinician onboarding: employed, contracted and hybrid'),
+    P('SOP-ONB-07', 'Private Home Care staff onboarding: caregivers and home care nurses')] }),
+  doc({ key: 'ADMIN_SOPS_SET2', source: 'ADMIN_SOPS_SET2', title: 'Documents to Sign (Administrative Set 2)', roles: ALL, procedures: [
+    P('SOP-SIG-01', 'Sending a document to sign or acknowledge'),
+    P('SOP-SIG-02', 'Signing or acknowledging a document')] }),
+  doc({ key: 'ADMIN_SOPS_SET4', source: 'ADMIN_SOPS_SET4', title: 'Your Pay Stub (Administrative Set 4)', roles: ALL, procedures: [
+    P('SOP-PAY-03', 'Viewing and downloading your pay stub')] }),
+  doc({ key: 'ADMIN_SOPS_SET5', source: 'ADMIN_SOPS_SET5', title: 'Issuing Pay Stubs (Administrative Set 5)', roles: PAYROLL_OFFICE, procedures: [
+    P('SOP-PAY-04', 'Issuing pay stubs when each payment is marked paid, and finding an employee\'s stub')] }),
+  doc({ key: 'ADMIN_SOPS_SET6', source: 'ADMIN_SOPS_SET6', title: 'Running Payroll (Administrative Set 6)', roles: PAYROLL_OFFICE, procedures: [
+    P('SOP-PAY-05', 'Setting up the payroll system'),
+    P('SOP-PAY-06', 'Running each pay period')] }),
+  doc({ key: 'SOP_PAY_07', fileId: '1LVmEu3oftGaDqgFEda26Gy1HXB0j5yAb', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-PAY-07', 'Contractor time and pay')] }),
+  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1TPpMt1DrjYZgxCfJJlJH4GNdvQqBQHIe', title: 'Contractor Time and Payment, Office (Administrative Set 8)', roles: PAYROLL_OFFICE, procedures: [
+    P('SOP-PAY-08', 'Running the Apploye account and checking contractor time'),
+    P('SOP-PAY-09', 'Paying contractors')] }),
+  doc({ key: 'ADMIN_SOPS_SET10', fileId: '1IaUpsk0jSZvmfu6HXh4RD5VqgpK1gMev', title: 'Sending Pay Through PNC PINACLE (Administrative Set 10)', roles: PAYROLL_OFFICE, procedures: [
+    P('SOP-PAY-11', 'Getting into PINACLE: login, PINACLE Pass token and payment permissions'),
+    P('SOP-PAY-10', 'Sending pay through PINACLE and recording it in the GFC app')] }),
+  doc({ key: 'SOP_SCH_01', fileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', title: 'Staff Schedule and Availability', roles: ALL, procedures: [
+    P('SOP-SCH-01', 'Read your schedule and accept shifts; submit availability; contractors\' planned hours; office team calendar')] }),
+  doc({ key: 'SOP_INT_01', fileId: '1UD9YQNhd7p3itsWy-k3axR4tVlNCnOf1Jw8FwBbhzBQ', title: 'Inquiries and Free Assessment Queue', roles: OFFICE, procedures: [
+    P('SOP-INT-01', 'Receiving an inquiry and working the free assessment queue')] }),
+  doc({ key: 'SOP_INT_02', fileId: '15OUWyRPVHuD3qpQ89k7ggXju7nrztdbB12E4UHsWZqA', title: 'Intake Callback and Assessment Booking', roles: OFFICE, procedures: [
+    P('SOP-INT-02', 'The intake callback and booking the free in-home assessment')] }),
+  doc({ key: 'SOP_INT_03', fileId: '16BrkMHqzVu1nuCVv_B2X93BsPYZWjXLj4fxhVHe1JpI', title: 'Coverage and Funding Conversation', roles: OFFICE, procedures: [
+    P('SOP-INT-03', 'Coverage and funding conversation')] }),
+  doc({ key: 'SOP_INT_04', fileId: '1QCNdL6Kzk-wOdn0gQhzD2IHErOaj3rjqLN6LoctTgoU', title: 'Lead to Enrolled Client and Clinical Handoff', roles: OFFICE, procedures: [
+    P('SOP-INT-04', 'From lead to enrolled client and the clinical handoff')] }),
+  doc({ key: 'SOP_REC_01', fileId: '1xYKIzl-1TsYkT42OEEPg_EKLY6uR6-ql', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
+    P('SOP-REC-01', 'Reviewing job applications, screening calls and handoff to onboarding')] }),
+  doc({ key: 'SOP_RPT_01', fileId: '1amFQNDcE4Pl4GTB48cqEgVY9qO3wQXf5', title: 'Mandatory Reporting', roles: ALL, procedures: [
+    P('SOP-RPT-01', 'Recognize, report and document suspected abuse, neglect or exploitation; route other required reports')] }),
+  doc({ key: 'SOP_INC_01', fileId: '1CIcmQVjUbkcvPAAPWMVl86AQ43JRELoT', title: 'Incidents and Near Misses', roles: ALL, procedures: [
+    P('SOP-INC-01', 'Recognize, report, document and review incidents and near misses')] }),
+  doc({ key: 'CLINICAL_SOPS_SET1', source: 'CLINICAL_SOPS_SET1', title: 'Before the First Exam and the First Patient (Clinical Set 1)', roles: CLINICAL, procedures: [
+    P('SOP-SYS-01', 'Clinical systems of record'),
+    P('SOP-ESC-01', 'Clinical escalation'),
+    P('SOP-VIS-01', 'Visit execution, infection prevention and field safety'),
+    P('SOP-DOC-01', 'Clinical documentation'),
+    P('SOP-ORD-01', 'Orders and results'),
+    P('SOP-ORD-02', 'Orders and results, continued'),
+    P('SOP-RX-01', 'Prescribing'),
+    P('SOP-EXM-01', 'Independent medical examinations')] }),
+  doc({ key: 'SOP_ORD_03', fileId: '1W9ViurB_FkcKQN8OGX57D6xXXvocLzTA', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
+    P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
+  doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1wWp0KGUMQDkJPQ2LS-ejqfbzFMgSK8OE', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
+    P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
+  doc({ key: 'SOP_ACC_02', fileId: '1BVuQ3dpyHd6I5kU4pt7i537koIwt4llU', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-ACC-02', 'OpenEMR accounts')] }),
+  doc({ key: 'SOP_RCM_01', fileId: '17NqRi7abPjrpba5UmIe5NOapzASQhD5R', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
+    P('SOP-RCM-01', 'Claims and revenue cycle')] })
+]);
+
+const clean = (v, n) => String(v === undefined || v === null ? '' : v).trim().slice(0, n);
+const codeOf = (procId) => { const m = PROCEDURE_ID.exec(String(procId || '')); return m ? m[1] : null; };
+const viewUrl = (id) => (id ? `https://drive.google.com/file/d/${id}/view` : null);
+
+/** The codes a document's procedures carry, in first-seen order. */
+function codesOf(procedures) {
+  const out = [];
+  (procedures || []).forEach(p => { const c = codeOf(p && p.id); if (c && !out.includes(c)) out.push(c); });
+  return out;
+}
+
+/**
+ * The register as it stands: the defaults with the office's changes on top.
+ * → { codes: [...], docs: [...] }. Retired documents are included with
+ * `retired: true`; callers decide whether to show them.
+ */
+function build(stored) {
+  const st = stored || {};
+  const codeEdits = st.codes || {};
+  const docEdits = st.docs || {};
+  const codes = DEFAULT_CODES.map(c => Object.assign({}, c, pick(codeEdits[c.code], ['name', 'covers', 'owner'])));
+  Object.keys(codeEdits).filter(k => !DEFAULT_CODES.some(c => c.code === k)).sort().forEach((k, i) => {
+    const e = codeEdits[k] || {};
+    codes.push({ code: k, name: e.name || k, covers: e.covers || '', owner: e.owner || '', area: 'added', order: 100 + i, addedByOffice: true });
+  });
+  const defaults = DEFAULT_DOCS.map(d => Object.assign({}, d, { addedByOffice: false }));
+  const added = Object.keys(docEdits).filter(k => !DEFAULT_DOCS.some(d => d.key === k) && docEdits[k] && docEdits[k].addedAt)
+    .map(k => ({ key: k, title: docEdits[k].title, roles: docEdits[k].roles || [], procedures: docEdits[k].procedures || [], fileId: docEdits[k].fileId || null, addedByOffice: true }));
+  const docs = defaults.concat(added).map(d => {
+    const e = docEdits[d.key] || {};
+    const out = Object.assign({}, d, pick(e, ['title', 'roles', 'procedures']));
+    const src = d.source ? S.SOURCES[d.source] : null;
+    // The file: a source follows Policy & SOP Files; otherwise this row's own.
+    const fileId = src ? src.driveFileId : (e.fileId || d.fileId || null);
+    out.fileId = fileId;
+    out.url = viewUrl(fileId);
+    out.linkChanged = src ? !!S.overrideFor('source:' + d.source) : !!(e.fileId && !d.addedByOffice && e.fileId !== d.fileId);
+    out.docNumber = src ? (src.docNumber || null) : null;
+    out.codes = codesOf(out.procedures);
+    out.retired = !!e.retiredAt;
+    out.retiredAt = e.retiredAt || null;
+    out.changedByName = e.byName || null;
+    out.changedAt = e.at || null;
+    return out;
+  });
+  return { codes, docs };
+}
+function pick(o, keys) {
+  const out = {};
+  if (!o) return out;
+  keys.forEach(k => { if (o[k] !== undefined && o[k] !== null && !(typeof o[k] === 'string' && !o[k])) out[k] = o[k]; });
+  return out;
+}
+
+/** Procedure ids that two or more live documents claim. */
+function collisions(reg) {
+  const seen = {};
+  reg.docs.filter(d => !d.retired).forEach(d => (d.procedures || []).forEach(p => { (seen[p.id] = seen[p.id] || []).push(d.title); }));
+  return Object.keys(seen).filter(id => seen[id].length > 1).sort().map(id => ({ id, documents: seen[id] }));
+}
+
+/**
+ * What one viewer sees. `type` is the viewer's account type; `everyone` shows
+ * every role's SOPs (the office's view). Codes with nothing to show are left
+ * out, and each code lists its documents with the procedures in that code.
+ */
+function view(reg, { type, everyone } = {}) {
+  const docs = reg.docs.filter(d => !d.retired && (everyone || (type && (d.roles || []).includes(type))));
+  const groups = reg.codes.slice().sort((a, b) => a.order - b.order).map(c => ({
+    code: c.code, name: c.name, covers: c.covers, owner: c.owner, area: c.area,
+    documents: docs.filter(d => d.codes.includes(c.code)).map(d => ({
+      key: d.key, title: d.title, url: d.url, roles: d.roles.slice(), docNumber: d.docNumber,
+      procedures: d.procedures.filter(p => codeOf(p.id) === c.code),
+      otherCodes: d.codes.filter(x => x !== c.code)
+    }))
+  })).filter(g => g.documents.length);
+  // A document whose procedures carry a code the register does not know still
+  // shows, under its own code, rather than vanishing.
+  const known = new Set(reg.codes.map(c => c.code));
+  const stray = {};
+  docs.forEach(d => d.codes.filter(c => !known.has(c)).forEach(c => { (stray[c] = stray[c] || []).push(d); }));
+  Object.keys(stray).sort().forEach(c => groups.push({ code: c, name: c, covers: '', owner: '', area: 'added',
+    documents: stray[c].map(d => ({ key: d.key, title: d.title, url: d.url, roles: d.roles.slice(), docNumber: d.docNumber,
+      procedures: d.procedures.filter(p => codeOf(p.id) === c), otherCodes: d.codes.filter(x => x !== c) })) }));
+  return groups;
+}
+
+// ---- validation for the Super Admin's edits ---------------------------------
+
+function parseProcedures(input) {
+  // Accepts an array of { id, title } or text, one "SOP-XXX-NN Title" per line.
+  const rows = Array.isArray(input) ? input
+    : String(input || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => {
+      const m = /^(SOP-[A-Za-z]{2,4}-\d{2})\s*[·:\-–]?\s*(.*)$/.exec(l);
+      return m ? { id: m[1], title: m[2] } : { id: l, title: '' };
+    });
+  const out = []; const bad = [];
+  rows.forEach(r => {
+    const id = clean(r && r.id, 20).toUpperCase();
+    if (!PROCEDURE_ID.test(id)) { bad.push(id || '(blank)'); return; }
+    if (out.some(x => x.id === id)) return;
+    out.push({ id, title: clean(r.title, 200) });
+  });
+  return { procedures: out, bad };
+}
+
+function parseRoles(input) {
+  const roles = Array.isArray(input) ? [...new Set(input.map(String))] : [];
+  return { roles: STAFF_TYPES.filter(t => roles.includes(t)), bad: roles.filter(t => !STAFF_TYPES.includes(t)) };
+}
+
+/**
+ * A change to one document. → { ok, patch } | { ok: false, code, error }.
+ * `isNew` requires a title, procedures, roles and a file.
+ */
+function validateDoc(body, { isNew, parseDriveId, hasSource } = {}) {
+  const b = body || {};
+  const patch = {};
+  if (b.title !== undefined || isNew) {
+    const title = clean(b.title, 200);
+    if (!title) return { ok: false, code: 'SOP_TITLE_REQUIRED', error: 'Give the SOP a title.' };
+    patch.title = title;
+  }
+  if (b.procedures !== undefined || isNew) {
+    const { procedures, bad } = parseProcedures(b.procedures);
+    if (bad.length) return { ok: false, code: 'SOP_PROCEDURE_ID_INVALID', error: `Procedure ids look like SOP-ORD-03. Not understood: ${bad.join(', ')}.` };
+    if (!procedures.length) return { ok: false, code: 'SOP_PROCEDURES_REQUIRED', error: 'List at least one procedure, such as SOP-ORD-03 Care coordination of orders.' };
+    patch.procedures = procedures;
+  }
+  if (b.roles !== undefined || isNew) {
+    const { roles, bad } = parseRoles(b.roles);
+    if (bad.length) return { ok: false, code: 'SOP_ROLE_UNKNOWN', error: `Not a staff role: ${bad.join(', ')}.` };
+    if (!roles.length) return { ok: false, code: 'SOP_ROLES_REQUIRED', error: 'Choose at least one role this SOP is for.' };
+    patch.roles = roles;
+  }
+  if (b.link !== undefined || isNew) {
+    if (hasSource) return { ok: false, code: 'SOP_LINK_FOLLOWS_SOURCE', error: 'This SOP opens the file set in the Policy & SOP Files list below. Change it there.' };
+    const fileId = parseDriveId ? parseDriveId(b.link) : null;
+    if (!fileId) return { ok: false, code: 'SOP_LINK_INVALID', error: 'Paste a Google Drive link to the file, such as https://drive.google.com/file/d/…/view.' };
+    patch.fileId = fileId;
+  }
+  if (b.retired !== undefined && !isNew) patch.retired = !!b.retired;
+  return { ok: true, patch };
+}
+
+function validateCode(code, body) {
+  const c = clean(code, 4).toUpperCase();
+  if (!CODE_RE.test(c)) return { ok: false, code: 'SOP_CODE_INVALID', error: 'A code is two to four capital letters, such as ORD.' };
+  const b = body || {};
+  const name = clean(b.name, 80);
+  if (!name) return { ok: false, code: 'SOP_CODE_NAME_REQUIRED', error: 'Give the code a name, such as Orders, Imaging and Results.' };
+  return { ok: true, code: c, patch: { name, covers: clean(b.covers, 300), owner: clean(b.owner, 120) } };
+}
+
+/** A key for an SOP the office adds, from its first procedure id. */
+function newKey(procedures, existing) {
+  const base = 'OFFICE_' + String((procedures[0] || {}).id || 'SOP').replace(/-/g, '_');
+  let k = base, n = 2;
+  while ((existing || []).includes(k)) k = `${base}_${n++}`;
+  return k;
+}
+
+const TYPE_LABELS = Object.freeze({
+  admin: 'Super Admin', manager: 'Manager', coordinator: 'Care Coordinator', provider: 'Provider (NP, MD, PA)',
+  rn: 'Registered Nurse', lcsw: 'LCSW', lmsw: 'LMSW / Case Manager', caregiver: 'Caregiver', liaison: 'Community Care Liaison'
+});
+
+module.exports = {
+  COLLECTION, STAFF_TYPES, TYPE_LABELS, DEFAULT_CODES, DEFAULT_DOCS,
+  codeOf, codesOf, build, view, collisions, validateDoc, validateCode, parseProcedures, newKey
+};
