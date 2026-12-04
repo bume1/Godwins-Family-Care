@@ -178,14 +178,28 @@
   // When the pipeline sheet has fallen behind, say so and offer to catch it up.
   function renderSheetNote() {
     var holder = document.getElementById('sheet-note'); if (!holder) return; clear(holder);
-    var d = state.data; if (!d || !d.sheetBehind) return;
+    var d = state.data; if (!d) return;
+    var job = d.sheetSync;
+    if (job && job.running) {
+      holder.appendChild(h('div', { className: 'note' }, 'Updating the Recruiting Pipeline sheet: ' + job.done + ' of ' + job.total + ' done. You can keep working.'));
+      clearTimeout(state.sheetPoll); state.sheetPoll = setTimeout(function () {
+        api('GET', '/api/recruiting/applications').then(function (r) {
+          if (!r.ok) return;
+          var still = r.body.sheetSync && r.body.sheetSync.running;
+          if (still) { state.data.sheetSync = r.body.sheetSync; state.data.sheetBehind = r.body.sheetBehind; renderSheetNote(); }
+          else load(true);
+        });
+      }, 4000);
+      return;
+    }
     var msg = h('div');
+    if (job && job.finishedAt && job.failed) msgBox(msg, 'err', (job.done - job.failed) + ' added or updated, ' + job.failed + ' still behind (' + job.error + ').');
+    if (!d.sheetBehind) return;
     var b = h('button', { className: 'btn ghost', onclick: function () {
-      b.disabled = true; b.textContent = 'Updating…';
+      b.disabled = true; b.textContent = 'Starting…';
       api('POST', '/api/recruiting/sheet/sync', {}).then(function (r) {
         b.disabled = false; b.textContent = 'Update Sheet';
         if (!r.ok) return msgBox(msg, 'err', r.body.error || 'The sheet could not be updated.');
-        if (r.body.failed) return msgBox(msg, 'err', r.body.synced + ' added or updated, ' + r.body.failed + ' still behind (' + r.body.error + ').');
         state.flash = null; load(true);
       });
     } }, 'Update Sheet');

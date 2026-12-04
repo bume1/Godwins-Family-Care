@@ -343,10 +343,10 @@ test('Update Sheet sends every candidate the sheet is missing, once, and leaves 
   ] };
   const db = { get: async (k) => store[k], set: async (k, v) => { store[k] = v; } };
   const tabs = { Caregivers: [['Name'], ['Cara Giver', '', '', '', '', '', '', '', 'Sourced', '']], 'NP Priority': [['Name'], ['Dee Greene']], 'Clinical & Liaison': [['Name']] };
-  const writes = [];
+  const writes = []; const reads = [];
   const tabOf = (range) => range.split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'");
   const sheets = { spreadsheets: { values: {
-    get: async (a) => ({ data: { values: tabOf(a.range) === 'NP Priority' ? tabs['NP Priority'].map(r => [r[0]]) : tabs[tabOf(a.range)] } }),
+    get: async (a) => (reads.push(a.range), { data: { values: tabOf(a.range) === 'NP Priority' ? tabs['NP Priority'].map(r => [r[0]]) : tabs[tabOf(a.range)] } }),
     update: async (a) => { writes.push(a); },
     append: async (a) => { writes.push({ append: a }); }
   } } };
@@ -355,7 +355,7 @@ test('Update Sheet sends every candidate the sheet is missing, once, and leaves 
     db, authenticateToken: (req, res, next) => { req.user = user; next(); }, uuidv4: () => 'x',
     logActivity: async () => {}, getUsers: async () => [user], getAppBaseUrl: async () => 'https://app.example', sendEmail: async () => ({}),
     emailTemplates: { renderGfcEmail: () => ({ text: '', html: '' }) }, hashIp: () => 'x', makeLimiter: () => () => false, practiceToday: () => '2026-12-04',
-    drive: { getSheetsClient: async () => sheets }, env: { RECRUITING_PIPELINE_SHEET_ID: 'sheet' }
+    drive: { getSheetsClient: async () => sheets }, env: { RECRUITING_PIPELINE_SHEET_ID: 'sheet' }, sheetPaceMs: 0
   });
   const app = express(); app.use(express.json()); app.use(router);
   const server = http.createServer(app); await new Promise(r => server.listen(0, r));
@@ -363,8 +363,19 @@ test('Update Sheet sends every candidate the sheet is missing, once, and leaves 
   try {
     const before = await fetch(`http://127.0.0.1:${port}/api/recruiting/applications`).then(r => r.json());
     assert.equal(before.sheetBehind, 3);
-    const r = await fetch(`http://127.0.0.1:${port}/api/recruiting/sheet/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json());
-    assert.deepEqual([r.tried, r.synced, r.failed], [3, 3, 0]);
+    // It answers at once and works in the background, so a long catch-up
+    // can never outlive the proxy in front of the app.
+    const started = await fetch(`http://127.0.0.1:${port}/api/recruiting/sheet/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(started.status, 202);
+    let job = (await started.json()).job;
+    assert.equal(job.total, 3);
+    for (let i = 0; i < 100 && job.running; i++) {
+      await new Promise(ok => setTimeout(ok, 10));
+      job = (await fetch(`http://127.0.0.1:${port}/api/recruiting/applications`).then(r => r.json())).sheetSync;
+    }
+    assert.deepEqual([job.running, job.done, job.failed], [false, 3, 0]);
+    const perTab = {}; reads.forEach(x => { perTab[x] = (perTab[x] || 0) + 1; });
+    assert.ok(Object.values(perTab).every(n => n === 1), 'each tab is read once per catch-up: ' + JSON.stringify(perTab));
     const appends = writes.filter(w => w.append);
     assert.equal(appends.length, 1, 'only the new liaison is added as a row');
     assert.match(appends[0].append.range, /Clinical & Liaison/);
