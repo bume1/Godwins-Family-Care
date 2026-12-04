@@ -67,6 +67,18 @@ const DEFAULT_CODES = Object.freeze([
   ['RX', 'Prescriptions', 'Prescribing, iPrescribe and checking that prescriptions were filled.', 'Clinical Director', 'clinical'],
   ['CPL', 'Care Plans', 'Writing, signing and reviewing a client\'s plan of care.', 'Clinical Director', 'clinical'],
   ['EXM', 'Independent Medical Examinations', 'Running and documenting independent medical examinations.', 'Clinical Director', 'clinical'],
+  // Added 2026-12-04 with the standalone SOPs written to back the training map.
+  ['PRV', 'Privacy and Security', 'Handling client information in GFC systems, devices and messages.', 'Chief Executive Officer', 'admin'],
+  ['OPS', 'Office Operations', 'Working the Mia Desk request queue and other day-to-day office work.', 'Chief Executive Officer', 'admin'],
+  ['SAL', 'Sales and Partner Outreach', 'The Sales Portal, partner visits and referral source follow-up.', 'Chief Executive Officer', 'admin'],
+  ['PAT', 'Patient Acceptance and First Visit', 'Referral review, intake, consents and the first-visit standard.', 'Clinical Director', 'clinical'],
+  ['EMR', 'Emergencies and Change in Condition', 'Medical emergencies in the residence and a change in a client\'s condition.', 'Clinical Director', 'clinical'],
+  ['TH', 'Telehealth', 'Video visits in the app and audio-only visits.', 'Clinical Director', 'clinical'],
+  ['TOC', 'Transitions of Care', 'Follow-up after a hospital or facility discharge and medication reconciliation.', 'Clinical Director', 'clinical'],
+  ['BH', 'Behavioral Health', 'Psychiatric risk assessment, safety planning, crisis response and psychiatric visits.', 'Medical Director, with the Clinical Director', 'clinical'],
+  ['CM', 'Care Management Programs', 'Program consent, assigned responsibilities and time logging.', 'Clinical Director', 'clinical'],
+  ['BIL', 'Clinician Coding and Billing', 'What a clinician codes and documents so a claim is accurate.', 'Clinical Director, with the Chief Executive Officer', 'billing'],
+  ['HCS', 'Home Care Services', 'The caregiver visit from clock-in to clock-out, and the RN supervisory visit.', 'Clinical Director', 'shared'],
   // Reserved 2026-12-04 for the in-house claims and billing SOPs being written.
   ['RCM', 'Billing and Revenue Cycle', 'Claims, Availity submission, remittances, denials and patient statements.', 'Chief Executive Officer', 'billing']
 ].map(([code, name, covers, owner, area], i) => Object.freeze({ code, name, covers, owner, area, order: i })));
@@ -140,6 +152,35 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
   doc({ key: 'SOP_CPL_01', fileId: '1gjtW9qN90JW3QT1EcohJB3BGDdvrX1Gc', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-01', 'Care plan review')] }),
+  // The standalone SOPs written 2026-12-04 to back the onboarding training map.
+  doc({ key: 'SOP_PAT_01', fileId: '1pa2vchgKp4NKgNeyVXm6CJUc9ESrZXnt', title: 'Referral to First Visit', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-PAT-01', 'Referral to first visit: acceptance, intake, consents and the first-visit standard')] }),
+  doc({ key: 'SOP_EMR_01', fileId: '1JeveFftQzIjUsXKUdvtf-3zEcayMPqHx', title: 'Medical Emergencies and Change in Condition', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-EMR-01', 'Medical emergencies and change in condition')] }),
+  doc({ key: 'SOP_TH_01', fileId: '1sYxTRaw495-asvDmqAvnPVf2rDt0xe5N', title: 'Telehealth: Video and Audio-Only Visits', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-TH-01', 'Telehealth: video and audio-only visits')] }),
+  doc({ key: 'SOP_TOC_01', fileId: '1jLT_4wWNaoLp7sNnmmal8D2cqk5TqVTq', title: 'Transitions of Care After Discharge', roles: ['provider', 'rn', 'lcsw', 'lmsw', 'coordinator'], procedures: [
+    P('SOP-TOC-01', 'Transitions of care after discharge')] }),
+  doc({ key: 'SOP_BH_01', fileId: '1FQogQbvJk-Og9C6ebNYaRuoC81O98Rj9', title: 'Suicide and Violence Risk, Safety Planning and Crisis Response', roles: ['provider', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-BH-01', 'Suicide and violence risk, safety planning and crisis response')] }),
+  doc({ key: 'SOP_BH_02', fileId: '176HufO4eEq3au2ZDIe7jsP9Te0mAxkeF', title: 'Psychiatric Visits and Medication Management', roles: ['provider'], procedures: [
+    P('SOP-BH-02', 'Psychiatric visits and medication management')] }),
+  doc({ key: 'SOP_CM_01', fileId: '1DDNwDEfoZfnldLorq70RXFEpBuNeR2So', title: 'Care Management Programs', roles: ['manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-CM-01', 'Care management programs')] }),
+  doc({ key: 'SOP_BIL_01', fileId: '1Zxd6yTR1v52ETBG38M5CSbQmNg5MWIHs', title: 'Clinician Coding and Billing Integrity', roles: ['admin', 'manager', 'provider', 'lcsw'], procedures: [
+    P('SOP-BIL-01', 'Clinician coding and billing integrity')] }),
+  doc({ key: 'SOP_DOC_02', fileId: '1d2k_KLdYOR2Ilt7g3Ph8nnaA6E1WJ9wk', title: 'Social Work Notes', roles: ['provider', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-DOC-02', 'Social work notes and referrals')] }),
+  doc({ key: 'SOP_HCS_01', fileId: '1FcV15HToF5xfVnn3ClgZoN9gWcPCGVNW', title: 'Caregiver Visit from Clock-In to Clock-Out', roles: ['admin', 'manager', 'coordinator', 'rn', 'caregiver'], procedures: [
+    P('SOP-HCS-01', 'Caregiver visit from clock-in to clock-out')] }),
+  doc({ key: 'SOP_HCS_02', fileId: '11cxBObekQ82WWzY5KtUwpJNHY-ejHJ4E', title: 'RN Supervisory Visit and Annual Competency Observation', roles: ['admin', 'manager', 'rn'], procedures: [
+    P('SOP-HCS-02', 'RN supervisory visit and annual competency observation')] }),
+  doc({ key: 'SOP_PRV_01', fileId: '1LfMj0eya3pLd32utlUpvrpP_VUZI5eQn', title: 'Office Privacy and Security in GFC Systems', roles: ['admin', 'manager', 'coordinator', 'liaison'], procedures: [
+    P('SOP-PRV-01', 'Office privacy and security in GFC systems')] }),
+  doc({ key: 'SOP_OPS_01', fileId: '1RM4PzQ88_MWJttPGZTH7GKXHB1cXovfR', title: 'Mia Desk Requests', roles: OFFICE, procedures: [
+    P('SOP-OPS-01', 'Working Mia Desk requests')] }),
+  doc({ key: 'SOP_SAL_01', fileId: '1nOzivJawia09IlLJQ4PyPLmlPVB9bYhV', title: 'Sales Portal and Partner Outreach', roles: ['admin', 'manager', 'liaison'], procedures: [
+    P('SOP-SAL-01', 'The Sales Portal and partner outreach')] }),
   doc({ key: 'SOP_CPL_02', fileId: '10uR-uYdrNPExWIciziZBlKHjgLwRDgg2', title: 'Writing and Signing a Care Plan', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-02', 'Writing and signing a care plan, and writing a new version')] }),
   doc({ key: 'SOP_RCM_01', fileId: '1-Yohunw0aeHUVkqlXEhO5Fznc_Ptiu8e', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
@@ -155,6 +196,24 @@ function codesOf(procedures) {
   const out = [];
   (procedures || []).forEach(p => { const c = codeOf(p && p.id); if (c && !out.includes(c)) out.push(c); });
   return out;
+}
+
+/**
+ * The SOP code a training sits under in the office Library (owner, 2026-12-04:
+ * "module map should be organized by codes"). The module's own SOP first,
+ * then the SOPs it was written from, then the procedures it cites, then a
+ * policy line that names a procedure. A training with none of these returns
+ * null and is listed under "No SOP yet".
+ */
+const LEADING_PROC = /^(SOP-[A-Z]{2,4}-\d{2})\b/;
+function codeForModule(m, policy) {
+  const x = m || {};
+  const tries = [x.sop].concat(x.writtenSops || [], x.sopRefs || []);
+  const doc = String((policy && policy.document) || '').trim();
+  const lead = LEADING_PROC.exec(doc);
+  if (lead) tries.push(lead[1]);
+  for (const t of tries) { const c = codeOf(t); if (c) return c; }
+  return null;
 }
 
 /**
@@ -315,5 +374,5 @@ const TYPE_LABELS = Object.freeze({
 
 module.exports = {
   COLLECTION, STAFF_TYPES, TYPE_LABELS, DEFAULT_CODES, DEFAULT_DOCS,
-  codeOf, codesOf, build, view, collisions, validateDoc, validateCode, parseProcedures, newKey
+  codeOf, codesOf, codeForModule, build, view, collisions, validateDoc, validateCode, parseProcedures, newKey
 };

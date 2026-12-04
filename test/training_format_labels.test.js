@@ -36,11 +36,11 @@ test('how a training is done keeps its label; nothing attached yet shows the pla
   assert.deepStrictEqual(TM.shownFormat('VIDEO', undefined), { format: 'VIDEO', planned: true });
 });
 
-test('the catalog as seeded: TRN-001 is a document to read, TRN-501 a video, TRN-004 reading', () => {
+test('the catalog as seeded: TRN-001 is a document to read, TRN-501 a video with its SOP, TRN-010 reading', () => {
   const seeded = TM.seedDefaults({}, 'T1').all;
   const label = (id) => TM.shownFormat(findModule(id).format, TM.materialFor(findModule(id), seeded[id] || null, new Set())).format;
   assert.strictEqual(label('TRN-001'), 'READ');
-  assert.strictEqual(label('TRN-004'), 'READ');
-  assert.strictEqual(label('TRN-501'), 'VIDEO');
+  assert.strictEqual(label('TRN-010'), 'READ');
+  assert.strictEqual(label('TRN-501'), 'VIDEO + READ', 'the clock-in video and its SOP (SOP-SCH-01)');
   assert.strictEqual(label('TRN-503'), 'VIDEO + READ');
 });

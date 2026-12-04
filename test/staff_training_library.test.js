@@ -60,7 +60,7 @@ test('a caregiver sees every training, before her onboarding starts, with the pe
   assert.strictEqual(r.data.modules.length, office.modules.length, 'the same trainings the office library lists');
   const sop = r.data.modules.find(m => m.id === 'TRN-207');
   assert.strictEqual(sop.ready, true); assert.strictEqual(sop.comingSoon, false);
-  const pending = r.data.modules.find(m => m.id === 'TRN-201');
+  const pending = r.data.modules.find(m => m.id === 'TRN-009');
   assert.strictEqual(pending.ready, false); assert.strictEqual(pending.comingSoon, true, 'greyed out while its SOP is written');
   assert.ok(r.data.modules.some(m => m.comingSoon && m.policy && m.policy.url), 'a greyed training still links the policy or SOP it ties to');
   assert.ok(r.data.modules.every(m => m.assigned === false));
@@ -80,11 +80,11 @@ test('staff open a ready training even when it is not on their own onboarding; a
   assert.strictEqual(r.status, 200);
   assert.ok(r.data.sops.length > 0 && r.data.sops[0].lines, 'the SOP text is served');
   assert.ok(h.log.some(a => a[2] === 'onboarding_library_read'), 'the read is logged');
-  r = await h.call('GET', '/api/onboarding/library/TRN-201/material');
+  r = await h.call('GET', '/api/onboarding/library/TRN-009/material');
   assert.strictEqual(r.data.code, 'MODULE_NO_MATERIAL');
   r = await h.call('GET', '/api/onboarding/library/NOPE-1/material');
   assert.strictEqual(r.status, 404);
-  r = await h.call('GET', '/api/onboarding/library/TRN-201/material/files/x');
+  r = await h.call('GET', '/api/onboarding/library/TRN-009/material/files/x');
   assert.strictEqual(r.data.code, 'MODULE_NO_MATERIAL', 'no file is served from a training with no material');
 });
 

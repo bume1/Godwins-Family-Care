@@ -11,7 +11,7 @@ const path = require('path');
 const { SOURCES, ref, driveViewUrl } = require('../onboarding/sources');
 const V = require('../onboarding/vocabulary');
 const C = require('../onboarding/chapterC');
-const { MODULES, SOP_MANUAL_REFS, SOP_PLANNED } = require('../onboarding/modules');
+const { MODULES, SOP_MANUAL_REFS, SOP_PLANNED, SOP_WRITTEN } = require('../onboarding/modules');
 const VF = require('../onboarding/versionFlags');
 
 const DIR = path.join(__dirname, '..', 'onboarding');
@@ -135,12 +135,18 @@ test('module ids are the Library\'s and are never renumbered', () => {
   const ids = MODULES.map(m => m.id);
   assert.strictEqual(new Set(ids).size, ids.length);
   // TRN-101 was retired and TRN-009, TRN-501–503 added (owner's Training
-  // Material Tracker, 2026-11-10). A retired id is never reused.
+  // Material Tracker, 2026-11-10). TRN-004 was split into TRN-010–014 and
+  // TRN-007 retired (owner, 2026-12-04). A retired id is never reused.
   const expected = ['TRN-102', 'TRN-103', 'TRN-104', 'TRN-105', 'TRN-106',
-    'TRN-001', 'TRN-002', 'TRN-003', 'TRN-004', 'TRN-005', 'TRN-006', 'TRN-007', 'TRN-008',
+    'TRN-001', 'TRN-002', 'TRN-003', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-013', 'TRN-014',
+    'TRN-005', 'TRN-006', 'TRN-008',
     'TRN-009', 'TRN-501', 'TRN-502', 'TRN-503',
-    ...Array.from({ length: 20 }, (_, i) => `TRN-2${String(i + 1).padStart(2, '0')}`),
+    ...Array.from({ length: 23 }, (_, i) => `TRN-2${String(i + 1).padStart(2, '0')}`),
+    'TRN-701', 'TRN-702',
+    ...Array.from({ length: 20 }, (_, i) => `TRN-6${String(i + 1).padStart(2, '0')}`),
+    'TRN-801',
     'TRN-301', 'TRN-302', 'TRN-303', 'TRN-304', 'TRN-401', 'TRN-402', 'TRN-403', 'TRN-404', 'TRN-405'];
+  for (const r of ['TRN-004', 'TRN-007', 'TRN-101']) assert.ok(!ids.includes(r), `${r} is retired`);
   assert.deepStrictEqual(ids, expected);
 });
 
@@ -168,7 +174,8 @@ test('modules hold references, not content: no check questions or answers in sou
 test('manual references come from the Library, or from the SOP table and are marked as derived', () => {
   for (const m of MODULES) {
     if (m.manualRefsBasis === 'DERIVED_FROM_SOP') {
-      const fromSops = new Set(m.sopRefs.flatMap(s => SOP_MANUAL_REFS[s]));
+      const fromSops = new Set(m.sopRefs.flatMap(s => SOP_MANUAL_REFS[s])
+        .concat(m.writtenSops.flatMap(s => SOP_WRITTEN[s].manual)));
       assert.deepStrictEqual(new Set(m.manualRefs), fromSops, m.id);
     }
   }
@@ -211,19 +218,21 @@ test('every pending module carries proposed sections: SOP Set 2\'s planned table
     assert.ok(Array.isArray(m.proposedManualRefs), `${m.id} has no proposed references`);
     assert.ok(['SOP_SET2_PLANNED', 'DRAFT_FOR_CLINICAL_DIRECTOR'].includes(m.proposedBasis), m.id);
   }
+  // TRN-210's standalone SOP was written (SOP-EMR-01, 2026-12-04), so its
+  // references are derived from that SOP rather than proposed.
   const t210 = MODULES.find(m => m.id === 'TRN-210');
-  assert.strictEqual(t210.plannedSop, 'SOP-EMR-01');
-  assert.strictEqual(t210.proposedBasis, 'SOP_SET2_PLANNED');
+  assert.strictEqual(t210.manualRefsBasis, 'DERIVED_FROM_SOP');
+  assert.deepStrictEqual(t210.writtenSops, ['SOP-EMR-01']);
   assert.strictEqual(MODULES.find(m => m.id === 'TRN-220').proposedBasis, 'DRAFT_FOR_CLINICAL_DIRECTOR');
-  assert.deepStrictEqual(t210.proposedManualRefs, ['18.1']);
   for (const [sop, p] of Object.entries(SOP_PLANNED)) assert.strictEqual(MODULES.find(m => m.id === p.module).plannedSop, sop);
 });
 
 test('a proposed reference never drives the flag until confirmed; a confirmed one does', () => {
-  const m = MODULES.find(x => x.id === 'TRN-210');
-  const log = [{ document: 'CLINICAL_MANUAL', from: '2.2', to: '2.3', changedSections: ['18.1'] }];
+  const m = MODULES.find(x => x.id === 'TRN-220');
+  assert.ok(!m.manualRefs.length && m.proposedManualRefs.includes('11.3'));
+  const log = [{ document: 'CLINICAL_MANUAL', from: '2.2', to: '2.3', changedSections: ['11.3'] }];
   assert.strictEqual(VF.evaluateModule(m, { currentVersion: '2.3', reviewedAgainst: '2.2', changeLog: log }).status, VF.STATUS.PENDING);
-  assert.strictEqual(VF.evaluateModule(m, { currentVersion: '2.3', reviewedAgainst: '2.2', changeLog: log, confirmedManualRefs: ['18.1'] }).status, VF.STATUS.FLAGGED);
+  assert.strictEqual(VF.evaluateModule(m, { currentVersion: '2.3', reviewedAgainst: '2.2', changeLog: log, confirmedManualRefs: ['11.3'] }).status, VF.STATUS.FLAGGED);
 });
 
 test('TRN-006 flags on every manual reissue, whatever section changed (owner decision)', () => {

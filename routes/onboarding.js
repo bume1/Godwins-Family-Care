@@ -208,7 +208,13 @@ module.exports = function createOnboardingRoutes(deps) {
       // A care coordinator gets the clinical scope items (owner, 2026-11-09):
       // read from their account, like a caregiver's license level.
       const who = ((await getUsers()) || []).find(x => String(x.id) === String(rec.userId)) || {};
-      return { careCoordinator: accountTypes.accountTypeOf(who) === 'coordinator', rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
+      // A manager who also works as the care coordinator (owner, 2026-12-04:
+      // Marjorie wears both hats) is a manager whose chart access is "View and
+      // edit charts", stored as clinicalRole 'coordinator'. Read the field
+      // itself, so a held module or a narrowed grant cannot hide the hat.
+      const type = accountTypes.accountTypeOf(who);
+      const careCoordinator = type === 'coordinator' || (type === 'manager' && String(who.clinicalRole || '') === 'coordinator');
+      return { careCoordinator, rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
         status: signed ? 'complete' : 'missing', signedAt: signed ? (sp.signed_at || null) : null }],
         certified: false, licenseLevel: null };
     }
@@ -1383,6 +1389,8 @@ module.exports = function createOnboardingRoutes(deps) {
         sopRefs: x.sopRefs, material: mm.byModule[x.id],
         // The tracker's fields (2026-11-10). Status is the material above, never typed.
         group: (LC.entryFor(x.id) || {}).group || 'Added by GFC',
+        // Grouped by SOP code in the office Library (owner, 2026-12-04).
+        sopCode: SR.codeForModule(x, effectivePolicy(x.id, x, mats[x.id])),
         policy: effectivePolicy(x.id, x, mats[x.id]),
         policyEdited: !!TM.policyOverride(mats[x.id]),
         catalogPolicy: x.policy || LC.policyFor(x.id),
@@ -1394,6 +1402,7 @@ module.exports = function createOnboardingRoutes(deps) {
         people: holders[x.id] || []
       })),
       groups: LC.GROUPS.concat(['Added by GFC']), nextSteps: LC.NEXT,
+      sopCodes: SR.DEFAULT_CODES.map(c => ({ code: c.code, name: c.name, covers: c.covers, area: c.area, order: c.order })),
       referenceRows: LC.referenceRows(),
       sopDocument: { ok: !!mm.sops.ok, version: mm.sops.version || null, reason: mm.sops.ok ? null : (mm.sops.reason || null), url: driveViewUrl('CLINICAL_SOPS_SET1') }
     };

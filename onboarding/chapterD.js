@@ -189,7 +189,7 @@ const ITEMS = Object.freeze([
 const TRAINING = Object.freeze([
   { id: 'TRN-002', why: 'Role card: boundaries of the engagement and escalation contacts' },
   { id: 'TRN-003', why: 'GFC systems' },
-  { id: 'TRN-004', why: 'Application tour' },
+  { id: 'TRN-010', why: 'Signing in to the GFC app' },
   { id: 'TRN-005', why: 'Privacy and security' },
   { id: 'TRN-008', why: 'Artificial intelligence policy' },
   { id: 'TRN-205', why: 'The documentation standard she has contracted to meet' },

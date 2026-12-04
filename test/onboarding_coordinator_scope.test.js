@@ -50,7 +50,10 @@ test('the coordinator acknowledges; only the office records the review and the o
 
 test('the server reads the coordinator fact from the account, and Setup never stores it', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'onboarding.js'), 'utf8');
-  assert.match(src, /careCoordinator: accountTypes\.accountTypeOf\(who\) === 'coordinator'/);
+  // A coordinator account, or a manager who also wears the coordinator hat
+  // (clinicalRole 'coordinator', owner 2026-12-04), read from the account.
+  assert.match(src, /const type = accountTypes\.accountTypeOf\(who\);/);
+  assert.match(src, /careCoordinator = type === 'coordinator' \|\| \(type === 'manager' && String\(who\.clinicalRole \|\| ''\) === 'coordinator'\)/);
   assert.match(src, /careCoordinator: !!\(pk && pk\.careCoordinator\)/);
   assert.strictEqual(T.normalizeInputs({ careCoordinator: 'yes' }).careCoordinator, false);
 });

@@ -1685,7 +1685,8 @@ const Setup = ({ userId, inputs, onSaved }) => {
         <label className="f">What she will cover</label>
         {LINE_CHOICES.map(([k, l]) => <label key={k} style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={f.serviceLines.includes(k)} onChange={() => toggle('serviceLines', k)} />{l}</label>)}
         <label className="f">Certifications</label>
-        {['FNP', 'PMHNP'].map(c => <label key={c} style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={f.credentials.includes(c)} onChange={() => toggle('credentials', c)} />{c}</label>)}
+        {/* PSYCH (owner, 2026-12-04): an NP who sees psychiatric visits under the Medical Director's oversight, without a PMHNP. */}
+        {[['FNP', 'FNP'], ['PMHNP', 'PMHNP'], ['PSYCH', 'Sees psychiatric visits']].map(([c, label]) => <label key={c} style={{ display: 'flex', gap: 8, fontSize: 14, margin: '6px 0' }}><input type="checkbox" style={{ width: 'auto' }} checked={f.credentials.includes(c)} onChange={() => toggle('credentials', c)} />{label}</label>)}
         <label className="f">Her situation</label>
         {(f.chapter === 'D' ? ['prescribes', 'controlledSubstances', 'drives', 'telehealth', 'residenceUnderPhc', 'baaRequired', 'legacyPatients'] : ['prescribes', 'controlledSubstances', 'drives', 'telehealth', 'outsideEmployment', 'residenceUnderPhc', 'legacyPatients']).map(k => <div key={k}>{flag(k)}</div>)}
       </> : <>
@@ -1891,11 +1892,36 @@ const InventorySheetCard = ({ state, onChanged }) => {
   );
 };
 
+// The office Library's sections (owner, 2026-12-04): by SOP code, in the
+// register's order, or by role the way staff meet them. Pure, at module scope.
+const librarySections = (d, shown, groupBy, forRole, withReference) => {
+  if (groupBy === 'role') {
+    const roles = (d.roles || []).filter(r => !forRole || r.value === forRole);
+    const out = roles.map(r => ({ key: `role:${r.value}`, title: r.label, sub: null, code: null,
+      rows: shown.filter(m => (m.forTypes || []).includes(r.value)), refRows: [] }));
+    if (!forRole) out.push({ key: 'role:none', title: 'Not on any role by default', code: null,
+      sub: 'Given by a credential (such as PSYCH or PMHNP), a service line, or the office adding it to one person.',
+      rows: shown.filter(m => !(m.forTypes || []).length), refRows: [] });
+    return out;
+  }
+  const codes = (d.sopCodes || []).slice();
+  shown.forEach(m => { if (m.sopCode && !codes.some(c => c.code === m.sopCode)) codes.push({ code: m.sopCode, name: m.sopCode, covers: '' }); });
+  const out = codes.map(c => ({ key: `code:${c.code}`, code: c.code, title: c.name, sub: c.covers || null,
+    rows: shown.filter(m => m.sopCode === c.code), refRows: [] }));
+  out.push({ key: 'code:none', code: null, title: 'No SOP yet', sub: 'Taught from a manual, an outside course or the office. Each still links the document it ties to.',
+    rows: shown.filter(m => !m.sopCode), refRows: [] });
+  if (withReference && (d.referenceRows || []).length) out.push({ key: 'code:elsewhere', code: null, title: 'Trainings that live elsewhere', sub: null, rows: [], refRows: d.referenceRows });
+  return out;
+};
 const Library = () => {
   const [d, setD] = useState(null); const [err, setErr] = useState(''); const [refs, setRefs] = useState({}); const [ok, setOk] = useState('');
   // ?module=<id> opens straight to that training's details (a person's Training tab links here).
   const [open, setOpen] = useState(() => { try { return new URLSearchParams(window.location.search).get('module'); } catch (e) { return null; } });
   const [adding, setAdding] = useState(false); const [forRole, setForRole] = useState(''); const [filter, setFilter] = useState('all');
+  // Grouped by SOP code for the office, with a switch to see it the way staff
+  // meet it, by role (owner, 2026-12-04). Remembered in this browser only.
+  const [groupBy, setGroupByState] = useState(() => { try { return window.localStorage.getItem('gfc_library_group') === 'role' ? 'role' : 'code'; } catch (e) { return 'code'; } });
+  const setGroupBy = (v) => { setGroupByState(v); try { window.localStorage.setItem('gfc_library_group', v); } catch (e) { /* private window */ } };
   const load = useCallback(async () => { try { setD(await call('/api/onboarding/admin/library')); } catch (e) { setErr(e.message); } }, []);
   const removeTraining = async (m) => {
     if (!window.confirm(`Remove "${m.title}" from the library? It leaves everyone's onboarding; anything already completed stays on record.`)) return;
@@ -1916,6 +1942,10 @@ const Library = () => {
     : filter === 'caregiver' ? m.group === 'Caregivers'
     : libStatus(m) === filter;
   const shown = d.modules.filter(m => forThis(m) && matches(m));
+  const sections = librarySections(d, shown, groupBy, forRole, (filter === 'all' || filter === 'caregiver') && !forRole);
+  // A training can sit under several roles; its details open in one section.
+  const firstSection = {}; sections.forEach(sec => sec.rows.forEach(m => { if (!(m.id in firstSection)) firstSection[m.id] = sec.key; }));
+  const isOpen = (sec, m) => open === `${sec.key}|${m.id}` || (open === m.id && firstSection[m.id] === sec.key);
   const count = (fn) => d.modules.filter(fn).length;
   const tiles = [
     [count(m => libStatus(m) === 'ready'), 'Ready now: a written SOP or material is behind it.'],
@@ -1940,6 +1970,11 @@ const Library = () => {
         </ol>
         <div>The deck and the SOP both trace to one manual section, so nothing is restated. Staff see a training greyed out until it has an SOP or material.</div>
       </details>
+      <div data-lib-groupby style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '6px 0 4px', fontSize: 14 }}>
+        <b>Group by:</b>
+        <button className={`btn sm ${groupBy === 'code' ? '' : 'ghost'}`} onClick={() => setGroupBy('code')}>SOP Code</button>
+        <button className={`btn sm ${groupBy === 'role' ? '' : 'ghost'}`} onClick={() => setGroupBy('role')}>Role (Staff View)</button>
+      </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', margin: '6px 0 10px' }}>
         {LIB_FILTERS.map(([k, l]) => <button key={k} className={`btn sm ${filter === k ? '' : 'ghost'}`} onClick={() => setFilter(k)}>{l}</button>)}
         <select value={forRole} onChange={e => setForRole(e.target.value)} style={{ maxWidth: 230 }}>
@@ -1949,15 +1984,14 @@ const Library = () => {
         {!adding && <button className="btn sm" onClick={() => setAdding(true)}><i className="ti ti-plus" />Add a Training</button>}
       </div>
       {adding && <AddTrainingForm roles={d.roles} onAdded={async () => { setAdding(false); await load(); }} onCancel={() => setAdding(false)} />}
-      {(d.groups || []).map(g => {
-        const rows = shown.filter(m => m.group === g);
-        const refRows = (filter === 'all' || filter === 'caregiver') && !forRole ? (d.referenceRows || []).filter(r => r.group === g) : [];
-        if (!rows.length && !refRows.length) return null;
+      {sections.map(sec => {
+        if (!sec.rows.length && !sec.refRows.length) return null;
         return (
-          <div key={g} style={{ marginTop: 14 }}>
-            <h3 style={{ margin: '0 0 6px' }}>{g} <span style={{ fontSize: 12, color: 'var(--mut)', fontWeight: 500 }}>{rows.length} {rows.length === 1 ? 'training' : 'trainings'}</span></h3>
+          <div key={sec.key} data-lib-section={sec.key} style={{ marginTop: 14 }}>
+            <h3 style={{ margin: '0 0 2px' }}>{sec.code && <span className="pill p-her" style={{ marginRight: 8 }}>SOP-{sec.code}</span>}{sec.title} <span style={{ fontSize: 12, color: 'var(--mut)', fontWeight: 500 }}>{sec.rows.length} {sec.rows.length === 1 ? 'training' : 'trainings'}</span></h3>
+            {sec.sub && <div style={{ fontSize: 13, color: 'var(--mut)', margin: '0 0 6px' }}>{sec.sub}</div>}
             <table className="lib"><thead><tr><th>ID</th><th>Training</th><th>In app</th><th>Policy</th><th>Next step</th><th></th></tr></thead><tbody>
-              {rows.map(m => {
+              {sec.rows.map(m => {
                 const st = LIB_STATUS[libStatus(m)];
                 return (<React.Fragment key={m.id}>
                   <tr>
@@ -1967,9 +2001,9 @@ const Library = () => {
                     <td style={{ fontSize: 13 }}>{m.policy ? (m.policy.url ? <a href={m.policy.url} target="_blank" rel="noopener">{m.policy.document}</a> : m.policy.document) : <span style={{ color: 'var(--mut)' }}>—</span>}
                       {m.policy && m.policy.sections && <div style={{ color: 'var(--mut)' }}>{m.policy.sections}</div>}</td>
                     <td style={{ fontSize: 13 }}>{(d.nextSteps || {})[m.nextStep] || '—'}</td>
-                    <td><button className="btn sm ghost" onClick={() => setOpen(open === m.id ? null : m.id)}>{open === m.id ? 'Close' : 'Details'}</button></td>
+                    <td><button className="btn sm ghost" onClick={() => setOpen(isOpen(sec, m) ? null : `${sec.key}|${m.id}`)}>{isOpen(sec, m) ? 'Close' : 'Details'}</button></td>
                   </tr>
-                  {open === m.id && <tr><td colSpan={6} style={{ background: 'var(--cream)' }}>
+                  {isOpen(sec, m) && <tr><td colSpan={6} style={{ background: 'var(--cream)' }}>
                     <div style={{ display: 'grid', gap: 10, padding: '6px 2px' }}>
                       <div style={{ fontSize: 13, color: 'var(--mut)' }}>{formatLabel(m)}{m.minutes ? ` · ${m.minutes} min` : ''} · Sign-off: {SIGNOFF_LABEL[m.signoff] || m.signoff}{m.phaseLabel ? ` · ${m.phaseLabel}` : ''}</div>
                       {m.description && <div style={{ fontSize: 14 }}>{m.description}</div>}
@@ -1994,7 +2028,7 @@ const Library = () => {
                   </td></tr>}
                 </React.Fragment>);
               })}
-              {refRows.map(r => (
+              {sec.refRows.map(r => (
                 <tr key={r.id}>
                   <td style={{ whiteSpace: 'nowrap', color: 'var(--mut)' }}>{r.id}</td>
                   <td><b>{r.title}</b><div style={{ fontSize: 12.5, color: 'var(--mut)' }}>Lives in: {r.where}</div></td>

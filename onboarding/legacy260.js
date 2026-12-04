@@ -41,7 +41,7 @@ const LEGACY_MAP = Object.freeze({
   'CLIN-12': item('C.6.10'),
   'CLIN-13': item('C.6.11'),
   'CLIN-14': item('C.6.12'),
-  'CLIN-15': item('C.6.09'), 'CLIN-16': mod('TRN-007'), 'CLIN-17': mod('TRN-006'),
+  'CLIN-15': item('C.6.09'), 'CLIN-16': mod('TRN-202'), 'CLIN-17': mod('TRN-006'),
   'CLIN-18': item('C.5.06'),
   'CLIN-19': item('C.7.01'), 'CLIN-20': none('Time recording is a Chapter F phase, not a Chapter C item.'),
   'NP-01': item('C.6.01'), 'NP-02': item('C.6.01'), 'NP-03': item('C.6.01'), 'NP-04': item('C.6.03'),

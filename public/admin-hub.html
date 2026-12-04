@@ -3530,15 +3530,15 @@
                       </p>
 
                       {/* Verified competencies — Session 6's gate on the visit-log form.
-                          Levels are cumulative; competencies are not. Ticking one only
-                          adds a field for a CNA or above: it can never promote someone
-                          past their license level, which the server enforces. */}
+                          The verified competency is the gate at any license level
+                          (owner rule, 2026-09-13); tasks with no competency keep their
+                          level floor, which the server enforces. */}
                       <div className="mt-4">
                         <label className="block text-sm font-medium text-gray-700 mb-1">Verified competencies</label>
                         <p className="text-xs text-gray-500 mb-2">
-                          Tick only what you have signed off on paper. Each tick adds those fields to their visit
-                          log. It takes effect at CNA and above — a Sitter or PCA sees their own form no matter
-                          what is ticked here. Leave the date blank if the sign-off does not expire.
+                          Tick only what an RN has observed and signed off. Each tick adds those fields to their
+                          visit log at any license level, and a skilled task they record goes to a clinician for
+                          review. Leave the date blank if the sign-off does not expire.
                         </p>
                         {competencyCatalog.length === 0 ? (
                           <p className="text-xs text-gray-400">Loading the competency list…</p>
