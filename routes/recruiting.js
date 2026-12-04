@@ -82,6 +82,7 @@ module.exports = function createRecruitingRoutes(deps) {
   // The app is the record. The sheet is kept in step so the office's one
   // pipeline view still shows every candidate; a sheet failure never fails
   // the application or the change, and the screen says the sheet is behind.
+  const HAND_KEPT_TAB = 'NP Priority';
   async function syncSheet(row) {
     const id = sheetId();
     if (!id) return row;
@@ -97,9 +98,21 @@ module.exports = function createRecruitingRoutes(deps) {
       // A candidate the office adds by hand is often already a row the
       // office typed into the sheet. Take that row over (same name, no app
       // reference yet) instead of adding a second one, and keep its notes.
+      const key = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+      const want = key(values[0]);
+      // An NP the office loaded from the hand-kept NP Priority tab is
+      // already in the sheet there. That tab has its own columns and the
+      // office keeps it by hand, so it is left alone and no second row is
+      // added to Clinical & Liaison.
+      if (at < 1 && row.source === 'office' && want && rec.sheetTabFor(row.role) === 'Clinical & Liaison') {
+        const np = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `'${HAND_KEPT_TAB}'!B:B` }).catch(() => null);
+        const names = (np && np.data && np.data.values) || [];
+        if (names.some((r, i) => i >= 1 && key(r[0]) === want)) {
+          row.sheet = { synced: true, at: nowIso(), handKept: HAND_KEPT_TAB };
+          return row;
+        }
+      }
       if (at < 1 && row.source === 'office') {
-        const key = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
-        const want = key(values[0]);
         const hit = all.findIndex((r, i) => i >= 1 && want && key(r[0]) === want && !/App ref /.test(String(r[9] || '')));
         if (hit >= 1) {
           const j = String(all[hit][9] || '').trim();
@@ -225,8 +238,29 @@ module.exports = function createRecruitingRoutes(deps) {
       applications: all.map(rec.summary),
       stages: rec.STAGES, roles: rec.ROLES, team, me: req.user.id,
       screenMethods: rec.SCREEN_METHODS, outcomes: rec.OUTCOMES, screenQuestions: rec.SCREEN_QUESTIONS, screenQuestionsByFamily: rec.SCREEN_QUESTIONS_BY_FAMILY,
-      needsReason: rec.NEEDS_REASON, setByAction: rec.SET_BY_ACTION
+      needsReason: rec.NEEDS_REASON, setByAction: rec.SET_BY_ACTION,
+      // How many candidates the pipeline sheet does not have yet, so the
+      // screen can offer to catch it up.
+      sheetBehind: sheetId() ? all.filter(r => !(r.sheet && r.sheet.synced)).length : 0
     });
+  });
+
+  // Catch the pipeline sheet up. Every change already tries the sheet, but a
+  // failure (a Google permission, an outage) leaves rows behind until that
+  // candidate changes again. This walks the ones that are behind, one at a
+  // time so each sees the rows the last one added, and stores the outcome.
+  router.post('/api/recruiting/sheet/sync', authenticateToken, requireRecruiter, async (req, res) => {
+    if (!sheetId()) return res.status(409).json({ error: 'No pipeline sheet is set up.', code: 'NO_PIPELINE_SHEET' });
+    const everyone = (req.body || {}).all === true;
+    const todo = (await rows()).filter(r => everyone || !(r.sheet && r.sheet.synced));
+    const results = [];
+    for (const r of todo) results.push(await syncSheet(JSON.parse(JSON.stringify(r))));
+    const all = await rows();
+    for (const r of results) { const i = all.findIndex(x => x.id === r.id); if (i >= 0) all[i].sheet = r.sheet; }
+    await db.set(STORE, all);
+    const failed = results.filter(r => !r.sheet.synced);
+    await logActivity(req.user.id, actor(req).name, 'recruiting_sheet_sync', 'job_application', null, { tried: results.length, failed: failed.length });
+    res.json({ tried: results.length, synced: results.length - failed.length, failed: failed.length, error: failed.length ? failed[0].sheet.error : null });
   });
 
   // Add a candidate who applied somewhere else: Indeed, ZipRecruiter, email,

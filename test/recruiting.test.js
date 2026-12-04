@@ -331,3 +331,50 @@ test('the add route stores the candidate, refuses a duplicate, and takes over th
     assert.equal(store.job_applications[0].sheet.adopted, true);
   } finally { server.close(); }
 });
+
+test('Update Sheet sends every candidate the sheet is missing, once, and leaves NP Priority to the office', async () => {
+  const express = require('express');
+  const http = require('http');
+  const store = { job_applications: [
+    { id: 'a', ref: 'APP-AAAAAA', applicant: { firstName: 'Cara', lastName: 'Giver' }, role: 'caregiver', source: 'office', stage: 'new', sheet: { synced: false, error: 'unauthorized_client' } },
+    { id: 'b', ref: 'APP-BBBBBB', applicant: { firstName: 'Dee', lastName: 'Greene' }, role: 'np_primary', source: 'office', stage: 'reviewing' },
+    { id: 'c', ref: 'APP-CCCCCC', applicant: { firstName: 'New', lastName: 'Liaison' }, role: 'liaison', source: 'website', stage: 'new', identity: { dob: '1990-01-01', ssnLast4: '1234' } },
+    { id: 'd', ref: 'APP-DDDDDD', applicant: { firstName: 'Done', lastName: 'Already' }, role: 'caregiver', source: 'website', stage: 'new', sheet: { synced: true } }
+  ] };
+  const db = { get: async (k) => store[k], set: async (k, v) => { store[k] = v; } };
+  const tabs = { Caregivers: [['Name'], ['Cara Giver', '', '', '', '', '', '', '', 'Sourced', '']], 'NP Priority': [['Name'], ['Dee Greene']], 'Clinical & Liaison': [['Name']] };
+  const writes = [];
+  const tabOf = (range) => range.split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'");
+  const sheets = { spreadsheets: { values: {
+    get: async (a) => ({ data: { values: tabOf(a.range) === 'NP Priority' ? tabs['NP Priority'].map(r => [r[0]]) : tabs[tabOf(a.range)] } }),
+    update: async (a) => { writes.push(a); },
+    append: async (a) => { writes.push({ append: a }); }
+  } } };
+  const user = { id: 'u1', name: 'Office', role: 'admin', isSuperAdmin: true, accountStatus: 'active', accountTypes: ['super_admin'] };
+  const router = require('../routes/recruiting')({
+    db, authenticateToken: (req, res, next) => { req.user = user; next(); }, uuidv4: () => 'x',
+    logActivity: async () => {}, getUsers: async () => [user], getAppBaseUrl: async () => 'https://app.example', sendEmail: async () => ({}),
+    emailTemplates: { renderGfcEmail: () => ({ text: '', html: '' }) }, hashIp: () => 'x', makeLimiter: () => () => false, practiceToday: () => '2026-12-04',
+    drive: { getSheetsClient: async () => sheets }, env: { RECRUITING_PIPELINE_SHEET_ID: 'sheet' }
+  });
+  const app = express(); app.use(express.json()); app.use(router);
+  const server = http.createServer(app); await new Promise(r => server.listen(0, r));
+  const port = server.address().port;
+  try {
+    const before = await fetch(`http://127.0.0.1:${port}/api/recruiting/applications`).then(r => r.json());
+    assert.equal(before.sheetBehind, 3);
+    const r = await fetch(`http://127.0.0.1:${port}/api/recruiting/sheet/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json());
+    assert.deepEqual([r.tried, r.synced, r.failed], [3, 3, 0]);
+    const appends = writes.filter(w => w.append);
+    assert.equal(appends.length, 1, 'only the new liaison is added as a row');
+    assert.match(appends[0].append.range, /Clinical & Liaison/);
+    assert.ok(!JSON.stringify(appends).includes('1990-01-01') && !JSON.stringify(appends).includes('1234'), 'no identity details reach the sheet');
+    assert.ok(!writes.some(w => /NP Priority/.test(w.range || '')), 'NP Priority is never written');
+    assert.ok(writes.some(w => /Caregivers'?!J2$/.test(w.range)), 'the office caregiver takes over their existing row');
+    const byId = Object.fromEntries(store.job_applications.map(x => [x.id, x.sheet]));
+    assert.equal(byId.b.handKept, 'NP Priority');
+    assert.ok(['a', 'b', 'c', 'd'].every(k => byId[k].synced));
+    const after = await fetch(`http://127.0.0.1:${port}/api/recruiting/applications`).then(r => r.json());
+    assert.equal(after.sheetBehind, 0);
+  } finally { server.close(); }
+});
