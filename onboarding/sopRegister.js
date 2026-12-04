@@ -125,7 +125,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-ORD-02', 'Orders and results, continued'),
     P('SOP-RX-01', 'Prescribing'),
     P('SOP-EXM-01', 'Independent medical examinations')] }),
-  doc({ key: 'SOP_ORD_03', fileId: '1lDyOSO2zHoyQBhYReKI0KrMyV67k7U3C', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
+  doc({ key: 'SOP_ORD_03', fileId: '1rJYFyIKBszNKUMmh6klS7n6j4qtvsJHe', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
   doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1wWp0KGUMQDkJPQ2LS-ejqfbzFMgSK8OE', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
