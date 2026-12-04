@@ -137,7 +137,7 @@ const lift = () => {
   const end = SERVER.indexOf('app.get(\'/api/gfc/documents\', authenticateToken');
   assert.ok(start > 0 && end > start, 'checklist source not found');
   // eslint-disable-next-line no-new-func
-  return new Function('docRules', `${SERVER.slice(start, end)}; return buildDocumentChecklist;`)(docs);
+  return new Function('docRules', 'docFiling', `${SERVER.slice(start, end)}; return buildDocumentChecklist;`)(docs, require('../clientDocumentFiling'));
 };
 
 test('the patient\'s checklist hides an unshared office file but still counts it, so they are not chased', () => {
