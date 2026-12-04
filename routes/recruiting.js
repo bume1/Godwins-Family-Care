@@ -7,6 +7,8 @@
 //   POST /api/website/apply                  an application, with an optional
 //                                            resume (public, multipart)
 //   GET  /api/recruiting/applications        the queue
+//   POST /api/recruiting/applications        add a candidate who applied
+//                                            somewhere else (office)
 //   GET  /api/recruiting/applications/:id    one application, in full
 //   GET  /api/recruiting/applications/:id/resume   the resume file
 //   POST /api/recruiting/applications/:id/stage    move it, with a reason
@@ -90,7 +92,21 @@ module.exports = function createRecruitingRoutes(deps) {
       const tab = `'${rec.sheetTabFor(row.role).replace(/'/g, "''")}'`;
       const got = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `${tab}!A:O` });
       const all = (got && got.data && got.data.values) || [];
-      const at = all.findIndex(r => String(r[9] || '').includes(marker));
+      let at = all.findIndex(r => String(r[9] || '').includes(marker));
+      let adopted = !!(row.sheet && row.sheet.adopted);
+      // A candidate the office adds by hand is often already a row the
+      // office typed into the sheet. Take that row over (same name, no app
+      // reference yet) instead of adding a second one, and keep its notes.
+      if (at < 1 && row.source === 'office') {
+        const key = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+        const want = key(values[0]);
+        const hit = all.findIndex((r, i) => i >= 1 && want && key(r[0]) === want && !/App ref /.test(String(r[9] || '')));
+        if (hit >= 1) {
+          const j = String(all[hit][9] || '').trim();
+          await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${tab}!J${hit + 1}`, valueInputOption: 'RAW', requestBody: { values: [[j ? `${j} | ${marker}` : marker]] } });
+          at = hit; adopted = true;
+        }
+      }
       if (at >= 1) {
         // Only the columns the app owns move: Status, Stage, Next step, Next
         // step date, Owner. A note the office typed in the sheet stays.
@@ -100,7 +116,7 @@ module.exports = function createRecruitingRoutes(deps) {
       } else {
         await sheets.spreadsheets.values.append({ spreadsheetId: id, range: `${tab}!A:O`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [values] } });
       }
-      row.sheet = { synced: true, at: nowIso() };
+      row.sheet = { synced: true, at: nowIso(), ...(adopted ? { adopted: true } : {}) };
     } catch (e) {
       row.sheet = { synced: false, at: nowIso(), error: String((e && e.message) || e).slice(0, 200) };
       console.error('[RECRUITING] pipeline sheet not updated (non-fatal):', row.sheet.error);
@@ -213,6 +229,23 @@ module.exports = function createRecruitingRoutes(deps) {
     });
   });
 
+  // Add a candidate who applied somewhere else: Indeed, ZipRecruiter, email,
+  // a phone call, a referral. The office records what it knows; the
+  // candidate fills in the application form later from the link.
+  router.post('/api/recruiting/applications', authenticateToken, requireRecruiter, async (req, res) => {
+    const n = rec.normalizeOfficeCandidate(req.body);
+    if (n.error) return res.status(400).json(n);
+    const all = await rows();
+    const key = (r) => `${String((r.applicant || {}).firstName || '').toLowerCase().trim()}|${String((r.applicant || {}).lastName || '').toLowerCase().trim()}|${r.role}`;
+    const dup = all.find(r => key(r) === key(n.value) && (rec.stageOf(r.stage) || {}).open !== false);
+    if (dup && (req.body || {}).allowDuplicate !== true) return res.status(409).json({ error: `${rec.fullName(dup)} is already in the pipeline for this role (${rec.stageOf(dup.stage).label}). Open that record instead.`, code: 'CANDIDATE_EXISTS', id: dup.id });
+    const row = rec.buildOfficeRow({ id: uuidv4(), ref: rec.makeRef(crypto.randomBytes), value: n.value, at: nowIso(), by: actor(req) });
+    await save(row);
+    await logActivity(req.user.id, req.user.name, 'job_application_added_by_office', 'job_application', row.id, { role: row.role, ref: row.ref, stage: row.stage });
+    res.json({ application: rec.detail(row), summary: rec.summary(row) });
+    syncLater(row);
+  });
+
   router.get('/api/recruiting/applications/:id', authenticateToken, requireRecruiter, async (req, res) => {
     const row = await load(req, res); if (!row) return;
     await logActivity(req.user.id, req.user.name, 'job_application_viewed', 'job_application', row.id, {});
@@ -319,6 +352,7 @@ module.exports = function createRecruitingRoutes(deps) {
     const b = req.body || {};
     const n = rec.normalizeScreening(b, { startsInFuture: (b.date && b.time) ? inFuture(String(b.date), String(b.time)) : undefined });
     if (n.error) return res.status(400).json(n);
+    if (n.value.method === 'phone' && !row.applicant.cell) return res.status(400).json({ error: 'There is no phone number for this candidate. Choose a video call, or add their number in a note and ask them to apply on the form.', code: 'SCREEN_NO_PHONE' });
     const users = (await getUsers()) || [];
     const screener = users.find(x => x && x.id === n.value.interviewerId && x.accountStatus !== 'inactive' && accountTypes.hasModule(x, 'recruiting'));
     if (!screener) return res.status(400).json({ error: 'Choose someone on the team with the Recruiting module to make the call.', code: 'SCREENER_NOT_RECRUITER' });

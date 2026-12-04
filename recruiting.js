@@ -341,6 +341,55 @@ function buildRow({ id, ref, value, at, ipHash }) {
   };
 }
 
+// A candidate the office adds by hand: someone who applied on Indeed or
+// ZipRecruiter, by email, by phone or in person before the website form
+// existed (owner, 2026-12-04: "transition candidates already who have
+// applied"). Only what the office actually knows is asked. No signature,
+// attestation or identity field is taken, because the candidate did not give
+// them here; the application link goes to them before an offer.
+const OFFICE_STAGES = Object.freeze(['new', 'reviewing', 'interview', 'offer', 'hired', 'not_now', 'not_a_fit', 'withdrawn']);
+function normalizeOfficeCandidate(b) {
+  b = b || {};
+  const firstName = clip(b.firstName, 60), lastName = clip(b.lastName, 60);
+  const role = roleOf(String(b.role || ''));
+  const missing = [];
+  if (!firstName) missing.push('first name');
+  if (!lastName) missing.push('last name');
+  if (!role) missing.push('role');
+  if (missing.length) return { error: `Please enter the ${missing.join(', ')}.`, code: 'CANDIDATE_INCOMPLETE' };
+  const email = clip(b.email, 120).toLowerCase();
+  if (email && !isEmail(email)) return { error: 'That email address does not look right.', code: 'CANDIDATE_EMAIL' };
+  const cellDigits = digits(b.cell).replace(/^1(?=\d{10}$)/, '');
+  if (b.cell && cellDigits.length !== 10) return { error: 'Enter a 10-digit phone number, or leave it blank.', code: 'CANDIDATE_PHONE' };
+  const stage = String(b.stage || 'new');
+  if (!OFFICE_STAGES.includes(stage)) return { error: SET_BY_ACTION[stage] || 'Choose a stage from the list.', code: 'CANDIDATE_STAGE' };
+  const reason = clip(b.reason, 500);
+  if (NEEDS_REASON.includes(stage) && !reason) return { error: 'Please give a reason for a closed stage. It is kept with the candidate.', code: 'CANDIDATE_REASON_REQUIRED' };
+  const nextText = clip(b.nextStep, 160), nextDate = ymd(b.nextStepDate);
+  if (b.nextStepDate && !nextDate) return { error: 'The next step date is not a date.', code: 'CANDIDATE_NEXT_DATE' };
+  const cell = cellDigits ? `(${cellDigits.slice(0, 3)}) ${cellDigits.slice(3, 6)}-${cellDigits.slice(6)}` : '';
+  return { value: {
+    role: role.id, stage, reason,
+    applicant: { firstName, lastName, email, cell, city: clip(b.city, 80), state: clip(b.state, 2).toUpperCase() },
+    answers: { source: clip(b.source, 120), credentials: clip(b.credentials, 200), firstContact: ymd(b.firstContact) },
+    note: longText(b.note, 2000),
+    followUp: (nextText || nextDate) ? { stage, text: nextText, date: nextDate } : null
+  } };
+}
+
+function buildOfficeRow({ id, ref, value, at, by }) {
+  const who = by || { id: null, name: 'Staff' };
+  const history = [{ at, by: who.id, byName: who.name, from: null, to: 'new', reason: 'Added by the office' }];
+  if (value.stage !== 'new') history.push({ at, by: who.id, byName: who.name, from: 'new', to: value.stage, reason: value.reason || 'Where the candidate stood when added' });
+  return {
+    id, ref, role: value.role, stage: value.stage, submittedAt: at, updatedAt: at,
+    applicant: value.applicant, answers: value.answers, identity: null,
+    resume: null, ownerId: who.id, ownerName: who.id ? who.name : null,
+    notes: value.note ? [{ at, by: who.id, byName: who.name, text: value.note }] : [],
+    history, screening: null, sheet: null, ipHash: null, source: 'office', followUp: value.followUp || null
+  };
+}
+
 // What a reviewer should look at first. These are flags for a person to
 // read, never an automatic rejection: a "Yes" on a criminal history question
 // is not by itself disqualifying (EEOC guidance on arrest and conviction
@@ -349,6 +398,14 @@ function buildRow({ id, ref, value, at, ipHash }) {
 function reviewFlags(row) {
   const q = (row && row.answers) || {};
   const f = [];
+  if (row && row.source === 'office') {
+    // Nothing here was answered by the candidate on our form, so none of the
+    // form's checks can be read. One reminder instead.
+    f.push({ level: 'look', text: 'Added by the office. They have not filled in our application form, so we do not have their signed attestations, work history or onboarding details. Send them the application link before an offer.' });
+    if (!(row.applicant || {}).email && !(row.applicant || {}).cell) f.push({ level: 'look', text: 'No email or phone on file.' });
+    if (!row.resume) f.push({ level: 'info', text: 'No resume uploaded.' });
+    return f;
+  }
   if (q.adult === 'No') f.push({ level: 'stop', text: 'Says they are under 18.' });
   if (q.workEligible === 'No') f.push({ level: 'stop', text: 'Says they are not authorized to work in the U.S.' });
   if (q.essentialFunctions === 'No') f.push({ level: 'look', text: 'Says they cannot perform the essential functions even with reasonable accommodation. Talk with them about what the job involves before deciding; do not close on this answer alone.' });
@@ -385,7 +442,7 @@ function summary(row) {
     stage: row.stage, stageLabel: st ? st.label : row.stage, open: st ? st.open : true,
     submittedAt: row.submittedAt, updatedAt: row.updatedAt,
     city: (row.applicant || {}).city || '', certType: q.certType || '', licenseType: q.licenseType || '', positions: q.positions || [],
-    family: familyOf(row.role),
+    family: familyOf(row.role), source: row.source || 'website', credentials: q.credentials || '',
     hasResume: !!row.resume, ownerName: row.ownerName || null,
     screening: row.screening && row.screening.status === 'scheduled' ? { date: row.screening.date, time: row.screening.time, method: row.screening.method } : null,
     flags: reviewFlags(row).filter(f => f.level !== 'info').length
@@ -496,13 +553,13 @@ function sheetRow(row, appUrl) {
   const q = row.answers || {};
   const a = row.applicant || {};
   const st = stageOf(row.stage) || {};
-  const cred = q.licenseType
+  const cred = q.credentials ? q.credentials : q.licenseType
     ? [q.licenseType, q.licenseState].filter(Boolean).join(' ') + (q.licenseNumber ? ` #${q.licenseNumber}` : '') + (q.npi ? `, NPI ${q.npi}` : '')
     : (q.certType && q.certType !== 'None' ? q.certType + (q.certNumber ? ` #${q.certNumber}` : '') : '');
   const next = nextStep(row);
   return [
     fullName(row), '', cred, (roleOf(row.role) || {}).label || row.role, a.email || '', a.cell || '',
-    [a.city, a.state].filter(Boolean).join(', '), `Website application${q.source ? ` (heard via ${q.source})` : ''}`,
+    [a.city, a.state].filter(Boolean).join(', '), row.source === 'office' ? (q.source || 'Added by the office') : `Website application${q.source ? ` (heard via ${q.source})` : ''}`,
     st.label || row.stage, `App ref ${row.ref}`, appUrl || '', st.sheet || '', next.text, next.date, row.ownerName || ''
   ];
 }
@@ -521,6 +578,14 @@ function callLabel(date, time) {
 }
 
 function nextStep(row) {
+  // A next step the office typed in holds only while the candidate stays at
+  // the stage it was written for; any move goes back to the standard one.
+  const fu = row.followUp;
+  if (fu && fu.stage === row.stage && (fu.text || fu.date)) return { text: fu.text || (nextStepStandard(row).text), date: fu.date || '' };
+  return nextStepStandard(row);
+}
+
+function nextStepStandard(row) {
   const s = row.screening;
   switch (row.stage) {
     case 'new': return { text: 'Review the application', date: '' };
@@ -541,5 +606,6 @@ module.exports = {
   DAYS, POSITIONS, CERT_TYPES, SOURCES, YES_NO, SCREEN_METHODS, OUTCOMES, CRIME_QUESTIONS, SCREEN_QUESTIONS,
   SCREEN_QUESTIONS_BY_FAMILY, screenQuestionsFor, YEARS, EMPLOYMENT_TYPES, PAY_PREFERENCES, DEA_STATUS, PARTNER_TYPES, npiValid,
   RESUME_MAX_BYTES, normalizeApplication, checkResume, makeRef, fullName, buildRow, reviewFlags, summary, detail,
-  checkStageChange, normalizeScreening, normalizeOutcome, sheetRow, nextStep, callLabel, CITIZENSHIP, ageOn
+  checkStageChange, normalizeScreening, normalizeOutcome, sheetRow, nextStep, callLabel, CITIZENSHIP, ageOn,
+  OFFICE_STAGES, normalizeOfficeCandidate, buildOfficeRow
 };

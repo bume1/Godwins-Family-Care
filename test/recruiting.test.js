@@ -244,3 +244,90 @@ test('each family has its own screening questions, and the sheet tab follows the
   const key = rec.screenQuestionsFor('np_primary')[0].key;
   assert.equal(rec.normalizeOutcome({ outcome: 'advance', answers: { [key]: 'Yes, ready' } }, 'np_primary').value.stage, 'interview');
 });
+
+// ---- candidates the office adds by hand (owner, 2026-12-04) --------------
+const officeIn = (o = {}) => ({ firstName: 'Zara', lastName: 'Dawson', role: 'caregiver', email: 'Zara@Example.com', cell: '1-470-555-0199', city: 'Atlanta', state: 'ga', source: 'Indeed', firstContact: '2026-11-30', ...o });
+
+test('an office-added candidate needs a name and a role, and a closed stage needs a reason', () => {
+  const n = rec.normalizeOfficeCandidate(officeIn());
+  assert.equal(n.value.applicant.email, 'zara@example.com');
+  assert.equal(n.value.applicant.cell, '(470) 555-0199');
+  assert.equal(n.value.applicant.state, 'GA');
+  assert.equal(rec.normalizeOfficeCandidate({ firstName: 'A' }).code, 'CANDIDATE_INCOMPLETE');
+  assert.equal(rec.normalizeOfficeCandidate(officeIn({ role: 'janitor' })).code, 'CANDIDATE_INCOMPLETE');
+  assert.equal(rec.normalizeOfficeCandidate(officeIn({ email: 'nope' })).code, 'CANDIDATE_EMAIL');
+  assert.equal(rec.normalizeOfficeCandidate(officeIn({ cell: '555' })).code, 'CANDIDATE_PHONE');
+  assert.equal(rec.normalizeOfficeCandidate(officeIn({ stage: 'screened' })).code, 'CANDIDATE_STAGE');
+  assert.equal(rec.normalizeOfficeCandidate(officeIn({ stage: 'not_now' })).code, 'CANDIDATE_REASON_REQUIRED');
+  assert.ok(rec.normalizeOfficeCandidate(officeIn({ stage: 'not_now', reason: 'Took another job' })).value);
+  assert.ok(rec.normalizeOfficeCandidate(officeIn({ email: '', cell: '' })).value, 'email and phone are optional');
+});
+
+test('an office row takes no identity or attestation, says where it came from, and keeps a typed next step only at its stage', () => {
+  const v = rec.normalizeOfficeCandidate(officeIn({ role: 'np_primary', credentials: 'FNP-C, GA', stage: 'offer', nextStep: 'Agreement out for review', nextStepDate: '2026-12-15', note: 'Final interview Sep 22', ssnLast4: '1234', dob: '1990-01-01' })).value;
+  const row = rec.buildOfficeRow({ id: 'o1', ref: 'APP-OFF', value: v, at: '2026-12-04T12:00:00Z', by: { id: 'u1', name: 'Bianca' } });
+  assert.equal(row.identity, null);
+  assert.equal(row.source, 'office');
+  assert.equal(row.stage, 'offer');
+  assert.deepEqual(row.history.map(x => x.to), ['new', 'offer']);
+  assert.equal(row.notes[0].text, 'Final interview Sep 22');
+  assert.ok(!JSON.stringify(row).includes('1234'), 'no identity field is taken from the office form');
+  const flags = rec.reviewFlags(row).map(f => f.text).join(' | ');
+  assert.match(flags, /Added by the office/);
+  assert.doesNotMatch(flags, /Georgia license|DEA|BLS/, 'the form\'s checks are not read on a row with no form');
+  assert.deepEqual(rec.nextStep(row), { text: 'Agreement out for review', date: '2026-12-15' });
+  const moved = { ...row, stage: 'hired' };
+  assert.equal(rec.nextStep(moved).text, '', 'a typed next step does not outlive its stage');
+  const sr = rec.sheetRow(row, 'https://app.example/recruiting#o1');
+  assert.equal(sr[2], 'FNP-C, GA');
+  assert.equal(sr[7], 'Indeed');
+  assert.equal(sr[11], 'Offer');
+  assert.equal(sr[13], '2026-12-15');
+  assert.equal(rec.summary(row).source, 'office');
+});
+
+test('the add route stores the candidate, refuses a duplicate, and takes over the office\'s own sheet row', async () => {
+  const express = require('express');
+  const http = require('http');
+  const store = {};
+  const db = { get: async (k) => store[k], set: async (k, v) => { store[k] = v; } };
+  const sheetData = [['Name'], ['Someone Else', '', '', '', '', '', '', '', 'Contacted', 'Call back'], ['ZARA dawson', '', '', '', '', '', '', '', 'Contacted', 'Left voicemail 11/30']];
+  const writes = [];
+  const sheets = { spreadsheets: { values: {
+    get: async () => ({ data: { values: sheetData } }),
+    update: async (a) => { writes.push(a); },
+    append: async (a) => { writes.push({ append: a }); }
+  } } };
+  const user = { id: 'u1', name: 'Office', role: 'admin', isSuperAdmin: true, accountStatus: 'active' };
+  const createRoutes = require('../routes/recruiting');
+  const router = createRoutes({
+    db, authenticateToken: (req, res, next) => { req.user = user; next(); }, uuidv4: () => 'id-' + Math.random().toString(36).slice(2),
+    logActivity: async () => {}, getUsers: async () => [user], getAppBaseUrl: async () => 'https://app.example', sendEmail: async () => ({}),
+    emailTemplates: { renderGfcEmail: () => ({ text: '', html: '' }) }, hashIp: () => 'x', makeLimiter: () => () => false, practiceToday: () => '2026-12-04',
+    drive: { getSheetsClient: async () => sheets }, env: { RECRUITING_PIPELINE_SHEET_ID: 'sheet' }
+  });
+  const app = express(); app.use(express.json()); app.use(router);
+  const server = http.createServer(app); await new Promise(r => server.listen(0, r));
+  const port = server.address().port;
+  const post = (path, body) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.json() }));
+  try {
+    const ok = at.hasModule(user, 'recruiting');
+    if (!ok) user.accountTypes = ['super_admin'];
+    const r1 = await post('/api/recruiting/applications', officeIn({ stage: 'interview', nextStep: 'Interview on Meet', nextStepDate: '2026-12-07' }));
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    assert.equal(r1.body.application.source, 'office');
+    assert.equal(store.job_applications.length, 1);
+    const r2 = await post('/api/recruiting/applications', officeIn());
+    assert.equal(r2.status, 409);
+    assert.equal(r2.body.code, 'CANDIDATE_EXISTS');
+    const bad = await post('/api/recruiting/applications', { firstName: 'X' });
+    assert.equal(bad.status, 400);
+    await new Promise(r => setTimeout(r, 50));
+    assert.ok(!writes.some(w => w.append), 'no second row is added when the office already has one');
+    const j = writes.find(w => /!J3$/.test(w.range));
+    assert.ok(j, 'the existing row is taken over');
+    assert.match(j.requestBody.values[0][0], /^Left voicemail 11\/30 \| App ref /, 'the office\'s note is kept');
+    assert.ok(writes.some(w => /!L3:O3$/.test(w.range) && w.requestBody.values[0][0] === 'Interview' && w.requestBody.values[0][2] === '2026-12-07'));
+    assert.equal(store.job_applications[0].sheet.adopted, true);
+  } finally { server.close(); }
+});
