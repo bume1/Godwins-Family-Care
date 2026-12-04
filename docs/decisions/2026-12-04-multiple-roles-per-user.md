@@ -23,3 +23,10 @@ Date: 2026-12-04. Owner-directed: "I don't want users to have unique permissions
 ## Open
 
 - Billing has no role-specific training modules yet.
+
+## SOPs updated in the same piece of work
+
+- SOP-ORD-03 v2.7 (training module is TRN-701; applies to anyone holding the Care Coordinator role).
+- Administrative Set 7 v1.2 (SOP-ONB-05 step 1: tick every role under Roles, with the combination rules and two figures).
+- Administrative Set 1 v2.3 (SOP-ONB-03 role table by role, multi-role rule; SOP-ONB-04 Library steps for Group by SOP Code / Role (Staff View)).
+- `onboarding/sources.js` and `onboarding/sopRegister.js` point at the new Drive files; the old versions are in Superseded.
