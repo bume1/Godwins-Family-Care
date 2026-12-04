@@ -13,7 +13,7 @@
 // 207 and 208 only. For modules the SOP Set 1 table maps to a procedure, the
 // manual sections come from that table and are marked `derivedFromSop`. A
 // module with neither carries PROPOSED references (from SOP Set 2's planned
-// table, or drafted for the Clinical and Medical Director) and reads PENDING until they
+// table, or drafted for the Clinical Director) and reads PENDING until they
 // are confirmed, rather than quietly clearing.
 //
 // SOURCE CLASS. Taken from the Library where the Library states one. Where it
@@ -68,11 +68,11 @@ const SOP_PLANNED = Object.freeze({
 });
 
 // DRAFT manual references for modules the Library and both SOP tables leave
-// unmapped (owner, 2026-11-08: draft them for the Clinical and Medical Director). These
+// unmapped (owner, 2026-11-08: draft them for the Clinical Director). These
 // are OUR reading of the manual's contents and do not drive the version flag
 // until confirmed; the module reads PENDING until then. An empty list means
 // the module is a review meeting that teaches no manual content, which the
-// Clinical and Medical Director confirms the same way.
+// Clinical Director confirms the same way.
 const DRAFT_MANUAL_REFS = Object.freeze({
   'TRN-102': ['14'], 'TRN-103': ['14'], 'TRN-106': ['14.5'],
   'TRN-001': ['1', '2.1-2.4'], 'TRN-002': ['2'], 'TRN-004': ['3'], 'TRN-007': ['8'],

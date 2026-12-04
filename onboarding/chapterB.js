@@ -11,11 +11,11 @@
 // the Playbook's own headings, classifications are copied from the B.2 and
 // B.8 tables and never assigned by us, and an actor the Playbook does not
 // name is marked INFERRED for the owner to confirm. B.3 names the Executive
-// Director, the Clinical and Medical Director, the credentialing owner and the Payroll and
+// Director, the Clinical Director, the credentialing owner and the Payroll and
 // Finance Officer.
 //
 // `when` narrows on the hire's inputs (an absent key does not narrow):
-//   supervisoryDelegation  the Clinical and Medical Director delegates supervisory
+//   supervisoryDelegation  the Clinical Director delegates supervisory
 //                          responsibility to the nurse (B.7)
 //   directsTraining        the nurse directs the forty-hour PCA program (B.7)
 // ============================================================================

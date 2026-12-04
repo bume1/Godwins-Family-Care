@@ -170,7 +170,7 @@ test('the Super Admin retargets, adds, retires and renames; a manager reads but 
   assert.strictEqual(r.status, 201);
   const key = r.data.key;
   assert.ok(r.data.groups.some(g => g.code === 'WND'), 'an unknown code still shows under its own code');
-  r = await h.call('PUT', '/api/onboarding/admin/sops/codes/WND', { name: 'Wound Care', covers: 'Wound assessment and photos', owner: 'Clinical and Medical Director' });
+  r = await h.call('PUT', '/api/onboarding/admin/sops/codes/WND', { name: 'Wound Care', covers: 'Wound assessment and photos', owner: 'Clinical Director' });
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.data.codes.find(c => c.code === 'WND').name, 'Wound Care');
   h.as(NP);
