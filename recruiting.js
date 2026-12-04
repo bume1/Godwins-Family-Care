@@ -347,6 +347,57 @@ function buildRow({ id, ref, value, at, ipHash }) {
 // applied"). Only what the office actually knows is asked. No signature,
 // attestation or identity field is taken, because the candidate did not give
 // them here; the application link goes to them before an offer.
+// How an office-added candidate's application reached us (owner,
+// 2026-12-04: candidates imported by hand who HAD applied were showing as
+// "application not submitted"). Only `gfc_form` is our own signed
+// application: the earlier caregiver form (Jul to Nov 2026) took the same
+// attestations, background check authorization, work history and references
+// the website form takes. The rest are applications, but not ours.
+const APPLIED_VIA = Object.freeze([
+  { id: 'gfc_form', label: 'Our earlier GFC application form', ours: true },
+  { id: 'email', label: 'By email' },
+  { id: 'job_board', label: 'On a job board (Indeed, ZipRecruiter)' },
+  { id: 'career_fair', label: 'Career fair sign-up form' },
+  { id: 'other', label: 'Another way' }
+]);
+const appliedViaOf = (id) => APPLIED_VIA.find(x => x.id === id) || null;
+
+// The office's record of an application received outside the website.
+// Returns { value } or { error, code }. `value` is null when nothing was
+// given, so a blank form leaves an existing record alone.
+function normalizeAppliedElsewhere(b) {
+  b = b || {};
+  const via = String(b.appliedVia || '').trim();
+  const on = String(b.appliedOn || '').trim();
+  if (!via && !on) return { value: null };
+  if (!appliedViaOf(via)) return { error: 'Choose how they applied from the list.', code: 'APPLIED_VIA_UNKNOWN' };
+  const date = ymd(on);
+  if (on && !date) return { error: 'The date they applied is not a date.', code: 'APPLIED_ON_BAD' };
+  const today = new Date().toISOString().slice(0, 10);
+  if (date && date > today) return { error: 'The date they applied cannot be in the future.', code: 'APPLIED_ON_FUTURE' };
+  return { value: { via, on: date || '' } };
+}
+
+// A Google Drive file id out of whatever the office pastes: a share link
+// (/file/d/<id>/, /document/d/<id>/, ?id=<id>) or the bare id.
+function driveIdFrom(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const m = t.match(/\/d\/([A-Za-z0-9_-]{20,})/) || t.match(/[?&]id=([A-Za-z0-9_-]{20,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{20,}$/.test(t) ? t : null;
+}
+
+// "Applied on our earlier GFC application form, Sep 6, 2026" for flags and
+// the sheet.
+function appliedElsewhereText(a) {
+  if (!a) return '';
+  const v = appliedViaOf(a.via) || { label: 'Another way' };
+  const d = ymd(a.on) ? new Date(a.on + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const how = v.id === 'gfc_form' ? 'Applied on our earlier GFC application form' : v.id === 'email' ? 'Applied by email' : v.id === 'job_board' ? 'Applied on a job board' : v.id === 'career_fair' ? 'Signed up on a career fair form' : 'Applied another way';
+  return d ? `${how}, ${d}` : how;
+}
+
 const OFFICE_STAGES = Object.freeze(['new', 'reviewing', 'interview', 'offer', 'hired', 'not_now', 'not_a_fit', 'withdrawn']);
 function normalizeOfficeCandidate(b) {
   b = b || {};
@@ -368,7 +419,10 @@ function normalizeOfficeCandidate(b) {
   const nextText = clip(b.nextStep, 160), nextDate = ymd(b.nextStepDate);
   if (b.nextStepDate && !nextDate) return { error: 'The next step date is not a date.', code: 'CANDIDATE_NEXT_DATE' };
   const cell = cellDigits ? `(${cellDigits.slice(0, 3)}) ${cellDigits.slice(3, 6)}-${cellDigits.slice(6)}` : '';
+  const applied = normalizeAppliedElsewhere(b);
+  if (applied.error) return applied;
   return { value: {
+    appliedElsewhere: applied.value,
     role: role.id, stage, reason,
     applicant: { firstName, lastName, email, cell, city: clip(b.city, 80), state: clip(b.state, 2).toUpperCase() },
     answers: { source: clip(b.source, 120), credentials: clip(b.credentials, 200), firstContact: ymd(b.firstContact) },
@@ -386,7 +440,8 @@ function buildOfficeRow({ id, ref, value, at, by }) {
     applicant: value.applicant, answers: value.answers, identity: null,
     resume: null, ownerId: who.id, ownerName: who.id ? who.name : null,
     notes: value.note ? [{ at, by: who.id, byName: who.name, text: value.note }] : [],
-    history, screening: null, sheet: null, ipHash: null, source: 'office', followUp: value.followUp || null
+    history, screening: null, sheet: null, ipHash: null, source: 'office', followUp: value.followUp || null,
+    appliedElsewhere: value.appliedElsewhere ? { ...value.appliedElsewhere, file: null, at, by: who.id, byName: who.name } : null
   };
 }
 
@@ -401,9 +456,18 @@ function reviewFlags(row) {
   if (row && row.source === 'office') {
     // Nothing here was answered by the candidate on our form, so none of the
     // form's checks can be read. One reminder instead.
-    f.push({ level: 'look', text: 'Added by the office. They have not filled in our application form, so we do not have their signed attestations, work history or onboarding details. Send them the application link before an offer.' });
+    const ae = row.appliedElsewhere;
+    const ours = ae && (appliedViaOf(ae.via) || {}).ours;
+    if (ours) {
+      // They did fill in our application, on the earlier form. Its signed
+      // attestations count; the office reads them on the attached copy.
+      f.push({ level: 'info', text: `${appliedElsewhereText(ae)}. ${ae.file ? 'The signed application is attached below.' : 'Attach the signed application from Drive so it is on file here.'}` });
+      if (!ae.file) f.push({ level: 'look', text: 'Their signed application is not attached yet.' });
+    } else {
+      f.push({ level: 'look', text: `${ae ? appliedElsewhereText(ae) + '. ' : 'Added by the office. '}They have not filled in our application form, so we do not have their signed attestations, work history or onboarding details. Send them the application link before an offer.` });
+    }
     if (!(row.applicant || {}).email && !(row.applicant || {}).cell) f.push({ level: 'look', text: 'No email or phone on file.' });
-    if (!row.resume) f.push({ level: 'info', text: 'No resume uploaded.' });
+    if (!row.resume) f.push({ level: 'info', text: 'No resume on file.' });
     return f;
   }
   if (q.adult === 'No') f.push({ level: 'stop', text: 'Says they are under 18.' });
@@ -444,6 +508,9 @@ function summary(row) {
     city: (row.applicant || {}).city || '', certType: q.certType || '', licenseType: q.licenseType || '', positions: q.positions || [],
     family: familyOf(row.role), source: row.source || 'website', credentials: q.credentials || '',
     hasResume: !!row.resume, ownerName: row.ownerName || null,
+    // "On form": the candidate has filled in our application, on the website
+    // or on the earlier GFC form the office attached.
+    applicationOnFile: row.source !== 'office' || !!(row.appliedElsewhere && (appliedViaOf(row.appliedElsewhere.via) || {}).ours),
     screening: row.screening && row.screening.status === 'scheduled' ? { date: row.screening.date, time: row.screening.time, method: row.screening.method } : null,
     flags: reviewFlags(row).filter(f => f.level !== 'info').length
   };
@@ -460,8 +527,13 @@ function detail(row) {
     family: familyOf(row.role),
     screenQuestions: screenQuestionsFor(row.role),
     stageLabel: (stageOf(row.stage) || {}).label || row.stage,
-    resume: row.resume ? { fileName: row.resume.fileName, size: row.resume.size, mime: row.resume.mime, at: row.resume.at } : null,
+    resume: row.resume ? { fileName: row.resume.fileName, size: row.resume.size, mime: row.resume.mime, at: row.resume.at, byName: row.resume.byName || '' } : null,
     resumeError: row.resumeError || null,
+    appliedElsewhere: row.appliedElsewhere ? {
+      via: row.appliedElsewhere.via, viaLabel: (appliedViaOf(row.appliedElsewhere.via) || {}).label || '', ours: !!(appliedViaOf(row.appliedElsewhere.via) || {}).ours,
+      on: row.appliedElsewhere.on || '', byName: row.appliedElsewhere.byName || '', at: row.appliedElsewhere.at || '',
+      file: row.appliedElsewhere.file ? { fileName: row.appliedElsewhere.file.fileName, size: row.appliedElsewhere.file.size, mime: row.appliedElsewhere.file.mime, at: row.appliedElsewhere.file.at } : null
+    } : null,
     flags: reviewFlags(row)
   };
 }
@@ -607,5 +679,6 @@ module.exports = {
   SCREEN_QUESTIONS_BY_FAMILY, screenQuestionsFor, YEARS, EMPLOYMENT_TYPES, PAY_PREFERENCES, DEA_STATUS, PARTNER_TYPES, npiValid,
   RESUME_MAX_BYTES, normalizeApplication, checkResume, makeRef, fullName, buildRow, reviewFlags, summary, detail,
   checkStageChange, normalizeScreening, normalizeOutcome, sheetRow, nextStep, callLabel, CITIZENSHIP, ageOn,
-  OFFICE_STAGES, normalizeOfficeCandidate, buildOfficeRow
+  OFFICE_STAGES, normalizeOfficeCandidate, buildOfficeRow,
+  APPLIED_VIA, appliedViaOf, normalizeAppliedElsewhere, driveIdFrom, appliedElsewhereText
 };

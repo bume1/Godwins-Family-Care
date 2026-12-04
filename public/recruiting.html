@@ -220,6 +220,7 @@
           a.flags ? h('span', { className: 'pill flag' }, a.flags + (a.flags === 1 ? ' flag' : ' flags')) : null,
           a.hasResume ? h('span', { className: 'pill' }, 'Resume') : null,
           a.source === 'office' ? h('span', { className: 'pill' }, 'Added by office') : null,
+          a.source === 'office' && a.applicationOnFile ? h('span', { className: 'pill done' }, 'Application on file') : null,
           a.ownerName ? h('span', { className: 'mut' }, a.ownerName) : null
         ])
       ]));
@@ -271,26 +272,63 @@
   }
   function section(title, kids) { return h('div', { className: 'block' }, [h('h3', {}, title)].concat(kids)); }
 
-  function openResume(app, btn, holder) {
+  function openResume(app, btn, holder) { openFile(app, 'resume', app.resume, btn, holder); }
+  function openFile(app, path, meta, btn, holder) {
     btn.disabled = true; msgBox(holder, '', '');
     // A download is a request like any other: it carries the token in the
     // header, never in the address.
-    fetch('/api/recruiting/applications/' + encodeURIComponent(app.id) + '/resume', { headers: { Authorization: 'Bearer ' + getToken() } })
+    fetch('/api/recruiting/applications/' + encodeURIComponent(app.id) + '/' + path, { headers: { Authorization: 'Bearer ' + getToken() } })
       .then(function (r) {
-        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'The resume could not be opened.'); });
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'The file could not be opened.'); });
         return r.blob();
       })
       .then(function (blob) {
         btn.disabled = false;
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a'); a.href = url;
-        if (blob.type === 'application/pdf') a.target = '_blank'; else a.download = app.resume.fileName;
+        if (blob.type === 'application/pdf') a.target = '_blank'; else a.download = meta.fileName;
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
       })
       .catch(function (e) { btn.disabled = false; msgBox(holder, 'err', e.message); });
   }
 
+  // Attach a file to a candidate: an upload from this computer, or the link
+  // to a file already in the recruiting folders in Drive. `extra` adds fields
+  // (how they applied) and returns them for the request.
+  function fileForm(app, holder, opts) {
+    var file = h('input', { type: 'file', accept: '.pdf,.doc,.docx,application/pdf' });
+    var link = h('input', { placeholder: 'https://drive.google.com/file/d/…' });
+    var msg = h('div');
+    var extra = opts.extra ? opts.extra() : null;
+    var btn = h('button', { className: 'btn', onclick: function () {
+      var fd = new FormData();
+      if (extra) Object.keys(extra.values()).forEach(function (k) { fd.append(k, extra.values()[k]); });
+      if (file.files && file.files[0]) fd.append('file', file.files[0]);
+      else if (link.value.trim()) fd.append('driveUrl', link.value.trim());
+      else if (!opts.fileOptional) return msgBox(msg, 'err', 'Choose a file or paste its Drive link.');
+      btn.disabled = true; msgBox(msg, 'ok', 'Saving…');
+      fetch('/api/recruiting/applications/' + encodeURIComponent(app.id) + '/' + opts.path, { method: 'POST', headers: { Authorization: 'Bearer ' + getToken() }, body: fd })
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, body: j }; }); })
+        .then(function (r) { btn.disabled = false; if (!r.ok) return msgBox(msg, 'err', r.body.error || 'That did not save.'); state.flash = opts.done; refresh(r.body.application); })
+        .catch(function () { btn.disabled = false; msgBox(msg, 'err', 'That did not save. Check the connection and try again.'); });
+    } }, opts.button);
+    clear(holder);
+    holder.appendChild(h('div', { className: 'note', style: 'margin-top:8px' }, [
+      extra ? extra.el : null,
+      h('label', {}, 'Upload from this computer (PDF or Word, up to 5 MB)'), file,
+      h('label', {}, 'Or paste the Drive link'), link,
+      h('div', { className: 'mut', style: 'margin-top:4px' }, 'A Drive link must point to a file in the recruiting folders (Applications, Resumes or GFC Job Applications). A copy is filed in the candidate\'s own folder.'),
+      msg, h('div', { className: 'btns' }, [btn])
+    ]));
+  }
+  function appliedFields(cur) {
+    var via = h('select', {}, [h('option', { value: '' }, 'Choose…')].concat((state.data.appliedVia || []).map(function (v) { return h('option', { value: v.id }, v.label); })));
+    var on = h('input', { type: 'date' });
+    if (cur) { via.value = cur.via || ''; on.value = cur.on || ''; }
+    return { el: h('div', { className: 'grid2' }, [h('div', {}, [h('label', {}, 'How they applied'), via]), h('div', {}, [h('label', {}, 'Date they applied'), on])]),
+      values: function () { return { appliedVia: via.value, appliedOn: on.value }; } };
+  }
   function teamSelect(selected) {
     var s = h('select', {}, [h('option', { value: '' }, 'Choose…')].concat((state.data.team || []).map(function (u) { return h('option', { value: u.id }, u.name); })));
     s.value = selected || '';
@@ -406,8 +444,14 @@
     var rkids = [];
     if (app.resume) {
       var rb = h('button', { className: 'btn ghost', onclick: function () { openResume(app, rb, rmsg); } }, 'Open Resume');
-      rkids.push(h('div', { className: 'mut' }, app.resume.fileName + ' · ' + Math.max(1, Math.round(app.resume.size / 1024)) + ' KB'), rb, rmsg);
-    } else rkids.push(h('div', { className: 'mut' }, app.resumeError || (app.source === 'office' ? 'No resume on file here. If they sent one elsewhere, it stays there until they apply on our form.' : 'No resume was uploaded. The work history below is what they gave.')));
+      var rp = h('div');
+      rkids.push(h('div', { className: 'mut' }, app.resume.fileName + ' · ' + Math.max(1, Math.round(app.resume.size / 1024)) + ' KB' + (app.resume.byName ? ' · attached by ' + app.resume.byName : '')),
+        h('div', { className: 'btns' }, [rb, h('button', { className: 'btn ghost', onclick: function () { fileForm(app, rp, { path: 'resume', button: 'Replace Resume', done: 'Resume replaced.' }); } }, 'Replace Resume')]), rmsg, rp);
+    } else {
+      var ra = h('div');
+      rkids.push(h('div', { className: 'mut' }, app.resumeError || (app.source === 'office' ? 'No resume attached yet. If they sent one by email or it is in Drive, attach it here.' : 'No resume was uploaded. The work history below is what they gave.')),
+        h('button', { className: 'btn ghost', onclick: function () { fileForm(app, ra, { path: 'resume', button: 'Attach Resume', done: 'Resume attached.' }); } }, 'Attach Resume'), ra);
+    }
     top.appendChild(section('Resume', rkids));
 
     // Actions
@@ -447,8 +491,17 @@
     if (app.source === 'office') {
       // Added by the office: only what the office knew. The rest comes when
       // the candidate fills in the application form.
-      appCard.appendChild(section('How they reached us', [kv([['Source', q.source || 'Not recorded'], ['First contact', ymdText(q.firstContact)], ['Credentials', q.credentials], ['City', [a.city, a.state].filter(Boolean).join(', ')], ['Added by', (app.history && app.history[0] && app.history[0].byName) || '']]),
-        h('div', { className: 'mut', style: 'margin-top:6px' }, 'They have not filled in our application form yet. Send them the link for their role from the Careers page before an offer.')]));
+      var ae = app.appliedElsewhere, amsg = h('div'), apanel = h('div');
+      var akids = [kv([['How they applied', ae ? ae.viaLabel : 'Not recorded yet'], ['Date they applied', ae ? ymdText(ae.on) : ''], ['Application file', ae && ae.file ? ae.file.fileName : '']])];
+      if (!ae) akids.push(h('div', { className: 'mut', style: 'margin-top:6px' }, 'Record how they applied. If they filled in our earlier application form, attach the signed copy from Drive.'));
+      else if (!ae.ours) akids.push(h('div', { className: 'mut', style: 'margin-top:6px' }, 'They have not filled in our application form, so we do not have their signed attestations or work history. Send them the link for their role from the Careers page before an offer.'));
+      else if (!ae.file) akids.push(h('div', { className: 'mut', style: 'margin-top:6px' }, 'Attach the signed application from Drive so it is on file here.'));
+      var abtns = h('div', { className: 'btns' });
+      if (ae && ae.file) { var ab = h('button', { className: 'btn ghost', onclick: function () { openFile(app, 'application-file', ae.file, ab, amsg); } }, 'Open Application'); abtns.appendChild(ab); }
+      abtns.appendChild(h('button', { className: 'btn ghost', onclick: function () { fileForm(app, apanel, { path: 'applied-elsewhere', button: 'Save', done: 'Saved.', fileOptional: true, extra: function () { return appliedFields(ae); } }); } }, ae ? 'Update How They Applied' : 'Record How They Applied'));
+      akids.push(abtns, amsg, apanel);
+      appCard.appendChild(section('Their application', akids));
+      appCard.appendChild(section('How they reached us', [kv([['Source', q.source || 'Not recorded'], ['First contact', ymdText(q.firstContact)], ['Credentials', q.credentials], ['City', [a.city, a.state].filter(Boolean).join(', ')], ['Added by', (app.history && app.history[0] && app.history[0].byName) || '']])]));
     } else {
       appCard.appendChild(section('Contact', [kv([['Address', [a.streetAddress, [a.city, a.state].filter(Boolean).join(', '), a.zip].filter(Boolean).join(' ')], ['Previous address', a.prevAddress], ['Heard about us', [q.source, q.sourceOther].filter(Boolean).join(': ')]])]));
       var fam = app.family || 'caregiver';
@@ -510,6 +563,8 @@
       role: h('select', {}, [h('option', { value: '' }, 'Choose…')].concat(d.roles.map(function (r) { return h('option', { value: r.id }, r.label); }))),
       stage: h('select', {}, d.stages.filter(function (st) { return !d.setByAction[st.id]; }).map(function (st) { return h('option', { value: st.id }, st.label); })),
       reason: inp({ placeholder: 'Required for a closed stage' }), nextStep: inp({ placeholder: 'For example: Interview on Google Meet' }), nextStepDate: inp({ type: 'date' }),
+      appliedVia: h('select', {}, [h('option', { value: '' }, 'Not recorded')].concat((d.appliedVia || []).map(function (v) { return h('option', { value: v.id }, v.label); }))),
+      appliedOn: inp({ type: 'date' }),
       note: h('textarea', { rows: '3', placeholder: 'What we know so far (calls, texts, interviews)' }) };
     function field(label, el) { return h('div', {}, [h('label', {}, label), el]); }
     var msg = h('div');
@@ -526,11 +581,12 @@
     detailEl.appendChild(h('div', { className: 'card' }, [
       h('button', { className: 'btn ghost back', onclick: function () { layout.classList.remove('has-detail'); clear(detailEl); } }, '← All applications'),
       h('h2', {}, 'Add a candidate'),
-      h('p', { className: 'mut' }, 'For someone who applied somewhere other than our website. Enter what you know. They fill in the full application form later from the link for their role.'),
+      h('p', { className: 'mut' }, 'For someone who applied somewhere other than our website. Enter what you know. If they filled in our earlier application form, choose that below, then attach the signed copy and their resume from the candidate\'s page.'),
       h('div', { className: 'grid2' }, [field('First name', f.firstName), field('Last name', f.lastName), field('Role', f.role), field('Credentials', f.credentials),
         field('Email', f.email), field('Cell phone', f.cell), field('City', f.city), field('State', f.state),
         field('Where they applied', f.source), field('First contact', f.firstContact), field('Stage now', f.stage), field('Reason (closed stages)', f.reason),
-        field('Next step', f.nextStep), field('Next step date', f.nextStepDate)]),
+        field('Next step', f.nextStep), field('Next step date', f.nextStepDate),
+        field('How they applied', f.appliedVia), field('Date they applied', f.appliedOn)]),
       field('Note', f.note), msg, h('div', { className: 'btns', style: 'margin-top:10px' }, [btn])
     ]));
     if (window.innerWidth <= 900) window.scrollTo({ top: 0 });
