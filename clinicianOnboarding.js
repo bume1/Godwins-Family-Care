@@ -125,8 +125,8 @@ const OWNER_ROLES = Object.freeze({
 });
 const OWNER_ROLE_LABELS = Object.freeze({
   CREDENTIALING_OWNER: 'Credentialing Owner',
-  CLINICAL_DIRECTOR: 'Clinical Director',
-  EXECUTIVE_DIRECTOR: 'Executive Director',
+  CLINICAL_DIRECTOR: 'Clinical and Medical Director',
+  EXECUTIVE_DIRECTOR: 'Chief Executive Officer',
   SUPERVISING_PHYSICIAN: 'Supervising Physician'
 });
 

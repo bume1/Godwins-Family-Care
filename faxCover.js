@@ -22,6 +22,9 @@
 
 const PDFDocument = require('pdfkit');
 const { PDFDocument: LibDoc } = require('pdf-lib');
+const path = require('path');
+
+const LOGO_PATH = path.join(__dirname, 'public', 'brand', 'logo-full-black-fax.png');
 
 const CONFIDENTIALITY_NOTICE =
   'CONFIDENTIALITY NOTICE: This fax may contain protected health information that is privileged and ' +
@@ -82,12 +85,29 @@ const buildCoverPage = (input) => new Promise((resolve, reject) => {
     const f = input.from || {};
 
     doc.fillColor('#000000').strokeColor('#000000');
-    doc.font('Helvetica-Bold').fontSize(22).text(clean(f.name, 80) || 'Godwins Family Care LLC', left, 60, { width });
-    if (f.address) doc.font('Helvetica').fontSize(11).text(clean(f.address, 120), { width });
-    doc.moveDown(0.6);
-    doc.lineWidth(2).moveTo(left, doc.y).lineTo(left + width, doc.y).stroke();
-    doc.moveDown(0.8);
-    doc.font('Helvetica-Bold').fontSize(30).text('FAX', left, doc.y, { width });
+    // Letterhead (owner, 2026-12-04: "a branded cover"). The logo is a solid
+    // black version of the practice's own lockup, thresholded so a fax
+    // machine prints clean edges instead of grey speckle. Contact lines sit to
+    // its right. If the file is ever missing the cover still goes out with
+    // the name in type, because a fax without a logo beats no fax.
+    const name = clean(f.name, 80) || 'Godwins Family Care LLC';
+    const headTop = 48; const logoW = 190; const logoH = Math.round(logoW * 334 / 1021);
+    let drewLogo = false;
+    try { doc.image(LOGO_PATH, left, headTop, { width: logoW, height: logoH }); drewLogo = true; } catch { /* name in type below */ }
+    const infoX = drewLogo ? left + logoW + 24 : left;
+    const infoW = left + width - infoX;
+    const contact = [
+      f.phone ? `Phone ${formatNumber(f.phone)}` : '',
+      f.fax ? `Fax ${formatNumber(f.fax)}` : ''
+    ].filter(Boolean).join('   ');
+    doc.font('Helvetica-Bold').fontSize(drewLogo ? 12 : 22).text(name, infoX, headTop + (drewLogo ? 4 : 12), { width: infoW, align: drewLogo ? 'right' : 'left' });
+    if (f.address) doc.font('Helvetica').fontSize(10).text(clean(f.address, 120), infoX, doc.y + 2, { width: infoW, align: drewLogo ? 'right' : 'left' });
+    if (contact) doc.font('Helvetica').fontSize(10).text(contact, infoX, doc.y + 2, { width: infoW, align: drewLogo ? 'right' : 'left' });
+    if (f.web) doc.font('Helvetica').fontSize(10).text(clean(f.web, 60), infoX, doc.y + 2, { width: infoW, align: drewLogo ? 'right' : 'left' });
+    const ruleY = Math.max(doc.y, headTop + (drewLogo ? logoH : 0)) + 14;
+    doc.lineWidth(3).moveTo(left, ruleY).lineTo(left + width, ruleY).stroke();
+    doc.lineWidth(0.75).moveTo(left, ruleY + 5).lineTo(left + width, ruleY + 5).stroke();
+    doc.font('Helvetica-Bold').fontSize(30).text('FAX', left, ruleY + 18, { width });
     doc.moveDown(0.6);
 
     const labelW = 110;
@@ -126,4 +146,4 @@ const withCover = async (documentPdf, input) => {
   return { pdf: Buffer.from(await out.save()), totalPages };
 };
 
-module.exports = { CONFIDENTIALITY_NOTICE, coverFields, buildCoverPage, withCover, formatNumber, easternStamp };
+module.exports = { LOGO_PATH, CONFIDENTIALITY_NOTICE, coverFields, buildCoverPage, withCover, formatNumber, easternStamp };

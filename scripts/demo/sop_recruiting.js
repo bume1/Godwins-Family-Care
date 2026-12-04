@@ -24,7 +24,7 @@ const clinRows = [HEAD.slice()];
 const TABS = { Caregivers: sheetRows, 'Clinical & Liaison': clinRows };
 const tabOf = (range) => { const t = range.split('!')[0].replace(/^'|'$/g, '').replace(/''/g, "'"); if (!TABS[t]) throw new Error('Unable to parse range: ' + range); return TABS[t]; };
 drive.getSheetsClient = async () => ({ spreadsheets: { values: {
-  get: async (o) => ({ data: { values: tabOf(o.range) } }),
+  get: async (o) => ({ data: { values: /!B:B$/.test(o.range) ? tabOf(o.range).map(r => [r[1]]) : tabOf(o.range) } }),
   append: async (o) => { sheetCalls.push(['append', o.requestBody.values[0], o.range]); tabOf(o.range).push(o.requestBody.values[0].slice()); return {}; },
   update: async (o) => { sheetCalls.push(['update', o.range, o.requestBody.values[0]]); const m = o.range.match(/!([A-Z])(\d+)/); const r = tabOf(o.range)[+m[2] - 1]; const start = m[1].charCodeAt(0) - 65; o.requestBody.values[0].forEach((v, i) => { r[start + i] = v; }); return {}; }
 } } });
@@ -428,6 +428,30 @@ let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; 
   await fld('First name').fill('Morgan'); await fld('Last name').fill('Price'); await fld('Role').selectOption('caregiver');
   await op.locator('#detail button:has-text("Add Candidate")').click(); await op.waitForTimeout(800);
   ok(/already in the pipeline/.test(await op.locator('#detail').textContent()), 'adding her twice is refused');
+
+  // The sheet falls behind (Google refuses), then the office catches it up
+  // with Update Sheet. An NP already on the hand-kept NP Priority tab is not
+  // copied into Clinical & Liaison.
+  console.log('UPDATE SHEET');
+  const npTab = [['Rank', 'Name'], ['1', 'Dana Whitfield']];
+  TABS['NP Priority'] = npTab;
+  const realClient = drive.getSheetsClient;
+  drive.getSheetsClient = async () => { throw new Error('unauthorized_client'); };
+  const addVia = (body) => op.evaluate(async (b) => { const t = localStorage.unified_token || localStorage.admin_token; const r = await fetch('/api/recruiting/applications', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify(b) }); return r.status; }, body);
+  ok(await addVia({ firstName: 'Dana', lastName: 'Whitfield', role: 'np_primary', credentials: 'FNP-C', city: 'Atlanta', state: 'GA', source: 'Indeed' }) === 200, 'an NP from the NP Priority tab is added while the sheet is refusing');
+  ok(await addVia({ firstName: 'Casey', lastName: 'Lowe', role: 'caregiver', city: 'Smyrna', state: 'GA', source: 'Indeed' }) === 200, 'and a caregiver too');
+  await new Promise(r => setTimeout(r, 600));
+  const clinBefore = clinRows.length; const cgBefore = sheetRows.length;
+  await op.reload(); await op.waitForTimeout(2000);
+  const note = await op.locator('#sheet-note').textContent();
+  ok(/2 candidates are not in the Recruiting Pipeline sheet yet/.test(note), 'the page says the sheet is behind: ' + note);
+  await shot(op, '23-sheet-behind', '#sheet-note');
+  drive.getSheetsClient = realClient;
+  await op.locator('#sheet-note button:has-text("Update Sheet")').click(); await op.waitForTimeout(2500);
+  ok(!(await op.locator('#sheet-note').textContent()).trim(), 'after Update Sheet the note is gone');
+  ok(sheetRows.length === cgBefore + 1 && sheetRows[sheetRows.length - 1][0] === 'Casey Lowe', 'the caregiver now has a row in Caregivers');
+  ok(clinRows.length === clinBefore && npTab.length === 2, 'the NP was not copied into Clinical & Liaison and NP Priority was not touched');
+  ok(STORE.get('job_applications').find(x => x.applicant.lastName === 'Whitfield').sheet.handKept === 'NP Priority', 'her record says she is on NP Priority');
 
   // Phone view of the queue
   const ph2 = await mk({ ...require('playwright').devices['iPhone 13'] });

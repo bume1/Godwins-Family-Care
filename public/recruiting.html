@@ -84,6 +84,7 @@
       <input class="search" id="search" type="search" placeholder="Search name, city or reference">
     </div>
     <div class="bar" id="chips"></div>
+    <div id="sheet-note" style="margin-bottom:10px"></div>
     <div class="layout" id="layout">
       <div class="list" id="list"><p class="mut">Loading…</p></div>
       <div class="detail" id="detail"></div>
@@ -172,6 +173,24 @@
       if (!n && state.stage !== s.id) return;
       holder.appendChild(h('button', { className: 'chip' + (state.stage === s.id ? ' on' : ''), onclick: function () { state.stage = state.stage === s.id ? '' : s.id; render(); } }, [s.label, h('span', { className: 'n' }, String(n))]));
     });
+    renderSheetNote();
+  }
+  // When the pipeline sheet has fallen behind, say so and offer to catch it up.
+  function renderSheetNote() {
+    var holder = document.getElementById('sheet-note'); if (!holder) return; clear(holder);
+    var d = state.data; if (!d || !d.sheetBehind) return;
+    var msg = h('div');
+    var b = h('button', { className: 'btn ghost', onclick: function () {
+      b.disabled = true; b.textContent = 'Updating…';
+      api('POST', '/api/recruiting/sheet/sync', {}).then(function (r) {
+        b.disabled = false; b.textContent = 'Update Sheet';
+        if (!r.ok) return msgBox(msg, 'err', r.body.error || 'The sheet could not be updated.');
+        if (r.body.failed) return msgBox(msg, 'err', r.body.synced + ' added or updated, ' + r.body.failed + ' still behind (' + r.body.error + ').');
+        state.flash = null; load(true);
+      });
+    } }, 'Update Sheet');
+    holder.appendChild(h('div', { className: 'note' }, [
+      h('span', {}, d.sheetBehind + (d.sheetBehind === 1 ? ' candidate is' : ' candidates are') + ' not in the Recruiting Pipeline sheet yet. '), b, msg]));
   }
   function renderList() {
     clear(listEl);
@@ -458,7 +477,7 @@
       var to = (d.stages.find(function (s2) { return s2.id === x.to; }) || {}).label || x.to;
       return h('div', {}, [h('strong', {}, to), ' · ' + when(x.at) + ' · ' + (x.byName || ''), x.reason ? h('div', { className: 'mut' }, x.reason) : null]);
     }))]));
-    if (app.sheet) log.appendChild(h('p', { className: 'mut', style: 'margin-top:10px' }, app.sheet.synced ? 'Recruiting Pipeline sheet updated ' + when(app.sheet.at) + '.' : 'The Recruiting Pipeline sheet could not be updated (' + app.sheet.error + '). The app is the record; the sheet will catch up on the next change.'));
+    if (app.sheet) log.appendChild(h('p', { className: 'mut', style: 'margin-top:10px' }, app.sheet.synced ? (app.sheet.handKept ? 'On the ' + app.sheet.handKept + ' tab of the Recruiting Pipeline sheet, which the office keeps by hand.' : 'Recruiting Pipeline sheet updated ' + when(app.sheet.at) + '.') : 'The Recruiting Pipeline sheet could not be updated (' + app.sheet.error + '). The app is the record. Use Update Sheet above the list to try again.'));
     detailEl.appendChild(log);
   }
 

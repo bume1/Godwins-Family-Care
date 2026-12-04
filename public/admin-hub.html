@@ -2873,7 +2873,7 @@
           .filter(c => c && c.verified)
           .map(c => ({ task: c.task, verified: true, expiry: c.expiry || null })));
         setEmrStatus(null);
-        if (user.hasClinicalAccess) refreshEmrStatus(user.id);
+        if (usesOpenEmr(user)) refreshEmrStatus(user.id);
         setShowForm(true);
       };
 
@@ -2881,6 +2881,13 @@
       // actions are independent of each other and of the password field:
       // resetting MFA does not touch OpenEMR, disconnecting OpenEMR does not
       // touch MFA, and neither touches the password.
+      // Who has an OpenEMR sign-in to manage (owner, 2026-12-04: one OpenEMR
+      // account per person). Clinicians, and the office staff whose app
+      // buttons write to OpenEMR: Super Admin, managers (billing) and care
+      // coordinators. Caregivers, liaisons, clients and family never do.
+      const EMR_ACCOUNT_TYPES = ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'];
+      const usesOpenEmr = (u) => !!(u && (u.hasClinicalAccess || EMR_ACCOUNT_TYPES.includes(u.accountType)));
+
       const refreshEmrStatus = async (userId) => {
         setEmrStatusLoading(true);
         const result = await api.getEmrStatus(token, userId);
@@ -3845,7 +3852,7 @@
                         </div>
                       </div>
 
-                      {formData.hasClinicalAccess && (
+                      {usesOpenEmr(formData) && (
                         <div className="mt-3 p-3 bg-gray-50 rounded-lg">
                           <div className="flex items-center justify-between gap-3">
                             <div>
@@ -3853,7 +3860,7 @@
                               <p className="text-xs text-gray-500 mt-0.5">
                                 {emrStatusLoading ? 'Checking…' : (emrStatus && emrStatus.connected)
                                   ? `Connected${emrStatus.emrUser && emrStatus.emrUser.username ? ` as ${emrStatus.emrUser.username}` : ''}${emrStatus.connectedAt ? ` since ${new Date(emrStatus.connectedAt).toLocaleDateString()}` : ''}. This is their own OpenEMR sign-in, separate from this app's password — disconnecting does not change it.`
-                                  : 'Not connected. They sign in to OpenEMR the next time they open a chart.'}
+                                  : 'Not connected. They connect it themselves from My GFC → My Profile → Connect OpenEMR, or when they first open a chart. Their OpenEMR user is created first (SOP-ACC-02).'}
                               </p>
                             </div>
                             <button type="button" disabled={!(emrStatus && emrStatus.connected) || accessActionBusy}
@@ -6256,6 +6263,105 @@
     // and pasting its link here moves every place in the app that opens it:
     // trainings, the policy list, signing, Pay Setup and the Staff Training
     // Library. Only the Super Admin changes a link.
+    // ---- SOPs by code (owner, 2026-12-04) ----------------------------------
+    // The register: every SOP grouped by the code in its procedure ids, with
+    // the roles it is shown to. The office reads it; the Super Admin sets who
+    // each SOP is for, adds a new one, retires an old one, and names a code.
+    const SopRegisterCard = ({ token }) => {
+      const [d, setD] = useState(null); const [err, setErr] = useState(''); const [ok, setOk] = useState(''); const [busy, setBusy] = useState(false);
+      const [edit, setEdit] = useState(null); const [form, setForm] = useState({}); const [codeEdit, setCodeEdit] = useState(null); const [showRetired, setShowRetired] = useState(false);
+      const req = async (url, opts) => {
+        const r = await fetch(url, Object.assign({}, opts, { headers: Object.assign({ Authorization: `Bearer ${token}` }, opts && opts.body ? { 'Content-Type': 'application/json' } : {}) }));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
+        return j;
+      };
+      useEffect(() => { req('/api/onboarding/admin/sops').then(setD).catch(e => setErr(e.message)); }, [token]);
+      const roleLabel = (v) => ((d && d.roles.find(r => r.value === v)) || {}).label || v;
+      const procText = (procs) => (procs || []).map(p => `${p.id} ${p.title || ''}`.trim()).join('\n');
+      const startEdit = (doc) => { setCodeEdit(null); setEdit(doc ? doc.key : 'new'); setErr(''); setOk('');
+        setForm(doc ? { title: doc.title, procedures: procText(doc.procedures), roles: doc.roles.slice(), link: '', source: !!doc.source } : { title: '', procedures: '', roles: [], link: '', source: false }); };
+      const run = async (fn, msg) => { setBusy(true); setErr(''); setOk(''); try { setD(await fn()); setEdit(null); setCodeEdit(null); setOk(msg); } catch (e) { setErr(e.message); } finally { setBusy(false); } };
+      const saveDoc = () => {
+        const body = { title: form.title, procedures: form.procedures, roles: form.roles };
+        if (edit === 'new' || (!form.source && form.link.trim())) body.link = form.link;
+        return run(() => edit === 'new' ? req('/api/onboarding/admin/sops/docs', { method: 'POST', body: JSON.stringify(body) })
+          : req(`/api/onboarding/admin/sops/docs/${encodeURIComponent(edit)}`, { method: 'PUT', body: JSON.stringify(body) }), edit === 'new' ? 'SOP added. Staff in the roles you chose now see it in the Training Library.' : 'Saved. Staff see the change the next time they open the Training Library.');
+      };
+      const setRetired = (doc, retired) => run(() => req(`/api/onboarding/admin/sops/docs/${encodeURIComponent(doc.key)}`, { method: 'PUT', body: JSON.stringify({ retired }) }), retired ? 'Retired. Staff no longer see it.' : 'Restored.');
+      const saveCode = () => run(() => req(`/api/onboarding/admin/sops/codes/${encodeURIComponent(codeEdit.code)}`, { method: 'PUT', body: JSON.stringify(codeEdit) }), 'Code saved.');
+      const toggleRole = (v) => setForm(f => Object.assign({}, f, { roles: f.roles.includes(v) ? f.roles.filter(x => x !== v) : f.roles.concat(v) }));
+      const docForm = (
+        <div data-sop-form style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: 10, margin: '8px 0', background: '#fafaf7' }}>
+          <label className="text-sm" style={{ display: 'block' }}>Title<input value={form.title || ''} onChange={e => setForm(Object.assign({}, form, { title: e.target.value }))} className="border rounded px-2 py-1 text-sm" style={{ width: '100%' }} /></label>
+          <label className="text-sm" style={{ display: 'block', marginTop: 6 }}>Procedures, one per line (SOP-ORD-03 Care coordination of orders)<textarea rows={3} value={form.procedures || ''} onChange={e => setForm(Object.assign({}, form, { procedures: e.target.value }))} className="border rounded px-2 py-1 text-sm" style={{ width: '100%' }} /></label>
+          <div className="text-sm" style={{ marginTop: 6 }}>Shown to
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>{((d && d.roles) || []).map(r => <label key={r.value} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={(form.roles || []).includes(r.value)} onChange={() => toggleRole(r.value)} />{r.label}</label>)}</div>
+          </div>
+          {form.source ? <p className="mg-note" style={{ marginTop: 6 }}>This SOP opens the file set in the Policy &amp; SOP Files list below. Change its link there.</p>
+            : <label className="text-sm" style={{ display: 'block', marginTop: 6 }}>{edit === 'new' ? 'Drive link' : 'New Drive link (leave blank to keep the current file)'}<input placeholder="https://drive.google.com/file/d/…/view" value={form.link || ''} onChange={e => setForm(Object.assign({}, form, { link: e.target.value }))} className="border rounded px-2 py-1 text-sm" style={{ width: '100%' }} /></label>}
+          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+            <button className="mg-btn mg-sm" disabled={busy} onClick={saveDoc}>{edit === 'new' ? 'Add SOP' : 'Save'}</button>
+            <button className="mg-btn mg-ghost mg-sm" onClick={() => setEdit(null)}>Cancel</button>
+          </div>
+        </div>
+      );
+      const docs = d ? d.docs.filter(x => showRetired || !x.retired) : [];
+      const allCodes = d ? d.codes.concat([...new Set(d.docs.flatMap(x => x.codes))].filter(c => !d.codes.some(k => k.code === c)).sort().map(c => ({ code: c, name: c, covers: '', owner: '' }))) : [];
+      const codes = allCodes;   // every code, so a reserved one shows before its first SOP lands
+      return (
+        <div className="mg-card" data-sop-register style={{ marginBottom: 16 }}>
+          <h2 style={{ marginBottom: 6 }}>SOPs by Code</h2>
+          <p className="mg-lead">Every SOP, grouped by the code in its procedure numbers (SOP-ORD-03 is in ORD). Staff see the SOPs for their role in the Training Library, under SOPs by Code.{d && !d.canEdit ? ' Only the Super Admin changes who an SOP is for.' : ''} In Drive, each code has its own folder under Policies &amp; Procedures.</p>
+          {err && <p className="text-sm text-red-700" style={{ margin: '8px 0' }}>{err}</p>}
+          {ok && <p className="text-sm text-green-700" style={{ margin: '8px 0' }}>{ok}</p>}
+          {!d ? <p className="mg-note">Loading…</p> : <>
+            {d.collisions.length > 0 && <div data-sop-collisions className="text-sm text-red-700" style={{ margin: '8px 0' }}>Two documents use the same procedure number. Renumber one at its next revision: {d.collisions.map(c => `${c.id} (${c.documents.join(' and ')})`).join('; ')}.</div>}
+            <h3 style={{ margin: '10px 0 4px' }}>Code Index</h3>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="w-full text-sm" data-sop-index>
+                <thead><tr className="text-left text-gray-600"><th className="py-2 pr-3">Code</th><th className="py-2 pr-3">Group</th><th className="py-2 pr-3">What it covers</th><th className="py-2 pr-3">Owner</th><th className="py-2"></th></tr></thead>
+                <tbody>{codes.map(c => codeEdit && codeEdit.code === c.code ? (
+                  <tr key={c.code} className="border-t"><td className="py-2 pr-3" style={{ whiteSpace: 'nowrap' }}><b>SOP-{c.code}</b></td>
+                    <td className="py-2 pr-3"><input value={codeEdit.name} onChange={e => setCodeEdit(Object.assign({}, codeEdit, { name: e.target.value }))} className="border rounded px-2 py-1 text-sm" /></td>
+                    <td className="py-2 pr-3"><input value={codeEdit.covers} onChange={e => setCodeEdit(Object.assign({}, codeEdit, { covers: e.target.value }))} className="border rounded px-2 py-1 text-sm" style={{ width: '100%' }} /></td>
+                    <td className="py-2 pr-3"><input value={codeEdit.owner} onChange={e => setCodeEdit(Object.assign({}, codeEdit, { owner: e.target.value }))} className="border rounded px-2 py-1 text-sm" /></td>
+                    <td className="py-2" style={{ whiteSpace: 'nowrap' }}><button className="mg-btn mg-sm" disabled={busy} onClick={saveCode}>Save</button> <button className="mg-btn mg-ghost mg-sm" onClick={() => setCodeEdit(null)}>Cancel</button></td></tr>
+                ) : (
+                  <tr key={c.code} className="border-t align-top" data-sop-code={c.code}><td className="py-2 pr-3" style={{ whiteSpace: 'nowrap' }}><b>SOP-{c.code}</b></td><td className="py-2 pr-3">{c.name}</td><td className="py-2 pr-3">{c.covers}</td><td className="py-2 pr-3">{c.owner}</td>
+                    <td className="py-2">{d.canEdit && <button className="mg-btn mg-ghost mg-sm" onClick={() => { setEdit(null); setCodeEdit({ code: c.code, name: c.name, covers: c.covers || '', owner: c.owner || '' }); }}>Edit</button>}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '14px 0 4px', flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0, flex: 1 }}>SOP Documents</h3>
+              <label className="text-sm" style={{ display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} />Show retired</label>
+              {d.canEdit && <button className="mg-btn mg-sm" data-sop-add onClick={() => startEdit(null)}>Add SOP</button>}
+            </div>
+            {edit === 'new' && docForm}
+            {codes.map(c => { const inCode = docs.filter(x => x.codes.includes(c.code)); return inCode.length ? (
+              <div key={c.code} style={{ marginTop: 8 }}>
+                <div className="text-sm" style={{ fontWeight: 700, color: '#1F3A4D' }}>SOP-{c.code} · {c.name}</div>
+                {inCode.map(doc => (
+                  <div key={doc.key} data-sop-doc={doc.key} className="border-t" style={{ padding: '6px 0', opacity: doc.retired ? 0.55 : 1 }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <b style={{ flex: '1 1 220px' }}>{doc.title}{doc.retired ? ' (retired)' : ''}</b>
+                      {doc.url && <a href={doc.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline text-sm">Open</a>}
+                      {d.canEdit && edit !== doc.key && <button className="mg-btn mg-ghost mg-sm" onClick={() => startEdit(doc)}>Edit</button>}
+                      {d.canEdit && <button className="mg-btn mg-ghost mg-sm" disabled={busy} onClick={() => setRetired(doc, !doc.retired)}>{doc.retired ? 'Restore' : 'Retire'}</button>}
+                    </div>
+                    <div className="text-xs text-gray-600">{doc.procedures.filter(p => p.id.split('-')[1] === c.code).map(p => `${p.id}${p.title ? ' ' + p.title : ''}`).join(' · ')}</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 }}>{doc.roles.map(r => <span key={r} className="text-xs" style={{ background: '#EFE8DA', borderRadius: 999, padding: '1px 8px' }}>{roleLabel(r)}</span>)}</div>
+                    {doc.changedByName && <div className="text-xs text-gray-500">Changed by {doc.changedByName}</div>}
+                    {edit === doc.key && docForm}
+                  </div>
+                ))}
+              </div>) : null; })}
+          </>}
+        </div>
+      );
+    };
+
     const PolicyFilesPage = ({ token }) => {
       const [d, setD] = useState(null); const [err, setErr] = useState(''); const [ok, setOk] = useState('');
       const [edit, setEdit] = useState(null); const [val, setVal] = useState(''); const [busy, setBusy] = useState(false); const [q, setQ] = useState('');
@@ -6413,7 +6519,7 @@
             </div>
           );
           case 'messages': return <InboxPage token={token} user={user} initialTab="messages" />;
-          case 'policy_files': return <PolicyFilesPage token={token} />;
+          case 'policy_files': return <><SopRegisterCard token={token} /><PolicyFilesPage token={token} /></>;
           default: return <DashboardPage token={token} onNavigate={handleNavigation} user={user} />;
         }
       };

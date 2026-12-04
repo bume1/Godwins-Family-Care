@@ -268,6 +268,24 @@ const SessionsCard = ({ rows, err }) => {
 // ---- OpenEMR -------------------------------------------------------------------
 const EmrCard = ({ emr, reload }) => {
   const [err, setErr] = useState(''); const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  // Back from OpenEMR's own sign-in page: ?emr=connected|error, said once and
+  // then cleared from the address bar so a reload does not repeat it.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const state = q.get('emr');
+    if (!state) return;
+    if (state === 'connected') setMsg('Connected. Your OpenEMR sign-in is linked to this account.');
+    else setErr(`OpenEMR sign-in did not finish (${q.get('reason') || 'unknown reason'}). Try Connect OpenEMR again. If it keeps failing, ask an admin to check your OpenEMR account.`);
+    try { history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`); } catch (e) { /* no history */ }
+  }, []);
+  const connect = async () => {
+    setErr(''); setMsg(''); setBusy(true);
+    try {
+      const r = await call('/api/emr/connect?return=account');
+      if (!r.url) throw new Error('OpenEMR did not return a sign-in page.');
+      window.location.href = r.url;
+    } catch (e) { setErr(e.message); setBusy(false); }
+  };
   const disconnect = async () => {
     if (!window.confirm('Disconnect your OpenEMR sign-in? You will be asked to sign in to OpenEMR again the next time you open a chart.')) return;
     setErr(''); setMsg(''); setBusy(true);
@@ -301,9 +319,16 @@ const EmrCard = ({ emr, reload }) => {
               OpenEMR sign-in. It does not change anything in OpenEMR and it does not touch your password.
             </p>
           </>
-        : <p className="mu" style={{ marginTop: 10 }}>
-            You are asked to sign in to OpenEMR from the clinical workspace, the first time you open a chart.
-          </p>}
+        : <>
+            <button className="btn" style={{ marginTop: 12 }} disabled={busy} onClick={connect}>
+              {busy ? 'Opening OpenEMR…' : 'Connect OpenEMR'}
+            </button>
+            <p className="mu" style={{ marginTop: 9 }}>
+              This opens OpenEMR's own sign-in page. Sign in with the OpenEMR username and password an admin
+              gave you, then you come back here. You do this once. After that, anything you do in the
+              app that reaches OpenEMR is recorded under your own name.
+            </p>
+          </>}
     </Card>
   );
 };

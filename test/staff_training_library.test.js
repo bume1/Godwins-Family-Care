@@ -116,7 +116,7 @@ test('the pages: staff reach the library, and Document Links lives in the Admin 
   assert.ok(!/DocumentLinks|document-links/.test(ob), 'Document Links left the Training Library');
   assert.ok(ob.includes("w.library ? `/api/onboarding/library/${m}/material`"));
   const hub = read('public/admin-hub.html');
-  assert.ok(hub.includes("case 'policy_files': return <PolicyFilesPage token={token} />;"));
+  assert.ok(hub.includes("case 'policy_files': return <><SopRegisterCard token={token} /><PolicyFilesPage token={token} /></>;"), 'Policy & SOP Files, with SOPs by Code above it');
   assert.ok(hub.includes("{ id: 'policy_files', label: 'Policy & SOP Files'"));
   assert.ok(hub.includes('/api/onboarding/admin/document-links'));
   assert.ok(read('public/my-gfc.js').includes('/onboarding#library'));

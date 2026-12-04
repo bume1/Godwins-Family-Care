@@ -533,15 +533,29 @@ async function uploadCarePlanFile(clientName, fileName, pdfBuffer) {
 // card, a POA document, records from a prior provider. One folder per client
 // under "GFC Client Documents". PHI — no anyone-link grant, and the caller
 // downloads through the app so access is authenticated and audited.
-async function uploadClientDocumentFile(clientName, fileName, fileBuffer, mimeType) {
+// `fileName` may be a plain name, or (2026-12-04) a descriptor
+// `{ kind, label, fileName, at }`: the file then goes in the numbered section
+// for its kind ("01 ID and Insurance" and so on) and is named date-first so
+// the folder reads in upload order. See clientDocumentFiling.js. The stored
+// name comes back as `fileName` in the result.
+async function uploadClientDocumentFile(clientName, fileNameOrDescriptor, fileBuffer, mimeType) {
   const drive = await getDriveClient();
   const { Readable } = require('stream');
+  let fileName = fileNameOrDescriptor;
+  let section = null;
+  if (fileNameOrDescriptor && typeof fileNameOrDescriptor === 'object') {
+    const filing = require('./clientDocumentFiling');
+    const d = fileNameOrDescriptor;
+    fileName = filing.driveName({ at: d.at || new Date(), label: d.label || d.kind, fileName: d.fileName });
+    section = filing.sectionFor(d.kind);
+  }
 
   const rootFolderId = await findOrCreateFolder('GFC Client Documents', null);
   const clientFolderId = await findOrCreateFolder(clientName || 'Unnamed Client', rootFolderId);
+  const parentId = section ? await findOrCreateFolder(section, clientFolderId) : clientFolderId;
 
   const response = await drive.files.create({
-    resource: { name: fileName, parents: [clientFolderId] },
+    resource: { name: fileName, parents: [parentId] },
     media: { mimeType: mimeType || 'application/octet-stream', body: Readable.from([fileBuffer]) },
     fields: 'id, name, webViewLink, webContentLink',
     ...ALL_DRIVES

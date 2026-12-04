@@ -162,11 +162,14 @@ test('a document we cannot store is a document we did not receive', () => {
   // record the row anyway. That produces a checklist saying "received" pointing
   // at nothing — the silent-success trap OpenEMR has sprung five times, and
   // worse here because the client believes they have sent it.
+  // REPOINTED 2026-12-04, not deleted: the client door and the intake
+  // wizard now share handleClientDocumentUpload, so the slice starts there.
   const route = SERVER.slice(
-    SERVER.indexOf("app.post('/api/gfc/documents/upload'"),
+    SERVER.indexOf("const handleClientDocumentUpload"),
     SERVER.indexOf("app.get('/api/gfc/documents/uploads/:id/file'")
   );
   assert.ok(route.length > 200, 'the upload route must exist');
+  assert.match(route, /app\.post\('\/api\/gfc\/documents\/upload'[^\n]*handleClientDocumentUpload/);
   assert.match(route, /code: 'DOCUMENT_STORAGE_UNAVAILABLE'/);
   assert.ok(route.indexOf('DOCUMENT_STORAGE_UNAVAILABLE') < route.indexOf("db.set('client_document_uploads'"),
     'the failure must short-circuit before anything is recorded');

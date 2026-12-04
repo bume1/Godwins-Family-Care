@@ -94,7 +94,7 @@ function findAny(id, rows) {
 }
 
 // Non-clinical chapters (2026-11-10): mandatory reporting and incidents are
-// the Executive Director's, under the role's own manual, never the Clinical
+// the Chief Executive Officer's, under the role's own manual, never the Clinical
 // Manual. Caregivers and RNs work under the PHC manual; the office, liaisons
 // and students have no manual section to cite yet.
 const NON_CLINICAL = Object.freeze(['A', 'B', 'F', 'G', 'H']);

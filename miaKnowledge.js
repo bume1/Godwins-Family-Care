@@ -152,7 +152,7 @@ function answerFor(index, query) {
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const EXTRA_SOURCES = Object.freeze([
   { key: 'ADMIN_SOPS_SET8', title: 'Administrative SOPs, Set 8', driveFileId: '1TPpMt1DrjYZgxCfJJlJH4GNdvQqBQHIe', mimeType: DOCX },
-  { key: 'ADMIN_SOPS_SET10', title: 'Administrative SOPs, Set 10', driveFileId: '1ZHaY5dyKGxpjbqy5IOvihhELcyFeFCnd', mimeType: DOCX },
+  { key: 'ADMIN_SOPS_SET10', title: 'Administrative SOPs, Set 10', driveFileId: '1IaUpsk0jSZvmfu6HXh4RD5VqgpK1gMev', mimeType: DOCX },
   { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1LVmEu3oftGaDqgFEda26Gy1HXB0j5yAb', mimeType: DOCX },
   { key: 'SOP_SCH_01', title: 'SOP-SCH-01 Staff Schedule and Availability', driveFileId: '1hnJL5p3zb4_6E4sxP1Rqm2msQUDDVVjk', mimeType: DOCX },
   { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1CIcmQVjUbkcvPAAPWMVl86AQ43JRELoT', mimeType: DOCX },

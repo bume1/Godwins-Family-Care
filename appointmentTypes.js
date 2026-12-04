@@ -370,6 +370,8 @@ const EXPECTED_DOCUMENT_KINDS = Object.freeze([
   // the first draft of this mirror, and caught by the test that compares the
   // two — which is the entire reason that test exists.
   'referral', 'physicianOrder',
+  // Filed records (2026-12-04): written by their own wizards, never chased.
+  'recordRelease', 'signedConsentScan', 'intakePacket',
   // The general drop spot (2026-09-23) — a contract, a letter, anything not
   // named above.
   'otherDocument',

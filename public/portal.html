@@ -4639,7 +4639,18 @@
       );
     };
 
-    const GfcIntakeFlow = ({ token, me, onBack, onComplete }) => {
+    // The kinds the intake wizard offers for an upload. Each is a kind the
+// server's document list already knows, so the file lands on the right line.
+const INTAKE_UPLOAD_KINDS = [
+  { kind: 'insuranceCard', label: 'Insurance card' },
+  { kind: 'photoId', label: 'Photo ID' },
+  { kind: 'advanceDirective', label: 'Advance directive or living will' },
+  { kind: 'poaGuardianship', label: 'Power of Attorney or guardianship papers' },
+  { kind: 'priorRecords', label: 'Discharge paperwork or records from a prior provider' },
+  { kind: 'otherDocument', label: 'Something else' }
+];
+
+const GfcIntakeFlow = ({ token, me, onBack, onComplete }) => {
       // Set when a designated POA is enrolling the patient: every signature
       // reads "<POA> as POA for <patient>" (owner, 2026-10-21).
       const poaFor = me && me.isPoa ? (me.clientFullName || me.clientName || 'the patient') : null;
@@ -4809,9 +4820,15 @@
         return res;
       };
 
-      // Intake document uploads → HIPAA Drive (reuses the same base64 pattern as the ROI upload).
+      // Intake document uploads. Same store as the Documents tab (2026-12-04):
+      // the office reviews them there, and a file that could not be stored is
+      // reported as not sent rather than shown as uploaded.
       const [uploadBusy, setUploadBusy] = useState(false);
       const [uploadErr, setUploadErr] = useState('');
+      const [uploadKind, setUploadKind] = useState('insuranceCard');
+      // What was sent in THIS sitting. The full list, with the office's review,
+      // lives on the Documents tab, which reads the store itself.
+      const [sentUploads, setSentUploads] = useState([]);
       const handleUploadFiles = async (e) => {
         const files = Array.from(e.target.files || []);
         e.target.value = '';
@@ -4821,10 +4838,11 @@
           if (file.size > 10 * 1024 * 1024) { setUploadErr(`${file.name} exceeds 10 MB.`); continue; }
           try {
             const b64 = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
-            const res = await api.uploadGfcIntakeDoc(token, { fileName: file.name, fileDataB64: b64, mimeType: file.type });
-            if (res.error) { setUploadErr(res.error); continue; }
-            setForm(f => ({ ...f, uploads: [...(f.uploads || []), { name: file.name, url: res.url || null }] }));
-          } catch (err) { setUploadErr('Upload failed. Please try again.'); }
+            const res = await api.uploadGfcIntakeDoc(token, { kind: uploadKind, fileName: file.name, fileDataB64: b64 });
+            if (res.error) { setUploadErr(`${file.name} was not sent. ${res.error}`); continue; }
+            const kindLabel = (INTAKE_UPLOAD_KINDS.find(k => k.kind === uploadKind) || {}).label || 'Document';
+            setSentUploads(list => [...list, { name: file.name, kindLabel }]);
+          } catch (err) { setUploadErr(`${file.name} was not sent. Please try again.`); }
         }
         setUploadBusy(false);
       };
@@ -5043,17 +5061,22 @@
               <TextArea label="Who currently performs these skilled tasks?" value={form.skilledTasksProvider} onChange={v => set('skilledTasksProvider', v)} />
               <CheckList label="Recent clinical events (past 30–90 days)" selected={form.recentEvents} onToggle={v => toggleArr('recentEvents', v)} options={IO.recentEvents} />
               <p className="lbl">Upload documents (optional)</p>
-              <div className="hint" style={{ fontSize: 11.5, color: 'var(--mut)', marginBottom: 8 }}>Advance directive, insurance cards, discharge paperwork. Stored in HIPAA Google Drive — never on your device.</div>
+              <div className="hint" style={{ fontSize: 11.5, color: 'var(--mut)', marginBottom: 8 }}>Insurance card, photo ID, advance directive, discharge paperwork. Pick what you are sending, then choose the file. Your care team reviews each one. After you submit, you will see them all on your Documents tab.</div>
+              <div className="fld">
+                <label htmlFor="intake-upload-kind">What are you sending?</label>
+                <select id="intake-upload-kind" value={uploadKind} disabled={uploadBusy} onChange={e => setUploadKind(e.target.value)}>
+                  {INTAKE_UPLOAD_KINDS.map(o => <option key={o.kind} value={o.kind}>{o.label}</option>)}
+                </select>
+              </div>
               <label className="addrow" style={{ display: 'flex', cursor: uploadBusy ? 'wait' : 'pointer', opacity: uploadBusy ? .6 : 1 }}>
-                <i className="ti ti-upload" /> {uploadBusy ? 'Uploading…' : 'Choose files to attach'}
+                <i className="ti ti-upload" /> {uploadBusy ? 'Uploading…' : 'Choose files to send'}
                 <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png" disabled={uploadBusy} style={{ display: 'none' }} onChange={handleUploadFiles} />
               </label>
               {uploadErr && <div className="err">{uploadErr}</div>}
-              {(form.uploads || []).map((u, i) => (
+              {sentUploads.map((u, i) => (
                 <div className="doc" key={i} style={{ marginTop: 6 }}>
-                  <i className="ti ti-file-text" />
-                  <div><b style={{ fontSize: 13 }}>{u.name || u}</b><span>{u.url ? 'Stored in HIPAA Drive' : 'Uploaded'}</span></div>
-                  <button className="rm" style={{ marginLeft: 'auto', position: 'static' }} onClick={() => set('uploads', form.uploads.filter((_, x) => x !== i))}><i className="ti ti-x" /></button>
+                  <i className="ti ti-file-check" />
+                  <div><b style={{ fontSize: 13 }}>{u.name}</b><span>{u.kindLabel} · sent to your care team</span></div>
                 </div>
               ))}
             </React.Fragment>

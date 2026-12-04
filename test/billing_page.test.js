@@ -137,7 +137,9 @@ test('the callback redirects to the state row\'s page, never to one named in the
   assert.match(body, /back\(\{ emr: 'connected' \}, result\.returnTo\)/);
   assert.match(body, /back\(\{ emr: 'error', reason: err\.code \|\| 'EMR_AUTH_FAILED' \}, err\.returnTo\)/);
   assert.doesNotMatch(body, /req\.query\.(return|next|redirect)/, 'nothing from the query string picks the landing page');
-  assert.match(server, /beginAuthorization\(req\.user, \{ returnTo: req\.query\.return === 'billing' \? 'billing' : 'clinical' \}\)/);
+  // The connect route maps the requested page through a fixed list too.
+  assert.match(server, /const ret = \['billing', 'account'\]\.includes\(req\.query\.return\) \? req\.query\.return : 'clinical';/);
+  assert.match(server, /beginAuthorization\(req\.user, \{ returnTo: ret \}\)/);
 });
 
 // ---- 3. the claim is worked on /billing --------------------------------------
