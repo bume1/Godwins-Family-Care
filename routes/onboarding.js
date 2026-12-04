@@ -26,6 +26,8 @@ const accountTypes = require('../accountTypes');
 const practiceTime = require('../public/gfc-time');  // Georgia's clock, never the container's
 const links = require('../appLinks');            // the ONE place that answers "where does this person go?"
 const N = require('../onboarding/notices');      // who is told, when, and what goes in one envelope
+const payFormGuard = require('../payFormGuard');  // a pay form arriving outside Pay Setup (2026-12-04)
+const staffDocMatch = require('../staffDocMatch');
 
 // Who is onboarded on which chapter. Clinicians on C; the admin team on F;
 // the liaison on G, which carries F's screening and paperwork (owner, 2026-11-08). The office can change it in Setup.
@@ -608,7 +610,28 @@ module.exports = function createOnboardingRoutes(deps) {
     rec.items[item.id] = st;
     await save(rec);
     await event({ userId: rec.userId, type: 'file', itemId: item.id, byId: actor.id, byName: actor.name, onBehalf: actor.isOffice });
+    // A pay form uploaded here (2026-12-04, Tasha's G-4 on a custom task) is
+    // read and, when it is one, filed under that form so it shows in their
+    // Documents with Use For → Mark On File. It does not count until then.
+    // Read after the answer: an OCR read can take a while, and a failed read
+    // leaves the file exactly as it was.
+    if (!packetFile) {
+      const bytes = req.file.buffer, mimeType = prepared.mime;
+      setImmediate(() => readForPayForm(rec, item, docId, bytes, mimeType, req.user)
+        .catch(e => console.error('Onboarding file pay-form read (non-fatal):', e.message)));
+    }
     return res.json({ ok: true });
+  }
+  async function readForPayForm(rec, item, docId, bytes, mimeType, user) {
+    const rows = (await db.get('caregiver_documents')) || [];
+    const at = nowIso();
+    const row = await payFormGuard.refileIfPayForm({ rows, docId, bytes, mimeType, at,
+      textOf: deps.staffDocTextOf || staffDocMatch.textOf, aiRead: null });
+    if (!row) return null;
+    await db.set('caregiver_documents', rows);
+    await logActivity(user.id, user.name || user.email, 'onboarding_file_is_pay_form', 'caregiver_document', docId,
+      { userId: rec.userId, itemId: item.id, form: row.kind });
+    return row;
   }
 
   // ---- Care Courses certificates (Chapter A, owner 2026-11-09) --------------
@@ -1027,6 +1050,11 @@ module.exports = function createOnboardingRoutes(deps) {
     const b = req.body || {};
     const title = trim(b.title, 200);
     if (!title) return res.status(400).json({ error: 'Give the task a name.', code: 'TASK_TITLE_REQUIRED' });
+    // A pay or tax form is never done through a task (2026-12-04, Tasha's
+    // G-4): it is signed in Pay Setup or put on file in Payroll. Refused once,
+    // with where it is done; `payFormOk` creates it anyway, on purpose.
+    const payForm = payFormGuard.taskNamesPayForm(title, b.details);
+    if (payForm && b.payFormOk !== true) return res.status(409).json(payFormGuard.taskRefusal(payForm));
     const sc = b.scope || {};
     let scope;
     if (sc.userId) {
@@ -1056,7 +1084,7 @@ module.exports = function createOnboardingRoutes(deps) {
     if (phase && !phaseIds.includes(phase)) return res.status(400).json({ error: 'That phase is not on this checklist.', code: 'TASK_PHASE_UNKNOWN' });
     const task = { id: `GFC-${uuidv4().replace(/-/g, '').slice(0, 8)}`, title, details: trim(b.details, 2000) || null, scope, phase,
       documentSendId: send ? send.id : null, documentAction: send ? send.action : null,
-      review: !!b.review, askForFile: !!b.askForFile, createdById: String(req.user.id), createdByName: req.user.name || req.user.email,
+      review: !!b.review, askForFile: !!b.askForFile, payForm: payForm || null, createdById: String(req.user.id), createdByName: req.user.name || req.user.email,
       createdAt: nowIso(), removedAt: null };
     const rows = await customTasks(); rows.push(task); await db.set(CUSTOM, rows);
     await event({ userId: scope.userId || null, type: 'custom_task_added', taskId: task.id, scope, byId: req.user.id, byName: req.user.name });

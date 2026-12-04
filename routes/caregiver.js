@@ -1850,7 +1850,9 @@ module.exports = function createCaregiverRoutes(deps) {
   // ---- What a staff document reads as (owner, 2026-11-15) ---------------------
   // Two independent reads, kept on the row: the printed title (smart match) and
   // the AI scan. Neither fulfils anything; the office confirms in Payroll.
-  const MATCH_KINDS = new Set([...staffDocMatch.KIND_KEYS, 'other']);
+  // Onboarding files and signed copies are read too (2026-12-04): a G-4 sent through a custom
+  // task was filed as one, and Check Documents is how the office finds it.
+  const MATCH_KINDS = new Set([...staffDocMatch.KIND_KEYS, 'other', 'clinician_onboarding', 'signed_document']);
   const shouldMatch = (kind) => MATCH_KINDS.has(kind);
   const matchAndKeep = async (rowId, bytes, mimeType, kind, actor) => {
     const at = new Date().toISOString();
