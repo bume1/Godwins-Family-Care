@@ -42,8 +42,8 @@ test('the job page carries JobPosting data a search engine can read', () => {
 
 test('the Careers page lists the role, and no page misspells a role', () => {
   const careers = read('website/pages/careers.html');
-  assert.match(careers, /<div class="job-row-title">Community Care Liaison<\/div>/);
-  assert.match(careers, /<a href="\/careers\/community-care-liaison" class="view-button">View Position<\/a>/);
+  assert.match(careers, /<h3 class="cr-job-title">Community Care Liaison<\/h3>/);
+  assert.match(careers, /<a href="\/careers\/community-care-liaison" class="cr-btn">\s*View Position/);
   for (const f of fs.readdirSync(path.join(root, 'website', 'pages')).filter(n => n.endsWith('.html'))) {
     assert.doesNotMatch(read(path.join('website', 'pages', f)), /Liason|Practioner/, f);
   }
