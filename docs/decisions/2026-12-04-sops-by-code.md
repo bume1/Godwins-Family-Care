@@ -18,6 +18,8 @@ Owner request: organize the SOPs so the right staff can reach them, grouped by t
 
 ## Drive
 
+SOP-RCM-01 (Claims and Revenue Cycle, v1.0) is the first RCM document, open to admin, manager and coordinator.
+
 Every code has a subfolder under Policies & Procedures / Current and a matching one under Superseded. Admin Set 3 (Gusto) moved to Superseded.
 
 ## Verified

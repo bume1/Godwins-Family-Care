@@ -128,7 +128,9 @@ const DEFAULT_DOCS = Object.freeze([
   doc({ key: 'SOP_ORD_03', fileId: '1lDyOSO2zHoyQBhYReKI0KrMyV67k7U3C', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
   doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1wWp0KGUMQDkJPQ2LS-ejqfbzFMgSK8OE', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
-    P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] })
+    P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
+  doc({ key: 'SOP_RCM_01', fileId: '1cY-n7D03ZmfHFqSJEWVtVL6J565ItE8_', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
+    P('SOP-RCM-01', 'Claims and revenue cycle')] })
 ]);
 
 const clean = (v, n) => String(v === undefined || v === null ? '' : v).trim().slice(0, n);
