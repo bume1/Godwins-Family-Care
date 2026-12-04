@@ -27,7 +27,7 @@
 'use strict';
 
 const ALL_STAFF = 'all_staff';
-const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
 const LEGACY_AUDIENCE = Object.freeze(['caregiver']);
 const TITLE_MAX = 200;
 

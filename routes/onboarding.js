@@ -32,7 +32,7 @@ const staffDocMatch = require('../staffDocMatch');
 
 // Who is onboarded on which chapter. Clinicians on C; the admin team on F;
 // the liaison on G, which carries F's screening and paperwork (owner, 2026-11-08). The office can change it in Setup.
-const ONBOARDED_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'liaison', 'caregiver']);
+const ONBOARDED_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'liaison', 'caregiver']);
 const defaultChapterFor = (u) => {
   const t = accountTypes.accountTypeOf(u);
   if (t === 'rn') return 'B';   // the registered nurse chapter (owner, 2026-11-08)
@@ -208,13 +208,12 @@ module.exports = function createOnboardingRoutes(deps) {
       // A care coordinator gets the clinical scope items (owner, 2026-11-09):
       // read from their account, like a caregiver's license level.
       const who = ((await getUsers()) || []).find(x => String(x.id) === String(rec.userId)) || {};
-      // A manager who also works as the care coordinator (owner, 2026-12-04:
-      // Marjorie wears both hats) is a manager whose chart access is "View and
-      // edit charts", stored as clinicalRole 'coordinator'. Read the field
-      // itself, so a held module or a narrowed grant cannot hide the hat.
-      const type = accountTypes.accountTypeOf(who);
-      const careCoordinator = type === 'coordinator' || (type === 'manager' && String(who.clinicalRole || '') === 'coordinator');
-      return { careCoordinator, rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
+      // Every role they hold (owner, 2026-12-04: a person can be a manager
+      // AND the care coordinator, or an RN AND Billing). Read from the roles
+      // themselves, so a held module or a narrowed grant cannot hide one.
+      const careCoordinator = accountTypes.hasType(who, 'coordinator');
+      const alsoTypes = accountTypes.rolesOf(who).slice(1);
+      return { careCoordinator, alsoTypes, rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
         status: signed ? 'complete' : 'missing', signedAt: signed ? (sp.signed_at || null) : null }],
         certified: false, licenseLevel: null };
     }
@@ -249,7 +248,7 @@ module.exports = function createOnboardingRoutes(deps) {
   // Her inputs with what the packet says about her certificates.
   // Her license level is read from her account, like her certificates from
   // her packet: facts about her, never typed into Setup.
-  const withPacketFacts = (inputs, pk) => Object.assign({}, inputs || {}, { holdsCareCertificate: !!(pk && pk.certified), licenseLevel: (pk && pk.licenseLevel) || null, careCoordinator: !!(pk && pk.careCoordinator) });
+  const withPacketFacts = (inputs, pk) => Object.assign({}, inputs || {}, { holdsCareCertificate: !!(pk && pk.certified), licenseLevel: (pk && pk.licenseLevel) || null, careCoordinator: !!(pk && pk.careCoordinator), alsoTypes: (pk && pk.alsoTypes) || [] });
 
   // ---- the whole team's library (owner, 2026-11-10) -------------------------
   // Trainings the office added, scoped to account types. Read fresh on every
@@ -1143,7 +1142,7 @@ module.exports = function createOnboardingRoutes(deps) {
     // else what the person's account type implies.
     const u = (await getUsers()).find(x => String(x.id) === String(rec.userId));
     const chapter = (req.body && req.body.chapter) || (before && before.chapter) || defaultChapterFor(u);
-    rec.inputs = Object.assign(T.normalizeInputs(Object.assign({}, req.body || {}, { chapter, holdsCareCertificate: false, licenseLevel: null, careCoordinator: false })), { relationship: (T.CHAPTERS[chapter] && T.CHAPTERS[chapter].CHAPTER.relationship) || 'W2' });
+    rec.inputs = Object.assign(T.normalizeInputs(Object.assign({}, req.body || {}, { chapter, holdsCareCertificate: false, licenseLevel: null, careCoordinator: false, alsoTypes: [] })), { relationship: (T.CHAPTERS[chapter] && T.CHAPTERS[chapter].CHAPTER.relationship) || 'W2' });
     await save(rec);
     await event({ userId: rec.userId, type: 'inputs', byId: req.user.id, byName: req.user.name, before, after: rec.inputs });
     if (isNew) await notifyStarted(rec);

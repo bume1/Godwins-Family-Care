@@ -37,7 +37,7 @@ const STORE = 'mia_desk_requests';
 const DIGESTS = 'mia_desk_digests';
 const SETTINGS = 'mia_desk_settings';
 const KEY_SHAPE = /^nk_[A-Za-z0-9_-]{20,200}$/;
-const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
 
 module.exports = function createMiaDeskRoutes(deps) {
   const { db, authenticateToken, uuidv4, logActivity, getUsers, getAppBaseUrl } = deps;

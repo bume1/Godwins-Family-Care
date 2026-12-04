@@ -40,7 +40,7 @@ const payFormGuard = require('../payFormGuard');  // a pay form signed outside P
 const staffDocMatch = require('../staffDocMatch');
 
 const FOLDERS = 'staff_portal_folders';
-const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
 const TYPE_LABELS = Object.freeze({
   admin: 'Administrator', manager: 'Manager', coordinator: 'Care Coordinator', provider: 'Clinician',
   rn: 'Registered Nurse', lcsw: 'Clinical Social Worker', lmsw: 'Social Worker', caregiver: 'Caregiver',

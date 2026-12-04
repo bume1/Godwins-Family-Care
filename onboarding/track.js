@@ -130,6 +130,10 @@ function normalizeInputs(raw) {
     // The person's account type (owner, 2026-12-04): social work skips the
     // medical modules, and TRN-211 opens to them. Set by buildTrack.
     accountType: typeof r.accountType === 'string' && r.accountType ? r.accountType : null,
+    // Every other role the person holds (owner, 2026-12-04: one person can be
+    // an RN and Billing, or a manager and the care coordinator). Read from
+    // their account by the server, never set in Setup.
+    alsoTypes: Array.isArray(r.alsoTypes) ? [...new Set(r.alsoTypes.map(String).filter(Boolean))] : [],
     startDate: isYmd(r.startDate) ? r.startDate : null
   };
 }
@@ -479,8 +483,9 @@ function moduleApplies(m, inputs) {
   const type = inputs.accountType || null;
   if (type && (m.notFor || []).includes(type)) return false;
   if (m.lanes.length && !m.lanes.some(l => lanes.includes(l))) return false;
+  const types = [type].concat(inputs.alsoTypes || []).filter(Boolean);
   if (m.credentials.length && !m.credentials.some(c => (inputs.credentials || []).includes(c))
-    && !(type && (m.openTo || []).includes(type))) return false;
+    && !types.some(t => (m.openTo || []).includes(t))) return false;
   return true;
 }
 
@@ -768,7 +773,8 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
   const base = MODULES.filter(m => !m.audience && (own ? own.has(m.id) : (ch === C || ch.CHAPTER.usesTrainingLibrary === true)) && moduleApplies(m, i));
   const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id),
     // A manager who is also a care coordinator gets the coordinator trainings (owner, 2026-12-04).
-    alsoTypes: i.careCoordinator ? ['coordinator'] : [] });
+    // Every other role they hold adds that role's trainings too.
+    alsoTypes: [...new Set((i.alsoTypes || []).concat(i.careCoordinator ? ['coordinator'] : []))] });
   const extraPhase = new Map(extras.map(x => [x.module.id, x.phase]));
   const extraOf = new Map(extras.map(x => [x.module.id, x]));
   const modules = base.concat(extras.map(x => x.module)).map(m => {

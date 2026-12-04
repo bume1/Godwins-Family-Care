@@ -37,7 +37,7 @@ const S = require('./sources');
 
 const COLLECTION = 'sop_register';
 
-const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
+const STAFF_TYPES = Object.freeze(['admin', 'manager', 'coordinator', 'billing', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver', 'liaison']);
 const ALL = STAFF_TYPES;
 const OFFICE = Object.freeze(['admin', 'manager', 'coordinator']);
 const PAYROLL_OFFICE = Object.freeze(['admin', 'manager']);

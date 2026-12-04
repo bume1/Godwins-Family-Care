@@ -15,9 +15,9 @@ const hubSrc = fs.readFileSync(path.join(root, 'public', 'admin-hub.html'), 'utf
 
 // ---- The ten types and what each stores --------------------------------
 
-test('there are exactly the eleven account types the owner listed', () => {
-  // Community Care Liaison added by the owner, 2026-11-08.
-  assert.deepEqual(at.ALL_TYPES, ['admin', 'manager', 'provider', 'rn', 'lcsw', 'lmsw', 'coordinator', 'caregiver', 'liaison', 'client', 'family']);
+test('there are exactly the twelve account types the owner listed', () => {
+  // Community Care Liaison added by the owner, 2026-11-08; Billing 2026-12-04.
+  assert.deepEqual(at.ALL_TYPES, ['admin', 'manager', 'provider', 'rn', 'lcsw', 'lmsw', 'coordinator', 'billing', 'caregiver', 'liaison', 'client', 'family']);
   assert.equal(at.ACCOUNT_TYPES.find(t => t.value === 'lmsw').label, 'LMSW / Case Manager');
   assert.equal(at.ACCOUNT_TYPES.find(t => t.value === 'coordinator').label, 'Care Coordinator',
     'no "unlicensed" in the label (owner, 2026-10-15)');
@@ -341,12 +341,13 @@ test('the user routes let the account type decide role, manager flag and clinica
   for (const sig of ["app.post('/api/users', authenticateToken", "app.put('/api/users/:userId', authenticateToken"]) {
     const i = serverSrc.indexOf(sig);
     const body = serverSrc.slice(i, i + 8000);   // widened 2026-11-18: the PUT route checks a sign-in phone first
-    assert.match(body, /accountTypes\.fieldsFor\(accountType, \{ managerClinicalAccess \}\)/, sig);
+    // One or more roles per person (owner, 2026-12-04): the shared reader decides.
+    assert.match(body, /accountTypes\.typedFromBody\(req\.body, /, sig);
     assert.match(body, /const role = typed \? typed\.role : req\.body\.role;/, sig);
     assert.match(body, /const isManager = typed \? typed\.isManager : req\.body\.isManager;/, sig);
     assert.match(body, /const clinicalRole = typed \? typed\.clinicalRole : req\.body\.clinicalRole;/, sig);
-    assert.match(body, /ACCOUNT_TYPE_INVALID/, `${sig} refuses an unknown type by name`);
   }
+  assert.match(fs.readFileSync(path.join(root, 'accountTypes.js'), 'utf8'), /ACCOUNT_TYPE_INVALID/, 'an unknown type is refused by name');
   const put = serverSrc.slice(serverSrc.indexOf("app.put('/api/users/:userId', authenticateToken"));
   assert.match(put.slice(0, 12000), /users\[idx\]\.hasAdminHubAccess = false;/, 'any save clears the retired checkboxes');
   assert.match(put.slice(0, 12000), /LAST_SUPER_ADMIN/, 'the only Super Admin cannot be demoted');
