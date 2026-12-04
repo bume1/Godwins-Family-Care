@@ -10885,7 +10885,8 @@ const SERVER_STARTED_AT = new Date().toISOString();
 // ============================================================
 app.get('/api/emr/connect', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
-    const { url } = await emrAuth.beginAuthorization(req.user, { returnTo: req.query.return === 'billing' ? 'billing' : 'clinical' });
+    const ret = ['billing', 'account'].includes(req.query.return) ? req.query.return : 'clinical';
+    const { url } = await emrAuth.beginAuthorization(req.user, { returnTo: ret });
     await logActivity(req.user.id, req.user.name || req.user.email, 'emr_connect_started', 'openemr:oauth', req.user.id, { role: req.user.role });
     res.json({ url });
   } catch (err) {
@@ -10894,7 +10895,12 @@ app.get('/api/emr/connect', authenticateToken, requireClinicalRead, async (req, 
 });
 app.get('/oauth/callback', async (req, res) => {
   // The landing page comes from the state row, never from the query string.
-  const back = (q, to) => res.redirect(`${to || '/clinical'}?${new URLSearchParams(q).toString()}`);
+  // A return path may carry a #fragment (/my#account); the query has to sit
+  // before it, or the browser reads the result as part of the fragment.
+  const back = (q, to) => {
+    const [path, hash] = String(to || '/clinical').split('#');
+    res.redirect(`${path}?${new URLSearchParams(q).toString()}${hash ? `#${hash}` : ''}`);
+  };
   try {
     const result = await emrAuth.completeAuthorization({
       state: req.query.state, code: req.query.code, error: req.query.error, errorDescription: req.query.error_description

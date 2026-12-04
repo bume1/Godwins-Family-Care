@@ -2873,7 +2873,7 @@
           .filter(c => c && c.verified)
           .map(c => ({ task: c.task, verified: true, expiry: c.expiry || null })));
         setEmrStatus(null);
-        if (user.hasClinicalAccess) refreshEmrStatus(user.id);
+        if (usesOpenEmr(user)) refreshEmrStatus(user.id);
         setShowForm(true);
       };
 
@@ -2881,6 +2881,13 @@
       // actions are independent of each other and of the password field:
       // resetting MFA does not touch OpenEMR, disconnecting OpenEMR does not
       // touch MFA, and neither touches the password.
+      // Who has an OpenEMR sign-in to manage (owner, 2026-12-04: one OpenEMR
+      // account per person). Clinicians, and the office staff whose app
+      // buttons write to OpenEMR: Super Admin, managers (billing) and care
+      // coordinators. Caregivers, liaisons, clients and family never do.
+      const EMR_ACCOUNT_TYPES = ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'];
+      const usesOpenEmr = (u) => !!(u && (u.hasClinicalAccess || EMR_ACCOUNT_TYPES.includes(u.accountType)));
+
       const refreshEmrStatus = async (userId) => {
         setEmrStatusLoading(true);
         const result = await api.getEmrStatus(token, userId);
@@ -3845,7 +3852,7 @@
                         </div>
                       </div>
 
-                      {formData.hasClinicalAccess && (
+                      {usesOpenEmr(formData) && (
                         <div className="mt-3 p-3 bg-gray-50 rounded-lg">
                           <div className="flex items-center justify-between gap-3">
                             <div>
@@ -3853,7 +3860,7 @@
                               <p className="text-xs text-gray-500 mt-0.5">
                                 {emrStatusLoading ? 'Checking…' : (emrStatus && emrStatus.connected)
                                   ? `Connected${emrStatus.emrUser && emrStatus.emrUser.username ? ` as ${emrStatus.emrUser.username}` : ''}${emrStatus.connectedAt ? ` since ${new Date(emrStatus.connectedAt).toLocaleDateString()}` : ''}. This is their own OpenEMR sign-in, separate from this app's password — disconnecting does not change it.`
-                                  : 'Not connected. They sign in to OpenEMR the next time they open a chart.'}
+                                  : 'Not connected. They connect it themselves from My GFC → My Profile → Connect OpenEMR, or when they first open a chart. Their OpenEMR user is created first (SOP-ACC-02).'}
                               </p>
                             </div>
                             <button type="button" disabled={!(emrStatus && emrStatus.connected) || accessActionBusy}

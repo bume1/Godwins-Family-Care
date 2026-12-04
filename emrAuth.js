@@ -96,7 +96,9 @@ const createEmrAuth = (deps) => {
   // URL taken from the request: the callback is an open redirect otherwise.
   // The billing page signs its own user in (a manager posts charges under
   // their own OpenEMR login), so it is the one other place a sign-in starts.
-  const RETURN_PATHS = Object.freeze({ clinical: '/clinical', billing: '/billing' });
+  // account: My GFC → My Profile, where any staff member who uses OpenEMR can
+  // connect their own sign-in without opening a chart first.
+  const RETURN_PATHS = Object.freeze({ clinical: '/clinical', billing: '/billing', account: '/my#account' });
   const returnPathFor = (key) => RETURN_PATHS[key] || RETURN_PATHS.clinical;
 
   // ---- 1. Begin: build the authorize URL, remember state + verifier ----
