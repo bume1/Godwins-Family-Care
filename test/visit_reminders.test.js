@@ -549,7 +549,7 @@ test('non-goals: no SMS, no first-visit prep email, no facility contacts, no shi
   // 'no_longer_video' is T1's: a visit rescheduled out of video loses its join
   // nudge and KEEPS its day-before reminder. Voiding both would leave the
   // patient with no reminder at all.
-  assert.deepEqual(reminders.VOID_REASONS, ['rescheduled', 'cancelled', 'missed_window', 'no_longer_video']);
+  assert.deepEqual(reminders.VOID_REASONS, ['rescheduled', 'cancelled', 'missed_window', 'no_longer_video', 'discharged']);
 });
 
 test('build: the collection is claimed in the migration registry, as PHI', () => {

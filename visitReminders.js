@@ -60,7 +60,7 @@ const STATUSES = Object.freeze(['scheduled', 'sent', 'void']);
 // 'no_longer_video' is the T1 case: a visit rescheduled out of video keeps its
 // day-before reminder and loses its join nudge, because there is nothing to
 // join. Voiding both would leave the patient with no reminder at all.
-const VOID_REASONS = Object.freeze(['rescheduled', 'cancelled', 'missed_window', 'no_longer_video']);
+const VOID_REASONS = Object.freeze(['rescheduled', 'cancelled', 'missed_window', 'no_longer_video', 'discharged']);
 
 const clean = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
 const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));

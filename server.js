@@ -3440,12 +3440,13 @@ app.get('/oauth/quickbooks/callback', async (req, res) => {
   } catch (e) { console.error('[PAYROLL] Tax table seed failed (non-fatal):', e.message); }
 })();
 
-app.use(schedulingRoutes({
+const schedulingRouter = schedulingRoutes({
   db, config, logActivity, queueNotification, getUsers, invalidateUsersCache, authenticateToken, uuidv4,
   // A GETTER, not the notifier itself: `notify` is built far below this line
   // and would be in its temporal dead zone here. Called only at request time.
   notify: () => notify
-}));
+});
+app.use(schedulingRouter);
 // Message attachments (2026-09-29): multipart parsing, private Drive storage, and
 // the byte-sniff. `detectFileType` is defined further down this file, so it is
 // passed as a closure; `contentDisposition` is imported at the top.
@@ -25342,9 +25343,10 @@ const computeEnrollmentCompletion = (client) => {
 };
 
 // Coarse review state used by the list filter chips.
-//   enrolled | needs_followup | ready_for_review | intake_pending
+//   discharged | enrolled | needs_followup | ready_for_review | intake_pending
 const enrollmentReviewState = (client) => {
   const status = client.enrollmentStatus || 'intake_pending';
+  if (status === 'discharged') return 'discharged';
   if (status === 'enrolled') return 'enrolled';
   if (client.reviewStatus === 'needs_followup') return 'needs_followup';
   if (status === 'intake_complete') return 'ready_for_review';
@@ -25376,7 +25378,10 @@ const enrollmentListRow = (client) => {
     sourceRaw: rawSource,
     reviewedAt: (client.enrollmentReview && client.enrollmentReview.reviewedAt) || null,
     needsFollowUp: client.reviewStatus === 'needs_followup',
-    pendingApprovals: enrollmentChanges.pendingCount(client)
+    pendingApprovals: enrollmentChanges.pendingCount(client),
+    // A scheduled or completed discharge shows on the list row (2026-12-04).
+    discharge: client.discharge && ['scheduled', 'completed'].includes(client.discharge.status)
+      ? { status: client.discharge.status, effectiveDate: client.discharge.effectiveDate, reasonLabel: client.discharge.reasonLabel } : null
   };
 };
 
@@ -25526,7 +25531,7 @@ app.get('/api/gfc/admin/enrollment/list', authenticateToken, requireEnrollmentSt
     if (query) clients = clients.filter(matchesQuery);
 
     // Chip counts across the searched set.
-    const counts = { all: clients.length, intake_pending: 0, ready_for_review: 0, enrolled: 0, needs_followup: 0, awaiting_approval: 0 };
+    const counts = { all: clients.length, intake_pending: 0, ready_for_review: 0, enrolled: 0, needs_followup: 0, awaiting_approval: 0, discharged: 0 };
     clients.forEach(c => { counts[enrollmentReviewState(c)]++; if (enrollmentChanges.pendingCount(c)) counts.awaiting_approval++; });
 
     // Apply the active filter chip.
@@ -26122,6 +26127,388 @@ const serviceLineResponse = (line, previous, change, carePlanFiling) => ({
   titles: change.newlyRequired.map(t => consentRegistry.titleForType(t)),
   requiredConsents: requiredConsentTypes(line)
 });
+
+// ============================================================================
+// DISCHARGE (owner, 2026-12-04): "revise to be comprehensive." The rules live
+// in clientDischarge.js; these routes do the writes. A discharge is scheduled
+// with a reason and an end date, worked through a checklist, and completed on
+// or after that date: future shifts are cancelled, reminders stop, the care
+// team is told, and (for a full discharge) the client and any family contact
+// who follows only this client leave every active list. Nothing is deleted.
+// ============================================================================
+const clientDischarge = require('./clientDischarge');
+const longDate = (ymd) => (clientDischarge.isYmd(ymd)
+  ? new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })
+  : '');
+const todayEt = () => practiceTime.zonedParts(new Date()).isoDate;
+// The first instant AFTER the last day of service, in Georgia.
+const dischargeCutoffIso = (effectiveDate) => practiceTime.instantFromZoned(clientDischarge.addDays(effectiveDate, 1), '00:00');
+
+const careTeamIdsOf = (client) => {
+  const ids = new Set();
+  const walk = (v) => {
+    if (!v) return;
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (typeof v === 'object') return Object.values(v).forEach(walk);
+    ids.add(String(v));
+  };
+  walk(client && client.careTeam);
+  return ids;
+};
+
+const dischargeCounts = async (client, record) => {
+  if (!record) return {};
+  const fromIso = dischargeCutoffIso(record.effectiveDate);
+  const futureShifts = (record.lines || []).includes('PHC')
+    ? await schedulingRouter.countClientShiftsFrom({ clientId: client.id, fromIso }) : 0;
+  let futureVisits = 0;
+  if ((record.lines || []).includes('IHPC')) {
+    const pub = await loadPublishedAppointments(client.id);
+    futureVisits = pub && Array.isArray(pub.appointments)
+      ? pub.appointments.filter(a => a && String(a.date || '') > record.effectiveDate && a.status !== 'cancelled').length
+      : (client.openEmrPatientId ? null : 0);
+  }
+  const openInvoices = (await readInvoices()).filter(i => i && i.clientId === client.id && i.status === 'open').length;
+  return { futureShifts, futureVisits, openInvoices };
+};
+
+const dischargeView = async (client, viewer) => {
+  const record = client.discharge || null;
+  const counts = await dischargeCounts(client, record);
+  return {
+    discharge: record ? { ...record, effectiveDateText: longDate(record.effectiveDate), noticeDateText: longDate(record.noticeDate) } : null,
+    checklist: clientDischarge.checklist(record, counts),
+    counts,
+    history: client.dischargeHistory || [],
+    enrollmentStatus: client.enrollmentStatus || null,
+    accountStatus: client.accountStatus || 'active',
+    serviceLine: String(client.serviceLine || 'PHC').toUpperCase(),
+    reasons: clientDischarge.REASONS,
+    noticeDays: clientDischarge.NOTICE_DAYS,
+    today: todayEt(),
+    canManage: canManageEnrollment(viewer)
+  };
+};
+
+const findClientIdx = (users, id) => users.findIndex(u => u && u.id === id && u.role === config.ROLES.CLIENT);
+
+// Complete a scheduled discharge. ONE path for the office's button and the
+// daily sweep, so the two cannot differ.
+const completeDischarge = async (clientId, actor) => {
+  let users = await getUsers();
+  const idx = findClientIdx(users, clientId);
+  if (idx === -1) return { status: 404, body: { error: 'Client not found', code: 'CLIENT_NOT_FOUND' } };
+  const client = users[idx];
+  const record = client.discharge;
+  if (!record || record.status !== 'scheduled') return { status: 409, body: { error: 'There is no scheduled discharge to complete.', code: 'NO_SCHEDULED_DISCHARGE' } };
+  if (todayEt() < record.effectiveDate) {
+    return { status: 409, body: { error: `Services continue until ${longDate(record.effectiveDate)}. Complete the discharge on or after that date.`, code: 'DISCHARGE_NOT_YET' } };
+  }
+  const who = { id: actor.id, name: actor.name || actor.email || 'System' };
+  const reason = `Client discharged: ${record.reasonLabel}`;
+
+  // 1. Future caregiver shifts.
+  let shifts = { cancelled: 0 };
+  if ((record.lines || []).includes('PHC')) {
+    shifts = await schedulingRouter.cancelClientShiftsFrom({ clientId, fromIso: dischargeCutoffIso(record.effectiveDate), reason, actor: who });
+  }
+  // 2. Visit reminders after the end date stop, whatever the calendar says.
+  let remindersVoided = 0;
+  if ((record.lines || []).includes('IHPC')) {
+    const rows = (await db.get('visit_reminders')) || [];
+    const eids = [...new Set(rows.filter(r => r && r.clientId === clientId && r.status === 'scheduled' && String(r.visitDate) > record.effectiveDate).map(r => String(r.eid)))];
+    for (const eid of eids) remindersVoided += (await voidVisitReminders({ eid, reason: 'discharged', clientId, actorId: who.id })).voided || 0;
+  }
+
+  // 3. The client record. Re-read: the steps above wrote other collections and
+  // the users list may have moved on.
+  users = await getUsers();
+  const i2 = findClientIdx(users, clientId);
+  const c = users[i2];
+  const effect = clientDischarge.completionEffect(c, record);
+  const at = new Date().toISOString();
+  const completed = { ...c.discharge, status: 'completed', completedAt: at, completedById: who.id, completedByName: who.name,
+    shiftsCancelled: shifts.cancelled || 0, remindersVoided,
+    priorEnrollmentStatus: c.enrollmentStatus || null, priorAccountStatus: c.accountStatus || 'active' };
+  let serviceLineChange = null;
+  const familyDeactivated = [];
+  if (effect.full) {
+    c.enrollmentStatus = 'discharged';
+    c.accountStatus = 'inactive';
+    c.discharge = completed;
+    users[i2] = c;
+    // A family contact who follows only this client goes with them.
+    for (let k = 0; k < users.length; k++) {
+      const f = users[k];
+      if (!f || f.role !== 'family' || f.accountStatus === 'inactive') continue;
+      const links = familyLinks.linksOf(f);
+      if (!links.some(l => l.clientId === clientId)) continue;
+      const others = links.filter(l => l.clientId !== clientId).some(l => {
+        const o = users.find(u => u && u.id === l.clientId);
+        return o && o.accountStatus !== 'inactive';
+      });
+      if (others) continue;
+      users[k] = { ...f, accountStatus: 'inactive', deactivatedReason: 'client_discharged', deactivatedAt: at };
+      familyDeactivated.push(f.id);
+    }
+    await db.set('users', users);
+    invalidateUsersCache();
+    await sessions.revokeAllForUser(clientId, 'client_discharged').catch(() => {});
+    for (const fid of familyDeactivated) await sessions.revokeAllForUser(fid, 'client_discharged').catch(() => {});
+  } else {
+    c.discharge = completed;
+    users[i2] = c;
+    await db.set('users', users);
+    invalidateUsersCache();
+    const out = await commitServiceLine(users, i2, effect.nextServiceLine, who, { via: 'discharge', reason: record.reason });
+    serviceLineChange = out.change ? { from: out.change.from, to: out.change.to } : null;
+  }
+
+  // 4. Tell the care team (PHI-free: the app holds the name).
+  const team = careTeamIdsOf(c);
+  for (const u of await getUsers()) {
+    if (!u || u.accountStatus === 'inactive' || !u.email) continue;
+    const onTeam = team.has(String(u.id)) || (caregiverRepo.isCaregiver(u) && caregiverRepo.isAssignedToCaregiver(u, c));
+    if (!onTeam || u.id === who.id) continue;
+    await queueNotification('client_discharged', u.id, u.email, u.name, {
+      subject: 'A client on your care team has been discharged',
+      body: 'A client on your care team has been discharged. Their future visits have been cancelled. Sign in to see the details.',
+      ctaUrl: `${await getAppBaseUrl()}/login`, ctaLabel: 'Sign in'
+    }, { relatedEntityId: `${clientId}:discharged:${record.effectiveDate}`, relatedEntityType: 'client', createdBy: who.id }).catch(() => {});
+  }
+
+  await logActivity(who.id, who.name, 'client_discharge_completed', 'enrollment', clientId, {
+    reason: record.reason, lines: record.lines, full: effect.full, shiftsCancelled: shifts.cancelled || 0,
+    remindersVoided, familyDeactivated: familyDeactivated.length, serviceLineChange
+  });
+  return { status: 200, body: { message: effect.full ? 'Discharge completed. The client is now inactive.' : `Discharge completed. The client continues on ${effect.nextServiceLine}.`,
+    shiftsCancelled: shifts.cancelled || 0, remindersVoided, familyDeactivated: familyDeactivated.length, serviceLineChange } };
+};
+
+// Runs once a day from the scanner: a discharge whose end date has passed is
+// completed even if nobody pressed the button, so shifts never outlive it.
+const sweepScheduledDischarges = async () => {
+  try {
+    const today = todayEt();
+    const due = (await getUsers()).filter(u => u && u.role === config.ROLES.CLIENT && u.discharge &&
+      u.discharge.status === 'scheduled' && u.discharge.effectiveDate < today);
+    for (const c of due) {
+      const out = await completeDischarge(c.id, { id: 'system', name: 'Automatic (end date passed)' });
+      if (out.status !== 200) console.error('[DISCHARGE] auto-complete skipped:', out.body.code);
+    }
+  } catch (e) { console.error('[DISCHARGE] sweep failed (non-fatal):', e.message); }
+};
+
+app.get('/api/gfc/admin/enrollment/:clientId/discharge', authenticateToken, requireEnrollmentStaff, async (req, res) => {
+  try {
+    const client = (await getUsers()).find(u => u && u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    res.json(await dischargeView(client, req.user));
+  } catch (e) { console.error('Discharge read error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+app.post('/api/gfc/admin/enrollment/:clientId/discharge', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const users = await getUsers();
+    const idx = findClientIdx(users, req.params.clientId);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found' });
+    const built = clientDischarge.buildDischarge({ client: users[idx], body: req.body, actor: req.user, today: todayEt() });
+    if (!built.ok) return res.status(400).json({ error: built.error, code: built.code, earliest: built.earliest });
+    if (users[idx].discharge && users[idx].discharge.status !== 'scheduled') {
+      users[idx].dischargeHistory = [...(users[idx].dischargeHistory || []), users[idx].discharge];
+    }
+    users[idx].discharge = built.record;
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'client_discharge_scheduled', 'enrollment', users[idx].id,
+      { reason: built.record.reason, lines: built.record.lines, effectiveDate: built.record.effectiveDate, initiatedBy: built.record.initiatedBy });
+    // A discharge dated today or earlier (a death, a client who has already
+    // left) completes now rather than waiting for tomorrow's sweep.
+    let completion = null;
+    if (built.record.effectiveDate <= todayEt() && (req.body || {}).completeNow === true) {
+      completion = await completeDischarge(users[idx].id, req.user);
+    }
+    const fresh = (await getUsers()).find(u => u && u.id === req.params.clientId);
+    res.json({ message: completion ? (completion.body.message || completion.body.error) : `Discharge scheduled for ${longDate(built.record.effectiveDate)}.`, ...(await dischargeView(fresh, req.user)) });
+  } catch (e) { console.error('Discharge schedule error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+app.put('/api/gfc/admin/enrollment/:clientId/discharge/steps/:step', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const step = req.params.step;
+    if (!clientDischarge.MANUAL_STEPS.includes(step)) return res.status(400).json({ error: 'That step is marked automatically.', code: 'DISCHARGE_STEP_INVALID' });
+    const users = await getUsers();
+    const idx = findClientIdx(users, req.params.clientId);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found' });
+    const record = users[idx].discharge;
+    if (!record || !['scheduled', 'completed'].includes(record.status)) return res.status(409).json({ error: 'There is no discharge to update.', code: 'NO_DISCHARGE' });
+    const done = (req.body || {}).done !== false;
+    const steps = { ...(record.steps || {}) };
+    if (done) steps[step] = { at: new Date().toISOString(), byId: req.user.id, byName: req.user.name || req.user.email, note: String((req.body || {}).note || '').trim().slice(0, 500) || null };
+    else delete steps[step];
+    users[idx].discharge = { ...record, steps };
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'client_discharge_step', 'enrollment', users[idx].id, { step, done });
+    res.json(await dischargeView(users[idx], req.user));
+  } catch (e) { console.error('Discharge step error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+app.post('/api/gfc/admin/enrollment/:clientId/discharge/cancel', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const why = String((req.body || {}).reason || '').trim();
+    if (!why) return res.status(400).json({ error: 'Say why the discharge is cancelled.', code: 'CANCEL_REASON_REQUIRED' });
+    const users = await getUsers();
+    const idx = findClientIdx(users, req.params.clientId);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found' });
+    const record = users[idx].discharge;
+    if (!record || record.status !== 'scheduled') return res.status(409).json({ error: 'Only a scheduled discharge can be cancelled. A completed one is reversed by readmitting.', code: 'NO_SCHEDULED_DISCHARGE' });
+    users[idx].dischargeHistory = [...(users[idx].dischargeHistory || []),
+      { ...record, status: 'cancelled', cancelledAt: new Date().toISOString(), cancelledById: req.user.id, cancelledByName: req.user.name || req.user.email, cancelReason: why.slice(0, 500) }];
+    delete users[idx].discharge;
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'client_discharge_cancelled', 'enrollment', users[idx].id, { reason: record.reason });
+    res.json({ message: 'Discharge cancelled. Services continue.', ...(await dischargeView(users[idx], req.user)) });
+  } catch (e) { console.error('Discharge cancel error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+app.post('/api/gfc/admin/enrollment/:clientId/discharge/complete', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const out = await completeDischarge(req.params.clientId, req.user);
+    if (out.status !== 200) return res.status(out.status).json(out.body);
+    const fresh = (await getUsers()).find(u => u && u.id === req.params.clientId);
+    res.json({ ...out.body, ...(await dischargeView(fresh, req.user)) });
+  } catch (e) { console.error('Discharge complete error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// Readmit: reverse a completed discharge. The record is kept in the history;
+// the client returns to the status they had, and family contacts deactivated
+// by the discharge come back with them. Shifts are not restored: book new ones.
+app.post('/api/gfc/admin/enrollment/:clientId/discharge/readmit', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const why = String((req.body || {}).reason || '').trim();
+    if (!why) return res.status(400).json({ error: 'Say why the client is being readmitted.', code: 'READMIT_REASON_REQUIRED' });
+    const users = await getUsers();
+    const idx = findClientIdx(users, req.params.clientId);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found' });
+    const c = users[idx];
+    const record = c.discharge;
+    if (!record || record.status !== 'completed') return res.status(409).json({ error: 'There is no completed discharge to reverse.', code: 'NO_COMPLETED_DISCHARGE' });
+    const at = new Date().toISOString();
+    c.dischargeHistory = [...(c.dischargeHistory || []),
+      { ...record, status: 'readmitted', readmittedAt: at, readmittedById: req.user.id, readmittedByName: req.user.name || req.user.email, readmitReason: why.slice(0, 500) }];
+    delete c.discharge;
+    let familyRestored = 0;
+    if (c.enrollmentStatus === 'discharged') {
+      c.enrollmentStatus = record.priorEnrollmentStatus && record.priorEnrollmentStatus !== 'discharged' ? record.priorEnrollmentStatus : 'enrolled';
+      c.accountStatus = record.priorAccountStatus === 'inactive' ? 'inactive' : 'active';
+      for (let k = 0; k < users.length; k++) {
+        const f = users[k];
+        if (f && f.role === 'family' && f.deactivatedReason === 'client_discharged' && familyLinks.linksOf(f).some(l => l.clientId === c.id)) {
+          users[k] = { ...f, accountStatus: 'active', deactivatedReason: null, deactivatedAt: null };
+          familyRestored++;
+        }
+      }
+    }
+    users[idx] = c;
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'client_readmitted', 'enrollment', c.id, { reason: record.reason, familyRestored });
+    const note = record.fromServiceLine && String(c.serviceLine || '').toUpperCase() !== record.fromServiceLine
+      ? ` They were on ${record.fromServiceLine} before; change the service line if they are returning to it.` : '';
+    res.json({ message: `Client readmitted. Book their visits again; cancelled shifts are not restored.${note}`, ...(await dischargeView(c, req.user)) });
+  } catch (e) { console.error('Readmit error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+app.get('/api/gfc/admin/enrollment/:clientId/discharge/notice.pdf', authenticateToken, requireEnrollmentStaff, async (req, res) => {
+  try {
+    const client = (await getUsers()).find(u => u && u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    const record = client.discharge;
+    if (!record) return res.status(404).json({ error: 'There is no discharge recorded.', code: 'NO_DISCHARGE' });
+    if (record.reason === 'deceased') return res.status(409).json({ error: 'No letter is sent after a death.', code: 'DISCHARGE_NO_LETTER' });
+    const buf = await pdfGenerator.generateDischargeLetterPDF({
+      clientName: client.name, initiatedBy: record.initiatedBy, lines: record.lines, reasonLabel: record.reasonLabel,
+      effectiveDateText: longDate(record.effectiveDate), destination: record.destination,
+      letterDateText: longDate(record.noticeDate || todayEt()), signerName: record.scheduledByName
+    });
+    await logActivity(req.user.id, req.user.name || req.user.email, 'client_discharge_letter_read', 'enrollment', client.id, {});
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', contentDisposition('inline', `Discharge_Notice_${String(client.name || 'client').replace(/\s+/g, '_')}.pdf`));
+    res.send(buf);
+  } catch (e) { console.error('Discharge letter error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// The clinician's discharge summary. A provider, RN or LCSW writes it: the
+// same people who sign a care plan. Kept on the discharge record and filed to
+// the OpenEMR chart when the patient is linked (best-effort).
+app.post('/api/clinical/patients/:clientId/discharge-summary', authenticateToken, requireClinicalDocumenter,
+  requireCapability(clinicalRoles.CAPABILITIES.CARE_PLAN_SIGN), async (req, res) => {
+  try {
+    const text = String((req.body || {}).text || '').trim();
+    if (text.length < 20) return res.status(400).json({ error: 'Write the discharge summary: condition at discharge, what was done, and follow-up.', code: 'DISCHARGE_SUMMARY_REQUIRED' });
+    const users = await getUsers();
+    const idx = findClientIdx(users, req.params.clientId);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found' });
+    const record = users[idx].discharge;
+    if (!record || !(record.lines || []).includes('IHPC')) return res.status(409).json({ error: 'There is no primary care discharge recorded for this patient.', code: 'NO_CLINICAL_DISCHARGE' });
+    const summary = { text: text.slice(0, 6000), at: new Date().toISOString(), byId: req.user.id, byName: req.user.name || req.user.email,
+      byCredential: req.user.licenseLevel || null };
+    users[idx].discharge = { ...record, summary };
+    await db.set('users', users);
+    invalidateUsersCache();
+    await logActivity(req.user.id, req.user.name || req.user.email, 'client_discharge_summary_written', 'clinical', users[idx].id, {});
+    let filed = false;
+    try {
+      if (users[idx].openEmrPatientId) {
+        const buf = await dischargeSummaryPdf(users[idx]);
+        await openemr.forActor(actorFromReq(req)).uploadPatientDocument(users[idx].openEmrPatientId,
+          `Discharge_Summary_${record.effectiveDate}.pdf`, buf, 'application/pdf', '/Medical Record');
+        filed = true;
+      }
+    } catch (e) { console.error('Discharge summary filing failed (non-fatal):', e.message); }
+    res.json({ message: filed ? 'Discharge summary saved and filed to the chart.' : 'Discharge summary saved.', summary, filed });
+  } catch (e) { console.error('Discharge summary error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+const dischargeSummaryPdf = (client) => {
+  const r = client.discharge || {};
+  return pdfGenerator.generateDischargeSummaryPDF({
+    clientName: client.name, dob: (client.intake && client.intake.dob) || null,
+    services: (r.lines || []).map(l => l === 'IHPC' ? 'In-home primary care' : 'Private home care').join(', '),
+    effectiveDateText: longDate(r.effectiveDate), reasonLabel: r.reasonLabel, destination: r.destination,
+    summaryText: r.summary && r.summary.text, summaryByName: r.summary && r.summary.byName,
+    summaryByCredential: r.summary && r.summary.byCredential,
+    summaryAtText: r.summary ? longDate(practiceTime.zonedParts(r.summary.at).isoDate) : ''
+  });
+};
+
+app.get('/api/clinical/patients/:clientId/discharge', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const client = (await getUsers()).find(u => u && u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
+    if (!client) return res.status(404).json({ error: 'Client not found' });
+    const r = client.discharge || null;
+    res.json({
+      discharge: r ? { status: r.status, reasonLabel: r.reasonLabel, lines: r.lines, effectiveDate: r.effectiveDate, effectiveDateText: longDate(r.effectiveDate),
+        destination: r.destination, summary: r.summary || null } : null,
+      canWriteSummary: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.CARE_PLAN_SIGN)
+    });
+  } catch (e) { console.error('Clinical discharge read error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+app.get('/api/clinical/patients/:clientId/discharge-summary.pdf', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const client = (await getUsers()).find(u => u && u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
+    if (!client || !client.discharge || !client.discharge.summary) return res.status(404).json({ error: 'No discharge summary written.', code: 'NO_DISCHARGE_SUMMARY' });
+    const buf = await dischargeSummaryPdf(client);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'client_discharge_summary_read', 'clinical', client.id, {});
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', contentDisposition('inline', `Discharge_Summary_${String(client.name || 'patient').replace(/\s+/g, '_')}.pdf`));
+    res.send(buf);
+  } catch (e) { console.error('Discharge summary pdf error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
 
 app.put('/api/gfc/admin/enrollment/:clientId/service-line', authenticateToken, requireEnrollmentManager, async (req, res) => {
   try {
@@ -37401,6 +37788,10 @@ app.listen(PORT, () => {
   // The to-do reminders tick every minute so a to-do with a time of its own is
   // emailed AT that time rather than up to a notification-scan away from it.
   setInterval(sendDueTaskReminders, TASK_SWEEP_INTERVAL_MS).unref?.();
+  // A discharge whose end date has passed completes even if nobody pressed
+  // the button, so caregiver shifts never outlive it.
+  sweepScheduledDischarges();
+  setInterval(sweepScheduledDischarges, 60 * 60 * 1000).unref?.();
   // The Mia Desk digest: 7 AM and 5 PM Eastern, once per slot (miaDesk.js).
   setInterval(() => { miaDeskRouter.sweepDigest(); }, 60 * 1000).unref?.();
   // The Availity mailbox: 999 / 277CA / 835 files pulled into the claim ledger

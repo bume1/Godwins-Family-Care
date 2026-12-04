@@ -3063,7 +3063,77 @@ async function generate1099NecPDF({ year, payer, recipient, boxes, corrected }) 
   });
 }
 
+// ---- Discharge notice letter and discharge summary (owner, 2026-12-04) ------
+// The letter is the written notice the signed agreements promise when GFC ends
+// services, or a confirmation when the client ended them. Its wording follows
+// the agreements (14 days home care, 30 days primary care, records and help
+// finding another provider). The summary is the clinician's discharge note.
+async function generateDischargeLetterPDF(d) {
+  const doc = new PDFDocument({ size: 'LETTER', margin: 50, bufferPages: true });
+  const chunks = [];
+  doc.on('data', c => chunks.push(c));
+  const done = new Promise(resolve => doc.on('end', () => resolve(Buffer.concat(chunks))));
+  const ORG = consentText.ORG;
+  const gfc = d.initiatedBy === 'gfc';
+  let y = faceSheetHeader(doc, gfc ? 'Notice of Discharge from Services' : 'Confirmation of Discharge from Services', d.clientName || '');
+  const para = (t, opts = {}) => {
+    doc.font(opts.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10.5).fillColor(GFC_COLORS.ink).text(t, 50, y, { width: 512, lineGap: 2 });
+    y = doc.y + 10;
+  };
+  const services = (d.lines || []).map(l => l === 'IHPC' ? 'in-home primary care' : 'private home care').join(' and ');
+  para(d.letterDateText || '');
+  para(`Dear ${d.clientName || 'client'},`);
+  if (gfc) {
+    para(`This letter is written notice that Godwins Family Care will end your ${services} services on ${d.effectiveDateText}.`);
+    para(`Reason: ${d.reasonLabel}.`);
+    para((d.lines || []).includes('IHPC')
+      ? 'Until that date your care continues as scheduled, and urgent medical needs are still covered.'
+      : 'Until that date your care continues as scheduled.');
+  } else {
+    para(`This letter confirms that your ${services} services with Godwins Family Care end on ${d.effectiveDateText}.`);
+    if (d.reasonLabel) para(`Reason recorded: ${d.reasonLabel}.`);
+  }
+  if (d.destination) para(`We understand ${d.destination} will be providing your care. With your written authorization we will send them your records.`);
+  para('Your records. You may request a copy of your records at any time. We will also send them to another provider of your choice once you sign a release.');
+  para(`Finding another provider. If you would like help finding another provider, or have any questions about this letter, call us at ${ORG.phone}.`);
+  if ((d.lines || []).includes('IHPC')) para('If you have a medical emergency, call 911.');
+  para('Thank you for allowing us to be part of your care.');
+  para('Sincerely,');
+  para(`${d.signerName || 'The office'}\n${ORG.name}`);
+  faceSheetFooters(doc);
+  doc.end();
+  return done;
+}
+
+async function generateDischargeSummaryPDF(d) {
+  const doc = new PDFDocument({ size: 'LETTER', margin: 50, bufferPages: true });
+  const chunks = [];
+  doc.on('data', c => chunks.push(c));
+  const done = new Promise(resolve => doc.on('end', () => resolve(Buffer.concat(chunks))));
+  let y = faceSheetHeader(doc, 'Discharge Summary', d.clientName || '');
+  const row = (label, value) => {
+    if (!value) return;
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor(GFC_COLORS.ink).text(`${label}: `, 50, y, { continued: true })
+      .font('Helvetica').text(String(value), { width: 512 });
+    y = doc.y + 5;
+  };
+  row('Date of birth', d.dob);
+  row('Services ended', d.services);
+  row('End date', d.effectiveDateText);
+  row('Reason', d.reasonLabel);
+  row('Discharged to', d.destination);
+  y += 6;
+  doc.font('Helvetica-Bold').fontSize(10.5).text('Summary', 50, y); y = doc.y + 4;
+  doc.font('Helvetica').fontSize(10).text(d.summaryText || '', 50, y, { width: 512, lineGap: 2 }); y = doc.y + 14;
+  doc.font('Helvetica-Bold').fontSize(9.5).text(`Written by ${d.summaryByName || ''}${d.summaryByCredential ? `, ${d.summaryByCredential}` : ''} on ${d.summaryAtText || ''}`, 50, y, { width: 512 });
+  faceSheetFooters(doc);
+  doc.end();
+  return done;
+}
+
 module.exports = {
+  generateDischargeLetterPDF,
+  generateDischargeSummaryPDF,
   generatePayStubPDF,
   generateW2EmployeePDF,
   generate1099NecPDF,

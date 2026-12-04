@@ -55,6 +55,7 @@ const DEFAULT_CODES = Object.freeze([
   ['PAY', 'Pay, Payroll and Contractor Payment', 'Pay stubs, running payroll, contractor time and invoices, and sending pay.', 'Chief Executive Officer', 'admin'],
   ['SCH', 'Scheduling and Availability', 'Your schedule and shifts, submitting availability, and the office team calendar.', 'Chief Executive Officer', 'admin'],
   ['INT', 'Client Intake', 'First inquiry, the free assessment, coverage conversations and enrollment handoff.', 'Chief Executive Officer', 'admin'],
+  ['DSC', 'Client Discharge', 'Ending services: reason, notice, the discharge checklist, the discharge summary and readmission.', 'Chief Executive Officer', 'admin'],
   ['REC', 'Recruiting and Hiring', 'Reviewing job applications, screening calls and handoff to onboarding.', 'Founder', 'admin'],
   ['RPT', 'Mandatory Reporting', 'Suspected abuse, neglect or exploitation, and other reports GFC must make outside the organization.', 'Clinical Director, with the Chief Executive Officer', 'shared'],
   ['INC', 'Incidents and Near Misses', 'Recognizing, reporting and reviewing clinical, home care, privacy and staff safety incidents.', 'Clinical Director, with the Chief Executive Officer', 'shared'],
@@ -114,6 +115,8 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-INT-03', 'Coverage and funding conversation')] }),
   doc({ key: 'SOP_INT_04', fileId: '1QCNdL6Kzk-wOdn0gQhzD2IHErOaj3rjqLN6LoctTgoU', title: 'Lead to Enrolled Client and Clinical Handoff', roles: OFFICE, procedures: [
     P('SOP-INT-04', 'From lead to enrolled client and the clinical handoff')] }),
+  doc({ key: 'SOP_DSC_01', fileId: '1AT-zcpOCj945zjjOoIAM4i4tezGorYwL', title: 'Discharging a Client', roles: OFFICE.concat(['provider', 'rn', 'lcsw']), procedures: [
+    P('SOP-DSC-01', 'Discharging and readmitting a client')] }),
   doc({ key: 'SOP_REC_01', fileId: '1xYKIzl-1TsYkT42OEEPg_EKLY6uR6-ql', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
     P('SOP-REC-01', 'Reviewing job applications, screening calls and handoff to onboarding')] }),
   doc({ key: 'SOP_RPT_01', fileId: '1PiL66HNb5D4H_JLfoF6d_qivFs6ITl9S', title: 'Mandatory Reporting', roles: ALL, procedures: [
@@ -135,7 +138,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
   doc({ key: 'SOP_ACC_02', fileId: '1BVuQ3dpyHd6I5kU4pt7i537koIwt4llU', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
-  doc({ key: 'SOP_CPL_01', fileId: '1nyxmZlZKpzdDWQZ2QMLKEr_lo3YR9Skk', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
+  doc({ key: 'SOP_CPL_01', fileId: '1pwsk3gIpbV3h2IEKLCG0sVqVoLABzUIC', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-01', 'Care plan review')] }),
   doc({ key: 'SOP_RCM_01', fileId: '17NqRi7abPjrpba5UmIe5NOapzASQhD5R', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
     P('SOP-RCM-01', 'Claims and revenue cycle')] })
