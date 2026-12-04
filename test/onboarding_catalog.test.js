@@ -204,7 +204,7 @@ test('a module with no confirmed manual references reads PENDING, never cleared 
   }
 });
 
-test('every pending module carries proposed sections: SOP Set 2\'s planned table first, else a draft for the Clinical and Medical Director', () => {
+test('every pending module carries proposed sections: SOP Set 2\'s planned table first, else a draft for the Clinical Director', () => {
   // Role-scoped owner additions (TRN-501–503) teach the home care manual, not
   // the clinical one, so they carry no clinical manual sections.
   for (const m of MODULES.filter(x => !x.manualRefs.length && !x.flagsOnAnyManualChange && !x.audience)) {

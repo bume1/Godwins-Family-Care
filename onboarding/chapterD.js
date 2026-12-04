@@ -31,7 +31,7 @@
 // classifications are copied from C.2 with that citation. Classifications are
 // never assigned here. Chapter D has no classification table of its own.
 //
-// D.3 names the Chief Executive Officer, the Clinical and Medical Director, the delegating
+// D.3 names the Chief Executive Officer, the Clinical Director, the delegating
 // physician and the credentialing owner. Any other actor is INFERRED for the
 // owner to confirm.
 //
@@ -79,7 +79,7 @@ const PHASES = Object.freeze([
 ].map(Object.freeze));
 
 // D.8. HIPAA is not in the list; confidentiality is in the agreement (D.4).
-// The standards acknowledgment is a document the Clinical and Medical Director writes
+// The standards acknowledgment is a document the Clinical Director writes
 // into the agreement; no canonical copy is in Policies / Current, so the
 // office files the one for the engagement, as with a job description.
 const ACKNOWLEDGMENTS = require('./sources').linkAll([

@@ -14,7 +14,7 @@ Owner request: organize the SOPs so the right staff can reach them, grouped by t
 
 - A role sees a group only if the group is open to that role, and a document only if the document is. A caregiver never sees ORD, RX, INT, REC or EXM.
 - The card reports any procedure number used by two documents. The two found on 2026-12-04 were renumbered the same day (owner): Set 10's PINACLE login is SOP-PAY-11 (Set 10 v1.2) and the iPrescribe SOP is SOP-RX-02 (v1.1). Never reuse PAY-09 or RX-01 for anything else.
-- Titles (owner, 2026-12-04): Executive Director is now Chief Executive Officer, and Clinical Director is now Clinical and Medical Director, in the app's labels and SOP owners.
+- Titles (owner, 2026-12-04): Executive Director is now Chief Executive Officer, and Clinical Director is now Clinical Director, in the app's labels and SOP owners.
 
 ## Drive
 

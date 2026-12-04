@@ -20,7 +20,7 @@
 // A module with no confirmed manual references cannot be judged. It reads
 // PENDING (owner, 2026-11-08: "pending" on the staff view), never cleared:
 // silence would read as "nothing changed". Its drafted sections are shown
-// for the Clinical and Medical Director to confirm, and only confirmed sections drive the
+// for the Clinical Director to confirm, and only confirmed sections drive the
 // flag. A module that teaches the whole manual (TRN-006) flags on every
 // reissue, whatever changed (owner, 2026-11-08).
 // ============================================================================
@@ -103,7 +103,7 @@ function changedSectionsBetween(fromVersion, toVersion, changeLog) {
 // ---- one module -------------------------------------------------------------
 // `reviewedAgainst` is the manual version somebody last recorded a review of
 // this module against (from the app's review records), or the baseline.
-// `confirmedManualRefs` is a Clinical and Medical Director's confirmation of a drafted
+// `confirmedManualRefs` is a Clinical Director's confirmation of a drafted
 // reference list, read from the app's records. It is used only for a module
 // the Library gives no references.
 function evaluateModule(module, { currentVersion, reviewedAgainst, changeLog, confirmedManualRefs } = {}) {

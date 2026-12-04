@@ -88,7 +88,7 @@ const OWN = [
     steps: fItem('F.8.01').steps },
   { id: 'G.6.01', phase: 'G.2', title: 'Escalation pathways', ref: P('G.6'),
     elements: ['On-site activity from a booked meeting: Chief Executive Officer',
-      'Clinical question from a family or facility: Clinical and Medical Director (the liaison gives no clinical guidance)',
+      'Clinical question from a family or facility: Clinical Director (the liaison gives no clinical guidance)',
       'Service concern from an existing account: Chief Executive Officer',
       'Suspected privacy or security incident: Chief Executive Officer, immediately'],
     steps: [step(A.NEW_HIRE, X.ACKNOWLEDGE, INFERRED)] },
