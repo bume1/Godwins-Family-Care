@@ -208,6 +208,12 @@ const COLLECTION_REGISTRY = Object.freeze([
   { key: 'caregiver_attestations', phi: false, owner: 'welcome-packet', note: 'caregiver-signed onboarding forms: body version, elections, signature image' },
   // ---- clinical (Session 4.x) ----
   { key: 'encounter_billing', phi: true, owner: '4.4' },
+  // The claim ledger after release (RCM build, 2026-12-04): one row per
+  // released visit, with every payer answer appended as an event.
+  { key: 'rcm_claims', phi: true, owner: 'rcm', note: 'one row per released claim: uploads, 277CA/835 events, denials, staff work notes' },
+  // The 999 / 277CA / 835 files read from Availity, kept whole for audit. An
+  // 835 names patients and what was paid for their care.
+  { key: 'rcm_files', phi: true, owner: 'rcm', note: 'clearinghouse response files as read: raw text, sha256, what matched' },
   { key: 'prescriptions', phi: true, owner: '4.4' },
   { key: 'clinical_orders', phi: true, owner: '4.4' },
   { key: 'encounter_attestations', phi: true, owner: '4.4' },

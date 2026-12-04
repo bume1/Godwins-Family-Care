@@ -879,6 +879,268 @@ const ClaimsView = ({ names, initialClaim, isAdmin }) => {
   );
 };
 
+// ── Payments and A/R: what happened to each claim after release ───────────
+// (RCM build, owner, 2026-12-04.) The rules are the server's (rcmLedger.js);
+// this screen reads the derived status and never decides one. Files come back
+// from Availity; until the Availity mailbox is connected, billing uploads them
+// here by hand.
+const rcmApi = {
+  view: () => call('/api/gfc/admin/rcm'),
+  readFile: (body) => post('/api/gfc/admin/rcm/files', body),
+  markSubmitted: (body) => post('/api/gfc/admin/rcm/submissions', body),
+  work: (id, body) => post(`/api/gfc/admin/rcm/claims/${enc(id)}/work`, body)
+};
+// A plain calendar date (service date, payment date, deadline) is shown as
+// written. Run through Date it would read as midnight UTC and show the day
+// before in Georgia.
+const rcmDay = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ''));
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : fmtDate(v);
+};
+const RCM_TONE = {
+  released: 'bg-stone-100 text-stone-700', submitted: 'bg-sky-50 text-sky-700', accepted: 'bg-sky-50 text-sky-700',
+  rejected: 'bg-red-50 text-red-700', paid: 'bg-emerald-50 text-emerald-700', patient_resp: 'bg-amber-50 text-amber-800',
+  denied: 'bg-red-50 text-red-700', reversed: 'bg-red-50 text-red-700', appealed: 'bg-amber-50 text-amber-800',
+  written_off: 'bg-stone-100 text-stone-600', closed: 'bg-stone-100 text-stone-600'
+};
+const RCM_FILTERS = [['work', 'Needs Work'], ['open', 'Open'], ['paid', 'Paid'], ['closed', 'Closed'], ['all', 'All']];
+const rcmFilter = (f, c) => f === 'all' ? true
+  : f === 'work' ? c.needsWork
+  : f === 'paid' ? ['paid', 'patient_resp'].includes(c.status)
+  : f === 'closed' ? ['written_off', 'closed'].includes(c.status)
+  : c.insuranceOpenCents > 0;
+
+const RcmTile = ({ label, value, note, tone }) => (
+  <div className="card p-4">
+    <div className="lblu">{label}</div>
+    <div className={`text-2xl font-semibold mt-1 ${tone || 'text-primary'}`}>{value}</div>
+    {note && <div className="text-xs text-stone-500 mt-1">{note}</div>}
+  </div>
+);
+
+const RcmFileCard = ({ onRead }) => {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const pickFile = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    setBusy(true); setMsg(null);
+    file.text()
+      .then(text => rcmApi.readFile({ fileName: file.name, text }))
+      .then(r => { setMsg({ ok: true, text: r.message, unmatched: r.unmatched || [] }); onRead(r.view); })
+      .catch(err => setMsg({ ok: false, text: err.message }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="card">
+      <div className="card-h"><h2>Read a File from Availity</h2></div>
+      <div className="p-4 text-sm grid gap-2">
+        <p className="text-stone-600">Download the 999, 277CA or 835 (ERA) from Availity's Receive Files, then choose it here. Each claim is matched to its visit. The same file read twice changes nothing.</p>
+        <label className={`btn ghost w-fit ${busy ? 'opacity-50 pointer-events-none' : ''}`}>
+          <i className="ti ti-file-upload" />{busy ? 'Reading…' : 'Choose File'}
+          <input type="file" className="hidden" accept=".835,.999,.277,.txt,.edi,.x12,.dat" onChange={pickFile} disabled={busy} />
+        </label>
+        {msg && <div className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</div>}
+        {msg && msg.unmatched && msg.unmatched.length > 0 && (
+          <div className="text-xs text-amber-800 bg-amber-50 rounded-lg p-2">
+            Not matched to a visit here: {msg.unmatched.map(u => u.controlNumber || 'no control number').join(', ')}. These may be claims billed outside the app. Check them in OpenEMR.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const RcmSubmitCard = ({ claims, onDone }) => {
+  const released = claims.filter(c => c.status === 'released');
+  const [picked, setPicked] = useState([]);
+  const [batch, setBatch] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  if (!released.length) return null;
+  const toggle = (id) => setPicked(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const save = () => {
+    setBusy(true); setMsg(null);
+    rcmApi.markSubmitted({ claimIds: picked, batchLabel: batch })
+      .then(r => { setMsg({ ok: true, text: r.message }); setPicked([]); setBatch(''); onDone(r.view); })
+      .catch(e => setMsg({ ok: false, text: e.message }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="card">
+      <div className="card-h"><h2>Released, Not Uploaded</h2><span className="chip bg-stone-100 text-stone-700">{released.length}</span></div>
+      <div className="p-4 text-sm grid gap-2">
+        <p className="text-stone-600">After you generate the 837 in OpenEMR's Billing Manager and upload it to Availity, tick the claims that were in it.</p>
+        <div className="grid gap-1 max-h-56 overflow-auto">
+          {released.map(c => (
+            <label key={c.id} className="flex items-center gap-2">
+              <input type="checkbox" checked={picked.includes(c.id)} onChange={() => toggle(c.id)} />
+              <span>{rcmDay(c.serviceDate)} · {c.patientName || 'Patient'} · {c.codes.join(', ')} · {usd(c.chargeCents)}</span>
+            </label>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2 items-end">
+          <Field label="File name or batch (optional)" className="flex-1 min-w-[180px]"><input className="inp" value={batch} onChange={e => setBatch(e.target.value)} maxLength={120} /></Field>
+          <button className="btn" disabled={busy || !picked.length} onClick={save}>Mark Uploaded</button>
+        </div>
+        {msg && <div className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-red-600'}`}>{msg.text}</div>}
+      </div>
+    </div>
+  );
+};
+
+const RcmClaimDetail = ({ c, actions, onDone }) => {
+  const [action, setAction] = useState('note');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const save = () => {
+    setBusy(true); setMsg(null);
+    rcmApi.work(c.id, { action, note })
+      .then(r => { setNote(''); onDone(r.view); })
+      .catch(e => setMsg(e.message))
+      .finally(() => setBusy(false));
+  };
+  const timeline = [
+    ...(c.submissions || []).map(s => ({ at: s.at, text: `Uploaded to Availity${s.batch ? ` (${s.batch})` : ''}`, who: s.by && s.by.name })),
+    ...(c.events || []).map(e => ({ at: e.at, text: e.source === '835'
+      ? `ERA: ${e.statusLabel}, paid ${usd(e.paidCents)}, patient share ${usd(e.patientRespCents)}${e.paymentDate ? `, payment dated ${rcmDay(e.paymentDate)}` : ''}`
+      : `277CA: ${e.rejected ? 'rejected' : e.accepted ? 'accepted' : 'received'}${(e.statuses || []).length ? ` (${e.statuses.map(s => [s.category, s.status].filter(Boolean).join(':')).join(', ')})` : ''}` })),
+    ...(c.work || []).map(w => ({ at: w.at, text: `${w.label}${w.note ? `: ${w.note}` : ''}`, who: w.by && w.by.name }))
+  ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  return (
+    <div className="p-4 bg-stone-50 border-t border-stone-200 grid gap-3 text-sm">
+      <div className="grid sm:grid-cols-4 gap-2">
+        <div><div className="lblu">Charge</div>{usd(c.chargeCents)}</div>
+        <div><div className="lblu">Paid</div>{usd(c.paidCents)}</div>
+        <div><div className="lblu">Patient Share</div>{c.patientRespCents == null ? 'No ERA yet' : usd(c.patientRespCents)}</div>
+        <div><div className="lblu">Payer Claim No.</div>{c.payerClaimNumber || '—'}</div>
+      </div>
+      {c.filingDeadline
+        ? <div className={c.filingRisk ? 'text-red-700 font-semibold' : 'text-stone-600'}>Filing deadline {rcmDay(c.filingDeadline)}{c.filingRisk === 'missed' ? ' (passed)' : c.filingRisk === 'due_soon' ? ` (${c.daysToDeadline} days left)` : ''}</div>
+        : <div className="text-stone-500">No filing limit on file for this payer. Check the payer's contract.</div>}
+      {c.rejection && (
+        <div className="bg-red-50 text-red-800 rounded-lg p-2">Rejected by the payer: {c.rejection.map(s => [s.category, s.status].filter(Boolean).join(':') + (s.message ? ` ${s.message}` : '')).join('; ')}. Correct the claim in OpenEMR and resend it.</div>
+      )}
+      {c.denials.length > 0 && (
+        <div className="grid gap-1">
+          <div className="lblu">Denied or Reduced</div>
+          {c.denials.map((d, i) => (
+            <div key={i} className="bg-white border border-stone-200 rounded-lg p-2">
+              <span className="font-mono text-xs mr-2">{d.key}</span>{d.text}{d.code ? ` (${d.code})` : ''} · <strong>{usd(d.amountCents)}</strong>
+              <div className="text-xs text-stone-500">{d.workLabel}</div>
+            </div>
+          ))}
+          {c.remarks.length > 0 && <div className="text-xs text-stone-600">Remark codes: {c.remarks.join(', ')}</div>}
+        </div>
+      )}
+      <div>
+        <div className="lblu mb-1">History</div>
+        <ul className="grid gap-1">
+          <li className="text-stone-600">{fmtDate(c.releasedAt)} · Released{c.releasedBy && c.releasedBy.name ? ` by ${c.releasedBy.name}` : ''}</li>
+          {timeline.map((t, i) => <li key={i} className="text-stone-600">{fmtDate(t.at)} · {t.text}{t.who ? ` (${t.who})` : ''}</li>)}
+        </ul>
+      </div>
+      <div className="flex flex-wrap gap-2 items-end">
+        <Field label="What was done" className="w-56">
+          <select className="inp" value={action} onChange={e => setAction(e.target.value)}>
+            {Object.entries(actions).map(([k, a]) => <option key={k} value={k}>{a.label}</option>)}
+          </select>
+        </Field>
+        <Field label="Note" className="flex-1 min-w-[200px]"><input className="inp" value={note} maxLength={1000} onChange={e => setNote(e.target.value)} /></Field>
+        <button className="btn" disabled={busy} onClick={save}>Save</button>
+      </div>
+      {msg && <div className="text-red-600">{msg}</div>}
+    </div>
+  );
+};
+
+const RcmView = () => {
+  const [v, setV] = useState(null);
+  const [err, setErr] = useState('');
+  const [filter, setFilter] = useState('work');
+  const [open, setOpen] = useState(null);
+  const load = useCallback(() => { rcmApi.view().then(setV).catch(e => setErr(e.message)); }, []);
+  useEffect(() => { load(); }, [load]);
+  if (err) return <div className="card p-4 text-sm text-red-600">{err}</div>;
+  if (!v) return <div className="card p-4 text-sm text-stone-500">Loading claims…</div>;
+  const s = v.summary;
+  const rows = v.claims.filter(c => rcmFilter(filter, c));
+  return (
+    <div className="grid gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <RcmTile label="Owed by Insurance" value={usd(s.insuranceOpenCents)} note="Released claims not yet paid, plus denials being worked" />
+        <RcmTile label="Patient Share" value={usd(s.patientRespCents)} note="From payer ERAs only" />
+        <RcmTile label="Collected" value={usd(s.paidCents)} note="Paid by payers" tone="text-emerald-700" />
+        <RcmTile label="Needs Work" value={s.needsWork} note="Rejected, denied, late to upload" tone={s.needsWork ? 'text-red-700' : 'text-primary'} />
+        <RcmTile label="Filing Deadlines" value={s.filingAtRisk} note="Due within 30 days or passed" tone={s.filingAtRisk ? 'text-red-700' : 'text-primary'} />
+      </div>
+      <div className="card">
+        <div className="card-h"><h2>Insurance A/R by Age</h2><span className="text-xs text-stone-500">Days since the visit</span></div>
+        <div className="grid grid-cols-2 sm:grid-cols-5 text-sm">
+          {s.aging.map(b => (
+            <div key={b.key} className="p-3 border-r border-b sm:border-b-0 last:border-r-0 border-stone-200">
+              <div className="lblu">{b.label}</div>
+              <div className="font-semibold text-primary">{usd(b.cents)}</div>
+              <div className="text-xs text-stone-500">{b.count} claim{b.count === 1 ? '' : 's'}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="grid lg:grid-cols-2 gap-4">
+        <RcmFileCard onRead={setV} />
+        <RcmSubmitCard claims={v.claims} onDone={setV} />
+      </div>
+      <div className="card">
+        <div className="card-h flex-wrap"><h2>Claims</h2>
+          <div className="flex flex-wrap gap-1">
+            {RCM_FILTERS.map(([k, l]) => <button key={k} className={`tabbtn !py-1 !px-3 !text-xs ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{l}</button>)}
+          </div>
+        </div>
+        {!rows.length && <div className="p-6 text-sm text-stone-500 text-center">{v.claims.length ? 'Nothing in this view.' : 'No claims released yet. A claim appears here once billing releases it.'}</div>}
+        {rows.map(c => (
+          <div key={c.id} className="border-b border-stone-200 last:border-b-0">
+            <button className={`cw-row w-full text-left p-3 grid grid-cols-2 md:grid-cols-[100px_minmax(0,1fr)_190px_90px_90px_190px] gap-2 items-center text-sm ${open === c.id ? 'on' : ''}`} onClick={() => setOpen(open === c.id ? null : c.id)}>
+              <span>{rcmDay(c.serviceDate)}</span>
+              <span className="truncate"><strong>{c.patientName || 'Patient'}</strong> <span className="text-stone-500">· {c.codes.join(', ')}</span></span>
+              <span className="text-stone-600 truncate">{c.payerName || 'Payer not set'}</span>
+              <span>{usd(c.chargeCents)}</span>
+              <span className="text-emerald-700">{c.paidCents ? usd(c.paidCents) : '—'}</span>
+              <span className="flex gap-1 flex-wrap">
+                <span className={`chip ${RCM_TONE[c.status] || ''}`}>{c.statusLabel}</span>
+                {c.lineDenials && <span className="chip bg-red-50 text-red-700">Line denied</span>}
+                {c.filingRisk && <span className="chip bg-red-50 text-red-700">{c.filingRisk === 'missed' ? 'Deadline passed' : 'Deadline soon'}</span>}
+              </span>
+            </button>
+            {open === c.id && <RcmClaimDetail c={c} actions={v.workActions} onDone={setV} />}
+          </div>
+        ))}
+      </div>
+      {v.files.length > 0 && (
+        <div className="card">
+          <div className="card-h"><h2>Files Read</h2></div>
+          <div className="text-sm">
+            {v.files.slice(0, 20).map(f => (
+              <div key={f.id} className="p-3 border-b last:border-b-0 border-stone-200 flex flex-wrap gap-2 items-center">
+                <span className="chip bg-stone-100 text-stone-700">{f.type}</span>
+                <span>{fmtDate(f.at)}</span>
+                <span className="text-stone-600">{f.fileName || 'unnamed file'}</span>
+                <span className="text-stone-500">
+                  {f.type === '999' ? (f.summary.rejected ? 'File rejected' : 'File accepted')
+                    : f.type === '835' ? `${f.summary.payerName || 'Payer'} · ${usd(f.summary.paymentCents)} · ${f.matched} matched`
+                    : `${f.summary.accepted} accepted, ${f.summary.rejected} rejected · ${f.matched} matched`}
+                  {f.unmatched.length ? ` · ${f.unmatched.length} not matched` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // ── Settings: the billing provider and the practice's service favorites ──
 // Moved here from the clinical workspace's Coding queue (owner, 2026-11-04).
 const BillingSettings = () => {
@@ -1580,7 +1842,7 @@ const ImeBilling = () => {
   );
 };
 
-const TABS = [['claims', 'Claims'], ['statements', 'Statements'], ['new', 'Home Care Invoices'], ['ime', 'IME Exams'], ['settings', 'Settings']];
+const TABS = [['claims', 'Claims'], ['ar', 'Payments and A/R'], ['statements', 'Statements'], ['new', 'Home Care Invoices'], ['ime', 'IME Exams'], ['settings', 'Settings']];
 
 const App = () => {
   const [tab, setTab] = useState(() => (TABS.some(([k]) => k === String(window.location.hash).slice(1)) ? String(window.location.hash).slice(1) : 'claims'));
@@ -1633,6 +1895,7 @@ const App = () => {
         {err && <div className="rounded-lg border border-red-200 bg-red-50 text-red-800 text-[13px] p-3 mb-4">{err}</div>}
         {!data && !err && <p className="text-sm text-stone-500 py-8 text-center">Loading…</p>}
         {data && tab === 'claims' && <ClaimsView names={names} initialClaim={initialClaim} isAdmin={isAdmin} />}
+        {data && tab === 'ar' && <RcmView />}
         {data && tab === 'statements' && <Statements data={data} reload={load} />}
         {data && tab === 'new' && <div className="grid gap-4"><InvoiceRuns data={data} reload={load} />{isAdmin && <HoursExport />}<ClientBilling data={data} reload={load} /></div>}
         {data && tab === 'ime' && <ImeBilling />}

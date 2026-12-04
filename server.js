@@ -81,6 +81,8 @@ const patientPublish = require('./patientPublish');   // Portal P1: the publishe
 // caregiver vocabulary lives in caregiverRepository.js.
 const clinicalRoles = require('./clinicalRoles');
 const codeCatalog = require('./codeCatalog');
+const rcmLedger = require('./rcmLedger');       // the claim ledger after release: status, ERAs, denials, A/R (RCM build, 2026-12-04)
+const x12Responses = require('./x12Responses'); // reads 999 / 277CA / 835 files from Availity
 const claimScrub = require('./claimScrub');       // the claim scrub + documentation gate (AI coding pipeline, Phase 1, 2026-11-04)
 const billingConnection = require('./billingConnection'); // is billing connected to OpenEMR, link by link (2026-11-04)
 const emLevels = require('./emLevels');           // THE E/M level table, verified 2026-11-04
@@ -19373,6 +19375,124 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/claim-release', aut
     console.error('Claim release error:', error);
     res.status(502).json({ error: `The release could not complete: ${error.message}` });
   }
+});
+
+// ── Claims after release: status, remittances, denials and A/R ─────────────
+// (RCM build, owner, 2026-12-04.) The rules are rcmLedger.js and
+// x12Responses.js; these routes load, save and audit. Billing only.
+const RCM_CLAIMS = 'rcm_claims';
+const RCM_FILES = 'rcm_files';
+const RCM_FILE_MAX = 5 * 1024 * 1024; // an 835 for a small practice is kilobytes
+
+// Every released visit has a ledger row. Rows are created here, on read, so a
+// visit released before the ledger existed is covered the same way as one
+// released today, and nothing in the release route had to change.
+const syncRcmClaims = async () => {
+  const [records, claims] = await Promise.all([loadRows('encounter_billing'), loadRows(RCM_CLAIMS)]);
+  const have = new Set(claims.map(c => c.encounterUuid));
+  const missing = records.filter(r => r && r.claimRelease && r.claimRelease.at && !have.has(r.encounterUuid));
+  if (!missing.length) return claims;
+  const users = await getUsers();
+  for (const r of missing) {
+    const client = users.find(u => u && u.id === r.clientId) || null;
+    let payer = null;
+    try { payer = client ? insurance.normalizePayers(client).primary : null; } catch (e) { payer = null; }
+    claims.push(rcmLedger.buildClaimRow({ id: uuidv4(), record: r, client, payer, at: r.claimRelease.at, by: r.claimRelease.by || null }));
+  }
+  await db.set(RCM_CLAIMS, claims);
+  return claims;
+};
+
+const rcmView = async () => {
+  const claims = await syncRcmClaims();
+  const today = practiceToday();
+  const users = await getUsers();
+  const nameOf = new Map(users.map(u => [u.id, u.name]));
+  const derived = claims.map(c => ({ ...rcmLedger.deriveClaim(c, today), patientName: nameOf.get(c.clientId) || '' }))
+    .sort((a, b) => String(b.serviceDate || '').localeCompare(String(a.serviceDate || '')));
+  const files = (await loadRows(RCM_FILES)).map(f => ({
+    id: f.id, type: f.type, fileName: f.fileName, at: f.at, by: f.by, summary: f.summary,
+    matched: (f.matched || []).length, unmatched: f.unmatched || []
+  })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { summary: rcmLedger.summarize(derived), claims: derived, files, statusLabels: rcmLedger.STATUS_LABELS, workActions: rcmLedger.WORK_ACTIONS };
+};
+
+app.get('/api/gfc/admin/rcm', authenticateToken, requireBilling, async (req, res) => {
+  try { res.json(await rcmView()); }
+  catch (e) { console.error('RCM read error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// A 999, 277CA or 835 downloaded from Availity. Reading the same file twice
+// changes nothing: it is recognised by its contents, not its name.
+app.post('/api/gfc/admin/rcm/files', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const text = typeof b.text === 'string' ? b.text : '';
+    if (!text.trim()) return res.status(400).json({ error: 'Choose the file Availity sent back.', code: 'RCM_FILE_REQUIRED' });
+    if (text.length > RCM_FILE_MAX) return res.status(400).json({ error: 'That file is larger than any response file this practice should receive. Check it is the right file.', code: 'RCM_FILE_TOO_LARGE' });
+    const sha256 = require('crypto').createHash('sha256').update(text).digest('hex');
+    const files = await loadRows(RCM_FILES);
+    const dupe = files.find(f => f.sha256 === sha256);
+    if (dupe) return res.status(409).json({ error: `This file was already read on ${String(dupe.at).slice(0, 10)}${dupe.fileName ? ` (${dupe.fileName})` : ''}. Nothing changed.`, code: 'RCM_FILE_ALREADY_READ' });
+    const parsed = x12Responses.parseResponseFile(text);
+    if (parsed.error) return res.status(400).json(parsed);
+    const at = new Date().toISOString();
+    const fileId = uuidv4();
+    const claims = await syncRcmClaims();
+    let applied = { claims, matched: [], unmatched: [] };
+    let summary;
+    if (parsed.type === '999') {
+      summary = { rejected: parsed.rejected, sets: parsed.sets.length, accepted: parsed.sets.filter(s => s.accepted).length, status: parsed.summary ? parsed.summary.status : null };
+    } else {
+      applied = rcmLedger.applyResponse(claims, parsed, { fileId, at });
+      summary = parsed.type === '835'
+        ? { payerName: parsed.payerName, paymentCents: parsed.paymentCents, paymentMethod: parsed.paymentMethod, paymentDate: parsed.paymentDate, traceNumber: parsed.traceNumber, claims: parsed.claims.length, providerAdjustments: parsed.providerAdjustments }
+        : { payerName: parsed.payerName, claims: parsed.claims.length, rejected: parsed.claims.filter(c => c.rejected).length, accepted: parsed.claims.filter(c => c.accepted).length };
+    }
+    const by = { id: req.user.id, name: req.user.name || req.user.email };
+    files.push({ id: fileId, sha256, type: parsed.type, fileName: String(b.fileName || '').slice(0, 200), at, by, summary, matched: applied.matched, unmatched: applied.unmatched, text });
+    await db.set(RCM_CLAIMS, applied.claims);
+    await db.set(RCM_FILES, files);
+    // Counts only: the audit row is not a second copy of the remittance.
+    await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_file_read', 'rcm_file', fileId, { type: parsed.type, matched: applied.matched.length, unmatched: applied.unmatched.length });
+    const label = parsed.type === '999' ? (summary.rejected ? 'The file was REJECTED. No claim in it reached a payer: fix the file in OpenEMR and upload it again.' : 'The file was accepted.')
+      : `${applied.matched.length} claim${applied.matched.length === 1 ? '' : 's'} updated${applied.unmatched.length ? `, ${applied.unmatched.length} not matched to a visit here` : ''}.`;
+    res.json({ message: `Read a ${parsed.type}. ${label}`, type: parsed.type, summary, matched: applied.matched.length, unmatched: applied.unmatched, view: await rcmView() });
+  } catch (e) { console.error('RCM file error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// A person uploaded an 837 from OpenEMR to Availity. These are the claims in it.
+app.post('/api/gfc/admin/rcm/submissions', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const claims = await syncRcmClaims();
+    const chk = rcmLedger.checkSubmission(claims, b.claimIds);
+    if (chk.error) return res.status(400).json(chk);
+    const at = new Date().toISOString();
+    const by = { id: req.user.id, name: req.user.name || req.user.email };
+    const batch = String(b.batchLabel || '').trim().slice(0, 120) || null;
+    for (const r of chk.rows) r.submissions = [...(r.submissions || []), { at, by, batch, channel: 'availity' }];
+    await db.set(RCM_CLAIMS, claims);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_claims_submitted', 'rcm_claim', null, { count: chk.rows.length });
+    res.json({ message: `${chk.rows.length} claim${chk.rows.length === 1 ? '' : 's'} marked uploaded to Availity.`, view: await rcmView() });
+  } catch (e) { console.error('RCM submission error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+
+// Working a claim: resent, appealed, written off, closed, reopened, or a note.
+app.post('/api/gfc/admin/rcm/claims/:id/work', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const claims = await syncRcmClaims();
+    const row = claims.find(c => c.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Claim not found.', code: 'RCM_CLAIM_NOT_FOUND' });
+    const chk = rcmLedger.checkWork(row, req.body || {});
+    if (chk.error) return res.status(400).json(chk);
+    const at = new Date().toISOString();
+    row.work = [...(row.work || []), { at, by: { id: req.user.id, name: req.user.name || req.user.email }, action: chk.action, label: chk.label, note: chk.note }];
+    await db.set(RCM_CLAIMS, claims);
+    // The action, never the note text.
+    await logActivity(req.user.id, req.user.name || req.user.email, 'rcm_claim_worked', 'rcm_claim', row.id, { action: chk.action });
+    res.json({ message: `${chk.label}.`, view: await rcmView() });
+  } catch (e) { console.error('RCM work error:', e); res.status(500).json({ error: 'Server error' }); }
 });
 
 // ── AI coding pipeline, Phase 3: level derivation from confirmed facts ─────
