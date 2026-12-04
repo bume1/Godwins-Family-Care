@@ -15,18 +15,42 @@ const good = () => ({
   crimeViolence: 'No', crimeDishonesty: 'No', crimeSexual: 'No', crimeSubstances: 'No', bgConsent: 'true', certAck: 'true', sigName: 'Jordan Ellis',
   positions: 'Certified Nursing Assistant (CNA),Not a real position', daysAvailable: ['Monday', 'Funday'],
   workHistory: JSON.stringify([{ title: 'CNA', employer: 'Sample Co' }, { title: '', employer: '' }]),
-  ssn: '1234', dob: '1990-01-01', citizen: 'Yes', dlNumber: 'X1'
+  dob: '1990-01-01', ssnLast4: '12-34', citizenship: 'Lawful permanent resident', hasDriversLicense: 'Yes', dlNumber: 'ga123', dlState: 'g.a', dlExpiration: '2029-05-01',
+  ssn: '123-45-6789', citizen: 'Yes'
 });
 
-test('a complete application normalises, and the fields GFC no longer asks for are never kept', () => {
+test('a complete application normalises; caregiver onboarding details live only in identity', () => {
   const n = rec.normalizeApplication(good(), { today: '2026-12-03' });
   assert.ok(n.value, JSON.stringify(n));
   assert.equal(n.value.applicant.email, 'jordan.ellis@example.com');
   assert.deepEqual(n.value.answers.positions, ['Certified Nursing Assistant (CNA)'], 'only offered positions are kept');
   assert.deepEqual(n.value.answers.daysAvailable, ['Monday']);
   assert.equal(n.value.answers.workHistory.length, 1, 'an empty job block is dropped');
-  const all = JSON.stringify(n.value);
-  for (const k of ['ssn', 'dob', 'citizen', 'dlNumber', '1990-01-01']) assert.ok(!all.includes(k), `${k} must not be stored`);
+  assert.deepEqual(n.value.identity, { dob: '1990-01-01', ssnLast4: '1234', citizenship: 'Lawful permanent resident', hasDriversLicense: 'Yes', dlNumber: 'GA123', dlState: 'GA', dlExpiration: '2029-05-01' });
+  const rest = JSON.stringify({ applicant: n.value.applicant, answers: n.value.answers });
+  for (const k of ['1990-01-01', '1234', 'GA123', 'Lawful permanent', '6789']) assert.ok(!rest.includes(k), `${k} must not leave identity`);
+  assert.ok(!JSON.stringify(n.value).includes('6789'), 'a full SSN is never kept');
+  const row = rec.buildRow({ id: 'a1', ref: 'R1', value: n.value, at: '2026-12-03T12:00:00Z' });
+  const out = JSON.stringify([rec.summary(row), rec.sheetRow(row, 'https://x'), rec.reviewFlags(row)]);
+  for (const k of ['1990-01-01', '1234', 'GA123', 'Lawful permanent']) assert.ok(!out.includes(k), `${k} must not reach the list, sheet or flags`);
+  assert.equal(rec.detail(row).identity.ssnLast4, '1234', 'the application detail carries it for the hiring team');
+});
+
+test('caregiver onboarding details are required, checked, and never asked of clinicians', () => {
+  const miss = rec.normalizeApplication({ ...good(), dob: '', ssnLast4: '', citizenship: '', hasDriversLicense: '' }, { today: '2026-12-03' });
+  assert.equal(miss.code, 'APPLY_INCOMPLETE');
+  for (const m of ['your date of birth', 'the last 4 of your SSN', 'your citizenship or work status', "whether you have a driver's license"]) assert.ok(miss.missingFields.includes(m), m);
+  const dl = rec.normalizeApplication({ ...good(), dlNumber: '', dlState: '' }, { today: '2026-12-03' });
+  assert.ok(dl.missingFields.includes("your driver's license number"));
+  const noDl = rec.normalizeApplication({ ...good(), hasDriversLicense: 'No' }, { today: '2026-12-03' });
+  assert.equal(noDl.value.identity.dlNumber, '', 'a licence number is not kept when they said they have none');
+  assert.equal(rec.normalizeApplication({ ...good(), ssnLast4: '12' }, { today: '2026-12-03' }).code, 'APPLY_BAD_SSN4');
+  assert.equal(rec.normalizeApplication({ ...good(), dob: '2010-01-01' }, { today: '2026-12-03' }).code, 'APPLY_UNDER_18');
+  assert.equal(rec.normalizeApplication({ ...good(), citizenship: 'Martian' }, { today: '2026-12-03' }).code, 'APPLY_INCOMPLETE', 'an option we never offered is not an answer');
+  const clin = rec.normalizeApplication({ ...np(), dob: '1980-01-01', ssnLast4: '9999' }, { today: '2026-12-04' });
+  assert.ok(clin.value && clin.value.identity === null, 'a clinician is not asked and nothing is kept');
+  assert.ok(!JSON.stringify(clin.value).includes('9999'));
+  assert.equal(rec.ageOn('2008-12-04', '2026-12-03'), 17); assert.equal(rec.ageOn('2008-12-03', '2026-12-03'), 18);
 });
 
 test('missing answers are named; a closed role, a bad email, a short phone and a stranger\'s signature are refused', () => {
@@ -100,8 +124,15 @@ test('the website adds an Apply button to every page but the application itself'
   assert.match(website.withApplyButton(html, '/'), /id="gfc-apply-fab" href="\/careers\/apply"/);
   assert.match(website.withApplyButton(html, '/careers/pca-student'), /href="\/careers\/apply\?role=caregiver_student"/);
   assert.equal(website.withApplyButton(html, '/careers/apply'), html);
-  const lpn = '<a href="mailto:info@x.com?subject=Application%20LPN">Apply</a></body>';
-  assert.match(website.withApplyButton(lpn, '/careers/lpn'), /href="mailto:info@x.com\?subject=Application%20LPN"/, 'a role not in the app yet keeps its own email link');
+  // Every open role applies through the app now (phase two): no button sends anyone to email.
+  const pages = { '/careers/lpn': 'lpn', '/careers/nurse-practitioner': 'np_primary', '/careers/nurse-practitioner-behavioral': 'pmhnp',
+    '/careers/collaborating-physician': 'collaborating_physician', '/careers/community-care-liaison': 'liaison' };
+  for (const [p, role] of Object.entries(pages)) {
+    const out = website.withApplyButton('<a href="mailto:info@x.com?subject=Apply">Apply</a></body>', p);
+    assert.match(out, new RegExp(`id="gfc-apply-fab" href="/careers/apply\\?role=${role}"`), p);
+    assert.ok(rec.roleOf(role) && rec.roleOf(role).open, `${role} is a role the form takes`);
+    assert.equal(rec.roleOf(role).page, p, `${role} points back at its own careers page`);
+  }
   // Every page in the tree gets exactly one, served or previewed.
   for (const [p, file] of Object.entries(website.PAGES)) {
     const out = website.withApplyButton(fs.readFileSync(path.join(__dirname, '..', 'website', 'pages', file), 'utf8'), p);
@@ -109,17 +140,27 @@ test('the website adds an Apply button to every page but the application itself'
   }
 });
 
-test('the application page posts to the app and asks for none of the dropped fields', () => {
+test('the application page posts to the app; only caregivers are asked onboarding details, never a full SSN', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'website', 'pages', 'careers__apply.html'), 'utf8');
   const main = src.slice(src.indexOf('<main'), src.indexOf('</main>'));
   assert.ok(main.includes("var ENDPOINT = '/api/website/apply'"));
   assert.ok(!/script\.google\.com/.test(main), 'no Apps Script');
   assert.ok(!/no-cors/.test(main), 'a failed send must be visible to the applicant');
-  for (const id of ['id="ssn"', 'id="dob"', 'id="dlNumber"', 'id="citizen"']) assert.ok(!main.includes(id), id);
+  for (const id of ['id="ssn"', 'id="citizen"']) assert.ok(!main.includes(id), id);
+  const onb = main.slice(main.indexOf('For Onboarding') - 200, main.indexOf('Eligibility</h2>'));
+  assert.ok(/data-roles="caregiver caregiver_student"/.test(onb), 'the onboarding section is for caregivers only');
+  for (const id of ['id="dob"', 'id="ssnLast4"', 'id="citizenship"', 'id="hasDriversLicense"', 'id="dlNumber"', 'id="dlState"']) assert.ok(onb.includes(id), id);
+  assert.ok(/id="ssnLast4"[^>]*maxlength="4"/.test(onb), 'four digits only');
   assert.ok(main.includes('with or without reasonable accommodation'), 'the ADA wording');
+  for (const r of rec.ROLES.filter(x => x.open)) {
+    assert.ok(main.includes(`name="role" value="${r.id}"`), `the form offers ${r.id}`);
+    const f = 'careers__' + r.page.replace('/careers/', '') + '.html';
+    const p = fs.readFileSync(path.join(__dirname, '..', 'website', 'pages', f), 'utf8');
+    assert.ok(p.includes(`href="/careers/apply?role=${r.id}"`), `${f} has its own Apply link`);
+    assert.ok(!/mailto:[^"]*subject=Application/i.test(p), `${f} no longer asks for an emailed application`);
+  }
   for (const f of ['careers__pca-student.html', 'careers__pca-experienced.html']) {
     const p = fs.readFileSync(path.join(__dirname, '..', 'website', 'pages', f), 'utf8');
-    assert.ok(/href="\/careers\/apply\?role=caregiver(_student)?"/.test(p), `${f} has its Apply for this role link`);
     assert.ok(!/godwinsfamilycarellc\.com\/wp-content/.test(p), `${f} loads no images from the old WordPress host`);
   }
 });
@@ -133,4 +174,73 @@ test('the Recruiting module: the office by default, grantable to anyone on the t
   assert.ok(!at.hasModule(u('provider'), 'recruiting'));
   assert.ok(at.hasModule(u('provider', { moduleAccess: { granted: ['recruiting'] } }), 'recruiting'), 'a clinician who screens nurse candidates can be granted it');
   assert.ok(!at.hasModule(u('client'), 'recruiting'));
+});
+
+// ---- Phase two (owner, 2026-12-04): clinical and liaison roles ------------
+const base = () => ({
+  firstName: 'Riley', lastName: 'Morgan', email: 'riley@example.com', cell: '(678) 555-0142', streetAddress: '9 Sample Road', city: 'Marietta', zip: '30060',
+  adult: 'Yes', workEligible: 'Yes', essentialFunctions: 'Yes', crimeViolence: 'No', crimeDishonesty: 'No', crimeSexual: 'No', crimeSubstances: 'No',
+  bgConsent: 'true', certAck: 'true', sigName: 'Riley Morgan'
+});
+const np = () => ({ ...base(), role: 'np_primary', reliableTransport: 'Yes', licenseType: 'FNP', licenseState: 'ga', licenseNumber: 'RN-TEST-1',
+  yearsExperience: '3 to 5 years', licenseAction: 'No', npi: '1234567893', dea: 'Yes, active', cpExams: 'Yes', bls: 'Yes', homeVisits: 'Yes',
+  employmentTypes: 'Part-time,Made up', payPreference: 'Either', positions: 'Certified Nursing Assistant (CNA)', certType: 'CNA', studentSchool: 'X' });
+
+test('a nurse practitioner application keeps its licence answers and none of the caregiver ones', () => {
+  const n = rec.normalizeApplication(np(), { today: '2026-12-04' });
+  assert.ok(n.value, JSON.stringify(n));
+  const q = n.value.answers;
+  assert.equal(q.licenseState, 'GA'); assert.equal(q.npi, '1234567893'); assert.equal(q.dea, 'Yes, active');
+  assert.deepEqual(q.employmentTypes, ['Part-time'], 'only offered schedule types are kept');
+  assert.deepEqual(q.positions, [], 'caregiver positions are not stored against a clinical role');
+  assert.equal(q.certType, ''); assert.equal(q.school, '');
+  const miss = rec.normalizeApplication({ ...np(), licenseType: '', licenseNumber: '', yearsExperience: '', licenseAction: '' });
+  assert.equal(miss.code, 'APPLY_INCOMPLETE');
+  for (const m of ['your license type', 'your license number', 'your years of experience', 'the license history question']) assert.ok(miss.missingFields.includes(m), m);
+  assert.equal(rec.normalizeApplication({ ...np(), licenseType: 'PMHNP' }).code, 'APPLY_INCOMPLETE', 'a PMHNP licence is not offered on the primary care form');
+  assert.equal(rec.normalizeApplication({ ...np(), npi: '1234567890' }).code, 'APPLY_BAD_NPI');
+  assert.ok(rec.normalizeApplication({ ...np(), npi: '' }).value, 'an NPI is optional');
+  assert.ok(!rec.npiValid('123456789'));
+});
+
+test('the physician and the liaison are not asked about transport; the physician names a specialty', () => {
+  const md = { ...base(), role: 'collaborating_physician', licenseType: 'MD', licenseNumber: 'MD-TEST', yearsExperience: 'More than 10 years', licenseAction: 'No' };
+  assert.ok(rec.normalizeApplication(md).code === 'APPLY_INCOMPLETE' && rec.normalizeApplication(md).missingFields.includes('your specialty'));
+  const ok = rec.normalizeApplication({ ...md, specialty: 'Internal medicine', reliableTransport: 'No' });
+  assert.ok(ok.value); assert.equal(ok.value.answers.reliableTransport, '', 'not asked, not stored');
+  const li = rec.normalizeApplication({ ...base(), role: 'liaison', referralExperience: 'No', partnerTypes: ['Skilled nursing', 'Nope'], licenseNumber: 'X' });
+  assert.ok(li.value, JSON.stringify(li));
+  assert.deepEqual(li.value.answers.partnerTypes, ['Skilled nursing']);
+  assert.ok(!('licenseNumber' in li.value.answers), 'a liaison has no licence fields');
+  const row = rec.buildRow({ id: 'l', ref: 'APP-LI', value: li.value, at: '2026-12-04T12:00:00Z' });
+  assert.match(rec.reviewFlags(row).map(f => f.text).join(' | '), /referral relationships/);
+});
+
+test('licence flags: out of state, expired, an action, too few years and no DEA are read by a person', () => {
+  const v = rec.normalizeApplication({ ...np(), licenseState: 'FL', licenseExpiration: '2026-01-01', licenseAction: 'Yes', licenseActionExplain: 'Probation in 2015',
+    yearsExperience: '1 year', dea: 'No', bls: 'No' }, { today: '2026-12-04' }).value;
+  const row = rec.buildRow({ id: 'n', ref: 'APP-NP', value: v, at: '2026-12-04T12:00:00Z' });
+  const t = rec.reviewFlags(row, { today: '2026-12-04' }).map(f => f.text).join(' | ');
+  for (const rx of [/Georgia/, /License has expired/, /OIG/, /at least 2 years/, /No DEA/, /BLS/]) assert.match(t, rx);
+  assert.equal(row.stage, 'new');
+  const lpn = rec.normalizeApplication({ ...base(), role: 'lpn', reliableTransport: 'Yes', licenseType: 'LPN', licenseState: 'SC', licenseNumber: 'LPN-1', yearsExperience: '2 years', licenseAction: 'No', npi: '1234567893' }).value;
+  assert.ok(!('npi' in lpn.answers), 'an LPN is not asked for an NPI');
+  const lrow = rec.buildRow({ id: 'p', ref: 'APP-LPN', value: lpn, at: '2026-12-04T12:00:00Z' });
+  assert.match(rec.reviewFlags(lrow).map(f => f.text).join(' | '), /Compact/i);
+});
+
+test('each family has its own screening questions, and the sheet tab follows the role', () => {
+  for (const r of rec.ROLES) assert.ok(rec.screenQuestionsFor(r.id).length >= 3, r.id);
+  assert.notDeepEqual(rec.screenQuestionsFor('np_primary'), rec.screenQuestionsFor('caregiver'));
+  assert.notDeepEqual(rec.screenQuestionsFor('liaison'), rec.screenQuestionsFor('collaborating_physician'));
+  assert.deepEqual(rec.screenQuestionsFor('caregiver'), rec.SCREEN_QUESTIONS);
+  assert.equal(rec.sheetTabFor('caregiver'), 'Caregivers');
+  assert.equal(rec.sheetTabFor('lpn'), 'Caregivers');
+  for (const id of ['np_primary', 'pmhnp', 'collaborating_physician', 'liaison']) assert.equal(rec.sheetTabFor(id), 'Clinical & Liaison', id);
+  const row = rec.buildRow({ id: 'n', ref: 'APP-NP', value: rec.normalizeApplication(np()).value, at: '2026-12-04T12:00:00Z' });
+  const r = rec.sheetRow(row, 'https://app.example/recruiting#n');
+  assert.equal(r.length, 15);
+  assert.match(r[2], /FNP GA/); assert.match(r[2], /NPI 1234567893/);
+  const key = rec.screenQuestionsFor('np_primary')[0].key;
+  assert.equal(rec.normalizeOutcome({ outcome: 'advance', answers: { [key]: 'Yes, ready' } }, 'np_primary').value.stage, 'interview');
 });

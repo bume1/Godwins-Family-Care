@@ -128,29 +128,28 @@ function staticHandler(prefix, preview) {
 // "Make sure the apply button is available throughout all the pages." Added
 // as the page is served rather than edited into twenty page files, so a page
 // restored or rebuilt later still gets it. Where it goes:
-//   - a caregiver page: the application, with that track already chosen;
-//   - a role whose application is not in the app yet: that page's own
-//     "Apply" email link (phase two moves those into the form);
+//   - a careers page: the application, with that role already chosen;
 //   - every other page: the caregiver application.
+// Every open role applies through the app (phase two, 2026-12-04), so no
+// page points at an email address any more.
 // The application page itself gets no button: it IS the application.
 const APPLY_PATH = '/careers/apply';
 const APPLY_FOR_PAGE = Object.freeze({
   '/careers/pca-student': `${APPLY_PATH}?role=caregiver_student`,
-  '/careers/pca-experienced': `${APPLY_PATH}?role=caregiver`
+  '/careers/pca-experienced': `${APPLY_PATH}?role=caregiver`,
+  '/careers/lpn': `${APPLY_PATH}?role=lpn`,
+  '/careers/nurse-practitioner': `${APPLY_PATH}?role=np_primary`,
+  '/careers/nurse-practitioner-behavioral': `${APPLY_PATH}?role=pmhnp`,
+  '/careers/collaborating-physician': `${APPLY_PATH}?role=collaborating_physician`,
+  '/careers/community-care-liaison': `${APPLY_PATH}?role=liaison`
 });
-const NOT_IN_APP_YET = Object.freeze(['/careers/nurse-practitioner', '/careers/nurse-practitioner-behavioral', '/careers/lpn', '/careers/collaborating-physician', '/careers/community-care-liaison']);
-function applyHrefFor(pagePath, html) {
-  if (APPLY_FOR_PAGE[pagePath]) return APPLY_FOR_PAGE[pagePath];
-  if (NOT_IN_APP_YET.includes(pagePath)) {
-    const m = String(html).match(/href="(mailto:[^"]*\?subject=[^"]*)"/i) || String(html).match(/href="(mailto:[^"]*)"/i);
-    return m ? m[1] : '/contact';
-  }
-  return APPLY_PATH;
+function applyHrefFor(pagePath) {
+  return APPLY_FOR_PAGE[pagePath] || APPLY_PATH;
 }
 const escAttr = (v) => String(v).replace(/&(?!amp;|#|[a-z]+;)/g, '&amp;').replace(/"/g, '&quot;');
 function withApplyButton(html, pagePath) {
   if (pagePath === APPLY_PATH || html.includes('id="gfc-apply-fab"')) return html;
-  const href = applyHrefFor(pagePath, html);
+  const href = applyHrefFor(pagePath);
   const btn = `<a id="gfc-apply-fab" href="${escAttr(href)}" aria-label="Apply to work at Godwins Family Care" style="position:fixed;right:16px;bottom:16px;z-index:99999;display:inline-flex;align-items:center;gap:8px;padding:13px 22px;border-radius:999px;background:#033D50;color:#fff;font:600 15px/1 'DM Sans',system-ui,sans-serif;text-decoration:none;border:2px solid #C9A44A;box-shadow:0 10px 24px -8px rgba(3,61,80,.55)">Apply now<span aria-hidden="true" style="color:#C9A44A">&rarr;</span></a>`;
   const at = html.lastIndexOf('</body>');
   return at >= 0 ? html.slice(0, at) + btn + html.slice(at) : html + btn;
