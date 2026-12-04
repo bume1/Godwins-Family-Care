@@ -832,6 +832,16 @@ async function getLinkSharing(fileId) {
   };
 }
 
+// Name, type, size and parent folders of one file, for the office's "attach
+// from Drive" paths, which only take files from known folders.
+async function getFileInfo(fileId) {
+  if (!fileId) throw new Error('No Drive file id given');
+  const drive = await getDriveClient();
+  const res = await drive.files.get({ fileId, fields: 'id, name, mimeType, size, parents, trashed', ...ALL_DRIVES });
+  const d = res.data || {};
+  return { id: d.id, name: d.name || '', mimeType: d.mimeType || '', size: Number(d.size) || 0, parents: d.parents || [], trashed: !!d.trashed };
+}
+
 async function downloadFileBuffer(fileId) {
   // Asking Google about `undefined` comes back as "File not found", which reads
   // as a Drive problem when it is actually a row with no file behind it.
@@ -873,6 +883,7 @@ module.exports = {
   uploadStaffDocumentFile,
   uploadJobApplicationFile,
   getFileFingerprint,
+  getFileInfo,
   getLinkSharing,
   listFolderChildren,
   uploadImeCaseFile,

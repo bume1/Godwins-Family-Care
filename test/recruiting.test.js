@@ -389,3 +389,113 @@ test('Update Sheet sends every candidate the sheet is missing, once, and leaves 
     assert.equal(after.sheetBehind, 0);
   } finally { server.close(); }
 });
+
+// ---- imported candidates who applied on our earlier form (owner, 2026-12-04)
+test('how an office candidate applied: validated, and our earlier form is not flagged as "no application"', () => {
+  assert.deepEqual(rec.normalizeAppliedElsewhere({}), { value: null });
+  assert.equal(rec.normalizeAppliedElsewhere({ appliedVia: 'fax' }).code, 'APPLIED_VIA_UNKNOWN');
+  assert.equal(rec.normalizeAppliedElsewhere({ appliedVia: 'email', appliedOn: 'last week' }).code, 'APPLIED_ON_BAD');
+  assert.equal(rec.normalizeAppliedElsewhere({ appliedVia: 'email', appliedOn: '2099-01-01' }).code, 'APPLIED_ON_FUTURE');
+  assert.deepEqual(rec.normalizeAppliedElsewhere({ appliedVia: 'gfc_form', appliedOn: '2026-09-24' }).value, { via: 'gfc_form', on: '2026-09-24' });
+
+  const mk = (o) => rec.buildOfficeRow({ id: 'x', ref: 'APP-XXXXXX', value: rec.normalizeOfficeCandidate(officeIn(o)).value, at: '2026-12-04T15:00:00Z', by: { id: 'u', name: 'Office' } });
+  const plain = mk({});
+  assert.match(rec.reviewFlags(plain).map(f => f.text).join(' '), /have not filled in our application form/);
+  assert.equal(rec.summary(plain).applicationOnFile, false);
+
+  const ours = mk({ appliedVia: 'gfc_form', appliedOn: '2026-09-24' });
+  const t = rec.reviewFlags(ours).map(f => f.text).join(' ');
+  assert.doesNotMatch(t, /have not filled in our application form/, 'a candidate who filled in our earlier form is not told to fill one in');
+  assert.match(t, /Applied on our earlier GFC application form, Sep 24, 2026/);
+  assert.match(t, /signed application is not attached yet/);
+  assert.equal(rec.summary(ours).applicationOnFile, true);
+  ours.appliedElsewhere.file = { fileId: 'secret-drive-id', fileName: 'Zara Dawson - Application.pdf', mime: 'application/pdf', size: 100, at: 'x' };
+  ours.resume = { fileId: 'secret-2', fileName: 'r.pdf', mime: 'application/pdf', size: 10 };
+  assert.equal(rec.summary(ours).flags, 0, 'nothing left to look at once both are attached');
+  assert.ok(!JSON.stringify(rec.detail(ours)).includes('secret'), 'Drive ids never reach the browser');
+
+  const board = mk({ appliedVia: 'job_board' });
+  assert.match(rec.reviewFlags(board).map(f => f.text).join(' '), /Applied on a job board\. They have not filled in our application form/);
+});
+
+test('a Drive id is read out of the links the office pastes', () => {
+  const id = '1irg1shMjbHUn2Vrn0IOKuZBer_RyFSQs';
+  assert.equal(rec.driveIdFrom(`https://drive.google.com/file/d/${id}/view?usp=drive_link`), id);
+  assert.equal(rec.driveIdFrom(`https://drive.google.com/open?id=${id}`), id);
+  assert.equal(rec.driveIdFrom(`https://docs.google.com/document/d/${id}/edit`), id);
+  assert.equal(rec.driveIdFrom(id), id);
+  assert.equal(rec.driveIdFrom('https://example.com/x'), null);
+  assert.equal(rec.driveIdFrom(''), null);
+});
+
+test('resume and application attach by upload or Drive link, only from the recruiting folders', async () => {
+  const express = require('express');
+  const http = require('http');
+  const PDF = Buffer.from('%PDF-1.4 test');
+  const files = {
+    'app-file-0000000000000000000': { id: 'app-file-0000000000000000000', name: 'Zara Dawson application.pdf', mimeType: 'application/pdf', parents: ['13pwknPs3a21zYYYkmoa_pzthEIl4yFk9'], buf: PDF },
+    'resume-doc-00000000000000000': { id: 'resume-doc-00000000000000000', name: 'Zara resume', mimeType: 'application/vnd.google-apps.document', parents: ['sub-folder'], buf: null },
+    'sub-folder': { id: 'sub-folder', parents: ['1Fo9xc2qTeoJEYDJGDi8OybhN2c0SzkWk'] },
+    'payroll-file-000000000000000': { id: 'payroll-file-000000000000000', name: 'W-9.pdf', mimeType: 'application/pdf', parents: ['payroll-folder'], buf: PDF },
+    'payroll-folder': { id: 'payroll-folder', parents: [] },
+    'docx-no-ext-0000000000000000': { id: 'docx-no-ext-0000000000000000', name: 'Resume 2025', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', parents: ['1Fo9xc2qTeoJEYDJGDi8OybhN2c0SzkWk'], buf: Buffer.from([0x50, 0x4b, 3, 4, 0, 0, 0, 0]) }
+  };
+  const uploads = [];
+  const drive = {
+    getSheetsClient: async () => { throw new Error('no sheet'); },
+    getFileInfo: async (id) => { if (!files[id]) throw new Error('File not found'); const { buf, ...i } = files[id]; return i; },
+    downloadFileBuffer: async (id) => (files[id] ? files[id].buf : PDF),
+    exportFileBuffer: async (id, mime) => { assert.equal(mime, 'application/pdf'); return PDF; },
+    uploadJobApplicationFile: async (folder, name, buf, mime) => { uploads.push({ folder, name, mime }); return { fileId: 'stored-' + uploads.length }; }
+  };
+  const store = {};
+  const db = { get: async (k) => store[k], set: async (k, v) => { store[k] = v; } };
+  const user = { id: 'u1', name: 'Office', role: 'admin', isSuperAdmin: true, accountStatus: 'active', accountTypes: ['super_admin'] };
+  const router = require('../routes/recruiting')({
+    db, authenticateToken: (req, res, next) => { req.user = user; next(); }, uuidv4: () => 'id-' + Math.random().toString(36).slice(2),
+    logActivity: async () => {}, getUsers: async () => [user], getAppBaseUrl: async () => 'https://app.example', sendEmail: async () => ({}),
+    emailTemplates: { renderGfcEmail: () => ({ text: '', html: '' }) }, hashIp: () => 'x', makeLimiter: () => () => false, practiceToday: () => '2026-12-04',
+    drive, env: {}
+  });
+  const app = express(); app.use(express.json()); app.use(router);
+  const server = http.createServer(app); await new Promise(r => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (p, body) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.json() }));
+  try {
+    const made = await post('/api/recruiting/applications', officeIn({ appliedVia: 'gfc_form', appliedOn: '2026-09-24' }));
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    const id = made.body.application.id;
+    assert.equal(made.body.application.appliedElsewhere.via, 'gfc_form');
+
+    const out = await post(`/api/recruiting/applications/${id}/applied-elsewhere`, { driveUrl: 'https://drive.google.com/file/d/payroll-file-000000000000000/view' });
+    assert.equal(out.status, 400); assert.equal(out.body.code, 'DRIVE_FILE_OUTSIDE', 'a file outside the recruiting folders is refused');
+    assert.equal((await post(`/api/recruiting/applications/${id}/resume`, { driveUrl: 'nonsense' })).body.code, 'DRIVE_LINK_BAD');
+    assert.equal((await post(`/api/recruiting/applications/${id}/resume`, {})).body.code, 'FILE_MISSING');
+
+    const a1 = await post(`/api/recruiting/applications/${id}/applied-elsewhere`, { driveUrl: 'https://drive.google.com/file/d/app-file-0000000000000000000/view' });
+    assert.equal(a1.status, 200, JSON.stringify(a1.body));
+    assert.equal(a1.body.application.appliedElsewhere.via, 'gfc_form', 'an attach alone keeps how they applied');
+    assert.equal(a1.body.application.appliedElsewhere.file.fileName, 'Zara Dawson - Application.pdf');
+
+    const r1 = await post(`/api/recruiting/applications/${id}/resume`, { driveUrl: 'https://docs.google.com/document/d/resume-doc-00000000000000000/edit' });
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    assert.equal(r1.body.application.resume.mime, 'application/pdf', 'a Google Doc is filed as a PDF');
+    assert.equal(r1.body.summary.hasResume, true);
+    assert.equal(r1.body.summary.flags, 0);
+
+    const r2 = await post(`/api/recruiting/applications/${id}/resume`, { driveUrl: 'docx-no-ext-0000000000000000' });
+    assert.equal(r2.status, 200, JSON.stringify(r2.body));
+    assert.match(r2.body.application.resume.fileName, /\.docx$/, 'a Word file whose Drive name lost its extension is still read');
+
+    // upload from the computer
+    const fd = new FormData(); fd.append('file', new Blob([PDF], { type: 'application/pdf' }), 'resume.pdf');
+    const up = await fetch(`${base}/api/recruiting/applications/${id}/resume`, { method: 'POST', body: fd }).then(r => r.json());
+    assert.equal(up.application.resume.mime, 'application/pdf');
+    assert.ok(uploads.every(u => u.folder.startsWith(made.body.application.ref)), 'copies go in the candidate\'s own folder');
+
+    const opened = await fetch(`${base}/api/recruiting/applications/${id}/application-file`);
+    assert.equal(opened.status, 200);
+    const row = store.job_applications.find(r => r.id === id);
+    assert.ok(row.notes.some(n => /Attached the resume/.test(n.text)) && row.notes.some(n => /Replaced the resume/.test(n.text)));
+  } finally { server.close(); }
+});

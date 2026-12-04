@@ -11,6 +11,12 @@
 //                                            somewhere else (office)
 //   GET  /api/recruiting/applications/:id    one application, in full
 //   GET  /api/recruiting/applications/:id/resume   the resume file
+//   POST /api/recruiting/applications/:id/resume   attach one (upload or
+//                                            a Drive link, office)
+//   POST /api/recruiting/applications/:id/applied-elsewhere  how an
+//                                            office-added candidate applied,
+//                                            with their application file
+//   GET  /api/recruiting/applications/:id/application-file   that file
 //   POST /api/recruiting/applications/:id/stage    move it, with a reason
 //                                            where it closes
 //   POST /api/recruiting/applications/:id/owner    who is working it
@@ -254,7 +260,7 @@ module.exports = function createRecruitingRoutes(deps) {
       applications: all.map(rec.summary),
       stages: rec.STAGES, roles: rec.ROLES, team, me: req.user.id,
       screenMethods: rec.SCREEN_METHODS, outcomes: rec.OUTCOMES, screenQuestions: rec.SCREEN_QUESTIONS, screenQuestionsByFamily: rec.SCREEN_QUESTIONS_BY_FAMILY,
-      needsReason: rec.NEEDS_REASON, setByAction: rec.SET_BY_ACTION,
+      needsReason: rec.NEEDS_REASON, setByAction: rec.SET_BY_ACTION, appliedVia: rec.APPLIED_VIA,
       // How many candidates the pipeline sheet does not have yet, so the
       // screen can offer to catch it up.
       sheetBehind: sheetId() ? all.filter(r => !(r.sheet && r.sheet.synced)).length : 0,
@@ -344,6 +350,144 @@ module.exports = function createRecruitingRoutes(deps) {
     } catch (e) {
       console.error('[RECRUITING] resume read failed:', e.message);
       res.status(502).json({ error: 'The resume could not be read from Google Drive. Try again in a minute.', code: 'RESUME_UNAVAILABLE' });
+    }
+  });
+
+  // ---- attaching files the office already holds --------------------------
+  // A candidate added by hand often applied on the earlier GFC form or sent a
+  // resume by email, and those files are in Drive. The office attaches them
+  // here, by upload or by pasting the Drive link; either way a copy is filed
+  // in the candidate's folder under GFC Job Applications. A Drive link is
+  // only taken from the recruiting folders, so this cannot be used to pull
+  // any other file in the Drive into the app.
+  const DEFAULT_IMPORT_FOLDERS = [
+    '13pwknPs3a21zYYYkmoa_pzthEIl4yFk9', // Applications (earlier caregiver form)
+    '1Fo9xc2qTeoJEYDJGDi8OybhN2c0SzkWk', // Resumes
+    '1mPuFKztSPgun1p6hqviQI6_RcJSlrp5O', // Resumes (older)
+    '1azhnqT9hURqMKYIj4wbNZ1SDX1dBJZMT', // Applications (People)
+    '1fPpUjG4heoNpi30eqbX8RSbIn3pBg-yQ'  // GFC Job Applications
+  ];
+  const importFolders = () => {
+    const extra = String(env.RECRUITING_IMPORT_FOLDER_IDS || '').split(',').map(x => x.trim()).filter(Boolean);
+    const root = String(env.RECRUITING_APPLICATIONS_FOLDER_ID || '').trim();
+    return new Set([...DEFAULT_IMPORT_FOLDERS, ...extra, ...(root ? [root] : [])]);
+  };
+  async function inRecruitingFolder(info) {
+    const allowed = importFolders();
+    let parents = info.parents || [];
+    for (let depth = 0; depth < 4 && parents.length; depth++) {
+      if (parents.some(p => allowed.has(p))) return true;
+      const up = await drive.getFileInfo(parents[0]).catch(() => null);
+      parents = (up && up.parents) || [];
+    }
+    return false;
+  }
+  const takeFile = (req, res, next) => upload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'The file is over 5 MB. Please use a smaller file.', code: 'FILE_TOO_LARGE' });
+    return res.status(400).json({ error: 'The upload could not be read. Please try again.', code: 'FILE_BAD_FORM' });
+  });
+  // The file from an upload or a pasted Drive link: { buf, name } or
+  // { error, code, status }. `what` names it in the messages.
+  async function incomingFile(req, what) {
+    if (req.file) return { buf: req.file.buffer, name: req.file.originalname || '' };
+    const link = String((req.body || {}).driveUrl || '').trim();
+    if (!link) return null;
+    const id = rec.driveIdFrom(link);
+    if (!id) return { status: 400, error: 'That does not look like a Google Drive link. Open the file in Drive and copy its link.', code: 'DRIVE_LINK_BAD' };
+    let info;
+    try { info = await drive.getFileInfo(id); }
+    catch (e) { return { status: 400, error: `Drive could not find that ${what}. Check the link, and that the file is in the recruiting folders.`, code: 'DRIVE_FILE_NOT_FOUND' }; }
+    if (info.trashed) return { status: 400, error: `That ${what} is in the Drive trash.`, code: 'DRIVE_FILE_TRASHED' };
+    if (!(await inRecruitingFolder(info))) return { status: 400, error: `Only files in the recruiting folders (Applications, Resumes, GFC Job Applications) can be attached. Move the ${what} there first.`, code: 'DRIVE_FILE_OUTSIDE' };
+    try {
+      if (info.mimeType === 'application/vnd.google-apps.document') {
+        return { buf: await drive.exportFileBuffer(id, 'application/pdf'), name: `${info.name}.pdf` };
+      }
+      // A Drive file's name may have lost its extension; the type Drive
+      // reports puts it back so the byte check reads it the same way.
+      let name = String(info.name || '');
+      const ext = { 'application/pdf': '.pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx', 'application/msword': '.doc' }[info.mimeType];
+      if (ext && !name.toLowerCase().endsWith(ext)) name += ext;
+      return { buf: await drive.downloadFileBuffer(id), name };
+    } catch (e) {
+      console.error('[RECRUITING] drive read failed:', e.message);
+      return { status: 502, error: `The ${what} could not be read from Google Drive. Try again in a minute.`, code: 'DRIVE_READ_FAILED' };
+    }
+  }
+  // Checks the bytes (PDF or Word only), files a copy in the candidate's
+  // folder and returns the stored record, or { error }.
+  async function fileIt(row, got, what, label) {
+    const chk = rec.checkResume(got.buf, got.name);
+    if (!chk.ok) return { status: 400, error: chk.error.replace(/resume/g, what), code: chk.code };
+    const safe = rec.fullName(row).replace(/[^A-Za-z0-9 .-]/g, '').trim() || 'Applicant';
+    const fileName = `${safe} - ${label}.${chk.ext}`;
+    try {
+      const stored = await drive.uploadJobApplicationFile(`${row.ref} ${safe}`, fileName, got.buf, chk.mime);
+      return { file: { fileId: stored.fileId, fileName, mime: chk.mime, size: got.buf.length, at: nowIso() } };
+    } catch (e) {
+      console.error('[RECRUITING] file not stored:', e.message);
+      return { status: 502, error: `The ${what} could not be saved to Google Drive. Try again in a minute.`, code: 'DRIVE_SAVE_FAILED' };
+    }
+  }
+
+  router.post('/api/recruiting/applications/:id/resume', authenticateToken, requireRecruiter, takeFile, async (req, res) => {
+    const row = await load(req, res); if (!row) return;
+    const got = await incomingFile(req, 'resume');
+    if (!got) return res.status(400).json({ error: 'Choose a file or paste the Drive link to the resume.', code: 'FILE_MISSING' });
+    if (got.error) return res.status(got.status).json({ error: got.error, code: got.code });
+    const out = await fileIt(row, got, 'resume', 'Resume');
+    if (out.error) return res.status(out.status).json({ error: out.error, code: out.code });
+    const who = actor(req);
+    const replaced = !!row.resume;
+    row.resume = { ...out.file, by: who.id, byName: who.name };
+    delete row.resumeError;
+    row.notes.push({ at: nowIso(), by: who.id, byName: who.name, text: replaced ? 'Replaced the resume.' : 'Attached the resume.', system: true });
+    await save(row);
+    await logActivity(req.user.id, req.user.name, 'job_application_resume_attached', 'job_application', row.id, { replaced, from: req.file ? 'upload' : 'drive' });
+    res.json({ application: rec.detail(row), summary: rec.summary(row) });
+  });
+
+  // How a candidate added by hand applied, and their application if we
+  // hold it. A website application is its own record and needs none of this.
+  router.post('/api/recruiting/applications/:id/applied-elsewhere', authenticateToken, requireRecruiter, takeFile, async (req, res) => {
+    const row = await load(req, res); if (!row) return;
+    if (row.source !== 'office') return res.status(409).json({ error: 'This candidate applied on the website; their application is already here.', code: 'APPLIED_ON_WEBSITE' });
+    const n = rec.normalizeAppliedElsewhere(req.body);
+    if (n.error) return res.status(400).json(n);
+    const prev = row.appliedElsewhere || null;
+    if (!n.value && !prev) return res.status(400).json({ error: 'Choose how they applied.', code: 'APPLIED_VIA_UNKNOWN' });
+    const got = await incomingFile(req, 'application');
+    if (got && got.error) return res.status(got.status).json({ error: got.error, code: got.code });
+    let file = prev ? prev.file : null;
+    if (got) {
+      const out = await fileIt(row, got, 'application', 'Application');
+      if (out.error) return res.status(out.status).json({ error: out.error, code: out.code });
+      file = out.file;
+    }
+    const who = actor(req);
+    row.appliedElsewhere = { ...(prev || {}), ...(n.value || {}), file, at: nowIso(), by: who.id, byName: who.name };
+    row.notes.push({ at: nowIso(), by: who.id, byName: who.name, text: `${rec.appliedElsewhereText(row.appliedElsewhere)}.${got ? ' Application attached.' : ''}`, system: true });
+    await save(row);
+    await logActivity(req.user.id, req.user.name, 'job_application_applied_elsewhere', 'job_application', row.id, { via: row.appliedElsewhere.via, attached: !!got });
+    res.json({ application: rec.detail(row), summary: rec.summary(row) });
+  });
+
+  router.get('/api/recruiting/applications/:id/application-file', authenticateToken, requireRecruiter, async (req, res) => {
+    const row = await load(req, res); if (!row) return;
+    const f = row.appliedElsewhere && row.appliedElsewhere.file;
+    if (!f) return res.status(404).json({ error: 'No application file is attached.', code: 'NO_APPLICATION_FILE' });
+    try {
+      const buf = await drive.downloadFileBuffer(f.fileId);
+      await logActivity(req.user.id, req.user.name, 'job_application_file_opened', 'job_application', row.id, {});
+      res.set('Content-Type', f.mime);
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Cache-Control', 'no-store');
+      res.set('Content-Disposition', `${f.mime === 'application/pdf' ? 'inline' : 'attachment'}; filename="${String(f.fileName).replace(/[^A-Za-z0-9 ._-]/g, '')}"`);
+      res.send(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
+    } catch (e) {
+      console.error('[RECRUITING] application file read failed:', e.message);
+      res.status(502).json({ error: 'The application could not be read from Google Drive. Try again in a minute.', code: 'APPLICATION_FILE_UNAVAILABLE' });
     }
   });
 
