@@ -136,15 +136,6 @@ const RAW_SOURCES = Object.freeze({
     folder: '01 Company / Policies & Procedures / Current',
     transcribedFromVersion: '1.3'
   }),
-  ADMIN_SOPS_SET3: Object.freeze({
-    key: 'ADMIN_SOPS_SET3',
-    title: 'Administrative SOPs Set 3: Payroll Records, Gusto to the App',
-    docNumber: 'GFC-ADMIN-SOP-S3',
-    driveFileId: '15I0r9-OCLSQIdsLQwBFb4PuR1wTJ4QKY',
-    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.2'
-  }),
   ADMIN_SOPS_SET4: Object.freeze({
     key: 'ADMIN_SOPS_SET4',
     title: 'Administrative SOPs Set 4: Your Pay Stub',
@@ -203,17 +194,9 @@ const RAW_SOURCES = Object.freeze({
     mimeType: 'application/vnd.google-apps.document',
     folder: 'EMR & App Guides',
     transcribedFromVersion: '1.0'
-  }),
-  // The office's how-to for moving records off Gusto: on the SOP Set 3 row.
-  GUSTO_RECORDS_GUIDE: Object.freeze({
-    key: 'GUSTO_RECORDS_GUIDE',
-    title: 'Moving Employee Records from Gusto into the GFC App',
-    docNumber: 'GFC-OFFICE-GUIDE-GUSTO',
-    driveFileId: '1FrWwUksOxQ1LivUbSZ-KbaRxPh2ZYNpgK8gieEJumDg',
-    mimeType: 'application/vnd.google-apps.document',
-    folder: 'EMR & App Guides',
-    transcribedFromVersion: '1.0'
   })
+  // SOP Set 3 and its Gusto records guide left the admin file list (owner,
+  // 2026-12-04): Gusto is retired and both files are in Superseded.
 });
 
 // Each source exposes `driveFileId` as a getter: the override when one is set,

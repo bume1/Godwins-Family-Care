@@ -217,3 +217,10 @@ test('the staff "every role" view and the admin view are built from one register
   const reg = SR.build({});
   assert.deepStrictEqual(SR.view(reg, { type: 'clinician', everyone: true }), SR.view(reg, { everyone: true }));
 });
+
+test('the retired Gusto SOP Set 3 and its guide are off the admin file list', () => {
+  const sources = require('../onboarding/sources');
+  const all = JSON.stringify(sources);
+  assert.ok(!all.includes('ADMIN_SOPS_SET3'), 'Set 3 is retired');
+  assert.ok(!all.includes('GUSTO_RECORDS_GUIDE'), 'the Gusto records guide is retired');
+});
