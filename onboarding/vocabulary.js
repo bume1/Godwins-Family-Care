@@ -98,8 +98,8 @@ const ACTORS = Object.freeze({
 });
 const ACTOR_LABELS = Object.freeze({
   NEW_HIRE: 'New hire',
-  EXECUTIVE_DIRECTOR: 'Executive Director',
-  CLINICAL_DIRECTOR: 'Clinical Director',
+  EXECUTIVE_DIRECTOR: 'Chief Executive Officer',
+  CLINICAL_DIRECTOR: 'Clinical and Medical Director',
   CREDENTIALING_OWNER: 'Credentialing owner',
   PAYROLL_FINANCE_OFFICER: 'Payroll and Finance Officer',
   DELEGATING_PHYSICIAN: 'Delegating physician',

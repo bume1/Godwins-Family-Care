@@ -77,7 +77,7 @@ async function agreementPdf(title, hire) {
   const page = doc.addPage([612, 792]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const lines = [[740, `${title} (TEST DATA)`], [700, 'Date: ____________________'], [680, hire], [600, 'IN WITNESS WHEREOF, the Parties have signed.'],
-    [570, 'GODWINS FAMILY CARE LLC'], [554, 'Signature: _______________________________'], [538, 'Printed Name: GFC Admin'], [522, 'Title: Executive Director'], [506, 'Date: _______________________________'],
+    [570, 'GODWINS FAMILY CARE LLC'], [554, 'Signature: _______________________________'], [538, 'Printed Name: GFC Admin'], [522, 'Title: Chief Executive Officer'], [506, 'Date: _______________________________'],
     [480, 'CLINICIAN'], [464, 'Signature: _______________________________'], [448, `Printed Name: ${hire}`], [432, 'Date: _______________________________']];
   lines.forEach(([y, t]) => page.drawText(t, { x: 60, y, size: 11, font }));
   return Buffer.from(await doc.save());
@@ -123,7 +123,7 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   check('her account holds the offer as sent, gated', g1.offer && g1.offer.status === 'sent' && !g1.offer.everSigned && g1.offer.itemId === 'B.5.01', g1.offer);
   const rec = (STORE.get('onboarding_records') || []).find(x => x.userId === grace.id);
   check('her onboarding is opened, on the RN checklist', rec && rec.inputs.chapter === 'B', rec && rec.inputs);
-  check('the offer is attached to B.5.01, and the Executive Director step is recorded', rec && rec.items['B.5.01'] && rec.items['B.5.01'].document && rec.items['B.5.01'].document.sendId === g1.offer.sendId && rec.items['B.5.01'].steps && rec.items['B.5.01'].steps[0], rec && rec.items['B.5.01']);
+  check('the offer is attached to B.5.01, and the Chief Executive Officer step is recorded', rec && rec.items['B.5.01'] && rec.items['B.5.01'].document && rec.items['B.5.01'].document.sendId === g1.offer.sendId && rec.items['B.5.01'].steps && rec.items['B.5.01'].steps[0], rec && rec.items['B.5.01']);
   check('no "your onboarding is ready" email went out ahead of the offer', !SENT.some(m => m.to === 'grace@example.test' && /onboarding is ready/i.test(m.subject)) && !queued('staff_onboarding_started').some(n => n.recipientEmail === 'grace@example.test'));
   const links = STORE.get('password_set_links') || [];
   const lk = links.find(l => l.userId === grace.id);

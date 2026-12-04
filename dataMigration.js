@@ -195,6 +195,7 @@ const COLLECTION_REGISTRY = Object.freeze([
   { key: 'onboarding_item_overrides', phi: false, owner: 'onboarding', note: 'the office edits to built-in tasks: title, phase, order, hidden' },
   { key: 'onboarding_settings', phi: false, owner: 'onboarding', note: 'office switches: whether staff see training check questions' },
   { key: 'onboarding_module_reviews', phi: false, owner: 'onboarding', note: 'per module: manual version reviewed against, confirmed manual sections' },
+  { key: 'sop_register', phi: false, owner: 'onboarding', note: 'SOPs by code: who each SOP is for, its procedures and file, retirements, and each code\'s name and owner; the Super Admin\'s choices over the defaults in onboarding/sopRegister.js' },
   { key: 'document_links', phi: false, owner: 'onboarding', note: 'which Drive file each SOP, manual, policy and guide opens; the Super Admin\'s choices over the defaults in onboarding/sources.js' },
   { key: 'onboarding_training_materials', phi: false, owner: 'onboarding', note: 'per module: links and files the office added as training material (Drive ids stay server-side)' },
   { key: 'onboarding_manual_versions', phi: false, owner: 'onboarding', note: 'per manual version: section fingerprints (hashes, never text) and the computed change from the prior version' },
