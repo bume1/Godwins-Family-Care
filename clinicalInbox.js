@@ -22,6 +22,8 @@
 //      the route then refuses.
 'use strict';
 const clinicalRoles = require('./clinicalRoles');
+const carePlanReview = require('./carePlanReview');
+const patientScope = require('./patientScope');
 
 const KINDS = Object.freeze({
   ENCOUNTER_CO_SIGN: 'encounter_co_sign',
@@ -39,7 +41,9 @@ const KINDS = Object.freeze({
   // Owner, 2026-12-03: what the care coordinator prepares for a clinician.
   DRAFT_ORDER_TO_SIGN: 'draft_order_to_sign',
   DRAFT_ORDER_RETURNED: 'draft_order_returned',
-  MED_REC_PREPARED: 'med_rec_prepared'
+  MED_REC_PREPARED: 'med_rec_prepared',
+  // Owner, 2026-12-04: a care plan past, or within two weeks of, its review date.
+  CARE_PLAN_REVIEW_DUE: 'care_plan_review_due'
 });
 
 const KIND_LABELS = Object.freeze({
@@ -57,7 +61,8 @@ const KIND_LABELS = Object.freeze({
   [KINDS.RX_FILL_PROBLEM]: 'Prescription problem to fix in iPrescribe',
   [KINDS.DRAFT_ORDER_TO_SIGN]: 'Draft order to sign',
   [KINDS.DRAFT_ORDER_RETURNED]: 'Draft order returned to you',
-  [KINDS.MED_REC_PREPARED]: 'Medication reconciliation to confirm'
+  [KINDS.MED_REC_PREPARED]: 'Medication reconciliation to confirm',
+  [KINDS.CARE_PLAN_REVIEW_DUE]: 'Care plan review due'
 });
 
 const iso = (v) => {
@@ -114,7 +119,7 @@ const item = (o) => ({
 
 const buildInbox = ({
   viewer, encounterRecords, attestations, orders, carePlanClients, visitLogs, patientNames, now,
-  calls, canDocumentCall, clinicianNamesFor, prescriptions, draftOrders, medRecPrepared
+  calls, canDocumentCall, clinicianNamesFor, prescriptions, draftOrders, medRecPrepared, today
 } = {}) => {
   const at = iso(now) || new Date().toISOString();
   const v = viewerAbilities(viewer);
@@ -405,6 +410,40 @@ const buildInbox = ({
       at: m.preparedAt, actionable: canConfirm,
       waitingOn: canConfirm ? 'you' : 'an RN or a provider',
       detail: `${m.count || 0} medication${m.count === 1 ? '' : 's'} · prepared by ${(m.preparedBy && m.preparedBy.name) || 'the coordinator'}`
+    }));
+  }
+
+  // 13. A care plan due for review (owner, 2026-12-04). The due date is
+  //     carePlanReview's answer, the same one the Care Plan tab shows. Overdue
+  //     sorts to the top; due soon (within two weeks) is listed so the visit
+  //     can be booked before it lapses. It is a clinician's judgement:
+  //     actionable for someone who may SIGN a care plan (provider, RN, LCSW)
+  //     and is on this patient's care team or wrote the plan. An author who
+  //     cannot sign (coordinator, LMSW) sees it but does not record it, since
+  //     a review carries no co-signature. A plan still waiting on a co-signature is not
+  //     listed here; that item is already in the inbox.
+  const reviewToday = /^\d{4}-\d{2}-\d{2}$/.test(String(today || '')) ? today : at.slice(0, 10);
+  const canAuthor = clinicalRoles.can(viewer, clinicalRoles.CAPABILITIES.CARE_PLAN_SIGN);
+  for (const c of (carePlanClients || [])) {
+    if (!carePlanReview.isTracked(c)) continue;
+    const plan = c.carePlan;
+    if (plan.providerCoSignStatus === 'pending') continue;
+    const due = carePlanReview.dueFor(c);
+    const state = due && carePlanReview.stateFor(due.dueDate, reviewToday);
+    if (!state) continue;
+    const authorId = plan.authoredById || (plan.authoredBy && plan.authoredBy.id) || null;
+    const onTeam = !!v.id && (patientScope.careTeamIds(c).includes(String(v.id)) || String(authorId || '') === String(v.id));
+    const canAct = canAuthor && onTeam;
+    const authorName = (typeof plan.authoredBy === 'string' ? plan.authoredBy : (plan.authoredBy && plan.authoredBy.name)) || plan.rnName || null;
+    items.push(item({
+      kind: KINDS.CARE_PLAN_REVIEW_DUE, status: state,
+      id: `review:${c.id}:v${plan.version || 1}:${due.dueDate}`, clientId: c.id, patientName: c.name || nameOf(c.id),
+      at: `${due.dueDate}T12:00:00Z`, dueAt: `${due.dueDate}T12:00:00Z`,
+      overdue: state === 'overdue',
+      actionable: canAct,
+      waitingOn: canAct ? 'you' : (authorName || 'the care team'),
+      noChart: !clinicalRoles.isClinicalLine(c.serviceLine),
+      detail: carePlanReview.describe(due, reviewToday)
     }));
   }
 
