@@ -83,7 +83,14 @@ module.exports = function createRecruitingRoutes(deps) {
   // pipeline view still shows every candidate; a sheet failure never fails
   // the application or the change, and the screen says the sheet is behind.
   const HAND_KEPT_TAB = 'NP Priority';
-  async function syncSheet(row) {
+  // A short pause between candidates keeps a catch-up inside Google's
+  // per-minute write quota.
+  const SHEET_PACE_MS = deps.sheetPaceMs != null ? deps.sheetPaceMs : (Number(env.RECRUITING_SHEET_PACE_MS) >= 0 && env.RECRUITING_SHEET_PACE_MS !== undefined ? Number(env.RECRUITING_SHEET_PACE_MS) : 3000);
+  // `cache` (optional, used by the catch-up job) holds each tab's rows so a
+  // run of 75 candidates reads every tab once instead of 75 times, which
+  // keeps it inside Google's read quota. It is kept current as rows are
+  // added or adopted, so each candidate sees the rows the last one wrote.
+  async function syncSheet(row, cache) {
     const id = sheetId();
     if (!id) return row;
     try {
@@ -91,8 +98,14 @@ module.exports = function createRecruitingRoutes(deps) {
       const values = rec.sheetRow(row, await appUrl(row));
       const marker = `App ref ${row.ref}`;
       const tab = `'${rec.sheetTabFor(row.role).replace(/'/g, "''")}'`;
-      const got = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `${tab}!A:O` });
-      const all = (got && got.data && got.data.values) || [];
+      const readTab = async (range) => {
+        if (cache && cache[range]) return cache[range];
+        const got = await sheets.spreadsheets.values.get({ spreadsheetId: id, range });
+        const v = ((got && got.data && got.data.values) || []).map(r => r.slice());
+        if (cache) cache[range] = v;
+        return v;
+      };
+      const all = await readTab(`${tab}!A:O`);
       let at = all.findIndex(r => String(r[9] || '').includes(marker));
       let adopted = !!(row.sheet && row.sheet.adopted);
       // A candidate the office adds by hand is often already a row the
@@ -105,8 +118,7 @@ module.exports = function createRecruitingRoutes(deps) {
       // office keeps it by hand, so it is left alone and no second row is
       // added to Clinical & Liaison.
       if (at < 1 && row.source === 'office' && want && rec.sheetTabFor(row.role) === 'Clinical & Liaison') {
-        const np = await sheets.spreadsheets.values.get({ spreadsheetId: id, range: `'${HAND_KEPT_TAB}'!B:B` }).catch(() => null);
-        const names = (np && np.data && np.data.values) || [];
+        const names = await readTab(`'${HAND_KEPT_TAB}'!B:B`).catch(() => []);
         if (names.some((r, i) => i >= 1 && key(r[0]) === want)) {
           row.sheet = { synced: true, at: nowIso(), handKept: HAND_KEPT_TAB };
           return row;
@@ -116,7 +128,10 @@ module.exports = function createRecruitingRoutes(deps) {
         const hit = all.findIndex((r, i) => i >= 1 && want && key(r[0]) === want && !/App ref /.test(String(r[9] || '')));
         if (hit >= 1) {
           const j = String(all[hit][9] || '').trim();
-          await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${tab}!J${hit + 1}`, valueInputOption: 'RAW', requestBody: { values: [[j ? `${j} | ${marker}` : marker]] } });
+          const note = j ? `${j} | ${marker}` : marker;
+          await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${tab}!J${hit + 1}`, valueInputOption: 'RAW', requestBody: { values: [[note]] } });
+          while (all[hit].length < 10) all[hit].push('');
+          all[hit][9] = note;
           at = hit; adopted = true;
         }
       }
@@ -128,6 +143,7 @@ module.exports = function createRecruitingRoutes(deps) {
         await sheets.spreadsheets.values.update({ spreadsheetId: id, range: `${tab}!L${n}:O${n}`, valueInputOption: 'RAW', requestBody: { values: [values.slice(11, 15)] } });
       } else {
         await sheets.spreadsheets.values.append({ spreadsheetId: id, range: `${tab}!A:O`, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values: [values] } });
+        if (cache) all.push(values.slice());
       }
       row.sheet = { synced: true, at: nowIso(), ...(adopted ? { adopted: true } : {}) };
     } catch (e) {
@@ -241,7 +257,8 @@ module.exports = function createRecruitingRoutes(deps) {
       needsReason: rec.NEEDS_REASON, setByAction: rec.SET_BY_ACTION,
       // How many candidates the pipeline sheet does not have yet, so the
       // screen can offer to catch it up.
-      sheetBehind: sheetId() ? all.filter(r => !(r.sheet && r.sheet.synced)).length : 0
+      sheetBehind: sheetId() ? all.filter(r => !(r.sheet && r.sheet.synced)).length : 0,
+      sheetSync: sheetJobView()
     });
   });
 
@@ -249,18 +266,45 @@ module.exports = function createRecruitingRoutes(deps) {
   // failure (a Google permission, an outage) leaves rows behind until that
   // candidate changes again. This walks the ones that are behind, one at a
   // time so each sees the rows the last one added, and stores the outcome.
+  // The catch-up runs in the background. A request that waited on 75
+  // candidates outlived the proxy and was cut off before anything was
+  // saved, so the route answers at once, each candidate's result is saved
+  // as soon as it is known, and the list reports progress.
+  let sheetJob = null;
+  const saveSheetResult = async (r) => {
+    const all = await rows(); const i = all.findIndex(x => x.id === r.id);
+    if (i >= 0) { all[i].sheet = r.sheet; await db.set(STORE, all); }
+  };
+  async function runSheetJob(todo, job, who) {
+    const cache = {};
+    for (const r of todo) {
+      let out = await syncSheet(JSON.parse(JSON.stringify(r)), cache);
+      // Google answers a burst with a quota error; wait it out and try once more.
+      if (!out.sheet.synced && /quota|rate limit|429/i.test(out.sheet.error || '')) {
+        await new Promise(ok => setTimeout(ok, SHEET_PACE_MS * 20));
+        out = await syncSheet(JSON.parse(JSON.stringify(r)), cache);
+      }
+      await saveSheetResult(out);
+      job.done += 1;
+      if (!out.sheet.synced) { job.failed += 1; if (!job.error) job.error = out.sheet.error; }
+      await new Promise(ok => setTimeout(ok, SHEET_PACE_MS));
+    }
+    job.running = false; job.finishedAt = nowIso();
+    await logActivity(who.id, who.name, 'recruiting_sheet_sync', 'job_application', null, { tried: job.total, failed: job.failed });
+  }
+  const sheetJobView = () => sheetJob && { running: sheetJob.running, total: sheetJob.total, done: sheetJob.done, failed: sheetJob.failed, error: sheetJob.error, startedAt: sheetJob.startedAt, finishedAt: sheetJob.finishedAt || null };
   router.post('/api/recruiting/sheet/sync', authenticateToken, requireRecruiter, async (req, res) => {
     if (!sheetId()) return res.status(409).json({ error: 'No pipeline sheet is set up.', code: 'NO_PIPELINE_SHEET' });
+    if (sheetJob && sheetJob.running) return res.status(202).json({ job: sheetJobView() });
     const everyone = (req.body || {}).all === true;
     const todo = (await rows()).filter(r => everyone || !(r.sheet && r.sheet.synced));
-    const results = [];
-    for (const r of todo) results.push(await syncSheet(JSON.parse(JSON.stringify(r))));
-    const all = await rows();
-    for (const r of results) { const i = all.findIndex(x => x.id === r.id); if (i >= 0) all[i].sheet = r.sheet; }
-    await db.set(STORE, all);
-    const failed = results.filter(r => !r.sheet.synced);
-    await logActivity(req.user.id, actor(req).name, 'recruiting_sheet_sync', 'job_application', null, { tried: results.length, failed: failed.length });
-    res.json({ tried: results.length, synced: results.length - failed.length, failed: failed.length, error: failed.length ? failed[0].sheet.error : null });
+    sheetJob = { running: true, total: todo.length, done: 0, failed: 0, error: null, startedAt: nowIso() };
+    const job = sheetJob;
+    res.status(202).json({ job: sheetJobView() });
+    runSheetJob(todo, job, actor(req)).catch((e) => {
+      job.running = false; job.finishedAt = nowIso(); job.error = job.error || String((e && e.message) || e).slice(0, 200);
+      console.error('[RECRUITING] sheet catch-up stopped:', job.error);
+    });
   });
 
   // Add a candidate who applied somewhere else: Indeed, ZipRecruiter, email,

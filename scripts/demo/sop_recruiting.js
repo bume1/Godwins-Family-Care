@@ -43,6 +43,7 @@ const RESUME = path.join(OUT, 'test-resume.pdf'); fs.writeFileSync(RESUME, PDF);
 
 // The app's pages load React, Babel, Tailwind and icons from CDNs; serve them
 // from local npm copies (CDN_PKGS) so the browser never reaches the internet.
+process.env.RECRUITING_SHEET_PACE_MS = '1500';
 const PK = path.join(process.env.CDN_PKGS || '/tmp/cdnpkgs', 'node_modules');
 const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf' };
 function localFor(url) {
@@ -447,7 +448,10 @@ let checks = 0; const ok = (cond, label) => { assert.ok(cond, label); checks++; 
   ok(/2 candidates are not in the Recruiting Pipeline sheet yet/.test(note), 'the page says the sheet is behind: ' + note);
   await shot(op, '23-sheet-behind', '#sheet-note');
   drive.getSheetsClient = realClient;
-  await op.locator('#sheet-note button:has-text("Update Sheet")').click(); await op.waitForTimeout(2500);
+  await op.locator('#sheet-note button:has-text("Update Sheet")').click(); await op.waitForTimeout(700);
+  ok(/Updating the Recruiting Pipeline sheet: \d of 2 done/.test(await op.locator('#sheet-note').textContent()), 'the page shows the catch-up working');
+  await shot(op, '24-sheet-updating', '#sheet-note');
+  await op.waitForTimeout(9000);
   ok(!(await op.locator('#sheet-note').textContent()).trim(), 'after Update Sheet the note is gone');
   ok(sheetRows.length === cgBefore + 1 && sheetRows[sheetRows.length - 1][0] === 'Casey Lowe', 'the caregiver now has a row in Caregivers');
   ok(clinRows.length === clinBefore && npTab.length === 2, 'the NP was not copied into Clinical & Liaison and NP Priority was not touched');
