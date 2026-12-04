@@ -1018,7 +1018,8 @@ test('the views are declared once, and the sidebar, bottom bar and More all read
   for (const k of ['queue', 'results', 'overdue']) assert.ok(!keys.includes(k), `${k} is folded, not a sidebar item`);
   assert.match(pageCode, /\{ key: 'billing', tab: 'Billing', icon: 'ti-receipt', group: 'work', href: '\/billing', billingOnly: true \}/);
   assert.match(pageCode, /const navShown = \(v, access\) => !v\.billingOnly \|\| !!\(access && access\.canSubmitBilling\);/);
-  assert.match(pageCode, /const INBOX_TABS = \[\['work', 'To Do'\], \['results', 'Results'\], \['overdue', 'Overdue Orders'\]\];/);
+  // 2026-12-04: Incoming Faxes is an Inbox tab, shown only to the fax desk.
+  assert.match(pageCode, /const INBOX_TABS = \[\['work', 'To Do'\], \['results', 'Results'\], \['faxes', 'Incoming Faxes'\], \['overdue', 'Overdue Orders'\]\];/);
   assert.strictEqual(new Set(keys).size, keys.length, 'no view is declared twice');
   assert.match(pageCode, /NAV_VIEWS\.filter\(v => v\.group === 'main' && navShown\(v, access\)\)\.map\(navButton\)/);
   assert.match(pageCode, /NAV_VIEWS\.filter\(v => v\.group === 'work' && navShown\(v, access\)\)\.map\(navButton\)/);

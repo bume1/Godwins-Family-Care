@@ -449,6 +449,12 @@
       attachResult: (orderId, formData) => authedUpload(`/api/clinical/orders/${orderId}/result`, formData),
       attachUnmatchedResult: (clientId, formData) => authedUpload(`/api/clinical/patients/${clientId}/results`, formData),
       resultsInbox: () => authedFetch('/api/clinical/results/inbox'),
+      // Incoming faxes (RingRx): the holding queue for faxes not yet matched.
+      inboundFaxes: () => authedFetch('/api/clinical/inbound-faxes'),
+      fetchInboundFax: (faxId) => authedFetch(`/api/clinical/inbound-faxes/${encodeURIComponent(faxId)}/fetch`, { method: 'POST' }),
+      fileInboundFax: (faxId, body) => authedFetch(`/api/clinical/inbound-faxes/${encodeURIComponent(faxId)}/file`, { method: 'POST', body: JSON.stringify(body) }),
+      dismissInboundFax: (faxId, reason) => authedFetch(`/api/clinical/inbound-faxes/${encodeURIComponent(faxId)}/dismiss`, { method: 'POST', body: JSON.stringify({ reason }) }),
+      connectInboundFax: () => authedFetch('/api/clinical/inbound-faxes/connect', { method: 'POST' }),
       acknowledgeResult: (resultId, followUpNote, patientNote) => authedFetch(`/api/clinical/results/${resultId}/acknowledge`, { method: 'POST', body: JSON.stringify({ followUpNote, patientNote }) }),
       overdueOrders: () => authedFetch('/api/clinical/orders/overdue'),
       // THE REQUISITION IS OPENED, NOT FETCHED. On a phone it must land in the
@@ -561,7 +567,7 @@
     // Chart tabs folded together on 2026-11-04, by their old names.
     const CHART_TAB_ALIASES = Object.freeze({ encounters: { tab: 'visits' }, appts: { tab: 'visits' }, imaging: { tab: 'orders', ordersFilter: 'imaging' }, referrals: { tab: 'orders', ordersFilter: 'referral' } });
     const LEGACY_VIEWS = Object.freeze({ results: { view: 'inbox', inboxTab: 'results' }, overdue: { view: 'inbox', inboxTab: 'overdue' }, queue: { href: '/billing#claims' } });
-    const INBOX_TABS = [['work', 'To Do'], ['results', 'Results'], ['overdue', 'Overdue Orders']];
+    const INBOX_TABS = [['work', 'To Do'], ['results', 'Results'], ['faxes', 'Incoming Faxes'], ['overdue', 'Overdue Orders']];
 
     // A bare calendar date ("2026-10-01") parses as UTC midnight: the evening
     // BEFORE in Georgia, so every date-only value read a day early. Read it at
@@ -9783,6 +9789,197 @@
       );
     };
 
+    // ── Incoming faxes (RingRx, 2026-12-04) ──
+    // Every fax that arrives on GFC's line waits here until somebody opens it
+    // and files it to a patient (and to an order when the GFC reference or the
+    // Quest requisition # matches) or dismisses it with a reason. Filing goes
+    // through the same route every result does, so the chart, the Results inbox
+    // and the patient's portal follow on their own.
+    const openInboundFax = async (faxId) => {
+      const res = await fetch(`${API_URL}/api/clinical/inbound-faxes/${encodeURIComponent(faxId)}/document`,
+        { headers: { Authorization: `Bearer ${getToken()}` } });
+      if (!res.ok) {
+        let msg = 'The fax could not be opened.';
+        try { const j = await res.json(); msg = j.error || msg; } catch (e) { /* non-JSON body */ }
+        throw new Error(msg);
+      }
+      const url = URL.createObjectURL(await res.blob());
+      if (!window.open(url, '_blank')) {
+        const a = document.createElement('a'); a.href = url; a.download = 'fax.pdf';
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+    const faxFrom = (f) => f.fromNumber ? fmtPhoneish(f.fromNumber) : 'Unknown sender';
+    const fmtPhoneish = (n) => {
+      const d = String(n || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+      return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : String(n || '');
+    };
+    const FileInboundFax = ({ fax, patients, interpretations, onDone, onCancel }) => {
+      const labMeta = useLabMeta();
+      const sug = fax.suggestion || null;
+      const [f, setF] = useState({
+        clientId: (sug && sug.clientId) || '',
+        orderReference: sug && sug.via === 'order_reference' ? sug.reference : '',
+        requisitionNumber: sug && sug.via === 'requisition_number' ? sug.reference : '',
+        interpretation: '', resultDate: '', performedBy: '', summary: '', values: []
+      });
+      const [q, setQ] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState('');
+      const list = (patients || []).filter(p => !q.trim() || String(p.name || '').toLowerCase().includes(q.trim().toLowerCase())).slice(0, 50);
+      const chosen = (patients || []).find(p => String(p.id) === String(f.clientId));
+      const valuesOk = (f.values || []).every(v => !v.key || String(v.value).trim() !== '');
+      const ready = f.clientId && f.interpretation && f.resultDate && f.performedBy.trim() && f.summary.trim() && valuesOk;
+      const save = async () => {
+        setBusy(true); setErr('');
+        try {
+          const values = (f.values || []).filter(v => v.key).map(v => ({ key: v.key, value: v.value, flag: v.flag || null }));
+          const r = await api.fileInboundFax(fax.id, {
+            clientId: f.clientId, orderReference: f.orderReference.trim() || undefined, requisitionNumber: f.requisitionNumber.trim() || undefined,
+            interpretation: f.interpretation, resultDate: f.resultDate, performedBy: f.performedBy.trim(), summary: f.summary.trim(),
+            ...(values.length ? { values } : {})
+          });
+          onDone((r && r.message) || 'Fax filed to the chart.');
+        } catch (e) { setErr(e.message || 'That did not go through.'); }
+        finally { setBusy(false); }
+      };
+      return (
+        <div className="mt-3 border-t border-stone-200 pt-3 space-y-2">
+          {sug && <div className="text-[12px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+            Suggested from the fax itself: {sug.clientName || 'a patient'}, by {sug.via === 'order_reference' ? 'the GFC order reference' : 'the Quest requisition #'} {sug.reference}. Check the fax before filing.
+          </div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="text-[12px] text-stone-600">Find Patient<input className="inp" placeholder="Type a name" value={q} onChange={e => setQ(e.target.value)} /></label>
+            <label className="text-[12px] text-stone-600">Patient<select className="inp" value={f.clientId} onChange={e => setF({ ...f, clientId: e.target.value })}>
+              <option value="">Choose…</option>
+              {chosen && !list.includes(chosen) && <option value={chosen.id}>{chosen.name}</option>}
+              {list.map(p => <option key={p.id} value={p.id}>{p.name}{p.dob ? ` (${fmtDate(p.dob)})` : ''}</option>)}
+            </select></label>
+            <label className="text-[12px] text-stone-600">GFC Order Reference<input className="inp" placeholder="GFC-ORD-…" value={f.orderReference} onChange={e => setF({ ...f, orderReference: e.target.value })} /></label>
+            <label className="text-[12px] text-stone-600">Quest Requisition #<input className="inp" value={f.requisitionNumber} onChange={e => setF({ ...f, requisitionNumber: e.target.value })} /></label>
+            <label className="text-[12px] text-stone-600">Interpretation<select className="inp" value={f.interpretation} onChange={e => setF({ ...f, interpretation: e.target.value })}>
+              <option value="">Choose…</option>{(interpretations || []).map(x => <option key={x} value={x}>{x.charAt(0).toUpperCase() + x.slice(1)}</option>)}
+            </select></label>
+            <label className="text-[12px] text-stone-600">Result Date<input className="inp" type="date" value={f.resultDate} onChange={e => setF({ ...f, resultDate: e.target.value })} /></label>
+            <label className="text-[12px] text-stone-600">Performed By<input className="inp" placeholder="Quest Diagnostics, an imaging center, a practice" value={f.performedBy} onChange={e => setF({ ...f, performedBy: e.target.value })} /></label>
+            <label className="text-[12px] text-stone-600">Summary<input className="inp" value={f.summary} onChange={e => setF({ ...f, summary: e.target.value })} /></label>
+          </div>
+          <div className="text-[11.5px] text-stone-500">Leave both reference boxes blank for a record with no order here, such as an outside consult note. A reference that belongs to another patient is refused.</div>
+          <LabValueRows rows={f.values} onChange={(values) => setF({ ...f, values })} catalog={labMeta.valueCatalog} />
+          {err && <div className="text-[12px] text-red-600">{err}</div>}
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-primary" disabled={!ready || busy} onClick={save}>{busy ? 'Filing…' : 'File to Chart'}</button>
+            <button type="button" className="chip border bg-white text-stone-600 border-stone-300" onClick={onCancel}>Cancel</button>
+          </div>
+        </div>
+      );
+    };
+    const DismissInboundFax = ({ fax, onDone, onCancel }) => {
+      const [reason, setReason] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [err, setErr] = useState('');
+      const go = async () => {
+        setBusy(true); setErr('');
+        try { await api.dismissInboundFax(fax.id, reason.trim()); onDone('Fax dismissed.'); }
+        catch (e) { setErr(e.message || 'That did not go through.'); }
+        finally { setBusy(false); }
+      };
+      return (
+        <div className="mt-3 border-t border-stone-200 pt-3 space-y-2">
+          <label className="text-[12px] text-stone-600 block">Why it needs no filing<input className="inp" placeholder="Junk fax, duplicate of one already filed, sent to the wrong number…" value={reason} onChange={e => setReason(e.target.value)} /></label>
+          {err && <div className="text-[12px] text-red-600">{err}</div>}
+          <div className="flex gap-2">
+            <button type="button" className="btn" disabled={reason.trim().length < 3 || busy} onClick={go}>{busy ? 'Dismissing…' : 'Dismiss Fax'}</button>
+            <button type="button" className="chip border bg-white text-stone-600 border-stone-300" onClick={onCancel}>Cancel</button>
+          </div>
+        </div>
+      );
+    };
+    const IncomingFaxes = ({ onOpenChart, onChanged }) => {
+      const [d, setD] = useState(null);
+      const [err, setErr] = useState('');
+      const [patients, setPatients] = useState([]);
+      const [mode, setMode] = useState({});
+      const [msg, setMsg] = useState('');
+      const [rowErr, setRowErr] = useState({});
+      const [busy, setBusy] = useState('');
+      const load = useCallback(() => {
+        api.inboundFaxes().then(r => { setD(r); setErr(''); }).catch(e => setErr(e.message));
+      }, []);
+      useEffect(() => { load(); api.patients('').then(r => setPatients(r.patients || [])).catch(() => setPatients([])); }, [load]);
+      const done = (m) => { setMode({}); setMsg(m); load(); onChanged && onChanged(); };
+      const act = async (key, fn) => {
+        setBusy(key); setRowErr({});
+        try { await fn(); } catch (e) { setRowErr({ [key]: e.message || 'That did not go through.' }); }
+        finally { setBusy(''); }
+      };
+      if (err) return <div className="p-4 lg:p-7"><div className="card p-4 text-red-600 text-sm">{err}</div></div>;
+      if (!d) return <div className="p-4 lg:p-7"><div className="card p-6 text-stone-500 text-sm">Loading…</div></div>;
+      const setup = d.setup || {};
+      const connected = setup.webhook && setup.webhook.configured;
+      return (
+        <div className="p-4 lg:p-7 max-w-4xl space-y-3">
+          {!connected && (
+            <div className="card p-4 text-[13px] text-amber-900 bg-amber-50 border-amber-200">
+              <b>Incoming faxes are not connected yet.</b> {setup.webhook && setup.webhook.reason}
+            </div>
+          )}
+          {d.canConnect && (
+            <div className="card p-4 text-[13px] space-y-2">
+              <div className="font-semibold text-primary">RingRx Fax Line</div>
+              <div className="text-stone-600">Sends every fax that arrives on GFC's RingRx line to this queue. Run it once after the settings are in place, and again if the app's address changes.</div>
+              {setup.api && !setup.api.configured && <div className="text-amber-800">{setup.api.reason}</div>}
+              <div className="flex items-center gap-3 flex-wrap">
+                <button type="button" className="btn" disabled={!connected || !(setup.api && setup.api.configured) || busy === 'connect'}
+                  onClick={() => act('connect', async () => { const r = await api.connectInboundFax(); setMsg(r.message); })}>
+                  {busy === 'connect' ? 'Connecting…' : 'Connect RingRx'}
+                </button>
+                {rowErr.connect && <span className="text-[12px] text-red-600">{rowErr.connect}</span>}
+              </div>
+            </div>
+          )}
+          {msg && <div className="text-[12.5px] text-emerald-700">{msg}</div>}
+          {!(d.faxes || []).length && <div className="card p-6 text-stone-500 text-sm">No faxes are waiting. A fax that arrives on the RingRx line shows here until someone files or dismisses it.</div>}
+          {(d.faxes || []).map(f => (
+            <div key={f.id} className="card p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-primary text-[14px]">Fax from {faxFrom(f)}</div>
+                  <div className="text-[12px] text-stone-500">Received {fmtTs(f.receivedAt)}{f.pages ? ` · ${f.pages} page${f.pages === 1 ? '' : 's'}` : ''} · {f.statusLabel}</div>
+                  {f.status === 'storage_failed' && <div className="text-[12px] text-red-700 mt-1">The fax could not be stored ({f.storageError || 'unknown reason'}). It is still in RingRx: use Fetch from RingRx.</div>}
+                  {f.status === 'received' && <div className="text-[12px] text-stone-500 mt-1">Still being stored. Refresh in a moment.</div>}
+                  {f.suggestion && <div className="text-[12px] text-emerald-800 mt-1">Looks like {f.suggestion.clientName || 'a patient'} ({f.suggestion.via === 'order_reference' ? 'GFC reference' : 'Quest requisition #'} {f.suggestion.reference})</div>}
+                </div>
+                <div className="flex gap-2 flex-wrap">
+                  {f.stored && <button type="button" className="btn ghost !py-1 !px-2.5 text-[12px]" disabled={busy === `open${f.id}`} onClick={() => act(`open${f.id}`, () => openInboundFax(f.id))}>Open Fax</button>}
+                  {!f.stored && f.ringrxId && <button type="button" className="btn ghost !py-1 !px-2.5 text-[12px]" disabled={busy === `fetch${f.id}`}
+                    onClick={() => act(`fetch${f.id}`, async () => { const r = await api.fetchInboundFax(f.id); setMsg(r.message); load(); })}>{busy === `fetch${f.id}` ? 'Fetching…' : 'Fetch from RingRx'}</button>}
+                  {f.stored && <button type="button" className="btn btn-primary !py-1 !px-2.5 text-[12px]" onClick={() => { setMode({ [f.id]: 'file' }); setMsg(''); }}>File to Patient</button>}
+                  <button type="button" className="chip border bg-white text-stone-600 border-stone-300" onClick={() => { setMode({ [f.id]: 'dismiss' }); setMsg(''); }}>Dismiss</button>
+                </div>
+              </div>
+              {(rowErr[`open${f.id}`] || rowErr[`fetch${f.id}`]) && <div className="text-[12px] text-red-600 mt-2">{rowErr[`open${f.id}`] || rowErr[`fetch${f.id}`]}</div>}
+              {mode[f.id] === 'file' && <FileInboundFax fax={f} patients={patients} interpretations={d.interpretations} onDone={done} onCancel={() => setMode({})} />}
+              {mode[f.id] === 'dismiss' && <DismissInboundFax fax={f} onDone={done} onCancel={() => setMode({})} />}
+            </div>
+          ))}
+          {(d.recent || []).length > 0 && (
+            <div className="card p-4">
+              <div className="font-semibold text-primary text-[14px] mb-2">Recently Closed</div>
+              {(d.recent || []).map(f => (
+                <div key={f.id} className="py-2 border-t border-stone-100 first:border-t-0 text-[12.5px] flex flex-wrap items-center justify-between gap-2">
+                  <span>Fax from {faxFrom(f)}, received {fmtTs(f.receivedAt)}</span>
+                  {f.status === 'filed' && f.filed
+                    ? <span className="text-stone-600">Filed to {f.filed.clientName || 'a patient'} by {f.filed.byName} {onOpenChart && f.filed.clientId && <button className="text-primary underline ml-1" onClick={() => onOpenChart(f.filed.clientId, { tab: 'results' })}>Open Results</button>}</span>
+                    : <span className="text-stone-600">Dismissed by {f.dismissed && f.dismissed.byName}: {f.dismissed && f.dismissed.reason}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    };
     const OverdueOrders = ({ onOpenChart }) => {
       const [d, setD] = useState(null);
       const [err, setErr] = useState('');
@@ -11828,7 +12025,7 @@
     // A sidebar item only billing uses is drawn only for billing.
     const navShown = (v, access) => !v.billingOnly || !!(access && access.canSubmitBilling);
     // The Inbox item counts what is waiting in all its tabs.
-    const navBadge = (badges, key) => key === 'inbox' ? (badges.inbox || 0) + (badges.results || 0) : (badges[key] || 0);
+    const navBadge = (badges, key) => key === 'inbox' ? (badges.inbox || 0) + (badges.results || 0) + (badges.faxes || 0) : (badges[key] || 0);
     const MoreView = ({ onPick, badges, access }) => (
       <div className="px-4 py-5">
         <h1 className="cw-title mb-4">More</h1>
@@ -11931,8 +12128,10 @@
       const [sectionMenu, setSectionMenu] = useState(false);
       const loadBadges = useCallback(() => {
         if (!getToken()) return;
-        Promise.allSettled([api.inbox(), api.resultsInbox()]).then(([ib, rs]) => {
+        Promise.allSettled([api.inbox(), api.resultsInbox(), api.inboundFaxes()]).then(([ib, rs, fx]) => {
           setBadges({
+            // A 403 (not on the fax desk) reads as no badge, never an error.
+            faxes: fx.status === 'fulfilled' && fx.value && Array.isArray(fx.value.faxes) ? fx.value.faxes.length : 0,
             inbox: ib.status === 'fulfilled' && ib.value && ib.value.counts ? ib.value.counts.actionable : 0,
             results: rs.status === 'fulfilled' && rs.value && Array.isArray(rs.value.results) ? rs.value.results.length : 0
           });
@@ -12072,6 +12271,7 @@
         canCoSignCarePlan: !!(emrStatus && emrStatus.access && emrStatus.access.canCoSignCarePlan),
         credentialCeiling: (emrStatus && emrStatus.access && emrStatus.access.credentialCeiling) || [],
         careTeamScoped: !!(emrStatus && emrStatus.access && emrStatus.access.careTeamScoped),
+        inboundFaxDesk: !!(emrStatus && emrStatus.access && emrStatus.access.inboundFaxDesk),
         canEndEmergencyAccess: !!(emrStatus && emrStatus.access && emrStatus.access.canEndEmergencyAccess),
         emergencyAccessHours: (emrStatus && emrStatus.access && emrStatus.access.emergencyAccessHours) || 4,
         labMeta: (emrStatus && emrStatus.labMeta) || null,
@@ -12160,7 +12360,7 @@
               <button className="relative shrink-0 w-10 h-10 rounded-xl flex items-center justify-center text-primary hover:bg-white" title="Inbox"
                 onClick={() => setView('inbox')} aria-label="Inbox">
                 <i className="ti ti-bell text-[21px]" />
-                {(badges.inbox > 0 || badges.results > 0) && <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-[#B5462E] border-2 border-cream" />}
+                {(badges.inbox > 0 || badges.results > 0 || badges.faxes > 0) && <span className="absolute top-2 right-2 w-2.5 h-2.5 rounded-full bg-[#B5462E] border-2 border-cream" />}
               </button>
               <button className="shrink-0 w-10 h-10 rounded-full bg-accent text-primary flex items-center justify-center font-bold text-[13px]" title="Settings"
                 onClick={() => setView('settings')} aria-label="Settings">{initials(user.name)}</button>
@@ -12234,9 +12434,9 @@
               <>
                 <div className="px-4 lg:px-7 pt-4">
                   <div className="cw-tabs">
-                    {INBOX_TABS.map(([k, label]) => (
+                    {INBOX_TABS.filter(([k]) => k !== 'faxes' || access.inboundFaxDesk).map(([k, label]) => (
                       <div key={k} className={`tabbtn ${inboxTab === k ? 'on' : ''}`} onClick={() => setInboxTab(k)}>
-                        {label}{k === 'work' && badges.inbox > 0 ? ` (${badges.inbox})` : k === 'results' && badges.results > 0 ? ` (${badges.results})` : ''}
+                        {label}{k === 'work' && badges.inbox > 0 ? ` (${badges.inbox})` : k === 'results' && badges.results > 0 ? ` (${badges.results})` : k === 'faxes' && badges.faxes > 0 ? ` (${badges.faxes})` : ''}
                       </div>
                     ))}
                   </div>
@@ -12247,6 +12447,7 @@
                     onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />
                 )}
                 {inboxTab === 'results' && <ResultsInbox onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />}
+                {inboxTab === 'faxes' && access.inboundFaxDesk && <IncomingFaxes onOpenChart={(clientId, opts) => openChartById(clientId, opts)} onChanged={loadBadges} />}
                 {inboxTab === 'overdue' && <OverdueOrders onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />}
               </>
             )}

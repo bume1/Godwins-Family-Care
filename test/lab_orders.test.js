@@ -163,8 +163,12 @@ test('the three lab routes go through the care-team loader and the coordinator g
 
 test('one requisition number, one order; a report for another patient is refused', () => {
   assert.match(SERVER, /LAB_REQUISITION_IN_USE/);
-  const at = SERVER.indexOf("app.post('/api/clinical/patients/:clientId/results'");
-  const route = SERVER.slice(at, at + 4000);
+  // The matching lives in one helper shared by the manual upload and the
+  // incoming fax queue; both routes must call it.
+  const at = SERVER.indexOf('const resolveInboundOrder = ');
+  assert.ok(at > 0, 'the shared inbound matcher must exist');
+  const route = SERVER.slice(at, SERVER.indexOf('\n};\n', at));
+  assert.match(SERVER.slice(SERVER.indexOf("app.post('/api/clinical/patients/:clientId/results'")), /^[\s\S]{0,800}resolveInboundOrder\(client, req\.body \|\| \{\}\)/);
   assert.match(route, /labOrders\.findByRequisition\(rows, reqRaw\)/);
   assert.match(route, /rows\[hit\.idx\]\.clientId !== client\.id[\s\S]{0,200}LAB_REQUISITION_WRONG_PATIENT/);
 });

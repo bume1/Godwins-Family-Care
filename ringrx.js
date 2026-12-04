@@ -153,7 +153,7 @@ const createRingRx = ({ env = process.env, fetchImpl = (...a) => fetch(...a), no
   };
 
   // Sends one fax. Returns { messageId, response } or throws a RingRxError.
-  const sendFax = async ({ pdf, fileName, toNumber, toName, subject, companyName, contactPhone }) => {
+  const sendFax = async ({ pdf, fileName, toNumber, toName, subject, companyName, contactPhone, ringrxCover = true }) => {
     const digits = String(toNumber || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
     if (!/^\d{10}$/.test(digits)) throw new RingRxError('A valid 10-digit fax number is required.', { code: 'RINGRX_BAD_NUMBER' });
     if (!pdf || !pdf.length) throw new RingRxError('There is no document to fax.', { code: 'RINGRX_NO_DOCUMENT' });
@@ -161,10 +161,16 @@ const createRingRx = ({ env = process.env, fetchImpl = (...a) => fetch(...a), no
     form.append('faxfiles[]', new Blob([pdf], { type: 'application/pdf' }), fileName || 'requisition.pdf');
     form.append('called_number', `1${digits}`);
     if (toName) form.append('called_name', String(toName).slice(0, 80));
-    if (subject) form.append('subject', String(subject).slice(0, 80));
-    if (companyName) form.append('company_name', String(companyName).slice(0, 80));
-    if (contactPhone) form.append('contact_phone_number', String(contactPhone).replace(/\D/g, '').slice(0, 15));
-    form.append('cover', 'true');
+    // The app normally draws its own cover (faxCover.js) and puts it in front
+    // of the document, so RingRx is asked for none: two covers is noise, and
+    // only ours carries the confidentiality notice. The RingRx cover fields
+    // are sent only when a caller asks RingRx to draw one.
+    if (ringrxCover) {
+      if (subject) form.append('subject', String(subject).slice(0, 80));
+      if (companyName) form.append('company_name', String(companyName).slice(0, 80));
+      if (contactPhone) form.append('contact_phone_number', String(contactPhone).replace(/\D/g, '').slice(0, 15));
+      form.append('cover', 'true');
+    }
     const { res, body } = await authed('/voicemails/fax', { method: 'POST', body: form });
     if (!res.ok) {
       throw new RingRxError(`RingRx did not accept the fax (${res.status}${errorText(body) ? `: ${errorText(body)}` : ''}).`,
@@ -184,7 +190,94 @@ const createRingRx = ({ env = process.env, fetchImpl = (...a) => fetch(...a), no
     return pickStatus(body.json);
   };
 
-  return { status, sendFax, getFax, _accessToken: accessToken };
+  // Reads one received fax's PDF back from the RingRx mailbox. This is the
+  // backstop for a webhook the app missed or could not store: RingRx retries a
+  // failed callback three times and then drops the EVENT, but the fax itself
+  // stays in the mailbox. Returns a Buffer that starts %PDF, or throws.
+  const getFaxPdf = async (faxId) => {
+    if (!faxId) throw new RingRxError('This fax has no RingRx id to fetch.', { code: 'RINGRX_NO_MESSAGE_ID' });
+    const { baseUrl } = settings();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const bearer = await accessToken();
+      const res = await timed(`${baseUrl}/voicemails/${encodeURIComponent(faxId)}/fax_payload_pdf`, {
+        method: 'GET', headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/pdf' }
+      });
+      if (res.status === 401 && attempt === 0) { cached = null; continue; }
+      if (!res.ok) {
+        const body = await readBody(res);
+        throw new RingRxError(`RingRx could not return that fax (${res.status}${errorText(body) ? `: ${errorText(body)}` : ''}).`,
+          { code: res.status === 404 ? 'RINGRX_FAX_NOT_FOUND' : 'RINGRX_FETCH_FAILED', status: res.status });
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      // A body that is not a PDF is not the fax, whatever the status said.
+      if (bytes.length < 5 || bytes.subarray(0, 5).toString('latin1') !== '%PDF-') {
+        throw new RingRxError('RingRx answered, but what came back is not a PDF.', { code: 'RINGRX_FETCH_NOT_PDF' });
+      }
+      return bytes;
+    }
+    throw new RingRxError('RingRx refused the request.', { code: 'RINGRX_AUTH_REFUSED', status: 401 });
+  };
+
+  // ── Inbound setup: one fax callback, bound to the fax service ──────────
+  // RingRx's guide: create a PbxCallback of type fax (POST /pbxcallbacks,
+  // body wrapped in pbx_callback), then bind it by reading the fax service
+  // (GET /pbxfaxes), setting pbx_callback_id, and sending the WHOLE object back
+  // (PATCH /pbxfaxes). Basic auth on the callback is how the app knows a post
+  // really came from RingRx; the password is the webhook secret from the
+  // server environment and is sent to RingRx, never returned or logged.
+  const listOf = (json, key) => {
+    if (Array.isArray(json)) return json;
+    if (json && Array.isArray(json[key])) return json[key];
+    if (json && Array.isArray(json.data)) return json.data;
+    return [];
+  };
+  const unwrap = (rec, key) => (rec && typeof rec === 'object' && rec[key] && typeof rec[key] === 'object') ? rec[key] : rec;
+  const jsonCall = async (path, method, payload) => {
+    const init = { method, headers: { 'Content-Type': 'application/json' } };
+    if (payload !== undefined) init.body = JSON.stringify(payload);
+    const { res, body } = await authed(path, init);
+    if (!res.ok) {
+      throw new RingRxError(`RingRx refused ${method} ${path.split('?')[0]} (${res.status}${errorText(body) ? `: ${errorText(body)}` : ''}).`,
+        { code: res.status === 403 ? 'RINGRX_NEEDS_ADMIN_KEY' : 'RINGRX_SETUP_FAILED', status: res.status });
+    }
+    return body.json;
+  };
+
+  // Creates the fax callback if none points at this URL, and binds it to every
+  // fax service that has no callback or already has ours. A fax service bound
+  // to SOMEBODY ELSE'S callback is left alone and reported: GFC may have bound
+  // it for another reason, and overwriting it would silently stop that.
+  const connectInboundFax = async ({ url, username, password, name = 'GFC app inbound fax' }) => {
+    if (!/^https:\/\//i.test(String(url || ''))) throw new RingRxError('The inbound fax address must start with https://.', { code: 'RINGRX_BAD_CALLBACK_URL' });
+    if (!password) throw new RingRxError('The webhook secret is not set on the server.', { code: 'RINGRX_WEBHOOK_SECRET_MISSING' });
+    const callbacks = listOf(await jsonCall('/pbxcallbacks', 'GET'), 'pbx_callbacks').map(c => unwrap(c, 'pbx_callback'));
+    const base = String(url).split('?')[0];
+    let cb = callbacks.find(c => c && String(c.url || '').split('?')[0] === base);
+    let created = false;
+    const wanted = { name, callback_type: 'fax', url, use_basic_auth: true, auth_username: username, auth_password: password };
+    if (!cb) {
+      cb = unwrap(await jsonCall('/pbxcallbacks', 'POST', { pbx_callback: wanted }), 'pbx_callback');
+      created = true;
+    } else {
+      // Same URL already there: refresh it so the password matches the server's.
+      cb = unwrap(await jsonCall('/pbxcallbacks', 'PATCH', { pbx_callback: { ...cb, ...wanted, id: cb.id } }), 'pbx_callback') || cb;
+    }
+    const callbackId = pickId(cb);
+    if (!callbackId) throw new RingRxError('RingRx saved the callback but did not say its id.', { code: 'RINGRX_SETUP_FAILED' });
+    const services = listOf(await jsonCall('/pbxfaxes', 'GET'), 'pbx_faxes').map(f => unwrap(f, 'pbx_fax'));
+    const bound = []; const skipped = [];
+    for (const svc of services) {
+      if (!svc || typeof svc !== 'object') continue;
+      const label = String(svc.name || svc.extension || svc.id || 'fax service').slice(0, 80);
+      const current = svc.pbx_callback_id == null || svc.pbx_callback_id === '' ? null : String(svc.pbx_callback_id);
+      if (current && current !== callbackId) { skipped.push({ name: label, reason: 'already sends to another callback' }); continue; }
+      if (current !== callbackId) await jsonCall('/pbxfaxes', 'PATCH', { pbx_fax: { ...svc, pbx_callback_id: callbackId } });
+      bound.push({ name: label, alreadyBound: current === callbackId });
+    }
+    return { callbackId, created, bound, skipped, services: services.length };
+  };
+
+  return { status, sendFax, getFax, getFaxPdf, connectInboundFax, _accessToken: accessToken };
 };
 
 const defaultClient = createRingRx();
@@ -192,5 +285,7 @@ module.exports = {
   createRingRx, RingRxError, pickId, pickStatus, SETTINGS,
   status: (...a) => defaultClient.status(...a),
   sendFax: (...a) => defaultClient.sendFax(...a),
-  getFax: (...a) => defaultClient.getFax(...a)
+  getFax: (...a) => defaultClient.getFax(...a),
+  getFaxPdf: (...a) => defaultClient.getFaxPdf(...a),
+  connectInboundFax: (...a) => defaultClient.connectInboundFax(...a)
 };

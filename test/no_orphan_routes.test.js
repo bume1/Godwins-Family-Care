@@ -33,6 +33,7 @@ const ROOT = path.join(__dirname, '..');
 // route this matcher cannot follow.
 const NOT_UI_CALLED = [
   // --- Machine-to-machine: another system posts to these -----------------
+  { method: 'POST', path: '/api/webhooks/ringrx/fax', reason: 'RingRx posts each inbound fax here; secret-verified. Never a browser.' },
   { method: 'POST', path: '/api/webhooks/stripe', reason: 'Stripe posts here; signature-verified. Never a browser.' },
   { method: 'POST', path: '/api/webhooks/quo', reason: 'Quo posts here. Never a browser.' },
   { method: 'POST', path: '/api/payroll/paystubs', reason: 'The payroll Google Apps Script posts here with PAYROLL_INGEST_KEY. Never a browser.', evidence: 'scripts/payroll_paystubs.gs' },

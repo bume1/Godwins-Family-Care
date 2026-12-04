@@ -270,7 +270,10 @@ test('every /api/clinical route is registered with the matching guard (GET → r
       // 2026-10-13: patient to-dos and the digest carry requireTaskManager —
       // the clinical team incl. case managers; each to-do is then visible only
       // to its assignee and its author (clinicalTasks.canSee).
-      assert.match(l, /requireClinicalRead|requireBilling|requireTaskManager|requireEmergencyAccessEnder/, `GET route must use requireClinicalRead (or requireBilling): ${l.slice(0, 90)}`);
+      // 2026-12-04: the incoming-fax queue carries requireFaxDesk — a clinical
+      // documenter who sees every patient, NARROWER than a clinical read,
+      // because an unmatched fax may be about any patient.
+      assert.match(l, /requireClinicalRead|requireBilling|requireTaskManager|requireEmergencyAccessEnder|requireFaxDesk/, `GET route must use requireClinicalRead (or requireBilling): ${l.slice(0, 90)}`);
       assert.doesNotMatch(l, /requireClinicalWrite/, l.slice(0, 90));
     } else {
       // 2026-09-29: the order-destination edit carries requireOrderDestinationEditor,
@@ -282,7 +285,9 @@ test('every /api/clinical route is registered with the matching guard (GET → r
       // 2026-12-02: asking for emergency access carries requireEmergencyAccessRequester —
       // a chart reader held to a care team (case managers included), never the office.
       // 2026-12-02: ending emergency access early carries requireEmergencyAccessEnder (managers and the Super Admin).
-      assert.match(l, /requireClinicalWrite|requireClinicalDocumenter|requireAdmin|requireEnrollmentManager|requireBilling|requireOrderDestinationEditor|requireOrderAnnotator|requireAvsRecorder|requireProviderListEditor|requireTaskManager|requireClinicalEnrollmentStep|requireEmergencyAccessRequester|requireEmergencyAccessEnder/, `${method.toUpperCase()} route must use requireClinicalWrite (or requireAdmin / requireBilling / requireOrderDestinationEditor): ${l.slice(0, 90)}`);
+      // 2026-12-04: working the incoming-fax queue carries requireFaxDesk — a
+      // clinical documenter who sees every patient (never a read-only viewer).
+      assert.match(l, /requireFaxDesk|requireClinicalWrite|requireClinicalDocumenter|requireAdmin|requireEnrollmentManager|requireBilling|requireOrderDestinationEditor|requireOrderAnnotator|requireAvsRecorder|requireProviderListEditor|requireTaskManager|requireClinicalEnrollmentStep|requireEmergencyAccessRequester|requireEmergencyAccessEnder/, `${method.toUpperCase()} route must use requireClinicalWrite (or requireAdmin / requireBilling / requireOrderDestinationEditor): ${l.slice(0, 90)}`);
       assert.doesNotMatch(l, /requireClinicalRead/, l.slice(0, 90));
     }
   }

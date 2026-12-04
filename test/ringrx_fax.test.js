@@ -148,9 +148,29 @@ test('the fax goes where the order says: a destination fax overrides anything in
   assert.match(route, /requisitionRefusal\(order\)/);
 });
 
-test('the cover page carries no PHI: no client name, date of birth or diagnosis goes to sendFax', () => {
-  const call = route.slice(route.indexOf('await ringrx.sendFax('), route.indexOf('} catch (e) {', route.indexOf('await ringrx.sendFax(')));
-  assert.doesNotMatch(call, /client\.(name|firstName|lastName|dob|dateOfBirth)|diagnos/i);
+test('the cover page carries no PHI: no client name, date of birth or diagnosis goes to the cover or to sendFax', () => {
+  const start = route.indexOf('faxCover.withCover(');
+  assert.ok(start > 0, 'the route draws the GFC cover');
+  const call = route.slice(start, route.indexOf('} catch (e) {', start));
+  assert.ok(call.includes('await ringrx.sendFax('), 'the covered PDF is what is sent');
+  assert.doesNotMatch(call, /client\.(name|firstName|lastName|dob|dateOfBirth|mbi)|diagnos|patient/i);
+  assert.match(call, /pdf: covered\.pdf/);
+  assert.match(call, /ringrxCover: false/, 'RingRx is asked for no second cover');
+  assert.match(call, /fax: reqSettings\.returnFax/, 'return fax from settings, never a literal');
+  assert.match(call, /provider:/, 'the ordering provider is named on the cover');
+});
+
+test('the chart copy is the requisition without the cover', () => {
+  assert.match(route, /fileAndStampRequisition\(req, \{ rows, idx, order, client \}, built\)/);
+});
+
+test('ringrxCover: false sends no RingRx cover fields at all', async () => {
+  const t0 = 1_800_000_000_000;
+  const f = fakeFetch((url) => (url.endsWith('/auth/token') ? res(200, { access_token: 'a', expires_in: t0 / 1000 + 300 }) : res(200, { id: 9 })));
+  await createRingRx({ env: ENV, fetchImpl: f, now: () => t0 }).sendFax({ pdf: Buffer.from('%PDF-1.4 x'), toNumber: '4045551234', subject: 'S', companyName: 'C', contactPhone: '404', ringrxCover: false });
+  const form = f.calls[f.calls.length - 1].init.body;
+  for (const k of ['cover', 'subject', 'company_name', 'contact_phone_number']) assert.strictEqual(form.get(k), null, k);
+  assert.strictEqual(form.get('called_number'), '14045551234');
 });
 
 test('the page offers Send by RingRx only when the server says it is connected, and calls both routes', () => {

@@ -225,6 +225,8 @@ const COLLECTION_REGISTRY = Object.freeze([
   { key: 'standing_orders', phi: true, owner: '4.8', note: 'versions are immutable — a revision is a new row' },
   { key: 'standing_order_executions', phi: true, owner: '4.8', note: 'the audit trail: who acted under whose authority, under which version' },
   { key: 'clinical_results', phi: true, owner: '4.10', note: 'received results: the interpretation, the chart pointer, and who acknowledged it' },
+  // Faxes RingRx delivered that nobody has matched to a patient yet (2026-12-04).
+  { key: 'inbound_faxes', phi: true, owner: 'ringrx-inbound', note: 'the holding queue: sender, pages, Drive pointer, suggestion, filed or dismissed with who and when' },
   { key: 'clinical_tasks', phi: true, owner: 'tasks', note: 'patient to-dos; seen only by the assignee and the author' },
   // Orders a care coordinator drafts for a clinician to sign (owner, 2026-12-03).
   // Kept apart from clinical_orders so nothing that sends or files an order can see one.
