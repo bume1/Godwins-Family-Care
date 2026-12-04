@@ -821,6 +821,54 @@ const applySend = ({ order, input, actor, at }) => {
   };
 };
 
+// ---- Sent BY the app through RingRx ----------------------------------------
+// A send the app made itself carries the RingRx message id on its send row, so
+// the record of the disclosure and the fax that carried it are one row. The
+// status is stored exactly as RingRx wrote it: what "delivered" looks like on
+// GFC's account is confirmed by a test fax, not assumed here.
+const RINGRX_STATUS_MAX_HISTORY = 10;
+const withRingRxDelivery = ({ order, delivery, at }) => {
+  const sends = [...((order && order.sends) || [])];
+  if (!sends.length) return order;
+  const i = sends.length - 1;
+  const d = delivery || {};
+  sends[i] = {
+    ...sends[i],
+    sentByApp: true,
+    ringrx: {
+      messageId: d.messageId || null,
+      status: d.status || null,
+      retry: d.retry || null,
+      history: Array.isArray(d.history) ? d.history.slice(-RINGRX_STATUS_MAX_HISTORY) : null,
+      submittedAt: at || sends[i].sentAt,
+      checkedAt: null
+    }
+  };
+  return { ...order, sends };
+};
+// The newest send the app made through RingRx, or -1.
+const latestRingRxSendIndex = (order) => {
+  const sends = (order && order.sends) || [];
+  for (let i = sends.length - 1; i >= 0; i--) if (sends[i] && sends[i].ringrx) return i;
+  return -1;
+};
+const applyRingRxStatus = ({ order, index, reading, at }) => {
+  const sends = [...((order && order.sends) || [])];
+  if (index < 0 || !sends[index] || !sends[index].ringrx) return { error: 'This order has no fax the app sent through RingRx.', code: 'RINGRX_NO_APP_SEND', status: 404 };
+  const r = reading || {};
+  sends[index] = {
+    ...sends[index],
+    ringrx: {
+      ...sends[index].ringrx,
+      status: r.status || sends[index].ringrx.status || null,
+      retry: r.retry || null,
+      history: Array.isArray(r.history) ? r.history.slice(-RINGRX_STATUS_MAX_HISTORY) : sends[index].ringrx.history,
+      checkedAt: at || new Date().toISOString()
+    }
+  };
+  return { order: { ...order, sends }, send: sends[index] };
+};
+
 // A referral's appointment date, recorded when the specialist's office calls
 // back. This is the state a lab order has no equivalent of, and the reason a
 // referral has its own transitions.
@@ -1274,6 +1322,7 @@ module.exports = {
   ENROLLMENT_STATUSES, ENROLLMENT_LABELS, ENROLLMENT_OK, ENROLLMENT_GATED_TYPES,
   normalizeMedicareEnrollment, isMedicarePatient, checkOrderingEnrollment,
   buildSendRecord, applySend, applyReferralScheduled, applyScheduled,
+  withRingRxDelivery, latestRingRxSendIndex, applyRingRxStatus,
   IMAGING, IMAGING_TRANSITIONS, buildImagingDestination,
   isAgencyPending, DESTINATION_FIELDS, DESTINATION_EDITABLE_STATUSES, destinationFieldsFor, destinationFormFields, applyDestinationEdit,
   defaultRecipientName, defaultRecipientFax,

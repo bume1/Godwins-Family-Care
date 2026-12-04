@@ -1,0 +1,169 @@
+// RingRx fax: the app sends an order's requisition itself (owner, 2026-11-30).
+// The client is driven against a fake fetch so what is asserted is the request
+// RingRx would actually receive; the route is read where it lives in server.js.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const { createRingRx, pickId, pickStatus } = require('../ringrx');
+const orderReq = require('../orderRequisitions');
+
+const ENV = { RINGRX_BASE_URL: 'https://portal.example.test/', RINGRX_API_TOKEN: 'tok', RINGRX_API_SECRET: 'sec' };
+const SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const PAGE = fs.readFileSync(path.join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+const res = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => (body === undefined ? '' : JSON.stringify(body)) });
+const fakeFetch = (handler) => {
+  const calls = [];
+  const fn = async (url, init) => { calls.push({ url, init }); return handler(url, init, calls.length); };
+  fn.calls = calls;
+  return fn;
+};
+
+test('inert until configured, and it names every missing setting, never a value', () => {
+  const st = createRingRx({ env: {} }).status();
+  assert.strictEqual(st.configured, false);
+  assert.deepStrictEqual(st.missing, ['RINGRX_BASE_URL', 'RINGRX_API_TOKEN', 'RINGRX_API_SECRET']);
+  const partial = createRingRx({ env: { RINGRX_API_SECRET: 'shh-value' } }).status();
+  assert.ok(!JSON.stringify(partial).includes('shh-value'));
+  assert.strictEqual(createRingRx({ env: { ...ENV, RINGRX_BASE_URL: 'http://plain.test' } }).status().configured, false);
+  assert.strictEqual(createRingRx({ env: ENV }).status().configured, true);
+});
+
+test('not configured: sendFax refuses before any network call', async () => {
+  const f = fakeFetch(() => res(200, {}));
+  const rx = createRingRx({ env: {}, fetchImpl: f });
+  await assert.rejects(() => rx.sendFax({ pdf: Buffer.from('%PDF'), toNumber: '4045551234' }), e => e.code === 'RINGRX_NOT_CONFIGURED');
+  assert.strictEqual(f.calls.length, 0);
+});
+
+test('auth posts {token, secret} as JSON, then the fax is multipart with the number and the PDF', async () => {
+  const t0 = 1_800_000_000_000;
+  const f = fakeFetch((url) => url.endsWith('/auth/token')
+    ? res(200, { token_type: 'bearer', access_token: 'AT1', expires_in: t0 / 1000 + 300 })
+    : res(200, { id: 9876, status: 'queued' }));
+  const rx = createRingRx({ env: ENV, fetchImpl: f, now: () => t0 });
+  const out = await rx.sendFax({ pdf: Buffer.from('%PDF-1.4 x'), fileName: 'req.pdf', toNumber: '(404) 555-1234', toName: 'Peachtree Imaging', subject: 'GFC order GFC-ORD-ABC', companyName: 'Godwins Family Care', contactPhone: '404-913-6705' });
+  assert.strictEqual(out.messageId, '9876');
+  assert.strictEqual(out.status, 'queued');
+  const [auth, fax] = f.calls;
+  assert.strictEqual(auth.url, 'https://portal.example.test/auth/token');
+  assert.deepStrictEqual(JSON.parse(auth.init.body), { token: 'tok', secret: 'sec' });
+  assert.strictEqual(fax.url, 'https://portal.example.test/voicemails/fax');
+  assert.strictEqual(fax.init.headers.Authorization, 'Bearer AT1');
+  const form = fax.init.body;
+  assert.strictEqual(form.get('called_number'), '14045551234');
+  assert.strictEqual(form.get('cover'), 'true');
+  assert.strictEqual(form.get('called_name'), 'Peachtree Imaging');
+  const file = form.get('faxfiles[]');
+  assert.strictEqual(file.type, 'application/pdf');
+  assert.strictEqual(Buffer.from(await file.arrayBuffer()).toString(), '%PDF-1.4 x');
+});
+
+test('expires_in is an ABSOLUTE time: the token is reused inside it and fetched again after', async () => {
+  let t = 1_800_000_000_000;
+  const f = fakeFetch((url) => url.endsWith('/auth/token')
+    ? res(200, { access_token: `AT${f.calls.length}`, expires_in: Math.floor(t / 1000) + 300 })
+    : res(200, { id: 1 }));
+  const rx = createRingRx({ env: ENV, fetchImpl: f, now: () => t });
+  await rx.sendFax({ pdf: Buffer.from('%PDF'), toNumber: '4045551234' });
+  await rx.sendFax({ pdf: Buffer.from('%PDF'), toNumber: '4045551234' });
+  assert.strictEqual(f.calls.filter(c => c.url.endsWith('/auth/token')).length, 1, 'one sign-in inside five minutes');
+  t += 6 * 60 * 1000;
+  await rx.sendFax({ pdf: Buffer.from('%PDF'), toNumber: '4045551234' });
+  assert.strictEqual(f.calls.filter(c => c.url.endsWith('/auth/token')).length, 2, 'signs in again after expiry');
+});
+
+test('a 401 on the send drops the token and tries once more', async () => {
+  let faxTries = 0;
+  const f = fakeFetch((url) => {
+    if (url.endsWith('/auth/token')) return res(200, { access_token: 'AT', expires_in: 9_999_999_999 });
+    faxTries += 1;
+    return faxTries === 1 ? res(401, { error: 'Not Authenticated' }) : res(200, { id: 'm-2' });
+  });
+  const out = await createRingRx({ env: ENV, fetchImpl: f }).sendFax({ pdf: Buffer.from('%PDF'), toNumber: '4045551234' });
+  assert.strictEqual(out.messageId, 'm-2');
+  assert.strictEqual(f.calls.filter(c => c.url.endsWith('/auth/token')).length, 2);
+});
+
+test('a refused key and a refused fax are named errors, and a bad number never reaches RingRx', async () => {
+  const bad = fakeFetch(() => res(401, { error: 'Invalid API token or secret' }));
+  await assert.rejects(() => createRingRx({ env: ENV, fetchImpl: bad }).sendFax({ pdf: Buffer.from('%PDF'), toNumber: '4045551234' }),
+    e => e.code === 'RINGRX_AUTH_REFUSED');
+  const refuse = fakeFetch((url) => url.endsWith('/auth/token') ? res(200, { access_token: 'A', expires_in: 9_999_999_999 }) : res(422, { error: 'bad file' }));
+  await assert.rejects(() => createRingRx({ env: ENV, fetchImpl: refuse }).sendFax({ pdf: Buffer.from('%PDF'), toNumber: '4045551234' }),
+    e => e.code === 'RINGRX_SEND_REFUSED' && /bad file/.test(e.message));
+  const none = fakeFetch(() => res(200, {}));
+  await assert.rejects(() => createRingRx({ env: ENV, fetchImpl: none }).sendFax({ pdf: Buffer.from('%PDF'), toNumber: '555-1234' }), e => e.code === 'RINGRX_BAD_NUMBER');
+  assert.strictEqual(none.calls.length, 0);
+});
+
+test('the status is read as RingRx wrote it, from the shapes the API may use', async () => {
+  assert.strictEqual(pickId({ voicemail: { id: 7 } }), '7');
+  assert.strictEqual(pickId({}), null);
+  assert.deepStrictEqual(pickStatus({ voicemail: { status: 'delivered', retry: 0, history: ['a'] } }), { status: 'delivered', retry: '0', history: ['a'] });
+  const f = fakeFetch((url) => url.endsWith('/auth/token') ? res(200, { access_token: 'A', expires_in: 9_999_999_999 }) : res(200, { id: 'm1', status: 'failed', retry: 3 }));
+  const out = await createRingRx({ env: ENV, fetchImpl: f }).getFax('m1');
+  assert.strictEqual(out.status, 'failed');
+  assert.strictEqual(f.calls[1].url, 'https://portal.example.test/voicemails/m1');
+});
+
+test('a send the app made carries its RingRx id, and a status check updates only that row', () => {
+  const order = { id: 'o1', status: 'sent', sends: [{ channel: 'ringrx', recipientName: 'A', sentAt: '2026-12-04T15:00:00Z' }] };
+  const withD = orderReq.withRingRxDelivery({ order, delivery: { messageId: 'm9', status: 'queued' }, at: '2026-12-04T15:00:00Z' });
+  assert.strictEqual(withD.sends[0].sentByApp, true);
+  assert.strictEqual(withD.sends[0].ringrx.messageId, 'm9');
+  assert.strictEqual(orderReq.latestRingRxSendIndex(withD), 0);
+  assert.strictEqual(orderReq.latestRingRxSendIndex(order), -1);
+  const checked = orderReq.applyRingRxStatus({ order: withD, index: 0, reading: { status: 'delivered' }, at: '2026-12-04T15:05:00Z' });
+  assert.strictEqual(checked.order.sends[0].ringrx.status, 'delivered');
+  assert.strictEqual(checked.order.sends[0].ringrx.checkedAt, '2026-12-04T15:05:00Z');
+  assert.strictEqual(checked.order.sends[0].recipientName, 'A');
+  assert.ok(orderReq.applyRingRxStatus({ order, index: 0, reading: {} }).error);
+});
+
+const route = (() => {
+  const src = stripComments(SERVER);
+  const a = src.indexOf("app.post('/api/clinical/orders/:orderId/fax',");
+  const b = src.indexOf("app.post('/api/clinical/orders/:orderId/fax-status'");
+  assert.ok(a > 0 && b > a, 'both RingRx routes are registered');
+  return src.slice(a, b);
+})();
+
+test('the route checks configuration first and records the send only AFTER RingRx accepts it', () => {
+  const cfg = route.indexOf("if (!st.configured) return res.status(503)");
+  assert.ok(cfg > 0 && cfg < route.indexOf('loadOrderForActor'), 'not connected is refused before the order is even read');
+  const sendAt = route.indexOf('await ringrx.sendFax(');
+  assert.ok(sendAt > 0);
+  assert.ok(route.indexOf("db.set('clinical_orders'") > sendAt, 'nothing is written before the fax is accepted');
+  assert.ok(route.indexOf('fileAndStampRequisition(') > sendAt, 'the chart copy is filed after the send');
+  assert.ok(route.indexOf('orderReq.applySend({ order, input, actor })') < sendAt, 'the destination is validated before faxing');
+  assert.match(route, /Nothing was recorded as sent/);
+});
+
+test('the fax goes where the order says: a destination fax overrides anything in the body', () => {
+  assert.match(route, /destFax\s*\n?\s*\?\s*\{ note: b\.note, channel: 'ringrx' \}/);
+  assert.match(route, /performingLab === 'quest'/);
+  assert.match(route, /requisitionRefusal\(order\)/);
+});
+
+test('the cover page carries no PHI: no client name, date of birth or diagnosis goes to sendFax', () => {
+  const call = route.slice(route.indexOf('await ringrx.sendFax('), route.indexOf('} catch (e) {', route.indexOf('await ringrx.sendFax(')));
+  assert.doesNotMatch(call, /client\.(name|firstName|lastName|dob|dateOfBirth)|diagnos/i);
+});
+
+test('the page offers Send by RingRx only when the server says it is connected, and calls both routes', () => {
+  const page = stripComments(PAGE);
+  assert.match(page, /\{canAdvance && ringrxFax\.configured && onFax && !agencyPending && !isQuest &&/, 'Send by RingRx only when connected, never pending, never Quest');
+  assert.match(page, /\/api\/clinical\/orders\/\$\{orderId\}\/fax`/);
+  assert.match(page, /\/api\/clinical\/orders\/\$\{orderId\}\/fax-status`/);
+  assert.match(SERVER, /ringrxFax: \(\(\) => \{ const st = ringrx\.status\(\); return \{ configured: st\.configured, reason: st\.reason \}; \}\)\(\)/);
+});
+
+test('the secret is never logged or served', () => {
+  const src = stripComments(SERVER);
+  assert.doesNotMatch(src, /RINGRX_API_SECRET/);
+  const mod = stripComments(fs.readFileSync(path.join(__dirname, '..', 'ringrx.js'), 'utf8'));
+  assert.doesNotMatch(mod, /console\.(log|warn|error)/);
+});
