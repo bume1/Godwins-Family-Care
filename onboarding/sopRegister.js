@@ -107,7 +107,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-PAY-10', 'Sending pay through PINACLE and recording it in the GFC app')] }),
   doc({ key: 'SOP_SCH_01', fileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', title: 'Staff Schedule and Availability', roles: ALL, procedures: [
     P('SOP-SCH-01', 'Read your schedule and accept shifts; submit availability; contractors\' planned hours; office team calendar')] }),
-  doc({ key: 'SOP_INT_01', fileId: '1UD9YQNhd7p3itsWy-k3axR4tVlNCnOf1Jw8FwBbhzBQ', title: 'Inquiries and Free Assessment Queue', roles: OFFICE, procedures: [
+  doc({ key: 'SOP_INT_01', fileId: '1AO8U98wcRRTdtPQlcLHL3o8TcDVe96_gqJY45DVz2P8', title: 'Inquiries and Free Assessment Queue', roles: OFFICE, procedures: [
     P('SOP-INT-01', 'Receiving an inquiry and working the free assessment queue')] }),
   doc({ key: 'SOP_INT_02', fileId: '15OUWyRPVHuD3qpQ89k7ggXju7nrztdbB12E4UHsWZqA', title: 'Intake Callback and Assessment Booking', roles: OFFICE, procedures: [
     P('SOP-INT-02', 'The intake callback and booking the free in-home assessment')] }),

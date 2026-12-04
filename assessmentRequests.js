@@ -24,6 +24,7 @@
 // so a converted lead carries straight across. A second copy of those options
 // is how the two start to differ.
 const IF = require('./public/intake-fields.js');
+const referrals = require('./referralSources');
 const OPTIONS_FROM_INTAKE = {
   relationship: IF.OPTIONS.contactRelationship,
   usState: IF.OPTIONS.usState,
@@ -213,6 +214,11 @@ function normalizeAssessment(body, { today } = {}) {
   const urgency = pickOne(b, 'urgency', OPTIONS.urgency, fail, false);
   if (urgency.error) return urgency.error;
 
+  // How they heard about us. Optional: a family in a hurry is never held up
+  // by it, and the office fills it in on the call (referralSources.js).
+  const ref = referrals.normalizeReferral(b);
+  if (ref.error) return ref;
+
   return {
     value: {
       who,
@@ -222,7 +228,8 @@ function normalizeAssessment(body, { today } = {}) {
       coverage: { types: coverage.value, planName, medicaidWaiver },
       fit,
       schedule: { urgency: urgency.value },
-      familyNote: cleanText(b.notes, 1000)
+      familyNote: cleanText(b.notes, 1000),
+      referral: ref.value
     }
   };
 }
@@ -251,8 +258,10 @@ function fitFlags(row) {
 }
 
 function buildRow({ id, value, at, ipHash }) {
+  const r = value.referral;
   return {
     id, ...value,
+    referral: r ? referrals.buildReferral({ source: r.source, name: r.name, at, by: null }) : null,
     status: 'new', statusHistory: [{ status: 'new', at, by: null }],
     notes: [], createdAt: at, updatedAt: at, ipHash: ipHash || null, source: 'website_free_assessment'
   };

@@ -71,6 +71,7 @@ const familyInvites = require('./familyInvites');
 const portalProfile = require('./portalProfile');
 const signups = require('./signupRequests');
 const assessments = require('./assessmentRequests'); // the website's free assessment (owner, 2026-11-25)
+const referralSources = require('./referralSources'); // where a lead or client came from (owner, 2026-12-04)
 const googleCalendar = require('./googleCalendar');
 const billing = require('./patientBilling');
 const phcInvoices = require('./phcInvoices');   // PHC invoices from approved hours (owner, 2026-11-08)
@@ -4529,7 +4530,9 @@ const ASSESSMENT_DONE = 'Thank you. We have your free assessment and someone fro
 // The answer lists the public form offers. Served rather than restated in the
 // page, so the form cannot offer a choice the server then refuses. No PHI.
 app.get('/api/assessment/options', (req, res) => {
-  res.json({ options: assessments.OPTIONS });
+  // The referral list travels with the options, so the website form never
+  // offers a source the server would refuse.
+  res.json({ options: assessments.OPTIONS, referralSources: referralSources.SOURCES });
 });
 app.post('/api/assessment', async (req, res) => {
   try {
@@ -25419,6 +25422,7 @@ const enrollmentDetail = (client) => {
     email: client.email || null,
     patientCode: client.patientCode || null,
     serviceLineResolved: serviceLine,
+    referral: client.referral || null,
     // Who approved, and whether they did it over outstanding items. An override
     // that the detail view cannot show is the silent approval it replaced.
     enrollmentApproval: client.enrollmentApproval || null,
@@ -25768,6 +25772,8 @@ app.post('/api/gfc/admin/assessments/:id/convert', authenticateToken, requireEnr
       practiceName: clientName,
       slug: await generateClientUserSlug(clientName),
       source: 'free_assessment', assessmentRequestId: row.id,
+      // The lead's referral follows the person, so the report counts them once.
+      referral: row.referral || null,
       enrollmentStatus: 'intake_pending',
       serviceLine: assessments.serviceLineFor(row.care.careTypes),
       phone: intake.phone || null,
@@ -25787,6 +25793,109 @@ app.post('/api/gfc/admin/assessments/:id/convert', authenticateToken, requireEnr
     res.json({ assessment: assessments.staffRow(rows[idx]), clientId: cid });
   } catch (error) {
     console.error('Assessment convert error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ── Referral source (owner, 2026-12-04) ───────────────────────────────────
+// Where a lead or client came from, and the GFC team member credited with
+// bringing them in. Staff read it; an admin, a manager or a care coordinator
+// sets it. The credited person is checked against the user list, never taken
+// from the form. See referralSources.js.
+const isTeamUser = (u) => {
+  const t = u && accountTypes.accountTypeOf(u);
+  const def = t && accountTypes.ACCOUNT_TYPES.find(x => x.value === t);
+  return !!(def && def.staff);
+};
+async function resolveReferralEdit(body) {
+  const n = referralSources.normalizeReferral(body, { required: true });
+  if (n.error) return { status: 400, body: n };
+  const creditId = body && body.creditedStaffId ? String(body.creditedStaffId) : '';
+  let credited = null;
+  if (creditId) {
+    const u = (await getUsers()).find(x => x && String(x.id) === creditId);
+    if (!u || !isTeamUser(u) || !deactivated.isActive(u)) {
+      return { status: 400, body: { error: 'Credit an active member of the GFC team.', code: 'REFERRAL_BAD_STAFF', field: 'creditedStaffId' } };
+    }
+    credited = { id: u.id, name: u.name || u.email };
+  }
+  return { value: n.value, credited };
+}
+
+app.get('/api/gfc/admin/referral-sources/options', authenticateToken, requireEnrollmentStaff, async (req, res) => {
+  try {
+    const staff = referralSources.creditableStaff(await getUsers(), {
+      isTeam: isTeamUser, isActive: (u) => deactivated.isActive(u), label: (u) => accountTypes.accountTypeLabel(u)
+    });
+    res.json({ sources: referralSources.SOURCES, staff, canEdit: canManageEnrollment(req.user) });
+  } catch (error) {
+    console.error('Referral options error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+app.put('/api/gfc/admin/assessments/:id/referral', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const rows = (await db.get('assessment_requests')) || [];
+    const idx = rows.findIndex(r => r && r.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: 'Assessment not found.', code: 'ASSESSMENT_NOT_FOUND' });
+    const row = rows[idx];
+    // Once converted, the referral lives on the client, so there is one copy.
+    if (row.status === 'converted') return res.status(409).json({ error: 'This assessment was converted. Change the referral on the client record.', code: 'ASSESSMENT_CONVERTED', clientId: row.clientId || null });
+    const r = await resolveReferralEdit(req.body || {});
+    if (r.status) return res.status(r.status).json(r.body);
+    const proposed = { source: r.value.source, name: r.value.name, creditedStaffId: r.credited ? r.credited.id : null };
+    if (!referralSources.sameReferral(row.referral, proposed)) {
+      const by = { id: req.user.id, name: req.user.name || req.user.email };
+      const at = new Date().toISOString();
+      rows[idx] = { ...row, updatedAt: at, referral: referralSources.buildReferral({ prior: row.referral, source: r.value.source, name: r.value.name, credited: r.credited, at, by }) };
+      await db.set('assessment_requests', rows);
+      await logActivity(req.user.id, by.name, 'referral_source_set', 'assessment', row.id, { source: r.value.source, credited: !!r.credited });
+    }
+    res.json({ assessment: assessments.staffRow(rows[idx]) });
+  } catch (error) {
+    console.error('Assessment referral error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+app.put('/api/gfc/admin/enrollment/:clientId/referral', authenticateToken, requireEnrollmentManager, async (req, res) => {
+  try {
+    const users = await getUsers();
+    const idx = users.findIndex(u => u && u.id === req.params.clientId && u.role === config.ROLES.CLIENT);
+    if (idx === -1) return res.status(404).json({ error: 'Client not found.', code: 'CLIENT_NOT_FOUND' });
+    const client = users[idx];
+    const r = await resolveReferralEdit(req.body || {});
+    if (r.status) return res.status(r.status).json(r.body);
+    const proposed = { source: r.value.source, name: r.value.name, creditedStaffId: r.credited ? r.credited.id : null };
+    if (!referralSources.sameReferral(client.referral, proposed)) {
+      const by = { id: req.user.id, name: req.user.name || req.user.email };
+      users[idx] = { ...client, referral: referralSources.buildReferral({ prior: client.referral, source: r.value.source, name: r.value.name, credited: r.credited, at: new Date().toISOString(), by }) };
+      await db.set('users', users);
+      invalidateUsersCache();
+      await logActivity(req.user.id, by.name, 'referral_source_set', 'client', client.id, { source: r.value.source, credited: !!r.credited });
+    }
+    res.json({ referral: users[idx].referral || null });
+  } catch (error) {
+    console.error('Client referral error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Counts only: how many people each source, referrer and credited staff
+// member brought in, and how far they got. No client names.
+app.get('/api/gfc/admin/referral-sources/report', authenticateToken, requireEnrollmentStaff, async (req, res) => {
+  try {
+    const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+    const from = ymd(req.query.from); const to = ymd(req.query.to);
+    if (from && to && from > to) return res.status(400).json({ error: 'The start date is after the end date.', code: 'REPORT_BAD_RANGE' });
+    const leads = (await db.get('assessment_requests')) || [];
+    const clients = (await getUsers()).filter(u => u && u.role === config.ROLES.CLIENT);
+    const report = referralSources.buildReport({ leads, clients, from, to });
+    await logActivity(req.user.id, req.user.name || req.user.email, 'referral_report_read', 'report', null, { from, to });
+    res.json({ report, stages: referralSources.STAGE_KEYS });
+  } catch (error) {
+    console.error('Referral report error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });

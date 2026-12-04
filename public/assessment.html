@@ -38,7 +38,7 @@
     const FIELD_STEP = {
       who: 0, clientFirst: 0, clientLast: 0, dob: 0, addressLine1: 0, city: 0, state: 0, zip: 0,
       submitterFirst: 0, submitterLast: 0, relationship: 0, phone: 0, email: 0,
-      careTypes: 1, visitSetting: 1, coverage: 1, planName: 1, medicaidWaiver: 1, ambulation: 1, twoPersonAssist: 1, cognitionLevel: 1, urgency: 1, notes: 1
+      careTypes: 1, visitSetting: 1, coverage: 1, planName: 1, medicaidWaiver: 1, ambulation: 1, twoPersonAssist: 1, cognitionLevel: 1, urgency: 1, notes: 1, referralSource: 1, referralName: 1
     };
 
     const Field = ({ label, children, hint }) => (
@@ -69,7 +69,7 @@
     const EMPTY = {
       who: '', clientFirst: '', clientLast: '', dob: '', addressLine1: '', city: '', state: 'GA', zip: '',
       submitterFirst: '', submitterLast: '', relationship: '', phone: '', email: '',
-      careTypes: [], visitSetting: '', coverage: [], planName: '', medicaidWaiver: '', ambulation: '', twoPersonAssist: '', cognitionLevel: '', urgency: '', notes: '',
+      careTypes: [], visitSetting: '', coverage: [], planName: '', medicaidWaiver: '', ambulation: '', twoPersonAssist: '', cognitionLevel: '', urgency: '', notes: '', referralSource: '', referralName: '',
       website: ''
     };
 
@@ -80,8 +80,9 @@
       const [busy, setBusy] = useState(false);
       const [done, setDone] = useState('');
       const [O, setO] = useState(null);
+      const [sources, setSources] = useState([]);
       useEffect(() => {
-        fetch('/api/assessment/options').then(r => r.json()).then(j => setO(j.options || {}))
+        fetch('/api/assessment/options').then(r => r.json()).then(j => { setSources(j.referralSources || []); setO(j.options || {}); })
           .catch(() => setErr('We could not load the form. Please refresh, or call us.'));
       }, []);
       const set = (k, v) => setF(p => ({ ...p, [k]: v }));
@@ -89,6 +90,8 @@
       const onMedicaid = f.coverage.some(t => MEDICAID_TYPES.includes(t));
       const wantsHomeCare = f.careTypes.includes(HOME_CARE) || f.careTypes.includes('Not sure yet');
       const wantsMedical = f.careTypes.some(t => MEDICAL.includes(t));
+      // How they heard about us is optional; the list comes from the server.
+      const src = sources.find(s => s.code === f.referralSource) || null;
 
       // A quick check before moving on; the server checks everything again.
       const stepError = () => {
@@ -109,6 +112,7 @@
           if (wantsMedical && !f.visitSetting) return 'Tell us where you would like to be seen.';
           if (!f.coverage.length) return 'Choose how care would be paid for.';
           if (!f.ambulation || !f.cognitionLevel || (wantsHomeCare && !f.twoPersonAssist)) return 'Answer the questions about getting around and memory.';
+          if (src && src.nameRequired && !f.referralName.trim()) return 'Tell us where you heard about us.';
         }
         return '';
       };
@@ -116,7 +120,7 @@
       const submit = async () => {
         const e = stepError(); if (e) { setErr(e); return; }
         setBusy(true); setErr('');
-        const body = { ...f, medicaidWaiver: onMedicaid ? f.medicaidWaiver : '', visitSetting: wantsMedical ? f.visitSetting : '', twoPersonAssist: wantsHomeCare ? f.twoPersonAssist : '' };
+        const body = { ...f, medicaidWaiver: onMedicaid ? f.medicaidWaiver : '', visitSetting: wantsMedical ? f.visitSetting : '', twoPersonAssist: wantsHomeCare ? f.twoPersonAssist : '', referralName: src && src.nameLabel ? f.referralName : '' };
         try {
           const r = await fetch('/api/assessment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
           const j = await r.json();
@@ -186,6 +190,13 @@
                 {wantsHomeCare && <Tap label="Does moving them (bed, chair, toilet) take two people?" options={O.twoPersonAssist} value={f.twoPersonAssist} onChange={v => set('twoPersonAssist', v)} />}
                 <Tap label="Any memory or thinking concerns?" options={O.cognitionLevel} value={f.cognitionLevel} onChange={v => set('cognitionLevel', v)} />
                 <Tap label="How soon do you need help?" options={O.urgency} value={f.urgency} onChange={v => set('urgency', v)} />
+                <Field label="How did you hear about us? (optional)">
+                  <select value={f.referralSource} onChange={e => set('referralSource', e.target.value)}>
+                    <option value="">Choose one</option>
+                    {sources.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}
+                  </select>
+                </Field>
+                {src && src.nameLabel && <Field label={src.nameLabel}><input value={f.referralName} maxLength={120} onChange={e => set('referralName', e.target.value)} /></Field>}
                 <Field label="Anything else we should know? (optional)"><textarea rows={3} value={f.notes} onChange={e => set('notes', e.target.value)} /></Field>
                 <p className="hint" style={{ fontSize: 14, marginTop: 14 }}>By sending this, you agree that Godwins Family Care may call, text or email you about care.</p>
               </React.Fragment>
