@@ -8506,6 +8506,23 @@ async function getUsersWithPatientCodes() {
   return users;
 }
 
+// Files sent through the intake wizard's old upload route (2026-12-04). See
+// intakeUploadMigration.js. Writes only client_document_uploads; the old
+// client.intakeUploads field is left as it was, as the record of what happened.
+async function migrateIntakeUploads() {
+  const users = await getUsers();
+  const existing = (await db.get('client_document_uploads')) || [];
+  const { rows, lost } = require('./intakeUploadMigration').plan(users, existing, { clientRole: config.ROLES.CLIENT });
+  if (rows.length) await db.set('client_document_uploads', [...existing, ...rows]);
+  const requests = (await db.get('client_document_requests')) || [];
+  const asks = require('./intakeUploadMigration').resendRequests(lost, requests);
+  if (asks.length) await db.set('client_document_requests', [...requests, ...asks]);
+  if (rows.length || lost.length) {
+    console.log(`[intake uploads] ${rows.length} file(s) moved to client documents for office review; ${lost.length} never reached Drive and need to be asked for again (${asks.length} new ask(s) on the client's document list).`);
+  }
+  return { carried: rows.length, lost };
+}
+
 // ── Family links (owner, 2026-10-20) ─────────────────────────────────────
 // Writes `familyLinks` onto every family account that still carries only the
 // single linked-client field. Readers do not depend on it (linksOf reads the
@@ -9641,9 +9658,14 @@ const buildClientDocumentRow = ({ client, kind, fileName, stored, safeName, buff
   ...(source === 'staff' ? { reviewedAt: new Date().toISOString(), reviewedByName: actor.name || actor.email } : {})
 });
 
-app.post('/api/gfc/documents/upload', authenticateToken, requireClientForIntake, async (req, res) => {
+// One door for a client's own upload, shared by the Documents tab and the
+// intake wizard. The wizard used to have its own route that wrote to a field
+// nothing reads and answered "uploaded" even when Drive refused the file
+// (2026-12-04 patient-journey audit). Now both go through this.
+const handleClientDocumentUpload = async (req, res, { kind: kindIn } = {}) => {
   try {
-    const { kind, fileName, fileDataB64 } = req.body || {};
+    const { fileName, fileDataB64 } = req.body || {};
+    const kind = kindIn || (req.body || {}).kind;
     // Shared with the staff filing route — one definition of what a valid
     // document upload is, so the two doors cannot start disagreeing.
     const prepared = prepareClientDocument({ kind, fileName, fileDataB64 });
@@ -9702,7 +9724,9 @@ app.post('/api/gfc/documents/upload', authenticateToken, requireClientForIntake,
     console.error('GFC document upload error:', error);
     res.status(500).json({ error: 'Server error' });
   }
-});
+};
+
+app.post('/api/gfc/documents/upload', authenticateToken, requireClientForIntake, (req, res) => handleClientDocumentUpload(req, res));
 
 // GET /api/gfc/documents/uploads/:id/file — the client reads back their own file.
 // Scoped to their own record; the Drive copy is never link-shared.
@@ -9866,50 +9890,15 @@ app.get('/api/gfc/enrollment-packet.pdf', authenticateToken, requireEnrolledClie
   }
 });
 
-// POST /api/gfc/intake/upload — attach an intake document (advance directive,
-// insurance card, discharge paperwork) to HIPAA Google Drive. Client-only; runs
-// during intake (before the enrollment gate), so it uses requireClientForIntake.
-// Base64 upload, same contract as the ROI scan upload.
-app.post('/api/gfc/intake/upload', authenticateToken, requireClientForIntake, async (req, res) => {
-  try {
-    const { fileName, fileDataB64 } = req.body || {};
-    if (!fileName || !fileDataB64) return res.status(400).json({ error: 'fileName and fileDataB64 are required' });
-    let buffer;
-    try {
-      const b64 = fileDataB64.startsWith('data:') ? fileDataB64.slice(fileDataB64.indexOf(',') + 1) : fileDataB64;
-      buffer = Buffer.from(b64, 'base64');
-    } catch (e) { return res.status(400).json({ error: 'File data is not valid base64.' }); }
-    if (buffer.length > config.MAX_FILE_SIZE) return res.status(400).json({ error: 'File exceeds 10 MB limit.' });
-    // Authoritative type check by content, not the client-declared mimeType.
-    const sniffedType = detectFileType(buffer);
-    if (!sniffedType) return res.status(400).json({ error: 'Only PDF, JPG, and PNG files are accepted.' });
-
-    const { users, idx } = await loadClientForMutation(req.intakeClientId || req.user.id);
-    if (idx === -1) return res.status(404).json({ error: 'Client record not found' });
-    const client = users[idx];
-
-    // Write to Drive (best-effort; non-fatal in dev when Drive isn't configured).
-    let driveUrl = null;
-    const safeName = `intake_${(client.slug || client.id)}_${Date.now()}_${String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    try {
-      const result = await googledrive.uploadServiceReportAttachment(client.name || 'Client', safeName, buffer, sniffedType);
-      driveUrl = (result && (result.webViewLink || result.webContentLink)) || null;
-    } catch (e) { console.error('[INTAKE] upload to Drive failed (non-fatal):', e.message); }
-
-    // Record the upload reference on the client record (never the bytes).
-    const uploadRef = { name: fileName, storedName: safeName, url: driveUrl, uploadedAt: new Date().toISOString() };
-    client.intakeUploads = [...(client.intakeUploads || []), uploadRef];
-    users[idx] = client;
-    await db.set('users', users);
-    invalidateUsersCache();
-    await logActivity(req.user.id, req.user.name || req.user.email, 'intake_document_uploaded', 'client', client.id, { fileName });
-
-    res.json({ message: 'Document uploaded', name: fileName, url: driveUrl });
-  } catch (error) {
-    console.error('GFC intake upload error:', error);
-    res.status(500).json({ error: 'Server error' });
-  }
-});
+// POST /api/gfc/intake/upload — a document attached during the intake wizard.
+// It is the SAME upload as the Documents tab (2026-12-04): it lands in
+// client_document_uploads where staff review it, files to OpenEMR, notifies
+// the office, and a Drive failure refuses the upload instead of reporting
+// success. The wizard names the kind; an unnamed one is "Something else".
+// The old client.intakeUploads field was read by nothing and is no longer
+// written (migrateIntakeUploadsToDocuments carries the old rows across).
+app.post('/api/gfc/intake/upload', authenticateToken, requireClientForIntake, (req, res) =>
+  handleClientDocumentUpload(req, res, { kind: (req.body && req.body.kind) || 'otherDocument' }));
 
 // POST /api/gfc/care-plan/cosign — the client electronically co-signs the current
 // RN-authored care-plan version. Versions are retained: we store one co-signature
@@ -36923,6 +36912,11 @@ app.listen(PORT, () => {
       if (!r.skipped) console.log(`[onboarding] duplicate tasks: ${r.removed.length} removed (${r.removed.map(x => `${x.title} -> ${x.builtIn}`).join('; ') || 'none'}), ${r.kept.length} kept.`);
     } catch (err) {
       console.error('Onboarding duplicate-task cleanup failed (non-fatal):', err.message);
+    }
+    try {
+      await migrateIntakeUploads();
+    } catch (err) {
+      console.error('Intake upload migration failed (non-fatal):', err.message);
     }
     try {
       await migrateFamilyLinks();
