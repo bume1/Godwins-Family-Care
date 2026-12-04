@@ -7387,10 +7387,11 @@
       const paid = b.invoices.filter(i => i.status === 'paid');
       const InvRow = ({ i }) => (
         <div className="lrow" style={{ cursor: 'default', alignItems: 'flex-start' }}>
-          <span className="lic"><i className={`ti ${i.kind === 'copay' ? 'ti-stethoscope' : 'ti-home-heart'}`} /></span>
+          <span className="lic"><i className={`ti ${i.kind === 'home_care' ? 'ti-home-heart' : 'ti-stethoscope'}`} /></span>
           <span className="lm">
-            <b>{i.kind === 'copay' ? 'Visit copay' : 'Home care'} · {i.number}</b>
-            <span style={{ whiteSpace: 'normal' }}>{i.lines.length === 1 ? prettyDate(i.lines[0].date) : `${prettyDate(i.lines[0].date)} to ${prettyDate(i.lines[i.lines.length - 1].date)} · ${i.lines.length} days`}</span>
+            <b>{i.kind === 'copay' ? 'Visit copay' : i.kind === 'cost_share' ? 'Your share after insurance' : 'Home care'} · {i.number}</b>
+            <span style={{ whiteSpace: 'normal' }}>{i.kind === 'cost_share' ? `Visit on ${prettyDate(i.lines[0].date)}` : i.lines.length === 1 ? prettyDate(i.lines[0].date) : `${prettyDate(i.lines[0].date)} to ${prettyDate(i.lines[i.lines.length - 1].date)} · ${i.lines.length} days`}</span>
+            {i.kind === 'cost_share' && i.lines.length > 1 && <span style={{ whiteSpace: 'normal' }}>{i.lines.map(l => `${l.description} ${l.amount}`).join(' · ')}</span>}
             {i.status === 'paid' && <span>Paid {i.paidAt ? prettyDate(georgiaDate(i.paidAt)) : ''}{i.paidBy && i.paidBy !== 'stripe' ? ` by ${i.paidBy}` : ''}</span>}
             {i.status === 'void' && <span>Cancelled by the office</span>}
           </span>

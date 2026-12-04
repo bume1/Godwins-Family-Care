@@ -453,10 +453,11 @@ const checkInsuranceForBilling = (client, { override, actor, isAdmin, today } = 
 // so it is never created or sent. There is NO override: if the QMB answer is
 // wrong, the fix is to correct it on the intake, where it is stated.
 // Home care hours are private-pay personal care, not a Medicare-covered
-// service, so they are not cost sharing and are not blocked. Collection tasks
+// service, so they are not cost sharing and are not blocked. The patient's
+// share read from a payment report (cost_share) is cost sharing. Collection tasks
 // and balance transfers do not exist in this app yet; when they do, they call
 // this same function.
-const COST_SHARE_KINDS = Object.freeze(['copay', 'collection_task', 'balance_transfer']);
+const COST_SHARE_KINDS = Object.freeze(['copay', 'cost_share', 'collection_task', 'balance_transfer']);
 const qmbBlocksPatientBilling = (client, kind) => {
   if (!COST_SHARE_KINDS.includes(kind)) return { blocked: false };
   if (readQmb(client) !== 'yes') return { blocked: false };

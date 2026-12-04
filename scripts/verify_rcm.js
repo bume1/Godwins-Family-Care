@@ -83,7 +83,7 @@ const CLAIM_837 = wrap('837', 'BHT*0019*00*1*20261203*1200*CH~');
 
 const ADMIN = { id: 'adm', name: 'Office Admin', email: 'adm@example.test', role: config.ROLES.ADMIN, accountStatus: 'active' };
 const RN = { id: 'rn', name: 'Nurse', email: 'rn@example.test', role: 'user', clinicalRole: 'rn', clinicalRoleConfirmed: true, hasClinicalAccess: true, accountStatus: 'active' };
-const PATIENT = { id: 'c_1', role: config.ROLES.CLIENT, email: 'c1@example.test', name: 'Juanita Guess', slug: 'jg',
+const PATIENT = { id: 'c_1', role: config.ROLES.CLIENT, email: 'c1@example.test', name: 'Juanita Guess', slug: 'jg', enrollmentStatus: 'enrolled',
   intake: { medicare: { id: '1EG4TE5MK72', advantagePlan: 'UHC Medicare Advantage', advMemberId: 'UHC123' } } };
 const today = new Date().toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
@@ -137,8 +137,22 @@ const record = (id, eid, code, fee, date) => ({ id, clientId: PATIENT.id, puuid:
   check('paid: $86.12, patient share $21.53 from the ERA, no denials', paid.status === 'paid' && paid.paidCents === 8612 && paid.patientRespCents === 2153 && paid.denials.length === 0 && paid.insuranceOpenCents === 0, paid);
   check('denied: CO-50 in words, still owed, needs work', denied.status === 'denied' && denied.denials[0].key === 'CO-50' && /medically necessary/.test(denied.denials[0].text) && denied.insuranceOpenCents === 20000 && denied.needsWork, denied);
   check('summary: collected and owed', r.body.view.summary.paidCents === 8612 && r.body.view.summary.insuranceOpenCents === 20000 && r.body.view.summary.patientRespCents === 2153, r.body.view.summary);
+  console.log('\n── D2. The patient share becomes a draft statement ──');
+  const shares = rows('patient_invoices').filter(i => i.kind === 'cost_share');
+  check('one draft drafted from the ERA, for the paid claim only', shares.length === 1 && shares[0].status === 'draft' && shares[0].claimId === paid.id && shares[0].clientId === PATIENT.id, shares);
+  check('its line is the coinsurance, $21.53, dated the visit', shares[0] && shares[0].totalCents === 2153 && shares[0].lines.length === 1 && shares[0].lines[0].description === 'Coinsurance' && shares[0].lines[0].date === paid.serviceDate, shares[0]);
+  check('the file message says a statement was drafted', /1 patient statement drafted for review/.test(r.body.message) && r.body.patientStatements.drafted === 1, r.body.message);
+  check('the claim shows its statement', paid.patientStatement && paid.patientStatement.status === 'draft' && paid.patientStatement.totalCents === 2153, paid.patientStatement);
+  const T_PT = tok(PATIENT);
+  let pb = await call('GET', '/api/gfc/billing', T_PT);
+  check('the patient does not see a draft', pb.status === 200 && pb.body.invoices.length === 0, pb.body);
+  r = await call('POST', `/api/gfc/admin/billing/invoices/${shares[0].id}/send`, T.admin, {});
+  check('billing sends it', r.status === 200 && r.body.invoice.status === 'open', r.body);
+  pb = await call('GET', '/api/gfc/billing', T_PT);
+  check('the patient now sees it with its parts', pb.status === 200 && pb.body.invoices.length === 1 && pb.body.invoices[0].kind === 'cost_share' && pb.body.balanceCents === 2153 && pb.body.invoices[0].lines[0].description === 'Coinsurance', pb.body);
+  check('the statement record holds no payer or claim text for Stripe', !('payerName' in shares[0]));
   r = await call('POST', '/api/gfc/admin/rcm/files', T.admin, { fileName: 'era-again.835', text: ERA });
-  check('the same file again changes nothing', r.status === 409 && r.body.code === 'RCM_FILE_ALREADY_READ' && rows('rcm_files').length === 2, r.body);
+  check('the same file again changes nothing', r.status === 409 && r.body.code === 'RCM_FILE_ALREADY_READ' && rows('rcm_files').length === 2 && rows('patient_invoices').filter(i => i.kind === 'cost_share').length === 1, r.body);
   const file = rows('rcm_files').find(f => f.type === '835');
   check('the file is kept whole with its hash', file.text === ERA && /^[0-9a-f]{64}$/.test(file.sha256));
   const audit = rows('activity_log').concat(rows('activity_logs')).filter(a => /rcm_/.test(JSON.stringify(a)));

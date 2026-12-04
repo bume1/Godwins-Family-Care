@@ -1098,7 +1098,7 @@ const RcmClaimDetail = ({ c, actions, onDone }) => {
       <div className="grid sm:grid-cols-4 gap-2">
         <div><div className="lblu">Charge</div>{usd(c.chargeCents)}</div>
         <div><div className="lblu">Paid</div>{usd(c.paidCents)}</div>
-        <div><div className="lblu">Patient Share</div>{c.patientRespCents == null ? 'No ERA yet' : usd(c.patientRespCents)}</div>
+        <div><div className="lblu">Patient Share</div>{c.patientRespCents == null ? 'No ERA yet' : usd(c.patientRespCents)}{c.patientStatement && <div className="text-[12px] text-stone-500">Statement {c.patientStatement.number}: {c.patientStatement.status === 'draft' ? 'draft, send it under Statements' : c.patientStatement.status === 'open' ? 'sent' : c.patientStatement.status} ({usd(c.patientStatement.totalCents)})</div>}</div>
         <div><div className="lblu">Payer Claim No.</div>{c.payerClaimNumber || '—'}</div>
       </div>
       {c.filingDeadline
@@ -1310,6 +1310,7 @@ const openInvoicePdf = async (inv) => {
   } catch (e) { if (w) w.close(); throw e; }
 };
 const statementLabel = (i) => i.kind === 'copay' ? 'Copay'
+  : i.kind === 'cost_share' ? `Patient share after insurance${i.serviceDate ? ` · visit ${fmtDate(i.serviceDate)}` : ''}`
   : i.format === 'carrier' ? `Carrier invoice · ${(i.billTo && i.billTo.name) || ''}${i.serviceDate ? ` · ${i.serviceDate}` : ''}`
   : i.format === 'family' ? `Home care invoice${i.period ? ` ${i.period.from} to ${i.period.to}` : ''}`
   : `Home care${i.period ? ` ${i.period.from} to ${i.period.to}` : ''}`;
@@ -1326,7 +1327,7 @@ const Statements = ({ data, reload }) => {
     <div className="card">
       <div className="card-h"><h2>Statements and Invoices</h2></div>
       <div className="p-4">
-        <p className="text-[13px] text-stone-500 mb-3">Copays, home care invoices and LTC carrier invoices. A draft is checked here, then sent. A carrier invoice is sent to the carrier as its PDF; the patient never sees it.</p>
+        <p className="text-[13px] text-stone-500 mb-3">Copays, the patient's share after insurance, home care invoices and LTC carrier invoices. A draft is checked here, then sent. A carrier invoice is sent to the carrier as its PDF; the patient never sees it.</p>
         {!data.stripe.configured && <div className="rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-[13px] p-3 mb-3">Online payment is not set up yet. Statements still work; patients are told to call to pay.</div>}
         {err && <div className="rounded-lg border border-red-200 bg-red-50 text-red-800 text-[13px] p-3 mb-3">{err}</div>}
         <div className="flex gap-2 mb-3 overflow-x-auto">
@@ -1342,6 +1343,9 @@ const Statements = ({ data, reload }) => {
               <b className="text-primary">{i.clientName || 'Client'}</b> · {i.displayNumber || i.number}
               <div className="text-[12.5px] text-stone-500">{statementLabel(i)} · created {fmtDate(i.createdAt)}</div>
               {i.status === 'void' && <div className="text-[12.5px] text-stone-500">Voided: {i.voidReason}</div>}
+              {i.kind === 'cost_share' && i.status !== 'void' && (i.lines || []).length > 0 && <div className="text-[12.5px] text-stone-500">{(i.lines || []).map(l => `${l.description} ${usd(l.amountCents)}`).join(' · ')}</div>}
+              {i.shareChangedAfterSend && i.status !== 'void' && <div className="text-[12.5px] text-amber-800">The payer's latest payment report puts the patient's share at {usd(i.shareChangedAfterSend.totalCents)}. Void this statement and send a corrected one, or record the difference.</div>}
+              {i.overbilledCents > 0 && i.status !== 'void' && <div className="text-[12.5px] text-amber-800">The copay billed for this visit is {usd(i.overbilledCents)} more than the payer says the patient owes. Refund or credit the difference.</div>}
               {i.status === 'paid' && <div className="text-[12.5px] text-stone-500">Paid {fmtDate(i.paidAt)} by {((i.payments || []).slice(-1)[0] || {}).method}</div>}
             </div>
             <div className="text-right">

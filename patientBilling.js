@@ -14,6 +14,12 @@
 //   home_care  Completed, clocked caregiver visits in a date range × the
 //              client's agreed hourly rate, with the agreed daily minimum
 //              applied per day. Created as a DRAFT for staff to check.
+//   cost_share The patient's share after insurance, read from the payer's
+//              payment report (835): its PR adjustments (deductible,
+//              coinsurance, copay) and the claim's patient responsibility
+//              (CLP05). Created as a DRAFT when the report is read; billing
+//              checks it and sends it. A fixed copay already billed for the
+//              same visit is credited so the patient is never billed twice.
 //
 // STRIPE NEVER SEES PHI. Being a patient of a care provider is itself health
 // information, so Stripe gets the invoice number, an amount in cents and our
@@ -23,10 +29,13 @@
 // ============================================================================
 const crypto = require('crypto');
 
-const KINDS = Object.freeze(['copay', 'home_care']);
+const KINDS = Object.freeze(['copay', 'home_care', 'cost_share']);
 const STATUSES = Object.freeze(['draft', 'open', 'paid', 'void']);
 // What a line says on the patient's own statement. Neutral on purpose.
-const LINE_LABEL = Object.freeze({ copay: 'Visit copay', home_care: 'Home care services' });
+const LINE_LABEL = Object.freeze({ copay: 'Visit copay', home_care: 'Home care services', cost_share: 'Your share after insurance' });
+// The 835's patient-responsibility reasons (CARC, group PR), in plain words.
+const SHARE_LINE = Object.freeze({ 1: 'Deductible', 2: 'Coinsurance', 3: 'Copay' });
+const COPAY_CREDIT_LABEL = 'Copay already billed for this visit';
 // No 0/O, 1/I/L, 2/Z, 5/S, 8/B: read off paper and typed back in.
 const REF_ALPHABET = '34679ACDEFGHJKMNPQRTUVWXY';
 const MAX_CENTS = 5000000; // $50,000: a sanity ceiling, not a policy
@@ -97,6 +106,76 @@ function buildInvoice({ id, number, clientId, kind, lines, at, by, status, encou
     sentAt: status === 'open' ? at : null,
     payments: []
   };
+}
+
+// ---- The patient's share from the payer's payment report -----------------
+// The latest 835 on the claim decides it; a reversal (status 22) with no
+// newer report means nothing is owed until the payer re-sends one. The total
+// is CLP05 as the payer stated it. The lines name its parts when the PR
+// adjustments add up to it; otherwise one line carries the whole amount, so
+// the statement never shows parts that disagree with the total.
+function costShareFromClaim(claim, invoices) {
+  const eras = ((claim && claim.events) || []).filter(e => e && e.source === '835')
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  const era = eras[eras.length - 1];
+  if (!era) return null;
+  if (era.statusCode === '22') return { reversed: true, lines: [], totalCents: 0, fileId: era.fileId };
+  const total = Math.max(0, Math.round(Number(era.patientRespCents) || 0));
+  const date = (claim.serviceDate || String(era.paymentDate || era.at || '').slice(0, 10)) || null;
+  const byReason = new Map();
+  for (const a of era.adjustments || []) {
+    if (!a || a.group !== 'PR' || !(Number(a.amountCents) > 0)) continue;
+    const key = SHARE_LINE[Number(a.reason)] || LINE_LABEL.cost_share;
+    byReason.set(key, (byReason.get(key) || 0) + Math.round(Number(a.amountCents)));
+  }
+  const prSum = [...byReason.values()].reduce((x, y) => x + y, 0);
+  let lines = prSum === total && total > 0
+    ? [...byReason.entries()].map(([description, amountCents]) => ({ date, description, amountCents }))
+    : (total > 0 ? [{ date, description: LINE_LABEL.cost_share, amountCents: total }] : []);
+  // A fixed copay already billed for this visit is part of what the payer
+  // counts as the patient's share, so it is credited, never billed twice.
+  const copays = (invoices || []).filter(i => i && i.kind === 'copay' && claim.encounterUuid && i.encounterUuid === claim.encounterUuid && (i.status === 'open' || i.status === 'paid'));
+  const copayCents = copays.reduce((x, i) => x + (Number(i.totalCents) || 0), 0);
+  let overbilledCents = 0;
+  if (copayCents > 0 && total > 0) {
+    const credit = Math.min(copayCents, total);
+    overbilledCents = copayCents - credit;
+    lines = [...lines, { date, description: COPAY_CREDIT_LABEL, amountCents: -credit }];
+  } else if (copayCents > 0) overbilledCents = copayCents;
+  const totalCents = lines.reduce((x, l) => x + l.amountCents, 0);
+  return { reversed: false, lines, totalCents, patientRespCents: total, copayCreditCents: Math.min(copayCents, total), overbilledCents, fileId: era.fileId, payerName: era.payerName || null };
+}
+
+const sameLines = (a, b) => JSON.stringify((a || []).map(l => [l.date, l.description, l.amountCents])) === JSON.stringify((b || []).map(l => [l.date, l.description, l.amountCents]));
+
+/**
+ * What to do with a claim's patient-share statement after a payment report
+ * is read. Returns { action, ... }:
+ *   create   no statement yet and the patient owes something
+ *   update   a DRAFT exists and the amount or its parts changed
+ *   void     a DRAFT exists and nothing is owed now (reversed, zero, or QMB)
+ *   blocked  QMB: never billed, no statement
+ *   changed_after_send  an already SENT or PAID statement no longer matches;
+ *            it is left exactly as it is and billing is told
+ *   none     nothing to do
+ */
+function planCostShare({ claim, invoices, qmbBlocked }) {
+  const existing = (invoices || []).find(i => i && i.kind === 'cost_share' && i.claimId === claim.id && i.status !== 'void');
+  const share = costShareFromClaim(claim, invoices);
+  if (!share) return { action: 'none' };
+  const owes = share.totalCents > 0;
+  if (qmbBlocked) {
+    if (existing && existing.status === 'draft') return { action: 'void', invoice: existing, reason: 'Qualified Medicare Beneficiary: federal law prohibits billing this patient for Medicare cost sharing.' };
+    return owes ? { action: 'blocked', share } : { action: 'none' };
+  }
+  if (!existing) return owes ? { action: 'create', share } : { action: 'none', share };
+  if (existing.status === 'draft') {
+    if (!owes) return { action: 'void', invoice: existing, reason: share.reversed ? 'The payer reversed this claim. A new statement is made when the corrected payment report arrives.' : 'The latest payment report shows nothing owed by the patient.' };
+    if (sameLines(existing.lines, share.lines)) return { action: 'none', share };
+    return { action: 'update', invoice: existing, share };
+  }
+  if (existing.totalCents !== share.totalCents) return { action: 'changed_after_send', invoice: existing, share };
+  return { action: 'none', share };
 }
 
 // Status moves, one place. Paid and void are final.
@@ -208,6 +287,6 @@ function stripeStatus() {
 
 module.exports = {
   patientPays,
-  KINDS, STATUSES, LINE_LABEL, toCents, fmtUsd, invoiceNumber, normalizeCopaySetting, homeCareLines,
+  KINDS, STATUSES, LINE_LABEL, SHARE_LINE, COPAY_CREDIT_LABEL, costShareFromClaim, planCostShare, toCents, fmtUsd, invoiceNumber, normalizeCopaySetting, homeCareLines,
   buildInvoice, transition, publicInvoice, checkoutForm, stripeSafe, verifyStripeSignature, stripeStatus, STRIPE_SAFE_KEYS
 };
