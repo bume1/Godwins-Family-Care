@@ -71,3 +71,21 @@ test('the chart banner offers the quick actions, drawn from capabilities', () =>
   assert.match(page, /<ChartQuickActions onGo=\{onGo\} \/>/);
   assert.match(page, /onGo=\{setTab\} \/>/);
 });
+
+test('setup checks name what a new clinician is missing', () => {
+  const { setupChecks } = require('../clinicianSetup');
+  const np = { role: 'user', clinicalRole: 'provider', hasClinicalAccess: true, prescriberCredential: 'NP' };
+  const bare = setupChecks(np, { emr: { connected: false }, patientCount: 0 });
+  assert.equal(bare.ready, false);
+  const missing = bare.checks.filter(c => !c.ok).map(c => c.key).sort();
+  assert.deepEqual(missing, ['emrLogin', 'emrProvider', 'npi', 'patients', 'protocol']);
+  for (const c of bare.checks.filter(c => !c.ok)) assert.ok(c.fix && c.fix.length > 20, c.key);
+  const full = setupChecks({ ...np, npi: '1234567893', protocolNumber: '341150', openEmrProviderId: '9' }, { emr: { connected: true }, patientCount: 3 });
+  assert.equal(full.ready, true);
+  const md = setupChecks({ role: 'user', clinicalRole: 'provider', hasClinicalAccess: true, prescriberCredential: 'MD', npi: '1', openEmrProviderId: '2' }, { emr: { connected: true }, patientCount: null });
+  assert.equal(md.ready, true, 'an MD needs no protocol, and an unscoped viewer has no patient count');
+  const none = setupChecks({ role: 'user' }, {});
+  assert.equal(none.ready, false); assert.equal(none.checks[0].key, 'role');
+  assert.match(page, /<SetupCard setup=\{emrStatus && emrStatus\.mySetup\} \/>/);
+  assert.match(server, /mySetup = clinicianSetup\.setupChecks\(req\.user/);
+});

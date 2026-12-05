@@ -2206,6 +2206,31 @@
       );
     };
 
+    // ── Your account setup (owner, 2026-12-05) ──────────────────────────
+    // On My Day, only while something is missing: what it is, and who fixes
+    // it. The SERVER asks each rule the routes enforce (clinicianSetup.js).
+    const SetupCard = ({ setup }) => {
+      if (!setup || setup.ready || !Array.isArray(setup.checks)) return null;
+      const missing = setup.checks.filter(c => !c.ok);
+      return (
+        <div className="px-4 lg:px-7 pt-4" data-setup-card>
+          <div className="card p-4 border-amber-300 bg-amber-50">
+            <div className="text-[14px] font-semibold text-amber-900 mb-1">Your account is not fully set up yet</div>
+            <p className="text-[12.5px] text-amber-900 mb-2">Until these are done, parts of the workspace will be empty or refuse to save.</p>
+            <ul className="space-y-1.5">
+              {setup.checks.map(c => (
+                <li key={c.key} className="text-[12.5px] flex gap-2">
+                  <span className={c.ok ? 'text-green-700' : 'text-red-700'}>{c.ok ? '✓' : '✗'}</span>
+                  <span><b className="text-stone-800">{c.label}</b>{c.fix ? <span className="text-stone-700">. {c.fix}</span> : null}</span>
+                </li>
+              ))}
+            </ul>
+            {missing.length > 0 && <p className="text-[11.5px] text-stone-600 mt-2">{missing.length} {missing.length === 1 ? 'item' : 'items'} to fix.</p>}
+          </div>
+        </div>
+      );
+    };
+
     // ── Chart quick actions (owner, 2026-12-05) ─────────────────────────
     // A new clinician could not find where an order, a prescription or a
     // result lives. Each button goes to the one place that does it, and is
@@ -12856,6 +12881,7 @@
                 <h1 className="cw-title">{VIEW_TITLES[view]}</h1>
               </div>
             )}
+            {view === 'myday' && <SetupCard setup={emrStatus && emrStatus.mySetup} />}
             {view === 'myday' && (
               <MyDayView user={user} onOpenChart={(clientId, opts) => openChartById(clientId, opts)}
                 onAddVisit={() => setView('schedule')} onGo={(v) => setView(v)} />

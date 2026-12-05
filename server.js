@@ -122,6 +122,7 @@ const myDay = require('./myDay');                     // the day, the visit stam
 const orderReq = require('./orderRequisitions');
 const ringrx = require('./ringrx');
 const testRecords = require('./testRecords');
+const clinicianSetup = require('./clinicianSetup');
 const faxCover = require('./faxCover');
 const inboundFax = require('./inboundFax');          // RingRx inbound faxes: the holding queue before a person files each one                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
 const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
@@ -11087,7 +11088,16 @@ app.post('/api/users/:userId/emr/disconnect', authenticateToken, requireAdmin, a
 
 app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (req, res) => {
   const payer = await getPayerCredentialing();
+  const emrStatus = await openemr.getStatus(req.user);
+  // Is this clinician's own account ready to see patients (clinicianSetup.js).
+  let mySetup = null;
+  try {
+    const users = await getUsers();
+    const ids = patientScope.visibleClientIds(req.user, users);
+    mySetup = clinicianSetup.setupChecks(req.user, { emr: emrStatus, patientCount: ids ? ids.size : null });
+  } catch (e) { mySetup = null; }
   res.json({
+    mySetup,
     // Lab order choices and the lab values catalog, served once so every order
     // form and result form reads the same lists the server validates against.
     // Whether the app can fax through RingRx. Only the yes/no and the reason;
@@ -11132,7 +11142,7 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
       canEndEmergencyAccess: patientScope.canEndEmergencyAccess(req.user),
       emergencyAccessHours: patientScope.EMERGENCY_ACCESS_HOURS
     },
-    ...(await openemr.getStatus(req.user)), serverStartedAt: SERVER_STARTED_AT,
+    ...emrStatus, serverStartedAt: SERVER_STARTED_AT,
     // Session 4.4 deploy diagnostics: billing NPI (spec §2.5) + the caller's
     // own NPI for attribution (spec §4). Never hardcoded — both are config.
     billingNpiConfigured: !!payer.billing_npi_used,
