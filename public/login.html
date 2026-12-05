@@ -82,7 +82,7 @@
       const [error, setError] = useState(() => {
         // Why the person is back here, when the session guard sent them.
         const reason = new URLSearchParams(window.location.search).get('reason');
-        const msgs = { idle: 'You were signed out after 15 minutes of inactivity.', revoked: 'Your session was signed out.', expired: 'Your session expired.', mfa_required: 'Your account now requires two-step sign-in. Please sign in again.', inactive: 'This account is inactive.' };
+        const msgs = { signed_out: 'You have signed out.', idle: 'You were signed out after 15 minutes of inactivity.', revoked: 'Your session was signed out.', expired: 'Your session expired.', mfa_required: 'Your account now requires two-step sign-in. Please sign in again.', inactive: 'This account is inactive.' };
         return (reason && msgs[reason]) || '';
       });
       const [loading, setLoading] = useState(false);

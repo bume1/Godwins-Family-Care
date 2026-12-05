@@ -63,6 +63,8 @@
     '.gfc-sn-panel a{display:block;color:#033D50;padding:8px 10px;border-radius:9px;font-weight:600}' +
     '.gfc-sn-panel a:hover{background:#F6EFE2}' +
     '.gfc-sn-panel a.gfc-sn-on{background:#C9A44A;color:#fff}' +
+    '.gfc-sn-panel .gfc-sn-out{display:block;width:100%;text-align:left;color:#9B1C1C;padding:8px 10px;border-radius:9px;font-weight:600;margin-top:8px;border-top:1px solid #ECE4D6!important}' +
+    '.gfc-sn-panel .gfc-sn-out:hover{background:#FDECEC}' +
     '@media (max-width:520px){.gfc-sn-hubt{display:none}}' +
     '@media print{.gfc-sn{display:none}}';
 
@@ -71,6 +73,19 @@
     Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
     if (text) n.textContent = text;
     return n;
+  }
+
+  var TOKEN_KEYS = ['unified_token', 'admin_token', 'portal_token', 'unified_user', 'admin_user', 'portal_user'];
+  function signOut() {
+    if (window.GFC_SESSION && typeof window.GFC_SESSION.signOut === 'function') return window.GFC_SESSION.signOut();
+    var t = token();
+    var finish = function () {
+      TOKEN_KEYS.forEach(function (k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } });
+      try { sessionStorage.clear(); } catch (e) { /* ignore */ }
+      window.location.replace('/login?reason=signed_out');
+    };
+    if (!t) return finish();
+    fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + t } }).then(finish, finish);
   }
 
   function render(areas) {
@@ -102,6 +117,12 @@
         panel.appendChild(link);
       });
     });
+    // Sign Out at the foot of the menu (owner, 2026-12-05). session-guard.js
+    // does the work when the page has it, which also ends a "View as" and
+    // returns the admin; otherwise the session is ended here.
+    var out = el('button', { 'class': 'gfc-sn-out', type: 'button' }, 'Sign Out');
+    out.addEventListener('click', signOut);
+    panel.appendChild(out);
     bar.appendChild(inner);
     bar.appendChild(panel);
     var close = function () { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
@@ -136,7 +157,7 @@
       .catch(function () { /* no bar is better than a broken one */ });
   }
 
-  window.GFC_STAFF_NAV = { currentArea: currentArea, reload: function () { var b = document.querySelector('.gfc-sn'); if (b) b.remove(); load(); } };
+  window.GFC_STAFF_NAV = { currentArea: currentArea, signOut: signOut, reload: function () { var b = document.querySelector('.gfc-sn'); if (b) b.remove(); load(); } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
   else load();
 })();
