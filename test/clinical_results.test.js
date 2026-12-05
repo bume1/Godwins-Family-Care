@@ -319,7 +319,8 @@ test('C5: the inbox tells the VIEWER what they may do with each row', () => {
   assert.match(SERVER_CODE, /canAcknowledge: clinicalResults\.canAcknowledge\(req\.user, r\.interpretation\)/);
   assert.match(SERVER_CODE, /followUpRequired: clinicalResults\.needsClinicalJudgement\(r\.interpretation\)/);
   const page = CODE(read('public/clinical.html'));
-  assert.match(page, /r\.canAcknowledge \?/);
+  // One acknowledgement form (ResultAckForm, 2026-12-05) reads the server's answer.
+  assert.match(page, /if \(!r\.canAcknowledge\) \{/);
   assert.match(page, /r\.followUpRequired &&/);
   assert.ok(!/acknowledgeAbnormalResult|clinicalRole === 'provider'/.test(page), 'the page decides no credential rule of its own');
 });

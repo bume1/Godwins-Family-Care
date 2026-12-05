@@ -148,15 +148,16 @@ const noSideScroll = (page) => page.evaluate(() => document.documentElement.scro
     const fileBtn = page.locator('button:text-is("File to Chart")');
     ok('B1 the form is prefilled from the suggestion and waits for the result fields', /Suggested from the fax itself: Test PatientOne/.test(await body(page)) && await fileBtn.isDisabled());
     const card = page.locator('.card', { hasText: 'Suggested from the fax itself' }).first();
+    await card.locator('label:has-text("Test or Report Name") input').fill('MRI lumbar spine');
     await card.locator('label:has-text("Interpretation") select').selectOption('normal');
     await card.locator('label:has-text("Result Date") input').fill('2026-12-03');
     await card.locator('label:has-text("Performed By") input').fill('Northside Imaging');
-    await card.locator('label:has-text("Summary") input').fill('MRI, no acute findings');
+    await card.locator('label:has-text("Summary / Impression") input').fill('MRI, no acute findings');
     await shot(page, '2-file-form');
     await fileBtn.click();
     await page.waitForTimeout(500);
     const fp = posted.find(x => x.path.endsWith('/file'));
-    ok('B2 filing posts the patient, the reference and the result', fp && fp.body.clientId === 'c-1' && fp.body.orderReference === 'GFC-ORD-PPVEAK' && fp.body.interpretation === 'normal' && fp.body.resultDate === '2026-12-03');
+    ok('B2 filing posts the patient, the reference and the result', fp && fp.body.clientId === 'c-1' && fp.body.orderReference === 'GFC-ORD-PPVEAK' && fp.body.interpretation === 'normal' && fp.body.resultDate === '2026-12-03' && fp.body.testName === 'MRI lumbar spine');
     ok('B3 the filed fax leaves the queue with a confirmation', /result filed/.test(await body(page)) && await page.locator('button:text-is("File to Patient")').count() === 0);
     await page.locator('button:text-is("Dismiss")').first().click();
     const dis = page.locator('button:text-is("Dismiss Fax")');
