@@ -1,0 +1,44 @@
+'use strict';
+// ============================================================================
+// testRecords.js — test patients and test staff that live in the real app
+// (owner, 2026-12-05).
+//
+// Training videos and SOP screenshots need a patient and a provider that can
+// be walked through the whole care loop on the live app without touching a
+// real chart. A record is a TEST record when its name starts with "TEST " in
+// capitals, or when `isTestRecord` is set on it. The name is the switch on
+// purpose: anyone looking at the screen can see it is a test, and nobody has
+// to remember to tick a box.
+//
+// What a test record can never do:
+//   - a test patient or their family is never emailed or texted;
+//   - a test patient's order is faxed only to GFC's own fax line;
+//   - a test patient's visit is never submitted for payment (No Charge only).
+// Everything else (charts, notes, orders, results, OpenEMR) works as normal,
+// which is the point: the walk-through shows the real screens.
+// ============================================================================
+
+const TEST_NAME = /^TEST\s/;
+
+const isTestRecord = (rec) => !!(rec && (rec.isTestRecord === true || TEST_NAME.test(String(rec.name || ''))));
+
+const digits = (v) => String(v || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+
+// A test patient's fax may go only to one of GFC's own numbers.
+const testFaxRefusal = (client, toFax, ownFaxes) => {
+  if (!isTestRecord(client)) return null;
+  const to = digits(toFax);
+  const own = (ownFaxes || []).map(digits).filter(d => d.length === 10);
+  if (to && own.includes(to)) return null;
+  return {
+    status: 409, code: 'TEST_PATIENT_FAX',
+    error: `This is a test patient, so its orders can be faxed only to GFC's own fax line${own.length ? ` (${own[0].replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3')})` : ''}. Change the destination to that number to test faxing.`
+  };
+};
+
+const TEST_BILLING_REFUSAL = Object.freeze({
+  status: 409, code: 'TEST_PATIENT_NO_BILLING',
+  error: 'This is a test patient. Its visits are never billed: mark the visit No Charge.'
+});
+
+module.exports = { isTestRecord, testFaxRefusal, TEST_BILLING_REFUSAL, TEST_NAME };

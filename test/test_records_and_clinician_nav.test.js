@@ -1,0 +1,73 @@
+'use strict';
+// Test patients in the live app, and the clinician navigation (owner, 2026-12-05).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const tr = require('../testRecords');
+const quoSms = require('../quoSms');
+const phoneLogin = require('../phoneLogin');
+
+const root = path.join(__dirname, '..');
+const page = fs.readFileSync(path.join(root, 'public', 'clinical.html'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+
+test('a TEST record is named so in capitals, or flagged', () => {
+  assert.equal(tr.isTestRecord({ name: 'TEST Patient Vinings' }), true);
+  assert.equal(tr.isTestRecord({ name: 'Testa Brown' }), false);
+  assert.equal(tr.isTestRecord({ name: 'Test Brown' }), false, 'only the capital TEST prefix counts');
+  assert.equal(tr.isTestRecord({ name: 'Ada Bell', isTestRecord: true }), true);
+  assert.equal(tr.isTestRecord(null), false);
+});
+
+test('a test patient faxes only to a GFC number', () => {
+  const p = { name: 'TEST Patient One' };
+  assert.equal(tr.testFaxRefusal(p, '(770) 275-8991', ['770-275-8991']), null);
+  assert.equal(tr.testFaxRefusal(p, '1-770-275-8991', ['7702758991']), null);
+  const r = tr.testFaxRefusal(p, '404-555-0100', ['770-275-8991']);
+  assert.equal(r.code, 'TEST_PATIENT_FAX');
+  assert.match(r.error, /770-275-8991/);
+  assert.equal(tr.testFaxRefusal({ name: 'Ada Bell' }, '404-555-0100', ['770-275-8991']), null, 'a real patient is untouched');
+  assert.equal(tr.testFaxRefusal(p, '404-555-0100', []).code, 'TEST_PATIENT_FAX', 'no own number known: refused');
+});
+
+test('a test patient is never texted', () => {
+  const opted = { role: 'client', smsOptIn: { enabled: true } };
+  assert.equal(quoSms.textsOn({ ...opted, name: 'Ada Bell' }), true);
+  assert.equal(quoSms.textsOn({ ...opted, name: 'TEST Patient One' }), false);
+  const phoneOnly = { role: 'client', loginPhone: '+14045550100', email: '', accountStatus: 'active' };
+  assert.equal(phoneLogin.mayTextNotices({ ...phoneOnly, name: 'TEST Patient One' }), false);
+});
+
+test('the server guards fax, billing and email for test patients', () => {
+  const fax = server.slice(server.indexOf("app.post('/api/clinical/orders/:orderId/fax'"));
+  assert.ok(fax.indexOf('testRecords.testFaxRefusal') > 0 && fax.indexOf('testRecords.testFaxRefusal') < fax.indexOf('ringrx.sendFax'),
+    'the test fax check runs before RingRx is called');
+  const bill = server.slice(server.indexOf("/encounters/:euuid/billing-submit'"));
+  assert.ok(bill.indexOf('TEST_BILLING_REFUSAL') > 0 && bill.indexOf('TEST_BILLING_REFUSAL') < bill.indexOf('const biller'));
+  const gate = server.slice(server.indexOf('const recipientMayBeEmailed'), server.indexOf('const textInPlaceOfEmail'));
+  assert.match(gate, /isTestPatientSide\(user, users\)/);
+});
+
+test('the calendar is in the main list and on the phone bar', () => {
+  assert.match(page, /\{ key: 'schedule', tab: 'Calendar', icon: 'ti-calendar-week', group: 'main', phone: true \}/);
+  const nav = page.slice(page.indexOf('const NAV_VIEWS'), page.indexOf(']);', page.indexOf('const NAV_VIEWS')));
+  assert.ok(nav.indexOf("key: 'schedule'") < nav.indexOf("key: 'inbox'"), 'Calendar comes before Inbox');
+  assert.equal((nav.match(/phone: true/g) || []).length, 4, 'four views on the phone bar, plus More');
+});
+
+test('chart tabs follow the visit, and prescriptions are named', () => {
+  const t = page.slice(page.indexOf('const tabs = ['), page.indexOf('];', page.indexOf('const tabs = [')));
+  const order = [...t.matchAll(/\['(\w+)', '([^']+)'/g)].map(m => m[1]);
+  assert.deepEqual(order.slice(0, 5), ['summary', 'visits', 'orders', 'medications', 'results']);
+  assert.match(t, /\['medications', 'Meds & Rx'/);
+  assert.doesNotMatch(t, /Rest of Record/);
+});
+
+test('the chart banner offers the quick actions, drawn from capabilities', () => {
+  const qa = page.slice(page.indexOf('const ChartQuickActions'), page.indexOf('const PatientBanner'));
+  for (const label of ['Order Lab or Imaging', 'Refer', 'Prescribe or Refill', 'Results', 'Draft an Order']) assert.ok(qa.includes(`'${label}'`), label);
+  assert.match(qa, /useCan\('prescribe'\)/);
+  assert.match(page, /<ChartQuickActions onGo=\{onGo\} \/>/);
+  assert.match(page, /onGo=\{setTab\} \/>/);
+});

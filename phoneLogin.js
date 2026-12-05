@@ -99,7 +99,8 @@ const isActive = (user) => !!user && (user.accountStatus || 'active') !== 'inact
 // May this person get "you have an update" texts in place of email? Only a
 // phone sign-in with no inbox, still active, who has not said STOP.
 function mayTextNotices(user) {
-  return !!(user && user.loginPhone && canUsePhoneLogin(user.role) && isActive(user) && !hasRealEmail(user) && !textsStopped(user));
+  return !!(user && user.loginPhone && canUsePhoneLogin(user.role) && isActive(user) && !hasRealEmail(user) && !textsStopped(user)
+    && !(user.role === 'client' && require('./testRecords').isTestRecord(user)));
 }
 
 // Where a password link for this account goes: 'email', 'sms', or null.

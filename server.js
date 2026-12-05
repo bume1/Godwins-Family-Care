@@ -121,6 +121,7 @@ const myDay = require('./myDay');                     // the day, the visit stam
 // TRANSMITS: there is no fax API here and there never claims to be one.
 const orderReq = require('./orderRequisitions');
 const ringrx = require('./ringrx');
+const testRecords = require('./testRecords');
 const faxCover = require('./faxCover');
 const inboundFax = require('./inboundFax');          // RingRx inbound faxes: the holding queue before a person files each one                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
 const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
@@ -642,6 +643,17 @@ const normalizeNpi = (v) => {
 // NOTIFICATION QUEUE SYSTEM (Feature 1)
 // ============================================================
 
+// A test patient, or a family member / POA of one (testRecords.js).
+const isTestPatientSide = async (user, users) => {
+  if (!user) return false;
+  if (user.role === config.ROLES.CLIENT) return testRecords.isTestRecord(user);
+  if (user.role === config.ROLES.FAMILY || user.role === 'family') {
+    const linked = [user.familyOfClientId, ...(Array.isArray(user.familyOfClientIds) ? user.familyOfClientIds : [])].filter(Boolean).map(String);
+    return linked.some(id => testRecords.isTestRecord((users || []).find(u => u && String(u.id) === id)));
+  }
+  return false;
+};
+
 // Whether a recipient may be emailed at all. `emailUnsubscribed` and an
 // inactive account were honoured ONLY by the lab-era scanner, which checked
 // them at each of its own call sites. Everything that queues directly —
@@ -662,6 +674,8 @@ const recipientMayBeEmailed = async (recipientUserId, recipientEmail) => {
     if (!user) return { ok: true };            // not an app user; caller supplied the address
     if (user.accountStatus === 'inactive') return { ok: false, reason: 'account is inactive' };
     if (user.emailUnsubscribed) return { ok: false, reason: 'recipient unsubscribed from email' };
+    // A TEST patient, or family on a test patient, is never emailed (testRecords.js).
+    if (await isTestPatientSide(user, users)) return { ok: false, reason: 'test patient, never emailed' };
     return { ok: true };
   } catch (e) {
     // A lookup failure must not become a silent send to someone who opted out.
@@ -18194,6 +18208,9 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
     // runs, so the fax goes only where a recorded send could say it went.
     const dry = orderReq.applySend({ order, input, actor });
     if (dry.error) return res.status(dry.status || 400).json({ error: dry.error, code: dry.code });
+    // A TEST patient's fax goes only to GFC's own line (testRecords.js).
+    const testFax = testRecords.testFaxRefusal(client, dry.send.recipientFax, [(await getRequisitionSettings()).returnFax, process.env.RINGRX_OWN_FAX]);
+    if (testFax) return res.status(testFax.status).json({ error: testFax.error, code: testFax.code });
 
     let built;
     try {
@@ -20000,6 +20017,10 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/billing-submit', au
       return res.status(409).json({ error: 'This visit was already submitted to billing.', code: 'BILLING_SUBMITTED' });
     }
     const body = req.body || {};
+    // A TEST patient's visit is never billed (testRecords.js): No Charge only.
+    if (testRecords.isTestRecord(ctx.client) && !body.noCharge) {
+      return res.status(testRecords.TEST_BILLING_REFUSAL.status).json({ error: testRecords.TEST_BILLING_REFUSAL.error, code: testRecords.TEST_BILLING_REFUSAL.code });
+    }
     const now = new Date().toISOString();
     const biller = clinicalRepo.actorRecord(ctx.actor);
 

@@ -513,7 +513,7 @@
     // chain is what collided when 4.9 and 4.10 both added a view, and a fifth
     // would collide again.
     const VIEW_TITLES = {
-      myday: 'My Day', queues: 'Tasks', analytics: 'Reports', charts: 'Patients', schedule: 'Schedule', 
+      myday: 'My Day', queues: 'Tasks', analytics: 'Reports', charts: 'Patients', schedule: 'Calendar', 
       inbox: 'Inbox',
       messages: 'Messages', settings: 'Settings', patients: 'Patients', more: 'More', enrollment: 'Clients & Patients'
     };
@@ -535,6 +535,10 @@
       // puts a view on the bottom bar; everything else is under More.
       { key: 'myday', tab: 'My Day', icon: 'ti-layout-dashboard', group: 'main', phone: true },
       { key: 'charts', tab: 'Patients', icon: 'ti-user', keepsPatient: true, group: 'main', phone: true },
+      // Owner, 2026-12-05: a new NP could not find the visit calendar in
+      // training. It sits third in the main list and on the phone bar, named
+      // what clinicians call it.
+      { key: 'schedule', tab: 'Calendar', icon: 'ti-calendar-week', group: 'main', phone: true },
       // 4.9's Inbox is what is waiting on a clinician INSIDE the app —
       // unsigned encounters, pending co-signs, visit-log reviews. 4.10's
       // Results is what has COME IN from outside and needs acknowledging, and
@@ -542,13 +546,12 @@
       // questions, so three lists, but one place: tabs inside the Inbox
       // (owner, 2026-11-04), not three sidebar items.
       { key: 'inbox', tab: 'Inbox', icon: 'ti-mail', group: 'main', phone: true },
-      { key: 'messages', tab: 'Messages', icon: 'ti-message-circle', group: 'main', phone: true },
+      { key: 'messages', tab: 'Messages', icon: 'ti-message-circle', group: 'main' },
       { key: 'analytics', tab: 'Reports', icon: 'ti-file-analytics', group: 'main' },
       // Owner, 2026-10-14: Enrollment in the sidebar, under Reports. It is its
       // own page (/admin/enrollment), so `href` leaves the workspace rather
       // than switching a view. That page gates who may read and write it.
       { key: 'enrollment', tab: 'Clients & Patients', icon: 'ti-clipboard-list', group: 'main', href: '/admin/enrollment' },
-      { key: 'schedule', tab: 'Schedule', icon: 'ti-calendar-week', group: 'work' },
       // Owner, 2026-11-04: claims are worked on their own page, so billing's
       // queue is a link out, and only billing sees it.
       { key: 'billing', tab: 'Billing', icon: 'ti-receipt', group: 'work', href: '/billing', billingOnly: true },
@@ -2203,7 +2206,34 @@
       );
     };
 
-    const PatientBanner = ({ banner, patient, homeVisitFields, visitDraft, onStartVisit, onHomeVisitSaved, onMessage }) => {
+    // ── Chart quick actions (owner, 2026-12-05) ─────────────────────────
+    // A new clinician could not find where an order, a prescription or a
+    // result lives. Each button goes to the one place that does it, and is
+    // shown only to someone the server lets do it there.
+    const ChartQuickActions = ({ onGo }) => {
+      const access = useContext(AccessContext);
+      const [oD, oS, rI, rE, rxP, rxR] = [useCan('orderDirect'), useCan('orderStanding'), useCan('referInternal'), useCan('referExternal'), useCan('prescribe'), useCan('rxRequest')];
+      const canOrder = oD || oS, canRefer = rI || rE, canRx = rxP || rxR;
+      if (!onGo || !(access.canWrite || access.canDocument)) return null;
+      const items = [
+        canOrder && ['orders', 'ti-flask-2', 'Order Lab or Imaging'],
+        !canOrder && access.isCoordinator && ['orders', 'ti-clipboard-plus', 'Draft an Order'],
+        canRefer && ['referrals', 'ti-arrow-forward-up', 'Refer'],
+        canRx && ['medications', 'ti-prescription', 'Prescribe or Refill'],
+        ['results', 'ti-file-certificate', 'Results']
+      ].filter(Boolean);
+      return (
+        <div className="flex flex-wrap gap-2 mt-3" data-quick-actions>
+          {items.map(([t, icon, label]) => (
+            <button key={t} type="button" className="btn ghost !py-1.5 !px-3 text-[12.5px]" onClick={() => onGo(t)}>
+              <i className={`ti ${icon}`} />{label}
+            </button>
+          ))}
+        </div>
+      );
+    };
+
+    const PatientBanner = ({ banner, patient, homeVisitFields, visitDraft, onStartVisit, onHomeVisitSaved, onMessage, onGo }) => {
       const [open, setOpen] = useState(false);
       const [menu, setMenu] = useState(false);
       const access = useContext(AccessContext);
@@ -2239,6 +2269,7 @@
                   <span key={c} className={`care-chip ${cls}`} title={title}>{title}</span>
                 ))}
                 {b.codeStatus && <span className="chip bg-red-100 text-red-800">{b.codeStatus}</span>}
+                {/^TEST\s/.test(name) && <span className="pill bg-violet-50 text-violet-700 border-violet-200" title="Test patient: never billed, emailed or texted; faxes go only to GFC's own line.">Test Patient</span>}
               </div>
               <div className="text-[13.5px] text-stone-600 mt-0.5 break-words">{idBits.length ? idBits.join(' • ') : 'No identifiers on file'}</div>
             </div>
@@ -2270,6 +2301,7 @@
               )}
             </div>
           </div>
+          <ChartQuickActions onGo={onGo} />
           <div className="mt-3"><AllergyStrip allergies={b.allergies} /></div>
           {open && (
             <div className="mt-3 space-y-3 bg-cream border border-stone-200 rounded-xl p-4">
@@ -8726,7 +8758,7 @@
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="For"><input className="inp" value={f.specialty || ''} onChange={e => setF({ ...f, specialty: e.target.value })} /></Field>
-                <Field label="Urgency"><select className="inp" value={f.urgency || 'routine'} onChange={e => setF({ ...f, urgency: e.target.value })}>{['routine', 'urgent', 'stat'].map(u => <option key={u} value={u}>{u}</option>)}</select></Field>
+                <Field label="Urgency"><select className="inp" value={f.urgency || 'routine'} onChange={e => setF({ ...f, urgency: e.target.value })}>{['routine', 'urgent', 'stat'].map(u => <option key={u} value={u}>{u === 'stat' ? 'STAT' : u.charAt(0).toUpperCase() + u.slice(1)}</option>)}</select></Field>
               </div>
               <Field label="Reason for referral"><input className="inp" value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
               <Field label="What do you need from them?">
@@ -8749,7 +8781,7 @@
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Specialty"><input className="inp" value={f.specialty || ''} onChange={e => setF({ ...f, specialty: e.target.value })} /></Field>
-                <Field label="Urgency"><select className="inp" value={f.urgency || 'routine'} onChange={e => setF({ ...f, urgency: e.target.value })}>{['routine', 'urgent', 'stat'].map(u => <option key={u} value={u}>{u}</option>)}</select></Field>
+                <Field label="Urgency"><select className="inp" value={f.urgency || 'routine'} onChange={e => setF({ ...f, urgency: e.target.value })}>{['routine', 'urgent', 'stat'].map(u => <option key={u} value={u}>{u === 'stat' ? 'STAT' : u.charAt(0).toUpperCase() + u.slice(1)}</option>)}</select></Field>
                 <Field label="Receiving practice"><input className="inp" value={f.receivingPractice || ''} onChange={e => setF({ ...f, receivingPractice: e.target.value })} /></Field>
                 <Field label="Receiving provider"><input className="inp" value={f.receivingProvider || ''} onChange={e => setF({ ...f, receivingProvider: e.target.value })} /></Field>
                 <Field label="Receiving fax (this is what gets faxed)">
@@ -9064,8 +9096,8 @@
             </Field>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <Field label="Order type"><select className="inp" value={f.orderType} onChange={e => setF({ ...f, orderType: e.target.value })}>{typeOptions.map(t => <option key={t} value={t}>{t}</option>)}</select></Field>
-            <Field label="Priority"><select className="inp" value={f.priority} onChange={e => setF({ ...f, priority: e.target.value })}>{(priorities || []).map(t => <option key={t} value={t}>{t}</option>)}</select></Field>
+            <Field label="Order type"><select className="inp" value={f.orderType} onChange={e => setF({ ...f, orderType: e.target.value })}>{typeOptions.map(t => <option key={t} value={t}>{({ lab: 'Lab', imaging: 'Imaging', referral: 'Referral', dme: 'Equipment (DME)', procedure: 'Procedure' })[t] || humanize(t)}</option>)}</select></Field>
+            <Field label="Priority"><select className="inp" value={f.priority} onChange={e => setF({ ...f, priority: e.target.value })}>{(priorities || []).map(t => <option key={t} value={t}>{String(t).charAt(0).toUpperCase() + String(t).slice(1)}</option>)}</select></Field>
           </div>
           {isDoc
             ? (f.orderType === 'referral'
@@ -12694,19 +12726,22 @@
       // reorganisation is for.
       // Owner, 2026-11-04: Encounters and Appointments are one place (Visits),
       // and Orders, Imaging and Referrals are one list with filters.
+      // Owner, 2026-12-05: ordered the way a visit runs (see the patient,
+      // write the visit, order, prescribe, read results), then the rest of the
+      // record. Prescriptions live under Medications, so the tab says so.
       const tabs = [
         ['summary', 'Overview', 'ti-layout-grid'],
-        ['timeline', 'Timeline', 'ti-timeline'],
         ['visits', 'Visits', 'ti-stethoscope'],
-        ['problems', 'Problems', 'ti-list-details'],
-        ['medications', 'Medications', 'ti-pill'],
-        ['allergies', 'Allergies', 'ti-alert-triangle'],
         ['orders', 'Orders', 'ti-clipboard-list'],
+        ['medications', 'Meds & Rx', 'ti-pill'],
         ['results', 'Results', 'ti-flask'],
-        ['documents', 'Documents', 'ti-file-text'],
+        ['problems', 'Problems', 'ti-list-details'],
+        ['allergies', 'Allergies', 'ti-alert-triangle'],
         ['careplan', 'Care Plan', 'ti-heart-handshake'],
-        ['extras', 'Rest of Record', 'ti-folders'],
-        ['messages', 'Messages', 'ti-message-circle']
+        ['documents', 'Documents', 'ti-file-text'],
+        ['timeline', 'Timeline', 'ti-timeline'],
+        ['messages', 'Messages', 'ti-message-circle'],
+        ['extras', 'More Records', 'ti-folders']
       ];
       // One click handler for the sidebar, the phone bottom bar and More.
       // Patients always lands on the list: a chart is reached FROM it.
@@ -12893,7 +12928,8 @@
                   visitDraft={chart ? chart.visitDraft : null}
                   onStartVisit={access.canDocument ? startVisit : null}
                   onHomeVisitSaved={refreshChart}
-                  onMessage={() => setTab('messages')} />
+                  onMessage={() => setTab('messages')}
+                  onGo={setTab} />
                 <DischargeBanner patient={sel} />
                 <div className="bg-white border-b border-stone-200 px-4 lg:px-8 hidden lg:block">
                   {/* WRAPS rather than scrolling: fifteen sections do not fit a
