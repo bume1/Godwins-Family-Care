@@ -17,3 +17,6 @@ A TEST patient, or family on one, may be emailed only at a **plus address of an 
 ## Verified
 - Full suite passes, with updated guards in appointment_types, billing_submit, care_coordinator, claim_scrub, ncci_bundling, note_lifecycle, social_work, soap_notes, bug_sweep_0929 and test_records.
 - `scripts/verify_note_types_1205_render.js` passes 17/17 in Chromium, and `verify_soap_note_render.js` passes 23/23.
+
+## Addendum: test inbox setting
+The Super Admin login is on the GFC domain, while the owner's chosen test inbox is her personal Gmail. `TEST_EMAIL_INBOXES` (server env, comma-separated) names extra inboxes whose plus addresses a test patient may be emailed at. It is read from the environment so no personal address sits in the code. The untagged inbox itself is still refused.

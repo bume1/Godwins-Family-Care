@@ -680,7 +680,7 @@ const recipientMayBeEmailed = async (recipientUserId, recipientEmail) => {
     if (await isTestPatientSide(user, users)) {
       const admins = users.filter(u => u && u.role === config.ROLES.ADMIN);
       if (!testRecords.testEmailAllowed(recipientEmail, admins)) {
-        return { ok: false, reason: 'test patient, emailed only at a plus address of a Super Admin inbox' };
+        return { ok: false, reason: 'test patient, emailed only at a plus address of a Super Admin or TEST_EMAIL_INBOXES inbox' };
       }
     }
     return { ok: true };

@@ -59,6 +59,11 @@ test('a test patient is emailed only at a plus address of a Super Admin inbox (o
   assert.equal(tr.testEmailAllowed('gone+x@example.com', admins), false, 'an inactive admin does not count');
   assert.equal(tr.testEmailAllowed('', admins), false);
   assert.equal(tr.plusBase('a+b+c@x.com'), 'a@x.com');
+  // A named test inbox (TEST_EMAIL_INBOXES) counts too, tagged only.
+  assert.equal(tr.testEmailAllowed('tester+vinings@mail.test', [], ['tester@mail.test']), true);
+  assert.equal(tr.testEmailAllowed('tester@mail.test', [], ['tester@mail.test']), false);
+  assert.equal(tr.testEmailAllowed('other+v@mail.test', [], ['tester@mail.test']), false);
+  assert.deepEqual(tr.testInboxesFromEnv(' A@x.com, bad, b+c@y.com ,c@z.com'), ['a@x.com', 'c@z.com']);
 });
 
 test('the calendar is in the main list and on the phone bar', () => {

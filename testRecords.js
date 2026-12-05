@@ -47,10 +47,17 @@ const plusBase = (addr) => {
   return m ? `${m[1]}@${m[2]}` : null;
 };
 // A test patient's mail may go out only to a plus address of an active Super
-// Admin's own email. `admins` is the list of active admin users.
-const testEmailAllowed = (addr, admins) => {
+// Admin's own email, or of an inbox the server names in TEST_EMAIL_INBOXES
+// (comma-separated). The setting exists because the owner's test inbox is a
+// personal Gmail that is not her login (owner 2026-12-05); it lives in the
+// server environment so no personal address is written into the code.
+const testInboxesFromEnv = (raw) => String(raw == null ? (process.env.TEST_EMAIL_INBOXES || '') : raw)
+  .split(',').map(s => s.trim().toLowerCase()).filter(s => /^[^@+\s]+@[^@\s]+$/.test(s));
+const testEmailAllowed = (addr, admins, extraInboxes) => {
   const base = plusBase(addr);
   if (!base) return false;
+  const extra = Array.isArray(extraInboxes) ? extraInboxes.map(s => String(s).trim().toLowerCase()) : testInboxesFromEnv();
+  if (extra.includes(base)) return true;
   return (admins || []).some(a => a && a.accountStatus !== 'inactive' && String(a.email || '').trim().toLowerCase() === base);
 };
 
@@ -59,4 +66,4 @@ const TEST_BILLING_REFUSAL = Object.freeze({
   error: 'This is a test patient. Its visits are never billed: mark the visit No Charge.'
 });
 
-module.exports = { isTestRecord, testFaxRefusal, testEmailAllowed, plusBase, TEST_BILLING_REFUSAL, TEST_NAME };
+module.exports = { isTestRecord, testFaxRefusal, testEmailAllowed, testInboxesFromEnv, plusBase, TEST_BILLING_REFUSAL, TEST_NAME };
