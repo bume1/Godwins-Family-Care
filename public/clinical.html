@@ -177,6 +177,10 @@
     // or tap. One component, so the words live in one place either way.
     // The tooltip is position:fixed and clamped to the window, so a bubble at
     // the edge of a card or a phone screen never opens off-screen.
+    // Disclaimer-style statements ("not clinical advice", what a signature
+    // stamps) are shown to the Super Admin only (owner, 2026-12-05: too risky
+    // in any other view). Wrap any such line in AdminOnly.
+    const AdminOnly = ({ children }) => (useContext(AccessContext).role === 'admin' ? children : null);
     const HINT_WIDTH = 280;
     const Hint = ({ children, className = '' }) => {
       const isSuperAdmin = useContext(AccessContext).role === 'admin';
@@ -3397,7 +3401,7 @@
                 {RESULT_SHARE_METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
               <input className="inp !py-1" value={note} onChange={e => setNote(e.target.value)} placeholder="What was shared (optional)" />
-              <p className="text-[11px] text-stone-500">Share the clinician's reviewed result only. No clinical advice: refer questions about their care to their provider.</p>
+              <AdminOnly><p className="text-[11px] text-stone-500">Share the clinician's reviewed result only. No clinical advice: refer questions about their care to their provider.</p></AdminOnly>
               {err && <p className="text-[11px] text-red-600">{err}</p>}
               <div className="flex gap-1.5">
                 <button type="button" className="btn !py-1 !px-2 text-[11.5px]" disabled={busy}
@@ -11623,7 +11627,7 @@
                   : <span className={`chip ${d.signReadiness.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{d.signReadiness.ok ? 'Ready to sign' : `${d.signReadiness.missing.length} blocker${d.signReadiness.missing.length > 1 ? 's' : ''}`}</span>}
               </div>
               <div className="p-4 grid gap-3 text-sm">
-                {na.signsNonBillable && <p className="text-xs text-stone-600">This note type is <b>never billed</b>. You sign it as its author, it locks, and no clinician addendum or diagnosis is needed. Record the facts and actions taken, not clinical advice.</p>}
+                {na.signsNonBillable && <p className="text-xs text-stone-600">This note type is <b>never billed</b>. You sign it as its author, it locks, and no clinician addendum or diagnosis is needed.<AdminOnly> Record the facts and actions taken, not clinical advice.</AdminOnly></p>}
                 {!na.signsNonBillable && na.signsAsAuthor && <p className="text-xs text-stone-600">You sign as the note's <b>author</b>. It locks, and it is not billable until a provider — or an LCSW, for a behavioral-health note — adds the clinician addendum. Diagnoses are theirs to confirm.</p>}
                 {!na.signsNonBillable && !na.signsAsAuthor && <p className="text-xs text-stone-600">Signing locks the note for clinicians and sends it to <b>billing</b>, who add the service codes and submit. You need the note and at least one ICD-10 diagnosis.</p>}
                 {noteDirty && <UnsavedNoteLine onSave={saveNoteFirst} />}
@@ -11643,9 +11647,9 @@
                 <button className="btn gold w-fit" disabled={!attest || !d.signReadiness.ok || dirty || noteDirty || busy === 'sign' || (portalHold.on && !portalHold.reason)} onClick={() => run('sign', () => api.sign(patient.id, euuid, portalHoldPayload(portalHold), totalMins))}>
                   <i className="ti ti-writing-sign" />{busy === 'sign' ? 'Signing…' : 'Sign & Submit'}
                 </button>
-                <p className="text-[10.5px] text-stone-400">{na.signsNonBillable
+                <AdminOnly><p className="text-[10.5px] text-stone-400">{na.signsNonBillable
                   ? 'Locks the note with your name and the time, at the bottom of the note in OpenEMR. Nothing goes to billing. The signed note publishes to the patient\'s portal like any other note.'
-                  : 'Locks the note with your name, NPI and the time, bold at the bottom of the note — in OpenEMR and in the formatted copy filed to the patient\'s Documents. The signed note and visit summary then publish to the patient\'s portal.'}</p>
+                  : 'Locks the note with your name, NPI and the time, bold at the bottom of the note — in OpenEMR and in the formatted copy filed to the patient\'s Documents. The signed note and visit summary then publish to the patient\'s portal.'}</p></AdminOnly>
               </div>
             </div>
           )}

@@ -20,3 +20,6 @@ A TEST patient, or family on one, may be emailed only at a **plus address of an 
 
 ## Addendum: test inbox setting
 The Super Admin login is on the GFC domain, while the owner's chosen test inbox is her personal Gmail. `TEST_EMAIL_INBOXES` (server env, comma-separated) names extra inboxes whose plus addresses a test patient may be emailed at. It is read from the environment so no personal address sits in the code. The untagged inbox itself is still refused.
+
+## Addendum: disclaimers are Super Admin only (owner, 2026-12-05)
+"Not clinical advice" lines and the "Locks the note with your name and the time" footer are shown only to the Super Admin (`AdminOnly` in clinical.html). Owner: too risky in any other view. Any future disclaimer-style line goes inside `AdminOnly`.
