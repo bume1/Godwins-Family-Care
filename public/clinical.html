@@ -2976,7 +2976,7 @@
                 <span>I have reviewed and signed the orders on this encounter.</span>
               </label>
               <div><button className="btn !py-1.5" disabled={!attest || busy} onClick={sign}>{busy ? 'Signing…' : 'Sign Orders'}</button></div>
-              <p className="text-[11.5px] text-stone-500">Signing closes this orders-only visit. It bills nothing. The orders keep moving as normal: send, results, notes.</p>
+              <AdminOnly><p className="text-[11.5px] text-stone-500">Signing closes this orders-only visit. It bills nothing. The orders keep moving as normal: send, results, notes.</p></AdminOnly>
             </>
           ) : (
             <p className="text-stone-600">A licensed clinician signs these orders to close the visit.</p>
@@ -7070,7 +7070,7 @@
             <button className="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save Status'}</button>
             <button className="btn ghost" onClick={() => setOpen(false)}>Cancel</button>
           </div>
-          <p className="text-[11px] text-stone-500">A status update does not create a new version and does not ask the client to sign again.</p>
+          <AdminOnly><p className="text-[11px] text-stone-500">A status update does not create a new version and does not ask the client to sign again.</p></AdminOnly>
         </div>
       );
     };
@@ -7122,7 +7122,7 @@
                 <button className="btn" disabled={busy || note.trim().length < 5} onClick={save}>{busy ? 'Saving…' : 'Record Review'}</button>
                 <button className="btn ghost" onClick={() => setOpen(false)}>Cancel</button>
               </div>
-              <p className="text-[11px] text-stone-500">Records that the plan was reviewed and still fits. The signed plan is not changed and nobody signs again. The next review is set from today. If anything needs to change, use Revise Plan instead.</p>
+              <AdminOnly><p className="text-[11px] text-stone-500">Records that the plan was reviewed and still fits. The signed plan is not changed and nobody signs again. The next review is set from today. If anything needs to change, use Revise Plan instead.</p></AdminOnly>
             </div>
           )}
         </div>
@@ -9106,7 +9106,7 @@
                   setF(p => ({ ...p, diagnosisCodes: p.diagnosisCodes.includes(r.code) ? p.diagnosisCodes : [...p.diagnosisCodes, r.code] }));
                   setShowDxPicker(false);
                 }} />
-              <p className="text-[11px] text-stone-500">A diagnosis picked here is added to this visit when the order is recorded.</p>
+              <AdminOnly><p className="text-[11px] text-stone-500">A diagnosis picked here is added to this visit when the order is recorded.</p></AdminOnly>
             </div>
           )}
           {dxNotice && <p className="text-[11px] text-amber-700">{dxNotice}</p>}
@@ -10621,7 +10621,7 @@
                 {r.notes && <div className="whitespace-pre-wrap text-[12.5px] mt-0.5">{r.notes}</div>}
               </div>
             ))}
-            {!rows.length && <p className="text-xs text-stone-500">None recorded on this visit. Anything recorded here counts for the note's matching section and is copied into the note in OpenEMR.</p>}
+            {!rows.length && <p className="text-xs text-stone-500">None recorded on this visit.<AdminOnly> Anything recorded here counts for the note's matching section and is copied into the note in OpenEMR.</AdminOnly></p>}
             {canScreen && !locked && !open && <button className="btn ghost !py-1 !px-2.5 text-xs w-fit" onClick={() => setOpen(true)}>Record Screening or Assessment</button>}
             {canScreen && !locked && open && (
               <div className="grid gap-3 border-t border-stone-100 pt-3">
@@ -11032,7 +11032,7 @@
                 <button className="btn gold !py-1 !px-2.5 text-xs" disabled={!ok || busy} onClick={() => Promise.resolve(onRecord(f)).then(r => { if (r) { setOpen(false); setF({ recipientType: 'patient', recipientName: '', channel: 'hand', recipientFax: '' }); } })}>{busy ? 'Saving…' : 'Record'}</button>
                 <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => setOpen(false)}>Cancel</button>
               </div>
-              <p className="text-[10.5px] text-stone-500">This records that you gave it. It does not send anything. Before sending to a facility, check the patient has authorized sharing with that facility.</p>
+              <AdminOnly><p className="text-[10.5px] text-stone-500">This records that you gave it. It does not send anything. Before sending to a facility, check the patient has authorized sharing with that facility.</p></AdminOnly>
             </div>
           )}
         </div>
@@ -11514,7 +11514,7 @@
                 {showRx && !locked && canEnterRx && <RxForm routes={d.rxRoutes} kinds={d.rxKinds} kindLabels={d.rxKindLabels} schedules={d.rxSchedules} scheduleLabels={d.rxScheduleLabels} prescriber={d.prescriber}
                   dosageForms={d.rxDosageForms} quantityUnits={d.rxQuantityUnits} noteMax={d.rxPharmacistNoteMax} lastPharmacy={d.rxLastPharmacy} requestOnly={!canPrescribe}
                   busy={busy === 'rx'} onSave={(f) => run('rx', () => api.addRx(patient.id, euuid, f)).then(onOk(() => setShowRx(false)))} />}
-                <p className="text-[10.5px] text-stone-400 mt-2">Entered once here. It reaches OpenEMR, the medication list and the patient's summary only after the prescriber marks it sent in iPrescribe.</p>
+                <AdminOnly><p className="text-[10.5px] text-stone-400 mt-2">Entered once here. It reaches OpenEMR, the medication list and the patient's summary only after the prescriber marks it sent in iPrescribe.</p></AdminOnly>
               </div>
             </div>
             <VisitDocumentsCard clientId={patient.id} euuid={euuid} />
