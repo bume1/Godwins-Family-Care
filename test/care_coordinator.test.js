@@ -110,10 +110,10 @@ test('the note and calendar routes admit a coordinator; the licensed acts do not
   const coord = { id: 'cc1', role: 'user', clinicalRole: 'coordinator' };
   assert.equal(roles.evaluateEncounterSignature(coord, []).code, 'SIGN_COORDINATOR', 'a coordinator never signs a clinical note');
   const ccSign = roles.evaluateEncounterSignature(coord, [], {
-    nonBillableType: apptTypes.isNonBillableType('cc_coordination'),
-    coordinatorMaySign: apptTypes.coordinatorMaySign('cc_coordination')
+    nonBillableType: apptTypes.signsUnbilled('pc_phone_ccm', 'coordinator'),
+    coordinatorMaySign: apptTypes.coordinatorMaySign('pc_phone_ccm')
   });
-  assert.equal(ccSign.outcome, roles.SIGN_OUTCOME.ALLOWED, 'he signs his own care coordination note');
+  assert.equal(ccSign.outcome, roles.SIGN_OUTCOME.ALLOWED, 'he signs his own care management note closed');
   assert.equal(ccSign.billable, false, 'and it never bills');
   assert.equal(roles.evaluateEncounterSignature(coord, ['99490'], {
     nonBillableType: true, coordinatorMaySign: true

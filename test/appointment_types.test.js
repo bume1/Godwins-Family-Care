@@ -82,14 +82,14 @@ test('travel is needed exactly where somebody travels', () => {
   }
 });
 
-test('the thirteen types are declared once, each with a note template and a duration', () => {
-  // Owner, 2026-12-05: an RN nursing visit and a coordinator's care
-  // coordination note joined the primary care group.
-  assert.equal(A.APPOINTMENT_TYPES.length, 13);
+test('the twelve types are declared once, each with a note template and a duration', () => {
+  // Owner, 2026-12-05: an RN nursing visit joined the primary care group.
+  // Care coordination is part of the Phone Call / Care Management note.
+  assert.equal(A.APPOINTMENT_TYPES.length, 12);
   const keys = A.APPOINTMENT_TYPES.map(t => t.key);
   assert.equal(new Set(keys).size, keys.length, 'a duplicate key would make typeByKey silently pick one');
   assert.deepEqual(A.typesForService('primary_care').map(t => t.key),
-    ['pc_new_patient', 'pc_follow_up', 'pc_acute', 'pc_awv', 'pc_tcm', 'pc_phone_ccm', 'rn_nursing_visit', 'cc_coordination']);
+    ['pc_new_patient', 'pc_follow_up', 'pc_acute', 'pc_awv', 'pc_tcm', 'pc_phone_ccm', 'rn_nursing_visit']);
   assert.deepEqual(A.typesForService('behavioral_health').map(t => t.key), ['bh_initial', 'bh_follow_up', 'sw_therapy']);
   assert.deepEqual(A.typesForService('social_work').map(t => t.key), ['sw_psychosocial', 'sw_follow_up']);
   // Every service the page is served must have at least one type under it.
@@ -203,9 +203,7 @@ test('a psych visit needs the credential AND the specialty, and an LCSW can neve
 test('every visit type may be telehealth, and the phone type never can', () => {
   // Every VISIT type may be telehealth. The phone type is not a visit: a call
   // written up as video would carry modifier 95 on a call.
-  // The care coordination note is a call by a coordinator, not a visit, so it
-  // is phone-only for the same reason (owner, 2026-12-05).
-  const CALLS = ['pc_phone_ccm', 'cc_coordination'];
+  const CALLS = ['pc_phone_ccm'];
   for (const t of A.APPOINTMENT_TYPES.filter(x => !CALLS.includes(x.key))) {
     assert.equal(A.canBeTelehealth(t.key), true, `${t.key} must be bookable as telehealth`);
   }
@@ -515,15 +513,15 @@ test('the phone type is phone-only, and phone is offered on no medical visit typ
   // A social work contact is often a call (owner, 2026-10-11), and none of
   // those types bills E/M, so they declare phone explicitly. No medical visit
   // type does: a visit written up as a call is a visit that never happened.
-  // Owner, 2026-12-05: an RN nursing contact is often a call, and the care
-  // coordination note is one. Neither bills E/M.
+  // Owner, 2026-12-05: an RN nursing contact is often a call. It bills no E/M.
   const SOCIAL_WORK = ['sw_psychosocial', 'sw_therapy', 'sw_follow_up'];
-  const NON_EM_CALLS = ['rn_nursing_visit', 'cc_coordination'];
+  const NON_EM_CALLS = ['rn_nursing_visit'];
   for (const t of A.APPOINTMENT_TYPES.filter(x => x.key !== 'pc_phone_ccm' && !SOCIAL_WORK.includes(x.key) && !NON_EM_CALLS.includes(x.key))) {
     assert.ok(!A.modalitiesForType(t.key).includes('phone'), `${t.key} is a visit, not a phone call`);
   }
   for (const k of [...SOCIAL_WORK, ...NON_EM_CALLS]) assert.ok(A.modalitiesForType(k).includes('phone'), `${k} may be a phone contact`);
-  assert.deepEqual(A.modalitiesForType('cc_coordination'), ['phone']);
+  assert.deepEqual(A.modalitiesForType('pc_phone_ccm'), ['phone']);
+  assert.equal(A.typeByKey('cc_coordination'), null, 'care coordination is part of the care management note (owner, 2026-12-05)');
   // A visit type booked as a phone call is refused by name; the phone type
   // booked in person or by video is refused too.
   const callAsVisit = A.resolveVisit({ appointmentType: 'pc_follow_up', bookedModality: 'phone', bookedLocation: 'home' });

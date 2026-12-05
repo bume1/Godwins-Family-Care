@@ -5,7 +5,7 @@
 //   A. Phone Call / Care Management: participants, the call, CCM activity,
 //      consent and minutes, and no SOAP parts or vitals.
 //   B. Nursing Visit (RN): a nursing SOAP note with vitals in person.
-//   C. Care Coordination Note: purpose, who, what was coordinated, minutes.
+//   C. Care coordination is part of Phone Call / Care Management (no separate type).
 //   D. AWV asks the opioid / SUD review; New Patient offers advance care planning.
 //   E. A coordinator signing a care coordination note: never billed, no time
 //      field, no NPI warning, and the button is offered.
@@ -45,7 +45,7 @@ let pass = 0; const fails = [];
 const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${name}`); } else { fails.push(name); console.log(`FAIL  ${name}${detail ? ` — ${detail}` : ''}`); } };
 
 const PROVIDER = { id: 'u-np', name: 'TEST Provider', role: 'user', clinicalRole: 'provider', hasClinicalAccess: true, prescriberCredential: 'NP', npi: '1234567893' };
-const COORD = { id: 'u-cc', name: 'TEST Coordinator', role: 'user', clinicalRole: 'coordinator', hasClinicalAccess: true };
+const COORD = { id: 'u-cc', name: 'TEST Coordinator', role: 'user', clinicalRole: 'coordinator', hasClinicalAccess: true, worksOutsideUs: true };
 const PATIENT = { id: 'c-1', name: 'TEST Patient Vinings', serviceLine: 'ihpc', openEmrPatientId: 'p-1', initialVisitAt: '2026-09-01' };
 const ENC = 'e-cc';
 const catalog = (viewerRole) => {
@@ -68,19 +68,19 @@ const catalog = (viewerRole) => {
     noteTemplates
   };
 };
-const ccSections = () => catalog('coordinator').noteTemplates.cc_coordination.filter(s => s.modality === 'phone');
+const ccSections = () => catalog('coordinator').noteTemplates.pc_phone_ccm.filter(s => s.modality === 'phone');
 const encounterDetail = (viewer) => ({
-  encounter: { uuid: ENC, eid: '77', date: '2026-12-05', reason: 'Care Coordination Note' },
-  record: { diagnoses: [], services: [], noteKind: 'followup', patientSummary: 'We arranged your home health start date.', followUpInstructions: '', renderingProvider: null, visit: { appointmentType: 'cc_coordination', modality: 'phone' } },
+  encounter: { uuid: ENC, eid: '77', date: '2026-12-05', reason: 'Phone Call / Care Management' },
+  record: { diagnoses: [], services: [], noteKind: 'followup', patientSummary: 'We arranged your home health start date.', followUpInstructions: '', renderingProvider: null, visit: { appointmentType: 'pc_phone_ccm', modality: 'phone' } },
   state: 'draft', closed: false, prescriptions: [], orders: [], attestation: null, addenda: [], candidates: [], screenings: [],
   narrativeNotes: [], orderTypes: [], orderPriorities: [], documentOrderTypes: [],
   favorites: { practiceServices: [], services: [], diagnoses: [] }, billingActions: {},
   signReadiness: { ok: true, missing: [], message: '' },
   noteActions: viewer === COORD
-    ? { canEdit: true, canSign: true, signsAsAuthor: false, signsNonBillable: true }
-    : { canEdit: true, canSign: true, signsAsAuthor: false },
-  noteState: { status: 'draft', note: { kind: 'followup', sections: { contactPurpose: 'Home health start date', contactParticipants: 'Agency intake nurse and TEST Coordinator', careCoordination: 'Confirmed start of care for Monday.', contactTime: '12 minutes' } } },
-  noteSections: ccSections(), noteTypeLabel: 'Care Coordination Note', me: viewer, access: { canWrite: viewer !== COORD }
+    ? { canEdit: true, canSign: true, signsAsAuthor: false, signsNonBillable: true, ccmMinutesCount: false }
+    : { canEdit: true, canSign: true, signsAsAuthor: false, ccmMinutesCount: true },
+  noteState: { status: 'draft', note: { kind: 'followup', sections: { callParticipants: 'Agency intake nurse and TEST Coordinator', callNote: 'Confirmed home health start of care for Monday.', ccmActivity: 'Home health agency coordination', contactTime: '12' } } },
+  noteSections: ccSections(), noteTypeLabel: 'Phone Call / Care Management', me: viewer, access: { canWrite: viewer !== COORD }
 });
 
 const session = async (browser, base, viewer, fn) => {
@@ -97,7 +97,7 @@ const session = async (browser, base, viewer, fn) => {
     if (p === '/api/clinical/patients') return json({ patients: [PATIENT] });
     if (p.endsWith('/chart')) return json({ banner: { name: PATIENT.name }, intakePrefill: {}, problems: [], medications: [], allergies: [], encounters: [], vitals: [], documents: [] });
     if (p.endsWith('/place-of-service')) return json(catalog(role));
-    if (p.endsWith('/encounters')) return json({ linked: true, encounters: [{ id: ENC, date: '2026-12-05', reason: 'Care Coordination Note', state: 'draft' }] });
+    if (p.endsWith('/encounters')) return json({ linked: true, encounters: [{ id: ENC, date: '2026-12-05', reason: 'Phone Call / Care Management', state: 'draft' }] });
     if (p.endsWith('/appointments')) return json({ linked: true, appointments: [] });
     if (p === '/api/clinical/screenings/catalog') return json({ instruments: S.catalog() });
     if (p.endsWith(`/encounters/${ENC}/note`)) return json({ version: 1, status: 'draft', revisions: [], note: encounterDetail(viewer).noteState.note });
@@ -162,10 +162,8 @@ const session = async (browser, base, viewer, fn) => {
     ok('B1 nursing visit: concern, nursing assessment, interventions, education', /Reason for Nursing Visit/i.test(t) && /Nursing Assessment/i.test(t) && /Interventions/i.test(t) && /Education/i.test(t), t.slice(0, 400));
     ok('B2 nursing visit in person takes vitals', /vitals/i.test(t), t.slice(0, 600));
     await shot('note_nursing_visit.png');
-    await pick('Care Coordination Note');
-    t = await noteCard.innerText();
-    ok('C1 care coordination: purpose, who, what was coordinated, minutes', /Purpose/i.test(t) && /Coordinat/i.test(t) && /minutes/i.test(t), t.slice(0, 400));
-    await shot('note_care_coordination.png');
+    const typeOpts = await page.locator('select option').allInnerTexts();
+    ok('C1 there is no separate Care Coordination note type', !typeOpts.some(o => /Care Coordination Note/.test(o)), typeOpts.join(' | '));
     await pick('Annual Wellness Visit'); await mode('In-Person');
     t = await noteCard.innerText();
     ok('D1 AWV asks the opioid and substance use review', /Opioid Prescription Review/i.test(t));
@@ -181,7 +179,7 @@ const session = async (browser, base, viewer, fn) => {
   await session(browser, base, PROVIDER, async (page) => {
     await page.locator('.tabbtn:text-is("Visits")').first().click();
     await page.waitForTimeout(400);
-    await page.locator('div.cursor-pointer', { hasText: 'Care Coordination' }).first().click();
+    await page.locator('div.cursor-pointer', { hasText: 'Phone Call / Care Management' }).first().click();
     await page.locator('button[data-step="visit"]').first().waitFor({ timeout: 15000 });
     await page.locator('button[data-step="visit"]').first().click(); await page.waitForTimeout(400);
     const card = page.locator('.card', { hasText: 'Screenings' }).first();
@@ -202,17 +200,18 @@ const session = async (browser, base, viewer, fn) => {
   await session(browser, base, COORD, async (page) => {
     await page.locator('.tabbtn:text-is("Visits")').first().click();
     await page.waitForTimeout(400);
-    await page.locator('div.cursor-pointer', { hasText: 'Care Coordination' }).first().click();
+    await page.locator('div.cursor-pointer', { hasText: 'Phone Call / Care Management' }).first().click();
     await page.locator('button[data-step="sign"]').first().waitFor({ timeout: 15000 });
     await page.locator('button[data-step="sign"]').first().click(); await page.waitForTimeout(400);
     const card = page.locator('.card', { has: page.locator('h2:text-is("Sign & Submit")') }).first();
     await card.waitFor({ timeout: 15000 });
     const t = await card.innerText();
-    ok('E1 the coordinator is told the note is never billed', /never billed/i.test(t), t.slice(0, 300));
+    ok('E1 the coordinator sees no how-it-works or advice lines', !/never billed|clinical advice|Locks the note/i.test(t), t.slice(0, 300));
+    ok('E4 a coordinator marked outside the US is told the minutes are not counted', /recorded, not counted toward CCM/i.test(t), t.slice(0, 300));
     ok('E2 no total-time field and no NPI warning', !/NPI is not on file/.test(t) && !/Total time/i.test(t));
     await card.locator('input[type="checkbox"]').first().check();
     ok('E3 the coordinator can sign it', !(await card.locator('button:has-text("Sign & Submit")').isDisabled()));
-    await card.screenshot({ path: path.join(SHOTS, 'sign_care_coordination.png') });
+    await card.screenshot({ path: path.join(SHOTS, 'sign_ccm_coordinator.png') });
   });
 
   await browser.close(); srv.close();

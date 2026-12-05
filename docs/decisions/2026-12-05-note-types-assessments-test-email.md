@@ -23,3 +23,7 @@ The Super Admin login is on the GFC domain, while the owner's chosen test inbox 
 
 ## Addendum: disclaimers are Super Admin only (owner, 2026-12-05)
 "Not clinical advice" lines and the "Locks the note with your name and the time" footer are shown only to the Super Admin (`AdminOnly` in clinical.html). Owner: too risky in any other view. Any future disclaimer-style line goes inside `AdminOnly`.
+
+## Addendum: one care management note (owner, 2026-12-05)
+The separate Care Coordination note type is removed. Calling a home health agency, a pharmacy or family about the plan is CCM work, so it is written on **Phone Call / Care Management** (`pc_phone_ccm`), which an RN, LCSW, LMSW or care coordinator may now document. A coordinator signs it closed and it does not queue to billing as a visit (`apptTypes.signsUnbilled`).
+Whether the minutes count toward CCM time is decided by who did the work: `clinicalRoles.ccmMinutesCount` is true for a licensed clinical role or a coordinator, and false for anyone marked **Works from outside the United States** on Edit User (`worksOutsideUs`). CMS CCM FAQ (citing 42 CFR 411.9): CCM cannot be billed when provided by individuals located outside the US. At signing the record stores `ccmMinutes { minutes, counts, reason, byId }`, which the monthly roll-up will read.

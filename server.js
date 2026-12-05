@@ -2714,6 +2714,8 @@ const authenticateToken = async (req, res, next) => {
         // W-2 or 1099 (owner, 2026-11-08): W-2 staff without shifts clock in
         // on the shared clock; read fresh so a change applies on the next request.
         employmentType: freshUser.employmentType || null,
+        // Outside the US: CCM minutes recorded, never counted (owner, 2026-12-05).
+        worksOutsideUs: freshUser.worksOutsideUs === true,
         // OpenEMR provider (numeric pc_aid) this clinician's calendar maps to
         // (Session 4.2 scheduling; set by an admin in the user form)
         openEmrProviderId: freshUser.openEmrProviderId || null,
@@ -3706,7 +3708,7 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       licenseLevel, hasClinicalAccess, enrollmentStatus, careTeam, familyOfClientId,
       familyIsPoa, openEmrProviderId, npi, payRate, clientPayRates, rateAgreement,
       prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment, protocolNumber, protocolEffectiveDate,
-      accountType, managerClinicalAccess, familyLinks: familyLinksInput, noEmail, employmentType, loginPhone
+      accountType, managerClinicalAccess, familyLinks: familyLinksInput, noEmail, employmentType, loginPhone, worksOutsideUs
     } = req.body;
     let { email, password } = req.body;
 
@@ -3820,6 +3822,9 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       // W-2 staff clock in through the app; 1099 staff do not (owner,
       // 2026-11-08). Unset until an admin chooses.
       employmentType: EMPLOYMENT_TYPES.includes(String(employmentType || '')) ? String(employmentType) : null,
+      // Works from outside the United States (owner, 2026-12-05): their care
+      // management minutes are recorded and never counted toward CCM time.
+      worksOutsideUs: worksOutsideUs === true,
       deaNumber: controlled.normalizeDea(deaNumber),
       deaSchedules: controlled.normalizeDeaSchedules(deaSchedules),
       deaExpiresAt: /^\d{4}-\d{2}-\d{2}$/.test(String(deaExpiresAt || '')) ? String(deaExpiresAt) : null,
@@ -5680,6 +5685,7 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       // a controlled substance with nobody having decided that.
       prescriberCredential: u.prescriberCredential || null,
       employmentType: u.employmentType || null,
+      worksOutsideUs: u.worksOutsideUs === true,
       deaNumber: u.deaNumber || null,
       deaSchedules: Array.isArray(u.deaSchedules) ? u.deaSchedules : [],
       deaExpiresAt: u.deaExpiresAt || null,
@@ -5826,7 +5832,7 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
       licenseLevel, hasClinicalAccess, enrollmentStatus, careTeam, familyOfClientId,
       familyIsPoa, openEmrProviderId, npi, payRate, clientPayRates,
       prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment, protocolNumber, protocolEffectiveDate,
-      resetPassword, accountType, managerClinicalAccess, familyLinks: familyLinksInput, loginHeldByPoa, employmentType,
+      resetPassword, accountType, managerClinicalAccess, familyLinks: familyLinksInput, loginHeldByPoa, employmentType, worksOutsideUs,
       loginPhone
     } = req.body;
     const users = await getUsers();
@@ -5989,6 +5995,15 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
     // somebody else, and storing nothing while the form says saved leaves an
     // admin believing a prescriber is registered when the record says they are
     // not. Blank CLEARS, which is how a lapsed registration is removed.
+    if (worksOutsideUs !== undefined) {
+      const was = users[idx].worksOutsideUs === true;
+      users[idx].worksOutsideUs = worksOutsideUs === true;
+      if (was !== users[idx].worksOutsideUs) {
+        await logActivity(req.user.id, req.user.name || req.user.email, 'works_outside_us_set', 'user', users[idx].id, {
+          worksOutsideUs: users[idx].worksOutsideUs, targetName: users[idx].name
+        });
+      }
+    }
     if (employmentType !== undefined) {
       const wantedType = employmentType === null || employmentType === '' ? null : String(employmentType);
       if (wantedType !== null && !EMPLOYMENT_TYPES.includes(wantedType)) {
@@ -16207,7 +16222,7 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       signReadiness: clinicalRepo.checkSignReadiness({
         hasNote, record, visit: record.visit,
         riskAssessment: ctx.riskAssessment, completedSections: derivedSections,
-        gate: (clinicalRoles.isAuthorSigner(req.user) || apptTypes.isNonBillableType(record.visit && record.visit.appointmentType)) ? 'author' : 'clinical'
+        gate: (clinicalRoles.isAuthorSigner(req.user) || apptTypes.signsUnbilled(record.visit && record.visit.appointmentType, clinicalRoles.resolveClinicalRole(req.user))) ? 'author' : 'clinical'
       }),
       addendumReadiness: record.coSignStatus === 'pending' ? clinicalRepo.checkSignReadiness({
         hasNote, record, visit: record.visit,
@@ -16253,9 +16268,12 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       noteActions: {
         canEdit: clinicalRoles.canDocumentClinically(req.user) && !ctx.closed && record.noteStatus !== clinicalNotes.NOTE_STATUS.VOIDED &&
           (clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.NURSING_NOTE) || clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.BEHAVIORAL_NOTE)),
-        signsAsAuthor: clinicalRoles.isAuthorSigner(req.user) && !apptTypes.isNonBillableType((record.visit || {}).appointmentType),
+        signsAsAuthor: clinicalRoles.isAuthorSigner(req.user) && !apptTypes.signsUnbilled((record.visit || {}).appointmentType, clinicalRoles.resolveClinicalRole(req.user)),
         // A note type that is never billed: its author signs it closed.
-        signsNonBillable: apptTypes.isNonBillableType((record.visit || {}).appointmentType),
+        signsNonBillable: apptTypes.signsUnbilled((record.visit || {}).appointmentType, clinicalRoles.resolveClinicalRole(req.user)),
+        // Whether this viewer's minutes on a care management note count
+        // toward the month's CCM time (owner, 2026-12-05).
+        ccmMinutesCount: clinicalRoles.ccmMinutesCount(req.user),
         // A care coordinator prepares the note and never signs it; the
         // licensed clinician on the visit does. The exception is the care
         // coordination note, which is never billed (owner, 2026-12-05).
@@ -19611,7 +19629,7 @@ const requireCodingQueueReady = (door) => async (req, res, next) => {
     if (!record || String(record.clientId) !== String(req.params.clientId)) return next();
     if (record.noteStatus === clinicalNotes.NOTE_STATUS.VOIDED) return next();
     // A note type that is never billed (2026-12-05) has nothing to queue.
-    if (door === 'sign' && apptTypes.isNonBillableType((record.visit || {}).appointmentType)) return next();
+    if (door === 'sign' && apptTypes.signsUnbilled((record.visit || {}).appointmentType, clinicalRoles.resolveClinicalRole(req.user))) return next();
     const att = (await loadRows('encounter_attestations')).find(a => a && a.encounterUuid === String(req.params.euuid)) || null;
     if (door === 'sign' && clinicalRepo.isEncounterClosed(att)) return next();
     if (door === 'addendum' && record.coSignStatus !== 'pending') return next();
@@ -19711,7 +19729,7 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
     // at the addendum. The services are read off the record, not assumed.
     const signType = ((ctx.record.visit || {}).appointmentType) || null;
     const signature = clinicalRoles.evaluateEncounterSignature(req.user, ctx.record.services || [], {
-      nonBillableType: apptTypes.isNonBillableType(signType), coordinatorMaySign: apptTypes.coordinatorMaySign(signType)
+      nonBillableType: apptTypes.signsUnbilled(signType, clinicalRoles.resolveClinicalRole(req.user)), coordinatorMaySign: apptTypes.coordinatorMaySign(signType)
     });
     if (signature.outcome === clinicalRoles.SIGN_OUTCOME.REFUSED) {
       return res.status(403).json({
@@ -19790,7 +19808,9 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
       // straight to no-charge so it never sits in the billing queue.
       record.coSignStatus = 'not_required';
       record.billingStatus = clinicalRepo.BILLING_STATUS.NO_CHARGE;
-      record.noChargeReason = 'Care coordination note. This note type is never billed.';
+      record.noChargeReason = apptTypes.isNonBillableType(signType)
+        ? 'This note type is never billed.'
+        : 'Closed by the care coordinator. Minutes roll up to the month\'s care management time.';
       record.chargesPosted = false;
       record.chargeError = null;
     } else if (authorSignature) {
@@ -19811,6 +19831,17 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
     }
     record.noteStatus = clinicalNotes.NOTE_STATUS.SIGNED;
     record.completedSections = completedSections || [];
+    // Care management minutes and whether they count toward CCM time
+    // (owner, 2026-12-05): decided by who did the work, at signing.
+    if (signType === 'pc_phone_ccm') {
+      record.ccmMinutes = {
+        minutes: record.note ? clinicalNotes.contactMinutes(record.note) : null,
+        counts: clinicalRoles.ccmMinutesCount(req.user),
+        reason: clinicalRoles.ccmMinutesCount(req.user) ? null
+          : (req.user && req.user.worksOutsideUs === true ? 'Staff outside the US' : 'Not clinical staff'),
+        byId: req.user.id, byName: req.user.name || null, at: attestation.signedAt
+      };
+    }
     // The OpenEMR vitals ROW, written once, here: there is no vitals-update
     // route, so writing it on every draft save would stack a row per save.
     if (record.note && !record.vitalsWrittenAt && record.legacyVitals && !clinicalNotes.vitalsNeedRow(record)) {

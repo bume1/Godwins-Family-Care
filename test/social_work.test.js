@@ -92,10 +92,9 @@ test('every new section lands in a sensible part of the OpenEMR note', () => {
 // ---- Who may write which note -------------------------------------------
 test('an LMSW writes the psychosocial and follow-up notes; an LCSW also therapy; neither a medical note', () => {
   const can = (role) => A.APPOINTMENT_TYPES.filter(t => A.canDocumentType(t.key, role).ok).map(t => t.key);
-  // Both may also write a care coordination note (owner, 2026-12-05): it is
-  // never billed and carries no medical content.
-  assert.deepEqual(can('lmsw'), ['cc_coordination', 'sw_psychosocial', 'sw_follow_up']);
-  assert.deepEqual(can('lcsw'), ['cc_coordination', 'sw_psychosocial', 'sw_therapy', 'sw_follow_up']);
+  // Both may also write the care management call note (owner, 2026-12-05).
+  assert.deepEqual(can('lmsw'), ['pc_phone_ccm', 'sw_psychosocial', 'sw_follow_up']);
+  assert.deepEqual(can('lcsw'), ['pc_phone_ccm', 'sw_psychosocial', 'sw_therapy', 'sw_follow_up']);
   assert.ok(!can('rn').includes('sw_therapy'), 'psychotherapy is outside RN scope');
   assert.ok(can('rn').includes('pc_follow_up'));
   assert.equal(can('provider').length, A.APPOINTMENT_TYPES.length);

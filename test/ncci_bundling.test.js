@@ -248,7 +248,7 @@ test('build-enforced: both checkSignReadiness call sites in server.js hand over 
   // BILLING question. The clinician's gate ('clinical' / 'author') is handed
   // no billing inputs at all; every other call — the billing gate and the
   // shared readinessFor — must carry the tables.
-  const clinicianCalls = calls.filter(c => /gate: (\(clinicalRoles\.isAuthorSigner\(req\.user\) \|\| apptTypes\.isNonBillableType\(record\.visit && record\.visit\.appointmentType\)\) \? 'author' : 'clinical'|'clinical'|'author')/.test(c));
+  const clinicianCalls = calls.filter(c => /gate: (\(clinicalRoles\.isAuthorSigner\(req\.user\) \|\| apptTypes\.signsUnbilled\(record\.visit && record\.visit\.appointmentType, clinicalRoles\.resolveClinicalRole\(req\.user\)\)\) \? 'author' : 'clinical'|'clinical'|'author')/.test(c));
   assert.ok(clinicianCalls.length >= 2, 'the clinician sign preview and the addendum preview use the clinical gate');
   for (const c of clinicianCalls) {
     assert.doesNotMatch(c, /ncciPtpEdits|billingNpi|posCode/, 'a clinician gate is never handed a billing input');

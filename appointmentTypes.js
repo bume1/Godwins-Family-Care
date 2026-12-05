@@ -543,11 +543,19 @@ const APPOINTMENT_TYPES = Object.freeze([
     // minutes, so a minute count buried in free text is a total nobody can add
     // up, and a number is checked at signing (clinicalNotes.contactMinutes).
     // Who did it is the note's author, recorded by the app.
+    // ONE note for care management and care coordination (owner, 2026-12-05):
+    // calling a home health agency, a pharmacy or family about the plan is
+    // CCM work. Whether the minutes COUNT toward the month's CCM time is
+    // decided by who did it (ccmMinutesCount), never by a second note type.
+    // An RN, LCSW or LMSW documents it; a care coordinator documents it and
+    // signs it closed (it never queues to billing as a visit).
     key: 'pc_phone_ccm', service: 'primary_care', label: 'Phone Call / Care Management',
     defaultMinutes: 20, telehealthAllowed: false, telehealthPayerCaveat: false,
     noteForm: 'followup',
     modalities: ['phone'],
     credentials: ['MD', 'DO', 'NP', 'PA'], specialty: null,
+    socialWorkRoles: ['lcsw', 'lmsw'], nursingRoles: ['rn'],
+    coordinatorSigns: true,
     intake: [F('medications'), F('conditions')],
     sections: [
       t('callParticipants', R.ALWAYS), t('callNote', R.ALWAYS), t('ccmActivity', R.ALWAYS),
@@ -581,27 +589,6 @@ const APPOINTMENT_TYPES = Object.freeze([
       g('careCoordination', R.OPTIONAL, 'p'),
       g('followUp', R.ALWAYS, 'p'),
       g('contactTime', R.ALWAYS, 'p')
-    ]
-  },
-  {
-    // Non-clinical care coordination (owner, 2026-12-05): calls to a
-    // pharmacy, a home health agency, a family member about scheduling. Before
-    // this, a coordinator could prepare a note and never close one, so the
-    // office's own work either sat unsigned or went out under someone else's
-    // name. This type is NEVER billed, so its author signs it closed: a care
-    // coordinator included, and no clinician addendum follows. It records
-    // facts and actions, never clinical advice.
-    key: 'cc_coordination', service: 'primary_care', label: 'Care Coordination Note',
-    defaultMinutes: 15, telehealthAllowed: false, telehealthPayerCaveat: false,
-    modalities: ['phone'],
-    noteForm: 'followup', noteShape: 'sections', codeFamily: 'care_management',
-    credentials: ['MD', 'DO', 'NP', 'PA'], specialty: null,
-    socialWorkRoles: ['lcsw', 'lmsw'], nursingRoles: ['rn'],
-    nonBillable: true, coordinatorSigns: true,
-    intake: [F('emergencyContacts'), F('primaryContact')],
-    sections: [
-      t('contactPurpose', R.ALWAYS), t('contactParticipants', R.ALWAYS),
-      t('careCoordination', R.ALWAYS), t('followUp', R.OPTIONAL), t('contactTime', R.ALWAYS)
     ]
   },
   {
@@ -995,6 +982,11 @@ const isSoapLayout = (appointmentType) => {
 const isWholeNoteType = (key) => !!((typeByKey(key) || {}).wholeNote);
 const isNonBillableType = (appointmentType) => !!((typeByKey(appointmentType) || {}).nonBillable);
 const coordinatorMaySign = (appointmentType) => !!((typeByKey(appointmentType) || {}).coordinatorSigns);
+// Whether THIS signer's signature closes the note without queuing it to
+// billing as a visit: a type that never bills, or a coordinator closing a
+// type they may sign (their minutes are counted, or not, by ccmMinutesCount).
+const signsUnbilled = (appointmentType, clinicalRole) =>
+  isNonBillableType(appointmentType) || (clinicalRole === 'coordinator' && coordinatorMaySign(appointmentType));
 
 const isSectionsOnly = (appointmentType, modality) => {
   const t = typeByKey(appointmentType);
@@ -1005,7 +997,7 @@ module.exports = {
   SECTIONS, REQUIRED, APPOINTMENT_TYPES,
   typeByKey, typesForService, modalitiesForType, sectionsFor, requiredSectionKeys,
   canBookType, canDocumentType, SOCIAL_WORK_ROLES, canBeTelehealth, awvEligibility, AWV_INTERVAL_DAYS,
-  resolveVisit, isBehavioralHealth, requiresRiskAssessment, isSectionsOnly, isNonBillableType, coordinatorMaySign, isWholeNoteType,
+  resolveVisit, isBehavioralHealth, requiresRiskAssessment, isSectionsOnly, isNonBillableType, coordinatorMaySign, signsUnbilled, isWholeNoteType,
   noteFormFor, isSoapLayout, NOTE_FORMS, SOAP_GROUPS, visitDocumentsFor, visitDocumentsOutstanding,
   resolveIntakeRef, assertIntakeIsDeclared, unbuiltIntake, toSurface, toBuild, EXPECTED_DOCUMENT_KINDS,
 

@@ -2604,7 +2604,7 @@
         // and an NP alike and cannot tell them apart; `licenseLevel` is free
         // text that gates nothing. So both are structured, admin-set, and
         // nothing in the app infers either.
-        prescriberCredential: '', employmentType: '',
+        prescriberCredential: '', employmentType: '', worksOutsideUs: false,
         protocolNumber: '', protocolEffectiveDate: '',
         deaNumber: '', deaSchedules: [], deaExpiresAt: '',
         medicareEnrollment: { status: '', effectiveDate: '' },
@@ -2891,6 +2891,7 @@
           protocolNumber: user.protocolNumber || '',
           protocolEffectiveDate: user.protocolEffectiveDate || '',
           employmentType: user.employmentType || '',
+          worksOutsideUs: user.worksOutsideUs === true,
           deaNumber: user.deaNumber || '',
           deaSchedules: Array.isArray(user.deaSchedules) ? user.deaSchedules : [],
           deaExpiresAt: user.deaExpiresAt || '',
@@ -3562,6 +3563,11 @@
                         <option value="1099">1099 contractor (hours come from other platforms)</option>
                         <option value="HYBRID">Hybrid: W-2 for clinical care, 1099 for exams (clocks in for clinical hours only)</option>
                       </select>
+                      <label className="flex items-center gap-2 mt-3 text-sm text-gray-700">
+                        <input type="checkbox" checked={!!formData.worksOutsideUs}
+                          onChange={(e) => setFormData({ ...formData, worksOutsideUs: e.target.checked })} />
+                        Works from outside the United States (care management minutes are recorded, not counted toward CCM)
+                      </label>
                     </div>
                   )}
 

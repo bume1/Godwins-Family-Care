@@ -408,8 +408,8 @@ test('emLevels.js is verified, carries its provenance, and has a known review da
   assert.equal(emLevels.reviewStatus('2027-01-01').overdue, true);
 });
 
-test('RUN: a care coordination note is never billed, so the sign door asks for no time or diagnosis', async () => {
+test('RUN: a coordinator closing a care management note does not queue it to billing, so the sign door asks for no time or diagnosis', async () => {
   const r = await runGate({ door: 'sign', user: { id: 'cc1', role: 'user', clinicalRole: 'coordinator' },
-    records: [REC({ diagnoses: [], visit: { appointmentType: 'cc_coordination' } })] });
+    records: [REC({ diagnoses: [], visit: { appointmentType: 'pc_phone_ccm' } })] });
   assert.equal(r.nexted, true);
 });

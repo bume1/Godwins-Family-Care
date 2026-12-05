@@ -11627,9 +11627,16 @@
                   : <span className={`chip ${d.signReadiness.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{d.signReadiness.ok ? 'Ready to sign' : `${d.signReadiness.missing.length} blocker${d.signReadiness.missing.length > 1 ? 's' : ''}`}</span>}
               </div>
               <div className="p-4 grid gap-3 text-sm">
-                {na.signsNonBillable && <p className="text-xs text-stone-600">This note type is <b>never billed</b>. You sign it as its author, it locks, and no clinician addendum or diagnosis is needed.<AdminOnly> Record the facts and actions taken, not clinical advice.</AdminOnly></p>}
+                <AdminOnly>
+                {na.signsNonBillable && <p className="text-xs text-stone-600">You sign it as its author, it locks, and it does not go to billing as a visit. No clinician addendum or diagnosis is needed. Record the facts and actions taken, not clinical advice.</p>}
                 {!na.signsNonBillable && na.signsAsAuthor && <p className="text-xs text-stone-600">You sign as the note's <b>author</b>. It locks, and it is not billable until a provider — or an LCSW, for a behavioral-health note — adds the clinician addendum. Diagnoses are theirs to confirm.</p>}
                 {!na.signsNonBillable && !na.signsAsAuthor && <p className="text-xs text-stone-600">Signing locks the note for clinicians and sends it to <b>billing</b>, who add the service codes and submit. You need the note and at least one ICD-10 diagnosis.</p>}
+                </AdminOnly>
+                {((d.record && d.record.visit) || {}).appointmentType === 'pc_phone_ccm' && (
+                  <span data-ccm-count className={`chip w-fit ${na.ccmMinutesCount ? 'bg-emerald-50 text-emerald-700' : 'bg-stone-100 text-stone-600'}`}>
+                    {na.ccmMinutesCount ? 'Your minutes count toward CCM time' : 'Your minutes are recorded, not counted toward CCM time'}
+                  </span>
+                )}
                 {noteDirty && <UnsavedNoteLine onSave={saveNoteFirst} />}
                 {!noteDirty && !d.signReadiness.ok && <p className="text-xs text-amber-700">{d.signReadiness.message}{dirty ? ' Save your coding changes first.' : ''}</p>}
                 {!noteDirty && d.signReadiness.ok && dirty && <p className="text-xs text-amber-700"><i className="ti ti-alert-triangle mr-1" />Save your coding changes first. Signing reads the saved diagnoses.</p>}

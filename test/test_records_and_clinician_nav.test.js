@@ -106,3 +106,20 @@ test('setup checks name what a new clinician is missing', () => {
   assert.match(page, /<SetupCard setup=\{emrStatus && emrStatus\.mySetup\} \/>/);
   assert.match(server, /mySetup = clinicianSetup\.setupChecks\(req\.user/);
 });
+
+// Owner, 2026-12-05: one care management note; minutes count by who did it.
+test('CCM minutes count for US-based clinical staff and coordinators, never for staff outside the US', () => {
+  const roles = require('../clinicalRoles');
+  const apptTypes = require('../appointmentTypes');
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'rn' }), true);
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'coordinator' }), true);
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'coordinator', worksOutsideUs: true }), false);
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'provider', worksOutsideUs: true }), false);
+  assert.equal(roles.ccmMinutesCount({ role: 'client' }), false);
+  assert.equal(apptTypes.signsUnbilled('pc_phone_ccm', 'coordinator'), true);
+  assert.equal(apptTypes.signsUnbilled('pc_phone_ccm', 'provider'), false, 'a provider-signed call still goes to billing');
+  assert.equal(apptTypes.signsUnbilled('pc_follow_up', 'coordinator'), false);
+  const server = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(server, /record\.ccmMinutes = \{[\s\S]{0,200}counts: clinicalRoles\.ccmMinutesCount\(req\.user\)/);
+  assert.match(server, /worksOutsideUs: freshUser\.worksOutsideUs === true/);
+});

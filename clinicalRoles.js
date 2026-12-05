@@ -807,7 +807,20 @@ const canApproveChartDocuments = (u) => isActive(u) &&
 // the chart. A client, a family member or a caregiver is never on this list.
 const canAttendVisit = (u) => isActive(u) && canFileChartDocuments(u);
 
+// Whether this person's care management minutes count toward the month's CCM
+// time (owner, 2026-12-05). CMS: CCM services cannot be billed when provided
+// by individuals located outside the United States (CCM FAQ, citing 42 CFR
+// 411.9). Clinical staff here means a licensed clinical role or a care
+// coordinator working under general supervision; anyone marked as working
+// outside the US is recorded and never counted.
+const ccmMinutesCount = (u) => {
+  if (!u || u.worksOutsideUs === true) return false;
+  const role = resolveClinicalRole(u);
+  return LICENSED_CLINICAL_ROLES.includes(role) || role === CLINICAL_ROLES.COORDINATOR;
+};
+
 module.exports = {
+  ccmMinutesCount,
   canFileChartDocuments,
   canApproveChartDocuments,
   canAttendVisit,
