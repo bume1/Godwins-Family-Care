@@ -264,11 +264,6 @@
       requestEmergency: (clientId, reason) => authedFetch('/api/clinical/emergency-access', { method: 'POST', body: JSON.stringify({ clientId, reason }) }),
       link: (id, body) => authedFetch(`/api/clinical/patients/${id}/link`, { method: 'POST', body: JSON.stringify(body || {}) }),
       chart: (id) => authedFetch(`/api/clinical/patients/${id}/chart`),
-      // Video check-in with Mia (2026-12-02). Switched off until the vendor has
-      // a signed BAA; the status call says why in words.
-      videoCheckinStatus: () => authedFetch('/api/clinical/video-checkins/status'),
-      videoCheckins: (id) => authedFetch(`/api/clinical/patients/${id}/video-checkins`),
-      sendVideoCheckin: (id, purpose) => authedFetch(`/api/clinical/patients/${id}/video-checkins`, { method: 'POST', body: JSON.stringify({ purpose }) }),
       visit: (id, body) => authedFetch(`/api/clinical/patients/${id}/visit`, { method: 'POST', body: JSON.stringify(body) }),
       // Drafts are per-clinician: you resume your own half-written note, never
       // somebody else's. The server keys them that way too.
@@ -5536,79 +5531,6 @@
           {/* This patient's to-dos that the viewer wrote or was handed. Shown
               to everyone who may hold one, a case manager included. */}
           {patient && <PatientTodosCard patient={patient} />}
-          {patient && chart.linked && <VideoCheckinCard patient={patient} />}
-        </div>
-      );
-    };
-
-    // Video check-in with Mia (owner, 2026-12-02). Texts the patient a link to
-    // a short video call with the AI assistant. The server refuses to send one
-    // until the vendor has a signed BAA, and this card says so rather than
-    // hiding, so nobody hunts for a button that is not there.
-    const CHECKIN_STATE_WORDS = {
-      open: 'Link open', CHECKIN_EXPIRED: 'Expired', CHECKIN_REVOKED: 'Turned off', CHECKIN_LOCKED: 'Locked (wrong date of birth)'
-    };
-    const VideoCheckinCard = ({ patient }) => {
-      const canDocument = useCanDocument();
-      const [status, setStatus] = useState(null);
-      const [rows, setRows] = useState([]);
-      const [purpose, setPurpose] = useState('general');
-      const [busy, setBusy] = useState(false);
-      const [msg, setMsg] = useState(null);
-      const [err, setErr] = useState(null);
-      const load = useCallback(() => {
-        api.videoCheckins(patient.id).then(d => setRows(d.checkins || [])).catch(() => setRows([]));
-      }, [patient.id]);
-      useEffect(() => {
-        let live = true;
-        setStatus(null); setMsg(null); setErr(null);
-        api.videoCheckinStatus().then(d => { if (live) setStatus(d); }).catch(e => { if (live) setErr(e.message); });
-        load();
-        return () => { live = false; };
-      }, [patient.id, load]);
-      const send = () => {
-        setBusy(true); setMsg(null); setErr(null);
-        api.sendVideoCheckin(patient.id, purpose)
-          .then(d => { setMsg(d.message); load(); })
-          .catch(e => setErr(e.message))
-          .finally(() => setBusy(false));
-      };
-      if (!status && !err) return null;
-      return (
-        <div className="card mt-4">
-          <div className="card-h">
-            <h2><i className="ti ti-video mr-1 text-accent" />Video Check-in with Mia</h2>
-            {status && !status.ready && <span className="chip bg-amber-50 text-amber-800">Not switched on</span>}
-          </div>
-          <div className="p-4 text-sm grid gap-2">
-            {status && !status.ready && (
-              <p className="text-xs text-amber-800"><i className="ti ti-lock mr-1" />{status.reason} Until then no link can be sent.</p>
-            )}
-            {status && status.ready && canDocument && (
-              <div className="flex flex-wrap items-center gap-2">
-                <select className="inp" value={purpose} onChange={e => setPurpose(e.target.value)} aria-label="What the check-in is for">
-                  {(status.purposes || []).map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-                </select>
-                <button className="btn !py-1.5" disabled={busy} onClick={send}>{busy ? 'Sending…' : 'Text Link'}</button>
-              </div>
-            )}
-            {msg && <p className="text-xs text-emerald-700">{msg}</p>}
-            {err && <p className="text-xs text-red-600">{err}</p>}
-            {rows.length > 0 && (
-              <ul className="text-xs text-stone-600 grid gap-1">
-                {rows.slice(0, 5).map(r => (
-                  <li key={r.id}>
-                    {fmtTs(r.createdAt)} · {r.purposeLabel}{r.issuedByName ? ` · sent by ${r.issuedByName}` : ''} ·{' '}
-                    <b>{r.sessionStartedAt ? 'Patient joined' : (CHECKIN_STATE_WORDS[r.state] || r.state)}</b>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <Hint>
-              The patient gets a text with a link that works for {status ? status.linkHours : 24} hours. They enter their date of birth,
-              then talk with Mia, an AI assistant. Mia is told only their first name and the reason for the call, and gives no medical advice.
-            </Hint>
-          </div>
         </div>
       );
     };

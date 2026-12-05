@@ -65,6 +65,8 @@ const NOT_UI_CALLED = [
   { method: 'GET', path: '/api/gfc/admin/enrollment/:clientId/consent/:type/blank.pdf', reason: 'Opened from consent.blankCopyUrl.', evidence: 'admin-enrollment.html:1150' },
   { method: 'POST', path: '/api/gfc/admin/enrollment/:clientId/consent/:type/offline', reason: 'Posted to consent.recordOfflineUrl.', evidence: 'admin-enrollment.html:1130' },
 
+  { method: 'GET', path: '/api/clinical/video-checkins/status', reason: 'Owner, 2026-12-05: "no Mia here". The video check-in card was taken out of the clinical workspace; the feature stays off and unreachable until it is wanted somewhere else.' },
+
   // --- Retired on purpose: these answer 410 so a cached page gets a reason
   { method: 'GET', path: '/api/gfc/messages', reason: 'Retired in Session 9; answers 410 MESSAGING_MOVED by design.' },
   { method: 'POST', path: '/api/gfc/messages', reason: 'Retired in Session 9; answers 410 MESSAGING_MOVED by design.' },

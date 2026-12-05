@@ -23434,17 +23434,33 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid/documents', authenti
 // NONE OF THESE HAS BEEN RUN AGAINST A LIVE INSTANCE, and the catalog says so
 // in writing (docs/OPENEMR_COVERAGE.md, status `wired_unproven`). The screen
 // says so too, rather than letting an empty section read as a clean bill.
+// Owner, 2026-12-05: "I don't want the chart to be redundant." Four reads
+// were dropped from this list because the app already holds the record and
+// shows it elsewhere: insurance (billing's Insurance page), OpenEMR's care
+// team (the app's care team), related persons (the enrollment contacts) and
+// goals (the care plan). What stays is what only OpenEMR holds.
 const EXTENDED_READS = Object.freeze([
-  { key: 'coverage', label: 'Insurance on file in OpenEMR', call: 'getCoverage' },
   { key: 'immunizations', label: 'Immunizations', call: 'getImmunizations' },
-  { key: 'careTeam', label: "OpenEMR's care team", call: 'getCareTeams' },
-  { key: 'relatedPersons', label: 'Related persons', call: 'getRelatedPersons' },
-  { key: 'goals', label: 'Goals', call: 'getGoals' },
+  { key: 'questionnaires', label: 'Forms and questionnaires completed in OpenEMR', call: 'getQuestionnaireResponses' },
+  { key: 'procedures', label: 'Procedures', call: 'getProcedures' },
   { key: 'devices', label: 'Devices', call: 'getDevices' },
-  { key: 'media', label: 'Images and media', call: 'getMedia' },
-  { key: 'questionnaires', label: 'Questionnaire responses', call: 'getQuestionnaireResponses' },
-  { key: 'procedures', label: 'Procedures', call: 'getProcedures' }
+  { key: 'media', label: 'Images and media', call: 'getMedia' }
 ]);
+
+// 8.4 returns some FHIR rows twice (the encounter duplication recorded in
+// 4.3). A row with the same id, or the same content when no id is present,
+// is shown once.
+const dedupeFhirRows = (rows) => {
+  const seen = new Set();
+  const out = [];
+  for (const r of rows || []) {
+    const key = (r && r.id) ? `id:${r.id}` : `c:${JSON.stringify(r)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+  }
+  return out;
+};
 
 // The sentence a clinician reads. It names the LAYER, never "unavailable" —
 // the failure the Drive read taught this repo, where one message covered five
@@ -23476,7 +23492,7 @@ app.get('/api/clinical/patients/:clientId/record-extras', authenticateToken, req
     const sections = await Promise.all(EXTENDED_READS.map(async (r) => {
       try {
         const rows = await emr[r.call](client.openEmrPatientId);
-        return { key: r.key, label: r.label, rows: rows || [], failure: null };
+        return { key: r.key, label: r.label, rows: dedupeFhirRows(rows), failure: null };
       } catch (e) {
         return { key: r.key, label: r.label, rows: [], failure: describeEmrReadFailure(e) };
       }
