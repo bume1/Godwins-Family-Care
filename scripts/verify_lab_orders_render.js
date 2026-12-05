@@ -166,7 +166,7 @@ const run = async (viewer, label, scenario, opts = {}) => {
     }
     if (p === '/api/clinical/status') return json({ configured: true, connected: true, emr: { connected: true },
       ringrxFax: opts.ringrx ? { configured: true, reason: null } : { configured: false, reason: 'RingRx fax is not connected.' },
-      labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS },
+      labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS, panels: clinicalResults.LAB_PANELS },
       access: { canWrite: roles.canClinicalWrite(viewer), canDocument: roles.canDocumentClinically(viewer), isCoordinator: roles.isCoordinator(viewer),
         clinicalRole: roles.resolveClinicalRole(viewer), capabilities: roles.capabilitiesFor(viewer), credentialCeiling: roles.ceilingFor(viewer),
         canEditOrderDestination: roles.canEditOrderDestination(viewer), canManageTasks: roles.canManageTasks(viewer) } });
@@ -303,24 +303,27 @@ const noSideScroll = (page) => page.evaluate(() => document.documentElement.scro
     const form = page.locator('div.grid.gap-2.mt-2', { has: page.locator('button:text-is("File Result")') }).last();
     await form.locator('input[type="file"]').setInputFiles({ name: 'quest-a1c.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') });
     await form.locator('select').filter({ has: page.locator('option[value="abnormal"]') }).first().selectOption('abnormal');
-    await form.locator('label:has-text("Short summary") input').first().fill('A1c 7.1');
+    await form.locator('label:has-text("Summary / impression") input').first().fill('A1c 7.1');
+    ok('C1b the test name is filled from the order', await form.locator('label:has-text("Test or report name") input').first().inputValue() === 'Hemoglobin A1c');
     await form.locator('button:text-is("+ Add Value")').click();
-    await form.locator('select').filter({ has: page.locator('option[value="a1c"]') }).last().selectOption('a1c');
-    await form.locator('input[inputmode="decimal"]').last().fill('7.1');
-    await form.locator('select').filter({ has: page.locator('option[value="H"]') }).last().selectOption('H');
+    await form.locator('select[aria-label="Test"]').last().selectOption('a1c');
+    await form.locator('input[aria-label="Result value"]').last().fill('7.1');
+    // 2026-12-05: the flag is computed from the range, never picked.
+    ok('C1c no flag picker; the row shows High from the range', await form.locator('option[value="H"]').count() === 0 && /High/.test(await form.innerText()));
     await shot(page, '8-attach-result');
     await chip(page, 'File Result').last().click();
     await page.waitForTimeout(500);
     const r = posted.find(x => x.path === '/api/clinical/orders/o-quest/result');
     const raw = (r && r.body && r.body.raw) || '';
-    ok('C2 File Result posts the A1c value with its flag', !!r && /"key":"a1c","value":"7.1","flag":"H"/.test(raw), raw.slice(0, 400));
+    ok('C2 File Result posts the A1c value and the test name, no flag', !!r && /"key":"a1c","value":"7.1"/.test(raw) && !/"flag"/.test(raw) && /name="testName"\r?\n\r?\nHemoglobin A1c/.test(raw), raw.slice(0, 600));
   });
 
   await run(COORD, 'D. the Results tab: trends and File a Lab Report', async (page, posted) => {
     await page.locator('.tabbtn:text-is("Results")').first().click();
     await page.waitForTimeout(500);
     const b = await body(page);
-    ok('D1 Lab Trends show the A1c series, latest first, staff only', /Lab Trends/.test(b) && /Hemoglobin A1c/.test(b) && /7\.6 %/.test(b) && /-0\.8 since last/.test(b) && /never shown on the patient portal/.test(b), b.slice(0, 1500));
+    ok('D1 Lab Trends chart the A1c series with its goal, staff only', /Lab Trends/.test(b) && /Hemoglobin A1c/.test(b) && /7\.6/.test(b) && /-0\.8/.test(b) && /Goal <7%/.test(b) && /never shown on the patient portal/.test(b)
+      && await page.locator('[data-testid="trend-a1c"] svg').count() === 1, b.slice(0, 1500));
     await shot(page, '9-trends');
     await page.locator('button:has-text("File a Lab Report")').first().click();
     await page.waitForTimeout(200);
@@ -328,12 +331,13 @@ const noSideScroll = (page) => page.evaluate(() => document.documentElement.scro
     ok('D2 File Report waits until the report is complete', await file.isDisabled());
     await page.locator('label:has-text("Quest Requisition #") input').first().fill('QD44712209');
     await page.locator('label:has-text("Report") input[type="file"]').first().setInputFiles({ name: 'quest.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') });
+    await page.locator('label:has-text("Test or Report Name") input').first().fill('TSH');
     await page.locator('label:has-text("Interpretation") select').first().selectOption('normal');
     await page.locator('label:has-text("Result Date") input').first().fill('2026-12-03');
-    await page.locator('label:has-text("Summary") input').first().fill('TSH within range');
+    await page.locator('label:has-text("Summary / Impression") input').first().fill('TSH within range');
     await chip(page, '+ Add Value').first().click();
-    await page.locator('select').filter({ has: page.locator('option[value="tsh"]') }).last().selectOption('tsh');
-    await page.locator('input[inputmode="decimal"]').last().fill('2.1');
+    await page.locator('select[aria-label="Test"]').last().selectOption('tsh');
+    await page.locator('input[aria-label="Result value"]').last().fill('2.1');
     await shot(page, '10-file-lab-report');
     await file.click();
     await page.waitForTimeout(500);

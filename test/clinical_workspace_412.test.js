@@ -120,8 +120,9 @@ test('no grid was flattened to a single column everywhere', () => {
   assert.ok(decls.length >= 8, `expected the collapsed grids to be found, saw ${decls.length}`);
   decls.forEach(d => {
     const steps = [{ bp: 'base', n: 1 }];
-    [...d.matchAll(/(sm|md|lg|xl|2xl):grid-cols-(\d+)/g)]
-      .forEach(m => steps.push({ bp: m[1], n: Number(m[2]) }));
+    // An arbitrary track list (sm:grid-cols-[11rem_8rem_auto]) counts its tracks.
+    [...d.matchAll(/(sm|md|lg|xl|2xl):grid-cols-(\d+|\[[^\]]+\])/g)]
+      .forEach(m => steps.push({ bp: m[1], n: /^\d+$/.test(m[2]) ? Number(m[2]) : m[2].replace(/\(.*?\)/g, '').split('_').length }));
     assert.ok(steps.length > 1, `grid never widens on a larger screen: "${d.trim()}"`);
     steps.sort((a, b) => ORDER[a.bp] - ORDER[b.bp]);
     // Column count must never DROP as the screen grows. A grid that goes
@@ -929,8 +930,10 @@ test('ORDERS, RESULTS, IMAGING and REFERRALS are wired, not placeholders', () =>
     .forEach(c => assert.ok(pageCode.includes(`const ${c} = `), `${c} is not defined`));
   assert.match(pageCode, /patientOrders: \(id\) => authedFetch/);
   assert.match(pageCode, /patientResults: \(id\) => authedFetch/);
+  // An input's placeholder= hint text is not a placeholder feature (2026-12-05).
   assert.ok(!/TODO|placeholder|coming soon/i.test(
-    pageCode.slice(pageCode.indexOf('const OrdersTab'), pageCode.indexOf('const TIMELINE_LABELS'))),
+    pageCode.slice(pageCode.indexOf('const OrdersTab'), pageCode.indexOf('const TIMELINE_LABELS'))
+      .replace(/placeholder=(\{[^}]*\}|"[^"]*")/g, '')),
   'none of these may be a placeholder');
 });
 

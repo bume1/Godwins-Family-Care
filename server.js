@@ -11124,7 +11124,8 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
     // Whether the app can fax through RingRx. Only the yes/no and the reason;
     // never a setting's value.
     ringrxFax: (() => { const st = ringrx.status(); return { configured: st.configured, reason: st.reason }; })(),
-    labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS },
+    labMeta: { options: labOrders.labOptions(), valueCatalog: clinicalResults.LAB_VALUE_CATALOG, valueFlags: clinicalResults.LAB_VALUE_FLAGS,
+      panels: clinicalResults.LAB_PANELS, flagLabels: clinicalResults.LAB_FLAG_LABELS },
     // 4.3: the API enforces the read/write split; this only tells the UI
     // which controls to render (case managers: read views, mutation UI hidden)
     // 4.8: the UI renders from the SAME matrix the API enforces, so a control
@@ -17028,7 +17029,10 @@ const orderForViewer = (o, user) => {
       // order through is not offered it (owner, 2026-12-03).
       cancel: clinicalRoles.canCancelOrder(user, o) &&
         (clinicalRepo.transitionsFor(o)[o.status] || []).includes('cancelled'),
-      acceptOrComplete: !!to && !!user && String(to.id) === String(user.id) && ['ordered', 'accepted'].includes(o.status)
+      acceptOrComplete: !!to && !!user && String(to.id) === String(user.id) && ['ordered', 'accepted'].includes(o.status),
+      // Holding the result from the portal until review: a provider, before
+      // the result is filed.
+      holdResult: clinicalResults.canHoldResult(user) && !['cancelled', 'resulted', 'completed'].includes(String(o.status)) && !(o.resultIds || []).length
     }
   };
 };
@@ -18600,7 +18604,7 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }, opt
   const resultId = uuidv4();
   const built = clinicalResults.buildResult({
     id: resultId, clientId: client.id, puuid: client.openEmrPatientId, order, input: body,
-    actor: actorFromReq(req),
+    actor: actorFromReq(req), sex: (client.intake && client.intake.gender) || client.gender || null,
     file: { fileName: req.file.originalname || 'result.pdf', mimeType: mime, byteLength: req.file.buffer.length }
   });
   if (built.error) return res.status(400).json({ error: built.error, code: built.code });
@@ -18642,7 +18646,12 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }, opt
   // fax that matched no order and no reference) has nothing confirming whose it
   // is, so it is released when a clinician reviews it, never before: a fax
   // misfiled to the wrong patient must not be downloadable by that patient.
-  result.releasedToPatientAt = result.unmatched ? null : result.receivedAt;
+  // The ordering clinician may hold one order's result until they review it
+  // (owner, 2026-12-05: Cures Act preventing-harm exception, an individual
+  // determination recorded on the order). A held result is released by the
+  // acknowledgement.
+  result.releasedToPatientAt = clinicalResults.releaseAtFiling({ result, order });
+  result.heldForReview = !result.releasedToPatientAt;
   result.patientNotifiedAt = null;
   result.patientNote = null;
   result.patientCopy = null;
@@ -18724,6 +18733,31 @@ const receiveClinicalResult = async (req, res, { order, rows, idx, client }, opt
     result, order: updatedOrder, warnings
   });
 };
+
+// Hold (or release the hold on) this order's result until the ordering
+// provider reviews it (owner, 2026-12-05).
+app.post('/api/clinical/orders/:orderId/result-hold', authenticateToken, requireClinicalWrite, async (req, res) => {
+  try {
+    const found = await loadOrderForActor(req.params.orderId, res, req);
+    if (!found) return;
+    const applied = clinicalResults.applyResultHold({ order: found.order, actor: actorFromReq(req), input: req.body || {} });
+    if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
+    const rows = await loadRows('clinical_orders');
+    const idx = rows.findIndex(o => o && o.id === found.order.id);
+    if (idx === -1) return res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+    rows[idx] = applied.order;
+    await db.set('clinical_orders', rows);
+    const held = !!applied.order.holdResultForReview;
+    // THAT a hold was set, never its reason: the reason is clinical content.
+    await logActivity(req.user.id, req.user.name || req.user.email, held ? 'result_hold_set' : 'result_hold_removed', 'client', found.client.id,
+      { orderId: applied.order.id, orderReference: applied.order.orderReference });
+    res.json({ message: held ? 'The result will stay off the patient portal until it is reviewed.' : 'Hold removed. The result will reach the patient portal when it is filed.',
+      order: orderForViewer(applied.order, req.user) });
+  } catch (error) {
+    console.error('Result hold error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
 
 // Attach a result to an order.
 app.post('/api/clinical/orders/:orderId/result', authenticateToken, requireClinicalDocumenter, uploadLimiter,
@@ -19228,6 +19262,18 @@ app.post('/api/clinical/inbound-faxes/connect', authenticateToken, requireAdmin,
 // Critical pinned first, then abnormal, then normal; oldest first within each,
 // because the oldest unanswered result is the one most likely to have been
 // forgotten.
+// What every staff list needs to show a result the way an EHR does: its test
+// name, what kind of result it is (for the icon and the filter), the values
+// that are out of range, whether a report can be opened, and where it stands
+// with the patient portal.
+const resultViewFields = (r, order) => ({
+  title: clinicalResults.resultTitle(r, order),
+  kind: ['lab', 'imaging', 'procedure', 'referral', 'dme'].includes(String(r.orderType || '')) ? r.orderType : 'outside',
+  abnormalValues: clinicalResults.abnormalValues(r.values),
+  hasDocument: !!((r.patientCopy && r.patientCopy.storageRef) || (r.document && r.document.emrDocumentId)),
+  portal: r.releasedToPatientAt ? 'released' : (r.heldForReview || r.unmatched) ? 'held_until_review' : 'not_on_portal'
+});
+
 app.get('/api/clinical/results/inbox', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
     const [allResults, users] = await Promise.all([loadRows('clinical_results'), getUsers()]);
@@ -19245,7 +19291,8 @@ app.get('/api/clinical/results/inbox', authenticateToken, requireClinicalRead, a
         // must not offer an Acknowledge button the API will refuse — the rule
         // `visitLogFiled` set on the caregiver board.
         canAcknowledge: clinicalResults.canAcknowledge(req.user, r.interpretation),
-        followUpRequired: clinicalResults.needsClinicalJudgement(r.interpretation)
+        followUpRequired: clinicalResults.needsClinicalJudgement(r.interpretation),
+        ...resultViewFields(r)
       })),
       escalations: isAdmin ? clinicalResults.buildEscalations(results) : [],
       interpretations: clinicalResults.INTERPRETATIONS,
@@ -19301,6 +19348,41 @@ app.post('/api/clinical/results/:resultId/shared', authenticateToken, requireCli
   }
 });
 
+// ── GET /api/clinical/results/:resultId/document — open the report ─────────
+// A READ, care-team scoped, audited. The app's stored copy first (it is what
+// the patient sees); OpenEMR's filed copy when there is no stored copy.
+app.get('/api/clinical/results/:resultId/document', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const r = (await loadRows('clinical_results')).find(x => x && x.id === req.params.resultId);
+    if (!r) return res.status(404).json({ error: 'Result not found', code: 'RESULT_NOT_FOUND' });
+    if (await refuseOutsideCareTeam(req, res, r.clientId)) return;
+    let buf = null; let mime = null;
+    const fileName = (r.document && r.document.fileName) || 'result.pdf';
+    if (r.patientCopy && r.patientCopy.storageRef) {
+      try { buf = await googledrive.downloadFileBuffer(r.patientCopy.storageRef); mime = r.patientCopy.mimeType; }
+      catch (e) { console.error('Result copy read failed:', e.message); }
+    }
+    if (!buf && r.document && r.document.emrDocumentId && openemr.isConfigured()) {
+      const { client } = await loadClinicalClient(r.clientId);
+      if (client && client.openEmrPatientId) {
+        try {
+          const read = await openemr.forActor(req.user).getPatientDocument(client.openEmrPatientId, r.document.emrDocumentId);
+          if (read && read.doc && read.doc.buffer) { buf = read.doc.buffer; mime = r.document.mimeType; }
+        } catch (e) { console.error('Result chart read failed:', e.message); }
+      }
+    }
+    if (!buf) return res.status(404).json({ error: 'The report could not be opened. It is not stored in the app and could not be read from the chart.', code: 'RESULT_DOCUMENT_UNAVAILABLE' });
+    await logActivity(req.user.id, req.user.name || req.user.email, 'result_document_opened', 'client', r.clientId, { resultId: r.id });
+    res.setHeader('Content-Type', mime || detectFileType(buf) || 'application/pdf');
+    res.setHeader('Content-Disposition', contentDisposition('inline', fileName));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(buf);
+  } catch (error) {
+    console.error('Result document open error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 app.post('/api/clinical/results/:resultId/acknowledge', authenticateToken, requireClinicalWrite, async (req, res) => {
   try {
     const results = await loadRows('clinical_results');
@@ -19323,7 +19405,7 @@ app.post('/api/clinical/results/:resultId/acknowledge', authenticateToken, requi
     // An UNMATCHED outside record is released to the patient by this review —
     // it had nothing confirming whose it was when it arrived.
     const now = new Date().toISOString();
-    if (applied.result.unmatched && !applied.result.releasedToPatientAt) applied.result.releasedToPatientAt = now;
+    if ((applied.result.unmatched || applied.result.heldForReview) && !applied.result.releasedToPatientAt) applied.result.releasedToPatientAt = now;
     const fresh = await loadRows('clinical_results');
     const at = fresh.findIndex(r => r && r.id === applied.result.id);
     if (at === -1) return res.status(404).json({ error: 'Result not found', code: 'RESULT_NOT_FOUND' });
@@ -23166,7 +23248,12 @@ app.get('/api/clinical/patients/:clientId/results', authenticateToken, requireCl
         order: r.orderId && byId.has(String(r.orderId))
           ? { id: r.orderId, orderType: byId.get(String(r.orderId)).orderType,
             reference: byId.get(String(r.orderId)).orderReference || null }
-          : null
+          : null,
+        ...resultViewFields(r, byId.get(String(r.orderId))),
+        // Acknowledging from the chart (owner review, 2026-12-05), answered by
+        // the server so the page never offers a button the route refuses.
+        canAcknowledge: !r.acknowledgedAt && clinicalResults.canAcknowledge(req.user, r.interpretation),
+        followUpRequired: clinicalResults.needsClinicalJudgement(r.interpretation)
       }))
       // Critical first, then abnormal, then the rest — and OLDEST FIRST within
       // each, because the oldest unanswered result is the one most likely to
@@ -23177,7 +23264,9 @@ app.get('/api/clinical/patients/:clientId/results', authenticateToken, requireCl
       });
     // Key lab values over time, for the chart's trends card. Staff only: this
     // route is clinical read, and the patient portal never carries values.
-    res.json({ results, interpretations: clinicalResults.INTERPRETATIONS, trends: clinicalResults.buildLabTrends(results), labValueCatalog: clinicalResults.LAB_VALUE_CATALOG });
+    res.json({ results, interpretations: clinicalResults.INTERPRETATIONS, interpretationLabels: clinicalResults.INTERPRETATION_LABELS,
+      trends: clinicalResults.buildLabTrends(results), labValueCatalog: clinicalResults.LAB_VALUE_CATALOG, labPanels: clinicalResults.LAB_PANELS,
+      flagLabels: clinicalResults.LAB_FLAG_LABELS, patientSex: clinicalResults.sexKey((client.intake && client.intake.gender) || client.gender) });
   } catch (error) {
     console.error('Patient results list error:', error);
     res.status(500).json({ error: 'Server error' });

@@ -43,11 +43,17 @@ test('the newest reading wins, and a draft reading (appended last) beats OpenEMR
   assert.strictEqual(hr.draft, true);
 });
 
-test('the Results table has no value, range or trend column', () => {
+// Owner review, 2026-12-05: the Results table names the test and the values
+// out of range, and an opened row shows every value with its reference range.
+// The values are typed from the report (clinicalResults.LAB_VALUE_CATALOG); a
+// row with none says so rather than implying a number.
+test('the Results table names the test and its abnormal values', () => {
   const body = slice('const ResultsTab = (', '// ---- D5 TIMELINE');
   const heads = [...body.matchAll(/<th>([^<]*)<\/th>/g)].map(m => m[1]);
-  assert.deepStrictEqual(heads, ['Date', 'Test', 'Flag', 'Status', 'Reviewed by', 'Shared with patient']);
-  assert.ok(!/Reference range|Ref\. range|View Trends|r\.value\b/i.test(body), 'the app stores no values, so the page must not imply it does');
+  assert.deepStrictEqual(heads, ['Date', 'Test', 'Abnormal Values', 'Flag', 'Status', 'Reviewed by', 'Shared with Patient']);
+  assert.match(body, /<AbnormalValues r=\{r\}/);
+  assert.match(body, /<ResultDetail r=\{r\}/, 'an opened row shows the values, the report and the acknowledgement');
+  assert.match(body, /<ResultShareSummary r=\{r\} \/>/, 'the row still shows whether a reviewed result was shared (SOP-ORD-03 Part I)');
 });
 
 test('the Flag is the recorded interpretation, never inferred', () => {
