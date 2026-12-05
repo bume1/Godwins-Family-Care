@@ -183,7 +183,10 @@ test('templates that are not SOAP get no SOAP headings', () => {
 test('the Visit tab saves a follow-up type as a follow-up and shows the SOAP note, not the H&P blocks', () => {
   assert.match(page, /const followupForm = !sectionsOnly && !!\(visitType && visitType\.noteForm === 'followup'\);/);
   assert.match(page, /\} : followupForm \? \{\s*kind: 'followup',/);
-  assert.match(page, /: followupForm \? SOAP_BLOCKS/);
+  // A whole-note type (the RN nursing visit) keeps only the SOAP boxes its
+  // own sections name (owner, 2026-12-05).
+  assert.match(page, /: followupForm \? soapBlocksFor\(noteSections, visitType && visitType\.wholeNote\)/);
+  assert.match(page, /const soapBlocksFor = \(sections, wholeNote\) => \(wholeNote\s*\? SOAP_BLOCKS\.filter/);
   // The home-visit assessment is offered only on the H&P itself.
   assert.match(page, /: followupForm \? legacyHpParts\.map\(k => HP_BLOCK_FOR_PART\[k\]\)\s*: \['skinWound', 'pain', 'hazards', 'triage'\]/);
 });

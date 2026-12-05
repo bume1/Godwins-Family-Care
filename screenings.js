@@ -39,6 +39,51 @@ const INSTRUMENTS = Object.freeze({
     bands: [{ upTo: 4, label: 'Minimal' }, { upTo: 9, label: 'Mild' }, { upTo: 14, label: 'Moderate' }, { upTo: 21, label: 'Severe' }],
     positiveFrom: 10
   },
+  // ── Geriatric assessments (owner, 2026-12-05: "all the proper forms during
+  // assessment"). The same rule as above: the questions are the instrument's
+  // own, administered from the published form or OpenEMR's template, and this
+  // records the TOTAL and what it means. On four of them a LOWER score is the
+  // concern, so `positiveUpTo` marks the cut-off from below.
+  minicog: {
+    key: 'minicog', label: 'Mini-Cog', min: 0, max: 5,
+    // 3-word recall (0–3) + clock draw (0 or 2). Under 3 screens positive.
+    bands: [{ upTo: 2, label: 'Positive: possible cognitive impairment, evaluate further' }, { upTo: 5, label: 'Negative' }],
+    positiveUpTo: 2, lowerIsWorse: true,
+    hint: 'Word recall (0–3) plus clock draw (0 or 2).'
+  },
+  steadi: {
+    key: 'steadi', label: 'Fall risk (STEADI Stay Independent)', min: 0, max: 14,
+    // CDC STEADI self-check: 4 or more is at risk of falling.
+    bands: [{ upTo: 3, label: 'Not at increased risk' }, { upTo: 14, label: 'At risk of falling: complete a fall risk assessment' }],
+    positiveFrom: 4,
+    hint: 'The 12-question CDC brochure, 0–14.'
+  },
+  katz: {
+    key: 'katz', label: 'Katz ADL', min: 0, max: 6,
+    bands: [{ upTo: 2, label: 'Severe functional impairment' }, { upTo: 4, label: 'Moderate functional impairment' },
+      { upTo: 5, label: 'Needs help with one activity' }, { upTo: 6, label: 'Independent in all six activities' }],
+    positiveUpTo: 5, lowerIsWorse: true,
+    hint: 'One point for each activity done independently.'
+  },
+  lawton: {
+    key: 'lawton', label: 'Lawton IADL', min: 0, max: 8,
+    bands: [{ upTo: 7, label: 'Needs help with one or more daily tasks' }, { upTo: 8, label: 'Independent in all eight' }],
+    positiveUpTo: 7, lowerIsWorse: true,
+    hint: 'One point for each task done independently.'
+  },
+  braden: {
+    key: 'braden', label: 'Braden (pressure injury risk)', min: 6, max: 23,
+    bands: [{ upTo: 9, label: 'Very high risk' }, { upTo: 12, label: 'High risk' }, { upTo: 14, label: 'Moderate risk' },
+      { upTo: 18, label: 'Mild risk' }, { upTo: 23, label: 'Not at risk' }],
+    positiveUpTo: 18, lowerIsWorse: true,
+    hint: 'Six subscales, 6–23.'
+  },
+  mnasf: {
+    key: 'mnasf', label: 'Nutrition (MNA-SF)', min: 0, max: 14,
+    bands: [{ upTo: 7, label: 'Malnourished' }, { upTo: 11, label: 'At risk of malnutrition' }, { upTo: 14, label: 'Normal nutritional status' }],
+    positiveUpTo: 11, lowerIsWorse: true,
+    hint: 'Mini Nutritional Assessment short form, 0–14.'
+  },
   sdoh: {
     key: 'sdoh', label: 'Social needs (SDOH)', min: null, max: null,
     // No score: a list of the needs the client named. Any need is positive.
@@ -94,7 +139,7 @@ const buildScreening = ({ id, clientId, encounterUuid, input, actor, at, standin
   }
   row.score = score;
   row.interpretation = bandFor(inst, score);
-  row.positive = score >= inst.positiveFrom;
+  row.positive = inst.positiveUpTo !== undefined ? score <= inst.positiveUpTo : score >= inst.positiveFrom;
   if (inst.asksItem9) {
     // Item 9 (thoughts of being better off dead or of self-harm) is answered
     // 0–3. It is REQUIRED: a PHQ-9 recorded without it would let a positive
@@ -126,6 +171,7 @@ const catalog = () => INSTRUMENT_KEYS.map(k => {
   const inst = INSTRUMENTS[k];
   return {
     key: inst.key, label: inst.label, min: inst.min, max: inst.max, asksItem9: !!inst.asksItem9,
+    lowerIsWorse: !!inst.lowerIsWorse, hint: inst.hint || null,
     needs: inst.needs ? inst.needs.map(n => ({ key: n, label: NEED_LABELS[n] })) : null
   };
 });

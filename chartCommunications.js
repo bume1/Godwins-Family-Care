@@ -192,6 +192,18 @@ function callNotePrefill(row, { clientName } = {}) {
   lines.push('', '## Assessment and plan', '');
   return lines.join('\n');
 }
+// Every section of the Phone Call note the phone system can start
+// (owner, 2026-12-05): the note, who was on it and the minutes. The minutes
+// are the phone system's count, a starting point the clinician corrects to
+// the time they actually spent (documentation included).
+function callNoteSections(row, { clientName, staffName } = {}) {
+  const mins = callMinutes(row.duration_sec);
+  return {
+    callNote: callNotePrefill(row, { clientName }),
+    callParticipants: escapeMarkup(`${withWhom(row, clientName)} and ${staffName || 'GFC staff'}`),
+    ...(mins ? { contactTime: String(mins) } : {})
+  };
+}
 // Text from Quo goes in as TEXT: a "*" or "_" in it is never a format.
 const escapeMarkup = (s) => nf.serializeRuns([{ text: String(s) }]);
 
@@ -390,7 +402,7 @@ const filingState = (note, filings) => {
 };
 
 module.exports = {
-  CALL_STATUS, PHONE_NOTE_TYPE,
+  CALL_STATUS, PHONE_NOTE_TYPE, callNoteSections,
   readCallEvent, callMinutes, buildCallRow, mergeSummary, mergeTranscript, callNotePrefill, callDetail, publicCall, withWhom,
   callNoteText, callNoteHash, callNoteReady, callNotesToFile, CALL_NOTE_WAIT_MS,
   easternDate, noteKey, buildMessageNotes, messageNoteText, notesToFile, filingState

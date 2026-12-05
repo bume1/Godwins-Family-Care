@@ -461,14 +461,14 @@ const carriedPending = (note) => {
 // Medication reconciliation sits under Objective on the follow-up SOAP note
 // (owner, 2026-10-12), so OpenEMR's copy puts it there too.
 const OBJECTIVE_SECTIONS = new Set(['medReconciliation', 'vitals', 'awvVitals', 'physicalExam', 'focusedExam', 'mentalStatusExam', 'examination',
-  'screeningScores', 'cognitiveAssessment', 'depressionScreen', 'functionalFallRisk']);
+  'screeningScores', 'cognitiveAssessment', 'depressionScreen', 'functionalFallRisk', 'opioidSudReview', 'nursingAssessment']);
 const ASSESSMENT_SECTIONS = new Set(['assessment', 'riskAssessment', 'medicalOpinion', 'mdmComplexity', 'careManagementEligibility',
   'swAssessment', 'clientResponse']);
 const PLAN_SECTIONS = new Set(['plan', 'ordersRxReferrals', 'ordersRx', 'returnPrecautions', 'followUp', 'mdmOrTime',
   'preventionPlan', 'screeningSchedule', 'careGapsOrders', 'advanceCarePlanning', 'referralsResources',
   'patientCaregiverEducation', 'followUpAppointments', 'treatmentPlan', 'medicationsRx', 'safetyPlan', 'planMedChanges',
   'psychotherapyTime', 'dbqForms', 'reportAttachment', 'riskFactorsInterventions', 'twoDayContact',
-  'swPlan', 'interventionsUsed', 'sessionTime']);
+  'swPlan', 'interventionsUsed', 'sessionTime', 'ccmActivity', 'nursingInterventions', 'careCoordination']);
 const slotForSection = (key) => (OBJECTIVE_SECTIONS.has(key) ? 'objective'
   : ASSESSMENT_SECTIONS.has(key) ? 'assessment'
     : PLAN_SECTIONS.has(key) ? 'plan' : 'subjective');
@@ -529,8 +529,33 @@ const effectiveNoteKind = (note) => {
   return apptTypes.noteFormFor(visit.appointmentType) === 'followup' ? 'followup' : note.kind;
 };
 
+// The minutes on a note whose type asks for them (owner, 2026-12-05). Care
+// management bills on the month's total, so "about half an hour" is a number
+// nobody can add. The first whole number in the box is the minutes; "25 min"
+// and "25" both read as 25. Null when there is none.
+const CONTACT_MINUTES_MAX = 600;
+const contactMinutes = (note) => {
+  const raw = String(((note && note.sections) || {}).contactTime || '');
+  const m = nf.toPlainText(raw).match(/\d+/);
+  if (!m) return null;
+  const n = parseInt(m[0], 10);
+  return Number.isFinite(n) ? n : null;
+};
+const minutesRequired = (note) => {
+  const visit = (note && note.visit) || {};
+  if (!visit.appointmentType) return false;
+  return apptTypes.requiredSectionKeys(visit.appointmentType, { modality: visit.modality }).includes('contactTime');
+};
+
 const checkNoteForSigning = (note) => {
   if (!note) return { ok: false, code: 'SIGN_NO_NOTE', error: 'There is no note on this encounter yet. Save a draft first.' };
+  if (minutesRequired(note) && !nf.isBlank(((note.sections || {}).contactTime) || '')) {
+    const mins = contactMinutes(note);
+    if (mins === null || mins < 1 || mins > CONTACT_MINUTES_MAX) {
+      return { ok: false, code: 'SIGN_CONTACT_MINUTES',
+        error: `"${apptTypes.SECTIONS.contactTime}" needs the number of minutes, from 1 to ${CONTACT_MINUTES_MAX} (for example 25). Care management time is added up by the month, so it has to be a number.` };
+    }
+  }
   const pending = carriedPending(note);
   if (pending.length) {
     return {
@@ -728,7 +753,7 @@ module.exports = {
   revisionsFor,
   contributorsFrom,
   sectionHasOwnField,
-  deriveCompletedSections,
+  deriveCompletedSections, contactMinutes, CONTACT_MINUTES_MAX,
   hashValue,
   carryForwardContent,
   stripLegacyText,

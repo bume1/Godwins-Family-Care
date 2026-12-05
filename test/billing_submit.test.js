@@ -146,7 +146,7 @@ test('the inbox says a signed visit is waiting on billing, and only billing may 
 test('signing never posts a charge; it sends the note to billing', () => {
   const sign = server.slice(server.indexOf("encounters/:euuid/sign'"), server.indexOf("encounters/:euuid/co-sign'"));
   assert.doesNotMatch(sign, /postEncounterCharges\(/);
-  assert.match(sign, /gate: authorSignature \? 'author' : 'clinical'/, 'the clinician is held to the clinical gate');
+  assert.match(sign, /gate: \(authorSignature \|\| nonBillableSignature\) \? 'author' : 'clinical'/, 'the clinician is held to the clinical gate; a never-billed note only to the author gate');
   assert.match(sign, /billingStatus = clinicalRepo\.BILLING_STATUS\.AWAITING_BILLING/);
   const coSign = routeBody(server, "app.post('/api/clinical/patients/:clientId/encounters/:euuid/co-sign'");
   assert.doesNotMatch(coSign, /postEncounterCharges\(/, 'the clinician addendum sends to billing too');

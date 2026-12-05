@@ -47,6 +47,18 @@ test('the server guards fax, billing and email for test patients', () => {
   assert.ok(bill.indexOf('TEST_BILLING_REFUSAL') > 0 && bill.indexOf('TEST_BILLING_REFUSAL') < bill.indexOf('const biller'));
   const gate = server.slice(server.indexOf('const recipientMayBeEmailed'), server.indexOf('const textInPlaceOfEmail'));
   assert.match(gate, /isTestPatientSide\(user, users\)/);
+  assert.match(gate, /testRecords\.testEmailAllowed\(recipientEmail, admins\)/);
+});
+
+test('a test patient is emailed only at a plus address of a Super Admin inbox (owner, 2026-12-05)', () => {
+  const admins = [{ email: 'Owner@Example.com', role: 'admin' }, { email: 'gone@example.com', role: 'admin', accountStatus: 'inactive' }];
+  assert.equal(tr.testEmailAllowed('owner+vinings@example.com', admins), true, 'a tag on the admin inbox lands with the admin');
+  assert.equal(tr.testEmailAllowed('owner@example.com', admins), false, 'the untagged inbox itself is not a test patient address');
+  assert.equal(tr.testEmailAllowed('someone+vinings@example.com', admins), false, 'a plus address of anyone else is refused');
+  assert.equal(tr.testEmailAllowed('owner+x@other.com', admins), false, 'same name, another domain: refused');
+  assert.equal(tr.testEmailAllowed('gone+x@example.com', admins), false, 'an inactive admin does not count');
+  assert.equal(tr.testEmailAllowed('', admins), false);
+  assert.equal(tr.plusBase('a+b+c@x.com'), 'a@x.com');
 });
 
 test('the calendar is in the main list and on the phone bar', () => {

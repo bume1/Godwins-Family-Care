@@ -675,8 +675,14 @@ const recipientMayBeEmailed = async (recipientUserId, recipientEmail) => {
     if (!user) return { ok: true };            // not an app user; caller supplied the address
     if (user.accountStatus === 'inactive') return { ok: false, reason: 'account is inactive' };
     if (user.emailUnsubscribed) return { ok: false, reason: 'recipient unsubscribed from email' };
-    // A TEST patient, or family on a test patient, is never emailed (testRecords.js).
-    if (await isTestPatientSide(user, users)) return { ok: false, reason: 'test patient, never emailed' };
+    // A TEST patient, or family on a test patient, is emailed only at a plus
+    // address of a Super Admin's own inbox (testRecords.js; owner 2026-12-05).
+    if (await isTestPatientSide(user, users)) {
+      const admins = users.filter(u => u && u.role === config.ROLES.ADMIN);
+      if (!testRecords.testEmailAllowed(recipientEmail, admins)) {
+        return { ok: false, reason: 'test patient, emailed only at a plus address of a Super Admin inbox' };
+      }
+    }
     return { ok: true };
   } catch (e) {
     // A lookup failure must not become a silent send to someone who opted out.
@@ -15246,7 +15252,12 @@ const noteSatisfiers = (ctx) => ({
   medicationsRx: (ctx.prescriptions || []).length > 0,
   riskAssessment: !!ctx.riskAssessment,
   // A screening recorded on the encounter IS the screening-scores section.
-  screeningScores: (ctx.screenings || []).length > 0
+  screeningScores: (ctx.screenings || []).length > 0,
+  // The annual wellness visit's own elements, answered by the instrument
+  // recorded for them (2026-12-05).
+  cognitiveAssessment: (ctx.screenings || []).some(r => r && r.instrument === 'minicog'),
+  depressionScreen: (ctx.screenings || []).some(r => r && (r.instrument === 'phq2' || r.instrument === 'phq9')),
+  functionalFallRisk: (ctx.screenings || []).some(r => r && r.instrument === 'steadi')
 });
 const noteReason = (note, visitLabel) => {
   const first = noteFormat.toPlainText((note && note.chiefConcern) || '').trim().split('\n')[0];
@@ -16196,7 +16207,7 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       signReadiness: clinicalRepo.checkSignReadiness({
         hasNote, record, visit: record.visit,
         riskAssessment: ctx.riskAssessment, completedSections: derivedSections,
-        gate: clinicalRoles.isAuthorSigner(req.user) ? 'author' : 'clinical'
+        gate: (clinicalRoles.isAuthorSigner(req.user) || apptTypes.isNonBillableType(record.visit && record.visit.appointmentType)) ? 'author' : 'clinical'
       }),
       addendumReadiness: record.coSignStatus === 'pending' ? clinicalRepo.checkSignReadiness({
         hasNote, record, visit: record.visit,
@@ -16242,10 +16253,14 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       noteActions: {
         canEdit: clinicalRoles.canDocumentClinically(req.user) && !ctx.closed && record.noteStatus !== clinicalNotes.NOTE_STATUS.VOIDED &&
           (clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.NURSING_NOTE) || clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.BEHAVIORAL_NOTE)),
-        signsAsAuthor: clinicalRoles.isAuthorSigner(req.user),
+        signsAsAuthor: clinicalRoles.isAuthorSigner(req.user) && !apptTypes.isNonBillableType((record.visit || {}).appointmentType),
+        // A note type that is never billed: its author signs it closed.
+        signsNonBillable: apptTypes.isNonBillableType((record.visit || {}).appointmentType),
         // A care coordinator prepares the note and never signs it; the
-        // licensed clinician on the visit does.
-        canSign: clinicalRoles.canClinicalWrite(req.user),
+        // licensed clinician on the visit does. The exception is the care
+        // coordination note, which is never billed (owner, 2026-12-05).
+        canSign: clinicalRoles.canClinicalWrite(req.user) ||
+          (clinicalRoles.resolveClinicalRole(req.user) === 'coordinator' && apptTypes.coordinatorMaySign((record.visit || {}).appointmentType)),
         canAddClinicianAddendum: record.coSignStatus === 'pending' && clinicalRoles.canCoSignEncounter(req.user) &&
           !(ctx.attestation && ctx.attestation.signedBy && String(ctx.attestation.signedBy.id) === String(req.user.id)),
         canCoSign: ctx.closed && clinicalRoles.canCoSignNote(req.user) &&
@@ -16271,6 +16286,7 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       // The visit type's name, for the "<type> — additional" heading a SOAP
       // note puts above that type's own questions.
       noteTypeLabel: (apptTypes.typeByKey((record.visit || {}).appointmentType) || {}).label || null,
+      noteWholeTemplate: apptTypes.isWholeNoteType((record.visit || {}).appointmentType),
       // Only its template sections (a phone call, a social work note): the
       // editor shows no vitals, exam or SOAP boxes.
       sectionsOnly: apptTypes.isSectionsOnly(((record.note && record.note.visit) || record.visit || {}).appointmentType,
@@ -19594,6 +19610,8 @@ const requireCodingQueueReady = (door) => async (req, res, next) => {
     const record = findBillingRecord(await loadRows('encounter_billing'), req.params.euuid);
     if (!record || String(record.clientId) !== String(req.params.clientId)) return next();
     if (record.noteStatus === clinicalNotes.NOTE_STATUS.VOIDED) return next();
+    // A note type that is never billed (2026-12-05) has nothing to queue.
+    if (door === 'sign' && apptTypes.isNonBillableType((record.visit || {}).appointmentType)) return next();
     const att = (await loadRows('encounter_attestations')).find(a => a && a.encounterUuid === String(req.params.euuid)) || null;
     if (door === 'sign' && clinicalRepo.isEncounterClosed(att)) return next();
     if (door === 'addendum' && record.coSignStatus !== 'pending') return next();
@@ -19669,7 +19687,10 @@ const readinessFor = async (ctx, { billingChecks = true, gate, payer, ncci } = {
   return { ready, payer: p, completedSections };
 };
 
-app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticateToken, requireClinicalWrite, requireCodingQueueReady('sign'), async (req, res) => {
+// requireClinicalDocumenter, not requireClinicalWrite (owner, 2026-12-05): a
+// care coordinator signs the one note type that is never billed. Every other
+// type still refuses them below, in evaluateEncounterSignature.
+app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticateToken, requireClinicalDocumenter, requireCodingQueueReady('sign'), async (req, res) => {
   try {
     const ctx = await loadEncounterContext(req, res);
     if (!ctx) return;
@@ -19688,7 +19709,10 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
     // An RN's or LMSW's is an AUTHOR signature: the note must be complete, but
     // the codes and the place of service are the billing clinician's to settle
     // at the addendum. The services are read off the record, not assumed.
-    const signature = clinicalRoles.evaluateEncounterSignature(req.user, ctx.record.services || []);
+    const signType = ((ctx.record.visit || {}).appointmentType) || null;
+    const signature = clinicalRoles.evaluateEncounterSignature(req.user, ctx.record.services || [], {
+      nonBillableType: apptTypes.isNonBillableType(signType), coordinatorMaySign: apptTypes.coordinatorMaySign(signType)
+    });
     if (signature.outcome === clinicalRoles.SIGN_OUTCOME.REFUSED) {
       return res.status(403).json({
         error: signature.reason, code: signature.code, clinicalRole: signature.clinicalRole,
@@ -19712,7 +19736,8 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
     // The CLINICIAN's gate (owner, 2026-09-29): a complete note and at least
     // one ICD-10. CPT, the billing NPI and the place of service are billing's,
     // settled after this signature and checked at Submit to billing.
-    const { ready, payer, completedSections } = await readinessFor(ctx, { gate: authorSignature ? 'author' : 'clinical' });
+    const nonBillableSignature = signature.nonBillable === true;
+    const { ready, payer, completedSections } = await readinessFor(ctx, { gate: (authorSignature || nonBillableSignature) ? 'author' : 'clinical' });
     if (!ready.ok) return res.status(409).json({ error: ready.message, code: ready.codes[0], codes: ready.codes, missing: ready.missing });
     const attestation = clinicalRepo.buildAttestation({ id: uuidv4(), record: ctx.record, actor: ctx.actor, billingNpi: payer.billing_npi_used, narrativeNoteSid: ctx.record.narrativeNoteSid });
     // The credential the signature was made under, stored on the attestation:
@@ -19760,7 +19785,15 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
     // LCSW, for behavioral health). THAT addendum is the billable signature.
     // Posting a charge now and reversing it later would put a claim in Billing
     // Manager that nobody was certified to render.
-    if (authorSignature) {
+    if (nonBillableSignature) {
+      // Never billed (owner, 2026-12-05): closed by its author, no addendum,
+      // straight to no-charge so it never sits in the billing queue.
+      record.coSignStatus = 'not_required';
+      record.billingStatus = clinicalRepo.BILLING_STATUS.NO_CHARGE;
+      record.noChargeReason = 'Care coordination note. This note type is never billed.';
+      record.chargesPosted = false;
+      record.chargeError = null;
+    } else if (authorSignature) {
       record.coSignStatus = 'pending';
       record.coSignReason = signature.reason;
       record.chargesPosted = false;
@@ -23595,6 +23628,8 @@ app.get('/api/clinical/patients/:clientId/place-of-service', authenticateToken, 
       // so the Visit tab shows the screen the server will save it as.
       noteForm: apptTypes.noteFormFor(t.key),
       layout: apptTypes.isSoapLayout(t.key) ? 'soap' : null,
+      // The template is the whole note: no other SOAP boxes are added.
+      wholeNote: apptTypes.isWholeNoteType(t.key),
       // Whether THIS viewer may write this note. The page offers only these;
       // the note routes refuse the rest (noteTypeRefusal).
       canDocument: apptTypes.canDocumentType(t.key, viewerRole).ok
@@ -24266,7 +24301,7 @@ app.post('/api/clinical/calls/:callId/document', authenticateToken, requireClini
         // The encounter is dated the day of the CALL, not the day it is written up.
         visitDate: chartComms.easternDate(call.started_at) || undefined,
         visit: { appointmentType: chartComms.PHONE_NOTE_TYPE, modality: 'phone' },
-        sections: { callNote: chartComms.callNotePrefill(call, { clientName: client.name }) }
+        sections: chartComms.callNoteSections(call, { clientName: client.name, staffName: req.user.name || null })
       });
       if (clean.error) return res.status(400).json({ error: clean.error, code: clean.code });
       const row = clinicalRepo.buildNoteDraft({ clientId: client.id, actor: actorFromReq(req), draft: { note: clean.note }, existing: null });

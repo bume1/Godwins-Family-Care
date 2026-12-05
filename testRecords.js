@@ -11,7 +11,11 @@
 // to remember to tick a box.
 //
 // What a test record can never do:
-//   - a test patient or their family is never emailed or texted;
+//   - a test patient or their family is never texted, and is emailed only at
+//     a plus address of a Super Admin's own inbox (owner, 2026-12-05: "I want
+//     to see real emails"), e.g. admin+vinings@example.com. Mail sent there
+//     lands in that admin's inbox, so the whole loop can be watched and no
+//     real person can ever receive a test patient's mail;
 //   - a test patient's order is faxed only to GFC's own fax line;
 //   - a test patient's visit is never submitted for payment (No Charge only).
 // Everything else (charts, notes, orders, results, OpenEMR) works as normal,
@@ -36,9 +40,23 @@ const testFaxRefusal = (client, toFax, ownFaxes) => {
   };
 };
 
+// The address without its "+tag": "a+b@x.com" -> "a@x.com". Null when the
+// address carries no tag.
+const plusBase = (addr) => {
+  const m = /^([^@+\s]+)\+[^@\s]+@([^@\s]+)$/.exec(String(addr || '').trim().toLowerCase());
+  return m ? `${m[1]}@${m[2]}` : null;
+};
+// A test patient's mail may go out only to a plus address of an active Super
+// Admin's own email. `admins` is the list of active admin users.
+const testEmailAllowed = (addr, admins) => {
+  const base = plusBase(addr);
+  if (!base) return false;
+  return (admins || []).some(a => a && a.accountStatus !== 'inactive' && String(a.email || '').trim().toLowerCase() === base);
+};
+
 const TEST_BILLING_REFUSAL = Object.freeze({
   status: 409, code: 'TEST_PATIENT_NO_BILLING',
   error: 'This is a test patient. Its visits are never billed: mark the visit No Charge.'
 });
 
-module.exports = { isTestRecord, testFaxRefusal, TEST_BILLING_REFUSAL, TEST_NAME };
+module.exports = { isTestRecord, testFaxRefusal, testEmailAllowed, plusBase, TEST_BILLING_REFUSAL, TEST_NAME };

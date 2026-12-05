@@ -485,12 +485,15 @@ test('the page maps exactly the sections the server says a fixed field answers',
 test('a New Patient note lays out every section once, in the template\'s order', () => {
   const items = layout.noteLayout({ sections: newPatientSections, fixedBlocks: HP_FIXED, extraBlocks: ['skinWound', 'pain', 'hazards', 'triage'], extraLabel: 'Home visit assessment', stored: {} });
   const order = items.filter(i => i.kind !== 'heading').map(i => (i.kind === 'fixed' ? `fixed:${i.block}` : `${i.kind}:${i.section.key}`));
-  assert.deepStrictEqual(order.slice(0, 16), [
+  // Advance care planning joined the New Patient note before follow-up
+  // (owner, 2026-12-05).
+  assert.deepStrictEqual(order.slice(0, 17), [
     'fixed:chiefConcern', 'fixed:subjective', 'section:pmhSurgical', 'section:familyHistory', 'section:socialHistory',
     'section:medReconciliation', 'section:allergies', 'section:ros', 'fixed:vitals', 'fixed:exam', 'fixed:assessment',
-    'fixed:plan', 'pointer:ordersRxReferrals', 'section:careManagementEligibility', 'section:followUp', 'section:mdmOrTime'
+    'fixed:plan', 'pointer:ordersRxReferrals', 'section:careManagementEligibility', 'section:advanceCarePlanning',
+    'section:followUp', 'section:mdmOrTime'
   ]);
-  assert.deepStrictEqual(order.slice(16), ['fixed:skinWound', 'fixed:pain', 'fixed:hazards', 'fixed:triage']);
+  assert.deepStrictEqual(order.slice(17), ['fixed:skinWound', 'fixed:pain', 'fixed:hazards', 'fixed:triage']);
   assert.strictEqual(new Set(order).size, order.length, 'nothing appears twice');
   // A section a fixed field answers never also gets its own box.
   assert.ok(!items.some(i => i.kind === 'section' && notes.FIELD_FOR_SECTION[i.section.key]));

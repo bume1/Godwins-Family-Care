@@ -101,10 +101,24 @@ test('the note and calendar routes admit a coordinator; the licensed acts do not
     "app.post('/api/clinical/patients/:clientId/appointments'",
     "app.post('/api/clinical/appointments/:eid/reschedule'",
     "app.post('/api/clinical/appointments/:eid/cancel'",
-    "app.post('/api/clinical/visits/:eid/timing'"
+    "app.post('/api/clinical/visits/:eid/timing'",
+    // The sign route admits a coordinator at the door so he can sign a care
+    // coordination note (owner, 2026-12-05). WHAT he may sign is decided
+    // inside, by evaluateEncounterSignature, asserted below.
+    "app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign'"
   ]) assert.match(routeLine(r), /requireClinicalDocumenter/, r);
+  const coord = { id: 'cc1', role: 'user', clinicalRole: 'coordinator' };
+  assert.equal(roles.evaluateEncounterSignature(coord, []).code, 'SIGN_COORDINATOR', 'a coordinator never signs a clinical note');
+  const ccSign = roles.evaluateEncounterSignature(coord, [], {
+    nonBillableType: apptTypes.isNonBillableType('cc_coordination'),
+    coordinatorMaySign: apptTypes.coordinatorMaySign('cc_coordination')
+  });
+  assert.equal(ccSign.outcome, roles.SIGN_OUTCOME.ALLOWED, 'he signs his own care coordination note');
+  assert.equal(ccSign.billable, false, 'and it never bills');
+  assert.equal(roles.evaluateEncounterSignature(coord, ['99490'], {
+    nonBillableType: true, coordinatorMaySign: true
+  }).code, 'SIGN_NON_BILLABLE_HAS_CODES', 'a non-billable note carrying a service code is refused');
   for (const r of [
-    "app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign'",
     "app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders'",
     "app.post('/api/clinical/patients/:clientId/encounters/:euuid/addenda'"
   ]) {

@@ -285,7 +285,9 @@ const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8
 const routeLine = (frag) => serverSrc.split('\n').find(l => l.startsWith('app.') && l.includes(frag)) || '';
 
 test('the gate is MIDDLEWARE on both doors into the coding queue, so the route sweep sees it', () => {
-  assert.match(routeLine("/encounters/:euuid/sign'"), /requireClinicalWrite, requireCodingQueueReady\('sign'\)/);
+  // The sign door admits a coordinator (his care coordination note, owner
+  // 2026-12-05); evaluateEncounterSignature decides what he may sign.
+  assert.match(routeLine("/encounters/:euuid/sign'"), /requireClinicalDocumenter, requireCodingQueueReady\('sign'\)/);
   assert.match(routeLine("/encounters/:euuid/co-sign'"), /requireClinicalWrite, requireCodingQueueReady\('addendum'\)/);
 });
 test('the scrub routes are billing\'s alone', () => {
@@ -330,7 +332,8 @@ const runGate = async ({ door, user, records, attestations = [], body = { attest
     loadRows: async (n) => (n === 'encounter_billing' ? records : n === 'encounter_attestations' ? attestations : []),
     findBillingRecord: (rows, id) => rows.find(r => r.encounterUuid === String(id)) || null,
     clinicalRoles: require('../clinicalRoles'), clinicalNotes: require('../clinicalNotes'), clinicalRepo, claimScrub: S,
-    getAppointmentLinkage: async () => links, loadVisitTimings: async () => timings, myDay: require('../myDay')
+    getAppointmentLinkage: async () => links, loadVisitTimings: async () => timings, myDay: require('../myDay'),
+    apptTypes: require('../appointmentTypes')
   })(door);
   const req = { user, params: { clientId: 'c1', euuid: 'e1' }, body };
   let out = null; let nexted = false;
@@ -403,4 +406,10 @@ test('emLevels.js is verified, carries its provenance, and has a known review da
   assert.equal(emLevels.FAMILIES.flatMap(f => f.levels).length, 16);
   assert.equal(emLevels.reviewStatus('2026-12-31').overdue, false);
   assert.equal(emLevels.reviewStatus('2027-01-01').overdue, true);
+});
+
+test('RUN: a care coordination note is never billed, so the sign door asks for no time or diagnosis', async () => {
+  const r = await runGate({ door: 'sign', user: { id: 'cc1', role: 'user', clinicalRole: 'coordinator' },
+    records: [REC({ diagnoses: [], visit: { appointmentType: 'cc_coordination' } })] });
+  assert.equal(r.nexted, true);
 });
