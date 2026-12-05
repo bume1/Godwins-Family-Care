@@ -303,8 +303,13 @@ const codeCatalogHealth = async () => {
     return { ok: false, loaded: false, stale: true, fetchedAt: null, problems: [`Could not read the cached code catalog: ${String(e.message).slice(0, 120)}`] };
   }
 };
+// The commit this image was built from. The image carries no .git, so
+// deploy/autodeploy.sh writes BUILD_SHA before each build; null when absent.
+const BUILD_SHA = (() => {
+  try { const v = require('fs').readFileSync(path.join(__dirname, 'BUILD_SHA'), 'utf8').trim(); return /^[0-9a-f]{7,40}$/.test(v) ? v : null; } catch (_) { return null; }
+})();
 app.get('/healthz', async (req, res) => res.json({
-  ok: true, store: db.adapter, uptimeSeconds: Math.round(process.uptime()), production: process.env.NODE_ENV === 'production',
+  ok: true, version: BUILD_SHA, store: db.adapter, uptimeSeconds: Math.round(process.uptime()), production: process.env.NODE_ENV === 'production',
   checks: { codeCatalog: await codeCatalogHealth() }
 }));
 // Fails (503) when the catalog has never loaded or a rule list names a code

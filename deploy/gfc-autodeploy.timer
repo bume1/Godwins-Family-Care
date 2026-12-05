@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new GFC app version every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Unit=gfc-autodeploy.service
+
+[Install]
+WantedBy=timers.target

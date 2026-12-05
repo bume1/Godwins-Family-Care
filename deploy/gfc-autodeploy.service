@@ -1,0 +1,9 @@
+[Unit]
+Description=GFC app auto-deploy (rebuild when main moves)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gfc/app/deploy/autodeploy.sh
+TimeoutStartSec=1200
