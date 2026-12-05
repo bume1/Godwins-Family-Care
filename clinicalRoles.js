@@ -365,9 +365,24 @@ const serviceCodeRefusal = (user, badCodes) => {
 const SIGN_OUTCOME = Object.freeze({ ALLOWED: 'allowed', PENDING_CO_SIGN: 'pending_co_sign', REFUSED: 'refused' });
 const AUTHOR_SIGNER_ROLES = Object.freeze([CLINICAL_ROLES.RN, CLINICAL_ROLES.LMSW]);
 const isAuthorSigner = (user) => AUTHOR_SIGNER_ROLES.includes(resolveClinicalRole(user));
-const evaluateEncounterSignature = (user, serviceCodes) => {
+// A NON-BILLABLE note type (owner, 2026-12-05: the care coordination note)
+// is the one exception to "a coordinator prepares, a clinician signs". It is
+// never a claim, so its author signs it closed whoever they are, a care
+// coordinator included, and no clinician addendum follows. A service code on
+// it is refused: putting one there would make it a claim nobody may sign.
+const evaluateEncounterSignature = (user, serviceCodes, { nonBillableType = false, coordinatorMaySign = false } = {}) => {
   const role = resolveClinicalRole(user);
   const codes = (Array.isArray(serviceCodes) ? serviceCodes : []).map(codeOf).filter(Boolean);
+  if (nonBillableType) {
+    if (codes.length) {
+      return { outcome: SIGN_OUTCOME.REFUSED, code: 'SIGN_NON_BILLABLE_HAS_CODES', clinicalRole: role,
+        reason: `This note type is never billed, so it cannot carry service codes. Remove ${codes.join(', ')} first.` };
+    }
+    const mayAuthor = LICENSED_CLINICAL_ROLES.includes(role) || (role === CLINICAL_ROLES.COORDINATOR && coordinatorMaySign);
+    if (mayAuthor) {
+      return { outcome: SIGN_OUTCOME.ALLOWED, billable: false, nonBillable: true, clinicalRole: role, signatureRole: 'author' };
+    }
+  }
   if (role === CLINICAL_ROLES.COORDINATOR) {
     return { outcome: SIGN_OUTCOME.REFUSED, code: 'SIGN_COORDINATOR', reason: 'A care coordinator prepares the note. A licensed clinician signs it.' };
   }
@@ -792,7 +807,20 @@ const canApproveChartDocuments = (u) => isActive(u) &&
 // the chart. A client, a family member or a caregiver is never on this list.
 const canAttendVisit = (u) => isActive(u) && canFileChartDocuments(u);
 
+// Whether this person's care management minutes count toward the month's CCM
+// time (owner, 2026-12-05). CMS: CCM services cannot be billed when provided
+// by individuals located outside the United States (CCM FAQ, citing 42 CFR
+// 411.9). Clinical staff here means a licensed clinical role or a care
+// coordinator working under general supervision; anyone marked as working
+// outside the US is recorded and never counted.
+const ccmMinutesCount = (u) => {
+  if (!u || u.worksOutsideUs === true) return false;
+  const role = resolveClinicalRole(u);
+  return LICENSED_CLINICAL_ROLES.includes(role) || role === CLINICAL_ROLES.COORDINATOR;
+};
+
 module.exports = {
+  ccmMinutesCount,
   canFileChartDocuments,
   canApproveChartDocuments,
   canAttendVisit,

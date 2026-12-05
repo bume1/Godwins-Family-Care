@@ -98,7 +98,7 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     await pg.goto(BASE + '/clinical'); await pg.waitForTimeout(3000);
     await pg.locator('button:visible:has-text("Patients"), a:visible:has-text("Patients")').first().click(); await pg.waitForTimeout(1500);
     await pg.locator('text=Pat Sample').first().click(); await pg.waitForTimeout(3000);
-    await pg.locator('.tabbtn:text-is("Medications")').first().click(); await pg.waitForTimeout(2500);
+    await pg.locator('.tabbtn:text-is("Meds & Rx")').first().click(); await pg.waitForTimeout(2500);
     await pg.locator('button:text-is("+ Refill Request")').first().click(); await pg.waitForTimeout(1000);
   };
   const card = () => pg.locator('div.card', { has: pg.locator('button:text-is("Send Request")') }).last();

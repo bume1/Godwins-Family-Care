@@ -198,6 +198,9 @@ const SECTIONS = Object.freeze({
   careCoordination: 'Care Coordination / Actions Taken',
   ccmConsent: 'CCM Consent (verbal, documented)',
   contactTime: 'Time Spent on This Contact (minutes)',
+  // Owner, 2026-12-05: a care management call says WHAT was done, because the
+  // monthly CCM total is built from these notes and an auditor asks for it.
+  ccmActivity: 'Care Management Activity (what was done)',
   returnPrecautions: 'Return / ER Precautions',
   followUp: 'Follow-up',
   mdmOrTime: 'MDM or Total Time statement',
@@ -213,6 +216,13 @@ const SECTIONS = Object.freeze({
   riskFactorsInterventions: 'Risk Factors & Interventions',
   preventionPlan: 'Personalized Prevention Plan',
   advanceCarePlanning: 'Advance Care Planning (99497)',
+  // A required element of the annual wellness visit since 2023 (CMS): review
+  // any opioid prescription and screen for substance use disorder.
+  opioidSudReview: 'Opioid Prescription Review & Substance Use Disorder Screen',
+  // The RN's own visit (owner, 2026-12-05)
+  nursingConcern: 'Reason for Nursing Visit',
+  nursingAssessment: 'Nursing Assessment',
+  nursingInterventions: 'Nursing Interventions / Care Provided',
   careGapsOrders: 'Care Gaps / Orders',
   // Transitional care
   dischargeDateFacility: 'Discharge Date & Facility',
@@ -442,7 +452,8 @@ const APPOINTMENT_TYPES = Object.freeze([
       t('familyHistory', R.OPTIONAL), t('socialHistory', R.ALWAYS), t('medReconciliation', R.ALWAYS),
       t('allergies', R.ALWAYS), t('ros', R.OPTIONAL), t('vitals', R.IN_PERSON), t('physicalExam', R.IN_PERSON),
       t('assessment', R.ALWAYS), t('plan', R.ALWAYS), t('ordersRxReferrals', R.OPTIONAL),
-      t('careManagementEligibility', R.OPTIONAL), t('followUp', R.ALWAYS), t('mdmOrTime', R.ALWAYS)
+      t('careManagementEligibility', R.OPTIONAL), t('advanceCarePlanning', R.OPTIONAL),
+      t('followUp', R.ALWAYS), t('mdmOrTime', R.ALWAYS)
     ]
   },
   {
@@ -492,6 +503,7 @@ const APPOINTMENT_TYPES = Object.freeze([
       // this one is required on a telehealth AWV too rather than IN_PERSON.
       t('awvVitals', R.ALWAYS),
       t('cognitiveAssessment', R.ALWAYS), t('depressionScreen', R.ALWAYS),
+      t('opioidSudReview', R.ALWAYS),
       t('functionalFallRisk', R.ALWAYS), t('screeningSchedule', R.ALWAYS),
       t('riskFactorsInterventions', R.ALWAYS), t('preventionPlan', R.ALWAYS),
       t('advanceCarePlanning', R.OPTIONAL), t('careGapsOrders', R.OPTIONAL)
@@ -523,17 +535,60 @@ const APPOINTMENT_TYPES = Object.freeze([
     // It is phone-ONLY: a call written up as an in-person or video visit is a
     // visit that never happened. It saves as a follow-up-shaped note, never an
     // H&P, so it neither demands a blood pressure nor marks the patient's
-    // initial visit as done. ONE open note box (owner, 2026-10-02): a call is
-    // written up in the clinician's own words, not split into SOAP parts.
-    // Minutes for care-management billing go in that note.
+    // initial visit as done. The call itself is still ONE open box in the
+    // clinician's own words (owner, 2026-10-02), not split into SOAP parts.
+    //
+    // Owner, 2026-12-05: the minutes, who was on the call and what was done
+    // are their own required fields. Care management bills on the MONTH'S
+    // minutes, so a minute count buried in free text is a total nobody can add
+    // up, and a number is checked at signing (clinicalNotes.contactMinutes).
+    // Who did it is the note's author, recorded by the app.
+    // ONE note for care management and care coordination (owner, 2026-12-05):
+    // calling a home health agency, a pharmacy or family about the plan is
+    // CCM work. Whether the minutes COUNT toward the month's CCM time is
+    // decided by who did it (ccmMinutesCount), never by a second note type.
+    // An RN, LCSW or LMSW documents it; a care coordinator documents it and
+    // signs it closed (it never queues to billing as a visit).
     key: 'pc_phone_ccm', service: 'primary_care', label: 'Phone Call / Care Management',
     defaultMinutes: 20, telehealthAllowed: false, telehealthPayerCaveat: false,
     noteForm: 'followup',
     modalities: ['phone'],
     credentials: ['MD', 'DO', 'NP', 'PA'], specialty: null,
+    socialWorkRoles: ['lcsw', 'lmsw'], nursingRoles: ['rn'],
+    coordinatorSigns: true,
     intake: [F('medications'), F('conditions')],
     sections: [
-      t('callNote', R.ALWAYS)
+      t('callParticipants', R.ALWAYS), t('callNote', R.ALWAYS), t('ccmActivity', R.ALWAYS),
+      t('ccmConsent', R.OPTIONAL), t('contactTime', R.ALWAYS)
+    ]
+  },
+  {
+    // The RN's own visit (owner, 2026-12-05). An RN could only write in a
+    // provider's template before. Nursing work is assessment, intervention and
+    // teaching, not an E/M, so the note says so and is never an H&P. The RN
+    // signs as its author; a provider's addendum is what would bill it.
+    key: 'rn_nursing_visit', service: 'primary_care', label: 'Nursing Visit (RN)',
+    defaultMinutes: 30, telehealthAllowed: true, telehealthPayerCaveat: false,
+    modalities: ['in_person', 'telehealth', 'phone'],
+    noteForm: 'followup', layout: 'soap', codeFamily: 'care_management',
+    credentials: ['MD', 'DO', 'NP', 'PA'], specialty: null,
+    nursingRoles: ['rn'],
+    // Its template IS the whole note: the nursing sections stand in for the
+    // chief complaint, exam, assessment and plan, so the page adds no other
+    // SOAP boxes after them.
+    wholeNote: true,
+    intake: [F('medications'), F('allergies')],
+    sections: [
+      g('nursingConcern', R.ALWAYS, 'cc'),
+      g('subjective', R.ALWAYS, 's'),
+      g('medReconciliation', R.OPTIONAL, 'o'),
+      g('vitals', R.IN_PERSON, 'o'),
+      g('nursingAssessment', R.ALWAYS, 'o'),
+      g('nursingInterventions', R.ALWAYS, 'p'),
+      g('patientCaregiverEducation', R.ALWAYS, 'p'),
+      g('careCoordination', R.OPTIONAL, 'p'),
+      g('followUp', R.ALWAYS, 'p'),
+      g('contactTime', R.ALWAYS, 'p')
     ]
   },
   {
@@ -761,7 +816,7 @@ const canBookType = (typeKey, { prescriberCredential, specialties, clinicalRole 
   const type = typeByKey(typeKey);
   if (!type) return { ok: false, code: 'UNKNOWN_APPOINTMENT_TYPE', error: `"${typeKey}" is not an appointment type.` };
   const role = String(clinicalRole || '').trim();
-  if (role && (type.socialWorkRoles || []).includes(role)) return { ok: true, error: null, code: null };
+  if (role && [...(type.socialWorkRoles || []), ...(type.nursingRoles || [])].includes(role)) return { ok: true, error: null, code: null };
   if (role === 'lcsw' || role === 'lmsw') {
     const label = role.toUpperCase();
     const allowed = APPOINTMENT_TYPES.filter(x => (x.socialWorkRoles || []).includes(role)).map(x => x.label);
@@ -922,6 +977,17 @@ const isSoapLayout = (appointmentType) => {
   return !!(t && t.layout === 'soap');
 };
 
+// A type that is never billed (owner, 2026-12-05): its author signs it closed
+// whoever they are, and it goes to no-charge rather than to billing.
+const isWholeNoteType = (key) => !!((typeByKey(key) || {}).wholeNote);
+const isNonBillableType = (appointmentType) => !!((typeByKey(appointmentType) || {}).nonBillable);
+const coordinatorMaySign = (appointmentType) => !!((typeByKey(appointmentType) || {}).coordinatorSigns);
+// Whether THIS signer's signature closes the note without queuing it to
+// billing as a visit: a type that never bills, or a coordinator closing a
+// type they may sign (their minutes are counted, or not, by ccmMinutesCount).
+const signsUnbilled = (appointmentType, clinicalRole) =>
+  isNonBillableType(appointmentType) || (clinicalRole === 'coordinator' && coordinatorMaySign(appointmentType));
+
 const isSectionsOnly = (appointmentType, modality) => {
   const t = typeByKey(appointmentType);
   return String(modality || '') === 'phone' || !!(t && t.noteShape === 'sections');
@@ -931,7 +997,7 @@ module.exports = {
   SECTIONS, REQUIRED, APPOINTMENT_TYPES,
   typeByKey, typesForService, modalitiesForType, sectionsFor, requiredSectionKeys,
   canBookType, canDocumentType, SOCIAL_WORK_ROLES, canBeTelehealth, awvEligibility, AWV_INTERVAL_DAYS,
-  resolveVisit, isBehavioralHealth, requiresRiskAssessment, isSectionsOnly,
+  resolveVisit, isBehavioralHealth, requiresRiskAssessment, isSectionsOnly, isNonBillableType, coordinatorMaySign, signsUnbilled, isWholeNoteType,
   noteFormFor, isSoapLayout, NOTE_FORMS, SOAP_GROUPS, visitDocumentsFor, visitDocumentsOutstanding,
   resolveIntakeRef, assertIntakeIsDeclared, unbuiltIntake, toSurface, toBuild, EXPECTED_DOCUMENT_KINDS,
 

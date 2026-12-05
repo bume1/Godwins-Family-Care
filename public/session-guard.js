@@ -116,6 +116,9 @@
     clearTokens();
     window.location.replace(`/login?reason=${encodeURIComponent(reason)}${why ? `&why=${encodeURIComponent(why)}` : ''}`);
   };
+  // The staff bar's Sign Out button calls this (owner, 2026-12-05), so a
+  // sign-out from anywhere also ends a "View as" the same way an idle one does.
+  window.GFC_SESSION = { signOut: () => signOut('signed_out') };
   const touch = () => { last = Date.now(); if (warned) { warned.remove(); warned = null; } };
   ['pointerdown', 'keydown', 'touchstart', 'scroll', 'mousemove'].forEach(ev => window.addEventListener(ev, touch, { passive: true }));
 

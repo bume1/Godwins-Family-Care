@@ -259,7 +259,7 @@ const bodyText = (page) => page.locator('body').innerText();
     // ── C. MedRec: prepared by the coordinator, confirmed by the clinician ──
     console.log('\n── C. Medication reconciliation ──');
     ({ page, errors } = await openPage(browser, CC));
-    await openChart(page, 'Medications');
+    await openChart(page, 'Meds & Rx');
     body = await bodyText(page);
     const prepBtn = page.locator('button:has-text("Save For Clinician Review")').first();
     check('the coordinator gets Save For Clinician Review, not Save to OpenEMR', await prepBtn.count() === 1 && await page.locator('button:has-text("Save to OpenEMR")').count() === 0, body.slice(0, 2000));
@@ -276,7 +276,7 @@ const bodyText = (page) => page.locator('body').innerText();
     await page.close();
 
     ({ page, errors } = await openPage(browser, NP));
-    await openChart(page, 'Medications');
+    await openChart(page, 'Meds & Rx');
     body = await bodyText(page);
     check('the clinician sees it prepared and confirms it', await page.locator('button:has-text("Confirm And Save To OpenEMR")').count() === 1, body.slice(0, 2000));
     await shot(page, 'C3-clinician-medrec-confirm');
@@ -303,7 +303,7 @@ const bodyText = (page) => page.locator('body').innerText();
       await shareBtn.click();
       await page.waitForTimeout(200);
       body = await bodyText(page);
-      check('the form reminds him: no clinical advice', /No clinical advice/.test(body));
+      check('a coordinator sees no disclaimer line (Super Admin only, owner 2026-12-05)', !/No clinical advice/.test(body));
       await page.locator('[data-result-share="res-1"]:visible input').fill('Told her the CBC was normal per Nina');
       await shot(page, 'D1-coordinator-share-result');
       await page.locator('[data-result-share="res-1"]:visible button:has-text("Save")').click();

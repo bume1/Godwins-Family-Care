@@ -1,0 +1,125 @@
+'use strict';
+// Test patients in the live app, and the clinician navigation (owner, 2026-12-05).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const tr = require('../testRecords');
+const quoSms = require('../quoSms');
+const phoneLogin = require('../phoneLogin');
+
+const root = path.join(__dirname, '..');
+const page = fs.readFileSync(path.join(root, 'public', 'clinical.html'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+
+test('a TEST record is named so in capitals, or flagged', () => {
+  assert.equal(tr.isTestRecord({ name: 'TEST Patient Vinings' }), true);
+  assert.equal(tr.isTestRecord({ name: 'Testa Brown' }), false);
+  assert.equal(tr.isTestRecord({ name: 'Test Brown' }), false, 'only the capital TEST prefix counts');
+  assert.equal(tr.isTestRecord({ name: 'Ada Bell', isTestRecord: true }), true);
+  assert.equal(tr.isTestRecord(null), false);
+});
+
+test('a test patient faxes only to a GFC number', () => {
+  const p = { name: 'TEST Patient One' };
+  assert.equal(tr.testFaxRefusal(p, '(770) 275-8991', ['770-275-8991']), null);
+  assert.equal(tr.testFaxRefusal(p, '1-770-275-8991', ['7702758991']), null);
+  const r = tr.testFaxRefusal(p, '404-555-0100', ['770-275-8991']);
+  assert.equal(r.code, 'TEST_PATIENT_FAX');
+  assert.match(r.error, /770-275-8991/);
+  assert.equal(tr.testFaxRefusal({ name: 'Ada Bell' }, '404-555-0100', ['770-275-8991']), null, 'a real patient is untouched');
+  assert.equal(tr.testFaxRefusal(p, '404-555-0100', []).code, 'TEST_PATIENT_FAX', 'no own number known: refused');
+});
+
+test('a test patient is never texted', () => {
+  const opted = { role: 'client', smsOptIn: { enabled: true } };
+  assert.equal(quoSms.textsOn({ ...opted, name: 'Ada Bell' }), true);
+  assert.equal(quoSms.textsOn({ ...opted, name: 'TEST Patient One' }), false);
+  const phoneOnly = { role: 'client', loginPhone: '+14045550100', email: '', accountStatus: 'active' };
+  assert.equal(phoneLogin.mayTextNotices({ ...phoneOnly, name: 'TEST Patient One' }), false);
+});
+
+test('the server guards fax, billing and email for test patients', () => {
+  const fax = server.slice(server.indexOf("app.post('/api/clinical/orders/:orderId/fax'"));
+  assert.ok(fax.indexOf('testRecords.testFaxRefusal') > 0 && fax.indexOf('testRecords.testFaxRefusal') < fax.indexOf('ringrx.sendFax'),
+    'the test fax check runs before RingRx is called');
+  const bill = server.slice(server.indexOf("/encounters/:euuid/billing-submit'"));
+  assert.ok(bill.indexOf('TEST_BILLING_REFUSAL') > 0 && bill.indexOf('TEST_BILLING_REFUSAL') < bill.indexOf('const biller'));
+  const gate = server.slice(server.indexOf('const recipientMayBeEmailed'), server.indexOf('const textInPlaceOfEmail'));
+  assert.match(gate, /isTestPatientSide\(user, users\)/);
+  assert.match(gate, /testRecords\.testEmailAllowed\(recipientEmail, admins\)/);
+});
+
+test('a test patient is emailed only at a plus address of a Super Admin inbox (owner, 2026-12-05)', () => {
+  const admins = [{ email: 'Owner@Example.com', role: 'admin' }, { email: 'gone@example.com', role: 'admin', accountStatus: 'inactive' }];
+  assert.equal(tr.testEmailAllowed('owner+vinings@example.com', admins), true, 'a tag on the admin inbox lands with the admin');
+  assert.equal(tr.testEmailAllowed('owner@example.com', admins), false, 'the untagged inbox itself is not a test patient address');
+  assert.equal(tr.testEmailAllowed('someone+vinings@example.com', admins), false, 'a plus address of anyone else is refused');
+  assert.equal(tr.testEmailAllowed('owner+x@other.com', admins), false, 'same name, another domain: refused');
+  assert.equal(tr.testEmailAllowed('gone+x@example.com', admins), false, 'an inactive admin does not count');
+  assert.equal(tr.testEmailAllowed('', admins), false);
+  assert.equal(tr.plusBase('a+b+c@x.com'), 'a@x.com');
+  // A named test inbox (TEST_EMAIL_INBOXES) counts too, tagged only.
+  assert.equal(tr.testEmailAllowed('tester+vinings@mail.test', [], ['tester@mail.test']), true);
+  assert.equal(tr.testEmailAllowed('tester@mail.test', [], ['tester@mail.test']), false);
+  assert.equal(tr.testEmailAllowed('other+v@mail.test', [], ['tester@mail.test']), false);
+  assert.deepEqual(tr.testInboxesFromEnv(' A@x.com, bad, b+c@y.com ,c@z.com'), ['a@x.com', 'c@z.com']);
+});
+
+test('the calendar is in the main list and on the phone bar', () => {
+  assert.match(page, /\{ key: 'schedule', tab: 'Calendar', icon: 'ti-calendar-week', group: 'main', phone: true \}/);
+  const nav = page.slice(page.indexOf('const NAV_VIEWS'), page.indexOf(']);', page.indexOf('const NAV_VIEWS')));
+  assert.ok(nav.indexOf("key: 'schedule'") < nav.indexOf("key: 'inbox'"), 'Calendar comes before Inbox');
+  assert.equal((nav.match(/phone: true/g) || []).length, 4, 'four views on the phone bar, plus More');
+});
+
+test('chart tabs follow the visit, and prescriptions are named', () => {
+  const t = page.slice(page.indexOf('const tabs = ['), page.indexOf('];', page.indexOf('const tabs = [')));
+  const order = [...t.matchAll(/\['(\w+)', '([^']+)'/g)].map(m => m[1]);
+  assert.deepEqual(order.slice(0, 5), ['summary', 'visits', 'orders', 'medications', 'results']);
+  assert.match(t, /\['medications', 'Meds & Rx'/);
+  assert.doesNotMatch(t, /Rest of Record/);
+});
+
+test('the chart banner offers the quick actions, drawn from capabilities', () => {
+  const qa = page.slice(page.indexOf('const ChartQuickActions'), page.indexOf('const PatientBanner'));
+  for (const label of ['Order Lab or Imaging', 'Refer', 'Prescribe or Refill', 'Results', 'Draft an Order']) assert.ok(qa.includes(`'${label}'`), label);
+  assert.match(qa, /useCan\('prescribe'\)/);
+  assert.match(page, /<ChartQuickActions onGo=\{onGo\} \/>/);
+  assert.match(page, /onGo=\{setTab\} \/>/);
+});
+
+test('setup checks name what a new clinician is missing', () => {
+  const { setupChecks } = require('../clinicianSetup');
+  const np = { role: 'user', clinicalRole: 'provider', hasClinicalAccess: true, prescriberCredential: 'NP' };
+  const bare = setupChecks(np, { emr: { connected: false }, patientCount: 0 });
+  assert.equal(bare.ready, false);
+  const missing = bare.checks.filter(c => !c.ok).map(c => c.key).sort();
+  assert.deepEqual(missing, ['emrLogin', 'emrProvider', 'npi', 'patients', 'protocol']);
+  for (const c of bare.checks.filter(c => !c.ok)) assert.ok(c.fix && c.fix.length > 20, c.key);
+  const full = setupChecks({ ...np, npi: '1234567893', protocolNumber: '341150', openEmrProviderId: '9' }, { emr: { connected: true }, patientCount: 3 });
+  assert.equal(full.ready, true);
+  const md = setupChecks({ role: 'user', clinicalRole: 'provider', hasClinicalAccess: true, prescriberCredential: 'MD', npi: '1', openEmrProviderId: '2' }, { emr: { connected: true }, patientCount: null });
+  assert.equal(md.ready, true, 'an MD needs no protocol, and an unscoped viewer has no patient count');
+  const none = setupChecks({ role: 'user' }, {});
+  assert.equal(none.ready, false); assert.equal(none.checks[0].key, 'role');
+  assert.match(page, /<SetupCard setup=\{emrStatus && emrStatus\.mySetup\} \/>/);
+  assert.match(server, /mySetup = clinicianSetup\.setupChecks\(req\.user/);
+});
+
+// Owner, 2026-12-05: one care management note; minutes count by who did it.
+test('CCM minutes count for US-based clinical staff and coordinators, never for staff outside the US', () => {
+  const roles = require('../clinicalRoles');
+  const apptTypes = require('../appointmentTypes');
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'rn' }), true);
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'coordinator' }), true);
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'coordinator', worksOutsideUs: true }), false);
+  assert.equal(roles.ccmMinutesCount({ role: 'user', hasClinicalAccess: true, clinicalRole: 'provider', worksOutsideUs: true }), false);
+  assert.equal(roles.ccmMinutesCount({ role: 'client' }), false);
+  assert.equal(apptTypes.signsUnbilled('pc_phone_ccm', 'coordinator'), true);
+  assert.equal(apptTypes.signsUnbilled('pc_phone_ccm', 'provider'), false, 'a provider-signed call still goes to billing');
+  assert.equal(apptTypes.signsUnbilled('pc_follow_up', 'coordinator'), false);
+  const server = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.match(server, /record\.ccmMinutes = \{[\s\S]{0,200}counts: clinicalRoles\.ccmMinutesCount\(req\.user\)/);
+  assert.match(server, /worksOutsideUs: freshUser\.worksOutsideUs === true/);
+});

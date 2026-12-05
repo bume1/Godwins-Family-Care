@@ -118,7 +118,8 @@ function matchPhone(e164, users) {
 }
 
 // ---- Opt-in ------------------------------------------------------------------
-const textsOn = (user) => !!(user && user.smsOptIn && user.smsOptIn.enabled);
+// A TEST patient is never texted (testRecords.js), whatever the opt-in says.
+const textsOn = (user) => !!(user && user.smsOptIn && user.smsOptIn.enabled && !(user.role === 'client' && require('./testRecords').isTestRecord(user)));
 
 // A patient or POA who texts the Care Team line has started a text
 // conversation with us, so replies go back to them by text (owner,
