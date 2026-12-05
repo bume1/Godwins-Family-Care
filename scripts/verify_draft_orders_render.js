@@ -303,7 +303,7 @@ const bodyText = (page) => page.locator('body').innerText();
       await shareBtn.click();
       await page.waitForTimeout(200);
       body = await bodyText(page);
-      check('the form reminds him: no clinical advice', /No clinical advice/.test(body));
+      check('a coordinator sees no disclaimer line (Super Admin only, owner 2026-12-05)', !/No clinical advice/.test(body));
       await page.locator('[data-result-share="res-1"]:visible input').fill('Told her the CBC was normal per Nina');
       await shot(page, 'D1-coordinator-share-result');
       await page.locator('[data-result-share="res-1"]:visible button:has-text("Save")').click();
