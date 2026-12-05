@@ -30,3 +30,6 @@ scripts/ncci_source/*.zip
 # Website media (images, video, PDFs) is fetched onto the server by
 # scripts/fetch_website_media.js, not committed. See website.js.
 website/static/wp-content/uploads/
+
+# Commit the running image was built from (written by deploy/autodeploy.sh)
+BUILD_SHA
