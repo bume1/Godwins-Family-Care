@@ -198,7 +198,7 @@ const SvcEditor = ({ services, setServices, diagnoses, practiceFavorites, favori
                 + {f.code}{f.label ? ` · ${f.label}` : ''}
               </button>
             ))}
-            {quick.length === 0 && <span className="text-xs text-stone-400">No favorites yet — an admin can seed the practice list in Settings.</span>}
+            {quick.length === 0 && <span className="text-xs text-stone-400">No favorites yet.</span>}
           </div>
           <CodePicker set="SERVICE" exclude={services.map(s => s.code)} onPick={add} />
         </div>

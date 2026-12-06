@@ -104,7 +104,11 @@ test('setup checks name what a new clinician is missing', () => {
   const none = setupChecks({ role: 'user' }, {});
   assert.equal(none.ready, false); assert.equal(none.checks[0].key, 'role');
   assert.match(page, /<SetupCard setup=\{emrStatus && emrStatus\.mySetup\} \/>/);
-  assert.match(server, /mySetup = clinicianSetup\.setupChecks\(req\.user/);
+  assert.match(server, /mySetup = clinicianSetup\.setupChecks\(setupUser/);
+  // req.user carries no prescriberCredential or protocolNumber, so the status
+  // route must read them off the stored user or the card is always wrong.
+  assert.match(server, /prescriberCredential: me\.prescriberCredential/);
+  assert.match(server, /protocolNumber: me\.protocolNumber/);
 });
 
 // Owner, 2026-12-05: one care management note; minutes count by who did it.
@@ -122,4 +126,92 @@ test('CCM minutes count for US-based clinical staff and coordinators, never for 
   const server = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(server, /record\.ccmMinutes = \{[\s\S]{0,200}counts: clinicalRoles\.ccmMinutesCount\(req\.user\)/);
   assert.match(server, /worksOutsideUs: freshUser\.worksOutsideUs === true/);
+});
+
+test('digest visit line opens the schedule on its date; no provider-directory notice on the clinician calendar', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.ok(html.includes("onGo(o.view, o.date ? { date: o.date } : undefined)"), 'digest passes the date');
+  assert.ok(html.includes('initialDate={scheduleDate}'), 'schedule receives the date');
+  assert.ok(!html.includes('{providersData.notice}'), 'build text about the EMR ACL is not shown to clinicians');
+});
+
+test('a note opened from a booked visit takes the visit\'s place and date; the banner claims nothing while loading', () => {
+  const page = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.match(page, /String\(x\.eid\) === String\(appointmentEid\)/, 'the note looks up its own appointment');
+  assert.match(page, /if \(a\.location === 'telehealth'\) setVisit\(v => \(\{ \.\.\.v, modality: 'telehealth' \}\)\)/);
+  assert.match(page, /else if \(known\) setVisit\(v => \(\{ \.\.\.v, location: a\.location \}\)\)/, 'the booking wins over the usual location');
+  assert.match(page, /\}, \[patient\.id, appointmentEid\]\);/);
+  assert.match(page, /apptInfo && apptInfo\.date \? new Date\(`\$\{apptInfo\.date\}T12:00:00`\)/, 'the header shows the visit date, read at midday so it is not a day early');
+  assert.match(page, /\{!banner \? 'Loading…' : \(idBits\.length/);
+  assert.match(page, /\{banner \? <AllergyStrip allergies=\{b\.allergies\} \/> : <div[^>]*>Loading allergies…<\/div>\}/);
+});
+
+test('an encounter dated Dec 7 reads Dec 7: OpenEMR wall time is not UTC', () => {
+  const repo = require('../clinicalRepository');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: { start: '2026-12-07T00:00:00+00:00' } }).start, '2026-12-07T00:00:00');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: { start: '2026-12-07T09:00:00Z' } }).start, '2026-12-07T09:00:00');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: { start: '2026-12-07' } }).start, '2026-12-07');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: {} }).start, null);
+});
+
+test('a future visit stays Upcoming after its note is started; no build text under the list', () => {
+  const page = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.match(page, /const isUpcoming = \(a\) => a\.date >= today && \(a\.state === 'scheduled' \|\| a\.state === 'documented'\);/);
+  assert.ok(!/Book the next visit/.test(page));
+});
+
+test('walkthrough text fixes: build text admin-only, honest stepper, dx hint, code-search notice admin-only', () => {
+  const fs = require('fs');
+  const page = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  const server = fs.readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(!page.includes('Anyone writing on this chart can keep editing'), 'draft banner carries no build text');
+  assert.ok(!page.includes('Record one anyway if the visit warrants it'), 'risk card carries no instruction');
+  assert.match(page, /<AdminOnly><span>OpenEMR encounter/, 'EMR encounter number is admin-only');
+  assert.match(page, /<AdminOnly><div className="text-xs text-stone-500">OpenEMR billing note/, 'billing note is admin-only');
+  assert.match(page, /<AdminOnly><p className="text-\[11px\] text-stone-600">Quest labs are entered/, 'Quest instruction is admin-only');
+  assert.match(page, /s\.key === 'sign' && <span[^>]*>ready<\/span>/, 'unsigned Sign step reads ready, never done');
+  assert.match(page, /s\.key !== 'actions'/, 'optional Orders & Rx never reads done');
+  assert.match(page, /pick one or more/, 'disabled Record Order says why');
+  assert.match(server, /notice: req\.user\.role !== 'admin' \? undefined/, 'code-search notice is admin-only');
+  assert.ok(!server.includes('(transmission is manual)'), 'order message carries no build text');
+});
+
+test('a TEST patient Rx never lands with a real prescriber', () => {
+  const tr = require('../testRecords');
+  const bethel = { id: 'b', name: 'Bethel Godwins' };
+  const testNp = { id: 't', name: 'TEST Provider' };
+  const admin = { id: 'a', name: 'Owner', role: 'admin' };
+  const rn = { id: 'r', name: 'Real RN' };
+  const testPt = { id: 'p', name: 'TEST Vinings Patient' };
+  const realPt = { id: 'q', name: 'Jane Doe' };
+  assert.strictEqual(tr.testLicenseHolder(realPt, testNp, bethel), bethel, 'a real patient keeps the practice licence holder');
+  assert.strictEqual(tr.testLicenseHolder(testPt, testNp, bethel), testNp, 'TEST staff are prescriber of record on a TEST patient');
+  assert.strictEqual(tr.testLicenseHolder(testPt, admin, bethel), admin, 'a Super Admin testing is their own holder');
+  assert.strictEqual(tr.testLicenseHolder(testPt, rn, bethel), null, 'a real holder is never used for a TEST patient');
+  const server = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.strictEqual((server.match(/testRecords\.testLicenseHolder\(/g) || []).length, 2, 'entry and the form context both apply it');
+});
+
+test('signing walkthrough: no instructional text after signing, facts minutes carry to the sign card', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  const srv = fs.readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  for (const gone of ['Corrections go in as addenda below', 'signed as you, timestamped now', 'service codes are added and the visit submitted by billing',
+    'Publishing again is safe', 'signed before portal publishing existed', 'this is how it stops being forgotten', 'Unverified and not saved to the chart. Confirm']) {
+    assert.ok(!html.includes(gone), `still shows: ${gone}`);
+  }
+  assert.ok(!srv.includes('billing adds the service codes and submits'));
+  assert.match(html, /\{!result && <div className="border-2 border-amber-400/);
+  assert.match(html, /setTotalMins\(m => m \|\| String\(factsMinutes\)\)/);
+  assert.match(html, /useEffect\(\(\) => \{ setMsg\(null\); \}, \[step\]\)/);
+});
+
+test('results walkthrough: no instructional text on the results screens, lab statuses read as words', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  for (const gone of ['The PDF is the record', 'Patients do not see these values', 'never shown on the patient portal', 'The attached report is the record. Open a row']) {
+    assert.ok(!html.includes(gone), `still shows: ${gone}`);
+  }
+  assert.match(html, /submitted: 'Submitted', collected: 'Collected'/);
 });

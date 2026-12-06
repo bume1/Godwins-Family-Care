@@ -89,8 +89,8 @@ test('the card tells apart "nothing is asked for" from "the read failed"', () =>
   const c = clinical.slice(clinical.indexOf('const VisitDocumentsCard ='), clinical.indexOf('const EncounterPanel ='));
   assert.match(c, /d === false &&[\s\S]{0,200}could not be read[\s\S]{0,120}not the same as this visit needing nothing/,
     'a failed read reads as a visit that needs nothing');
-  assert.match(c, /asks for no documents/, 'a visit type that wants none has no sentence');
-  assert.match(c, /No visit type is set on this encounter/,
+  assert.match(c, /d\.appointmentType \? 'None\.'/, 'a visit type that wants none has no sentence');
+  assert.match(c, /No visit type set\./,
     'an encounter with no visit type is not distinguished from one that wants nothing');
 });
 

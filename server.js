@@ -11120,7 +11120,12 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
   try {
     const users = await getUsers();
     const ids = patientScope.visibleClientIds(req.user, users);
-    mySetup = clinicianSetup.setupChecks(req.user, { emr: emrStatus, patientCount: ids ? ids.size : null });
+    // The credential and protocol live on the stored user, not on req.user
+    // (which carries only what every route needs), so read them fresh here or
+    // the card tells every provider their credential is missing.
+    const me = users.find(u => u.id === req.user.id) || {};
+    const setupUser = { ...req.user, prescriberCredential: me.prescriberCredential || null, protocolNumber: me.protocolNumber || null };
+    mySetup = clinicianSetup.setupChecks(setupUser, { emr: emrStatus, patientCount: ids ? ids.size : null });
   } catch (e) { mySetup = null; }
   res.json({
     mySetup,
@@ -13259,7 +13264,7 @@ app.get('/api/clinical/providers', authenticateToken, requireClinicalRead, async
       }));
     } catch (e) {
       degraded = true;
-      notice = 'OpenEMR provider directory unavailable (EMR ACL — §15 open item); showing providers known to the app.';
+      notice = 'Provider list built from app users and the calendar (OpenEMR provider directory not readable).';
       const byId = new Map();
       const users = await getUsers();
       for (const u of users) {
@@ -15118,7 +15123,9 @@ app.get('/api/clinical/codes/search', authenticateToken, requireClinicalRead, as
       // The notice describes THIS search, never the state of a code set. See
       // searchEmrCodes above for why the app no longer infers the second from
       // the first.
-      notice: (set === 'SERVICE' && catalogState && !catalogState.loaded)
+      // How the code search works is setup detail for an administrator; a
+      // clinician sees results, never an explanation of where they came from.
+      notice: req.user.role !== 'admin' ? undefined : (set === 'SERVICE' && catalogState && !catalogState.loaded)
         ? 'The app has no cached copy of OpenEMR\'s code catalog yet, so only codes OpenEMR\'s own search returns as active are offered. An administrator can refresh the catalog from the admin hub.'
         : (set === 'SERVICE')
           ? 'Service codes come from OpenEMR\'s code catalog only. A code is offered while OpenEMR holds it active; the app keeps no code list of its own.'
@@ -16519,8 +16526,9 @@ app.put('/api/clinical/patients/:clientId/encounters/:euuid/coding', authenticat
 // that person's scope, the served vocabularies, and the pharmacy used last.
 const rxFormContext = async (req, settings, clientId) => {
   const users = await getUsers();
-  const holder = rxTransmission.resolveLicenseHolder(users, settings || await getClinicalSettings());
   const me = users.find(u => u && u.id === req.user.id) || req.user;
+  const client = users.find(u => u && String(u.id) === String(clientId));
+  const holder = testRecords.testLicenseHolder(client, me, rxTransmission.resolveLicenseHolder(users, settings || await getClinicalSettings()));
   const p = holder || me;
   const last = (await loadRows('prescriptions'))
     .filter(r => r && String(r.clientId) === String(clientId) && r.pharmacy && r.pharmacy.name)
@@ -16565,7 +16573,7 @@ const prepareRxEntry = async ({ req, client, encounterUuid, actor }) => {
   const body = req.body || {};
   const [rxUsers, settings] = await Promise.all([getUsers(), getClinicalSettings()]);
   const me = rxUsers.find(u => u && u.id === req.user.id) || req.user;
-  const holder = rxTransmission.resolveLicenseHolder(rxUsers, settings);
+  const holder = testRecords.testLicenseHolder(client, me, rxTransmission.resolveLicenseHolder(rxUsers, settings));
   const entry = rxTransmission.decideEntry({
     actor: me, licenseHolder: holder, schedule: body.schedule,
     canPrescribe: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.PRESCRIBE),
@@ -17578,12 +17586,12 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
     });
     res.json({
       message: orderAddendum
-        ? `Order recorded and added to the signed note as an addendum (${built.order.orderReference || 'transmission is manual'}).`
+        ? `Order recorded and added to the signed note as an addendum${built.order.orderReference ? ` (${built.order.orderReference})` : ''}.`
         : internalReferral
         ? `Referred to ${referralAssignee.name}. It is waiting in their inbox${referralFollowUp && referralFollowUp.careTeamAdded ? ", and they have been added to this patient's care team" : ''}.`
         : execution
-          ? `Order recorded under standing order "${execution.standingOrderRef.title}" v${execution.standingOrderRef.version} (transmission is manual)`
-          : 'Order recorded (transmission is manual)',
+          ? `Order recorded under standing order "${execution.standingOrderRef.title}" v${execution.standingOrderRef.version}.`
+          : 'Order recorded.',
       order: orderForViewer(built.order, req.user), warnings,
       careTeamAdded: referralFollowUp ? referralFollowUp.careTeamAdded : false,
       referralProvider: referralFollowUp ? referralFollowUp.provider : null
@@ -20004,7 +20012,7 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
     res.json({
       message: record.coSignStatus === 'pending'
         ? 'Signed as the note\'s author — it is locked. It is not billable until a provider (or an LCSW, for behavioral health) adds the clinician addendum.'
-        : 'Signed and sent to billing. The note is locked for clinicians; billing adds the service codes and submits.',
+        : 'Signed and sent to billing.',
       attestation, record, state: 'signed',
       coSignStatus: record.coSignStatus || 'not_required',
       billingStatus: clinicalRepo.deriveBillingStatus(record, attestation),
@@ -23626,10 +23634,10 @@ const dedupeFhirRows = (rows) => {
 const describeEmrReadFailure = (e) => {
   const status = e && e.status;
   if (status === 403) {
-    return { reason: 'ACL', message: "OpenEMR refused this read at the organization policy layer. An admin widens the gfc-app-api ACL group in OpenEMR — it is not a problem with this patient's record." };
+    return { reason: 'ACL', message: "OpenEMR's permission settings do not allow this read. This is not a problem with the patient's record." };
   }
   if (status === 404) {
-    return { reason: 'NOT_ROUTED', message: 'OpenEMR 8.4 does not serve this resource over its API. Nothing here can fix that; it is an EMR-side gap.' };
+    return { reason: 'NOT_ROUTED', message: 'OpenEMR does not offer this section to the app.' };
   }
   if (status === 401) {
     return { reason: 'AUTH', message: 'Your OpenEMR sign-in has expired — reconnect from the workspace.' };
@@ -23655,18 +23663,24 @@ app.get('/api/clinical/patients/:clientId/record-extras', authenticateToken, req
         return { key: r.key, label: r.label, rows: [], failure: describeEmrReadFailure(e) };
       }
     }));
+    // A 401 on one section while another section answered is not an expired
+    // sign-in (the same token just worked): it is a permission the app's
+    // OpenEMR sign-in never asked for. Say that, not "expired" (owner, 2026-12-05).
+    if (sections.some(s => !s.failure)) {
+      for (const s of sections) {
+        if (s.failure && s.failure.reason === 'AUTH') {
+          s.failure = { reason: 'SCOPE', message: 'The app is not permitted to read this section from OpenEMR.' };
+        }
+      }
+    }
     await logActivity(req.user.id, req.user.name || req.user.email, 'clinical_record_extras_read', 'client', client.id, {
       patientId: client.openEmrPatientId,
       // WHICH sections failed, never what any of them contained.
       failed: sections.filter(s => s.failure).map(s => s.key)
     });
-    res.json({
-      sections,
-      // Stated on the screen, not only in a document. An empty section here
-      // is not evidence that the patient has none of these.
-      unproven: true,
-      unprovenNote: 'These reads have not been run against a live OpenEMR yet. An empty section may mean the patient has none, or that OpenEMR does not serve this resource — each section says which it got.'
-    });
+    // Run live on 2026-12-05; the old "not run against a live OpenEMR" note
+    // was build text and is gone. Each section still says what it got.
+    res.json({ sections });
   } catch (error) {
     console.error('Record extras read error:', error);
     res.status(502).json({ error: `The rest of the record could not be read: ${error.message}` });

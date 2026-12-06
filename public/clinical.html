@@ -2296,7 +2296,7 @@
                 {b.codeStatus && <span className="chip bg-red-100 text-red-800">{b.codeStatus}</span>}
                 {/^TEST\s/.test(name) && <span className="pill bg-violet-50 text-violet-700 border-violet-200" title="Test patient: never billed, emailed or texted; faxes go only to GFC's own line.">Test Patient</span>}
               </div>
-              <div className="text-[13.5px] text-stone-600 mt-0.5 break-words">{idBits.length ? idBits.join(' • ') : 'No identifiers on file'}</div>
+              <div className="text-[13.5px] text-stone-600 mt-0.5 break-words">{!banner ? 'Loading…' : (idBits.length ? idBits.join(' • ') : 'No identifiers on file')}</div>
             </div>
             <div className="flex items-center gap-2 shrink-0 relative">
               {onMessage && (
@@ -2327,7 +2327,10 @@
             </div>
           </div>
           <ChartQuickActions onGo={onGo} />
-          <div className="mt-3"><AllergyStrip allergies={b.allergies} /></div>
+          {/* While the chart loads there is no answer yet, so nothing is claimed:
+              "Allergies unknown" and "No identifiers on file" are statements
+              about the record, and a loading screen has not read it. */}
+          <div className="mt-3">{banner ? <AllergyStrip allergies={b.allergies} /> : <div className="text-[12.5px] text-stone-400 px-1 py-1.5">Loading allergies…</div>}</div>
           {open && (
             <div className="mt-3 space-y-3 bg-cream border border-stone-200 rounded-xl p-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2608,11 +2611,6 @@
       if (!data) return <p className="text-sm text-stone-500">Reading the rest of the record from OpenEMR…</p>;
       return (
         <div>
-          {data.unproven && (
-            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5 mb-4">
-              <i className="ti ti-alert-triangle mr-1" />{data.unprovenNote}
-            </p>
-          )}
           {data.sections.map(sec => (
             <div className="card mb-4" key={sec.key}>
               <div className="card-h">
@@ -3734,7 +3732,7 @@
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="font-semibold text-[14px] text-primary">Lab Trends</div>
-              <div className="text-[11.5px] text-stone-500">Values entered from lab reports. Shaded band is the reference range; the dashed line is the treatment goal. Staff only, never shown on the patient portal.</div>
+              <AdminOnly><div className="text-[11.5px] text-stone-500">Values entered from lab reports. Shaded band is the reference range; the dashed line is the treatment goal.</div></AdminOnly>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {present.length > 1 && (
@@ -3933,7 +3931,6 @@
               </>
             )}
           </div>
-          <p className="text-[11.5px] text-stone-400 mt-2">The attached report is the record. Open a row to see every value with its reference range, open the report, and acknowledge it.</p>
         </div>
       );
     };
@@ -4288,7 +4285,7 @@
         if (o.view === 'careplan') { window.location.href = `/clinical?carePlan=${encodeURIComponent(o.clientId || line.clientId)}`; return; }
         if (o.view === 'chart') return onOpenChart(line.clientId, { tab: o.tab });
         if (line.kind === 'inbox' && line.encounterUuid) return onOpenChart(line.clientId, { tab: 'encounters', encounterUuid: line.encounterUuid });
-        return onGo(o.view);
+        return onGo(o.view, o.date ? { date: o.date } : undefined);
       };
       const Col = ({ title, lines, empty, tone }) => (
         <div className="min-w-0">
@@ -6144,7 +6141,7 @@
       <div className="text-xs">
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5" checked={!!hold.on} onChange={e => setHold({ ...hold, on: e.target.checked })} />
-          <span>Hold this note from the patient portal. The visit summary still publishes; the portal says the note is available on request.</span>
+          <span>Hold this note from the patient portal</span>
         </label>
         {hold.on && (
           <select className="inp mt-1.5" value={hold.reason || ''} onChange={e => setHold({ ...hold, reason: e.target.value })}>
@@ -6171,13 +6168,13 @@
           </div>
           <div className="p-4 grid gap-2 text-sm">
             {r.portalPublished && <p className="text-xs text-stone-600">The visit summary{held ? '' : ' and the signed note'} are on the patient's portal{r.portalPublishedAt ? ` (published ${fmtTs(r.portalPublishedAt)})` : ''}.</p>}
-            {!r.portalPublished && r.portalPublishError && <p className="text-xs text-amber-700">It did not publish: {r.portalPublishError}. Publishing again is safe.</p>}
-            {!r.portalPublished && !r.portalPublishError && <p className="text-xs text-stone-600">This visit was signed before portal publishing existed, or has not been published yet.</p>}
-            {held && <p className="text-xs text-stone-600"><b>Note held from the portal:</b> {heldLabel}. The patient sees the summary and "available on request".</p>}
+            {!r.portalPublished && r.portalPublishError && <p className="text-xs text-amber-700">It did not publish: {r.portalPublishError}.</p>}
+            {!r.portalPublished && !r.portalPublishError && <p className="text-xs text-stone-600">Not published yet.</p>}
+            {held && <p className="text-xs text-stone-600"><b>Note held from the portal:</b> {heldLabel}.</p>}
             {canWrite && (
               <div className="flex flex-wrap items-start gap-2">
                 <button className="btn w-fit" disabled={busy === 'portal'} onClick={() => onPublish(undefined)}>
-                  <i className="ti ti-world-upload" />{busy === 'portal' ? 'Publishing…' : 'Publish to Portal'}
+                  <i className="ti ti-world-upload" />{busy === 'portal' ? 'Publishing…' : (r.portalPublished ? 'Publish Again' : 'Publish to Portal')}
                 </button>
                 {held && <button className="btn ghost w-fit" disabled={busy === 'portal'} onClick={() => onPublish('release')}>Release to Portal</button>}
               </div>
@@ -6508,6 +6505,7 @@
       // normally has a primary-care visit can have a psych evaluation, and the
       // note has to follow the visit rather than the chart.
       const [visit, setVisit] = useState({ appointmentType: '', modality: 'in_person', location: '' });
+      const [apptInfo, setApptInfo] = useState(null);
       const [catalog, setCatalog] = useState(null);
       const myRole = useClinicalRole();
       useEffect(() => {
@@ -6519,6 +6517,21 @@
             // The patient's usual location is a DEFAULT the clinician
             // confirms. Pre-filled, never locked.
             if (d.usualLocation) setVisit(v => v.location ? v : { ...v, location: d.usualLocation });
+            // A visit opened from a booked appointment takes the appointment's
+            // own place first: the booking is authoritative, the patient's
+            // usual location only a default (owner rule, 2026-09-23). Found in
+            // the Dec 5 2026 walkthrough: a home visit opened with "choose".
+            if (appointmentEid) {
+              api.patientAppointments(patient.id).then(r => {
+                if (!live) return;
+                const a = ((r && r.appointments) || []).find(x => String(x.eid) === String(appointmentEid));
+                if (!a) return;
+                setApptInfo({ date: a.date || null });
+                const known = (d.locations || []).some(l => l.key === a.location);
+                if (a.location === 'telehealth') setVisit(v => ({ ...v, modality: 'telehealth' }));
+                else if (known) setVisit(v => ({ ...v, location: a.location }));
+              }).catch(() => {});
+            }
             // Every note gets a type (owner, 2026-10-12): once the initial
             // visit is done, Follow-up is the default, so a follow-up opens as
             // its SOAP note and never saves as an H&P. A social worker picks
@@ -6528,7 +6541,7 @@
           })
           .catch(() => { /* the picker still works; it just has no default */ });
         return () => { live = false; };
-      }, [patient.id]);
+      }, [patient.id, appointmentEid]);
       const noteSections = useMemo(() => {
         if (!catalog || !visit.appointmentType) return [];
         const type = (catalog.appointmentTypes || []).find(t => t.key === visit.appointmentType);
@@ -6856,7 +6869,7 @@
             <div className="mb-4">
               <h1 className="cw-title !text-[28px] lg:!text-[32px]">{sn.euuid ? 'Encounter Draft' : 'New Encounter'}</h1>
               <div className="text-[13px] text-stone-500">
-                {[patient && patient.name, new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })].filter(Boolean).join(' · ')}
+                {[patient && patient.name, (apptInfo && apptInfo.date ? new Date(`${apptInfo.date}T12:00:00`) : new Date()).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })].filter(Boolean).join(' · ')}
               </div>
             </div>
           )}
@@ -6865,7 +6878,7 @@
               <span className="chip bg-amber-50 text-amber-800">DRAFT · v{sn.meta.version}</span>
               {sn.meta.narrativeSyncError
                 ? <span className="text-red-700">Saved in the app, but OpenEMR did not take the latest version ({sn.meta.narrativeSyncError}). Save draft again to retry.</span>
-                : 'Saved to the app and OpenEMR. Anyone writing on this chart can keep editing it until it is signed.'}
+                : 'Saved.'}
             </div>
           )}
           {sn.conflict && (
@@ -8147,14 +8160,14 @@
       );
     };
 
-    const ScheduleView = ({ user, patients, onOpenChart, onDocument }) => {
+    const ScheduleView = ({ user, patients, onOpenChart, onDocument, initialDate }) => {
       const canWrite = useCanDocument();
       const [providersData, setProvidersData] = useState(null);
       // A week of seven columns does not fit a phone; a phone opens on the day.
       const [mode, setMode] = useState(() => {
         try { return window.matchMedia('(min-width: 768px)').matches ? 'week' : 'day'; } catch { return 'week'; }
       });
-      const [anchor, setAnchor] = useState(todayYmd());
+      const [anchor, setAnchor] = useState(() => (/^\d{4}-\d{2}-\d{2}$/.test(initialDate || '') ? initialDate : todayYmd()));
       const [providerFilter, setProviderFilter] = useState('');
       const [data, setData] = useState(null);
       const [err, setErr] = useState(null);
@@ -8222,9 +8235,6 @@
             </div>
           </div>
 
-          {providersData && providersData.degraded && (
-            <p className="text-[12px] text-amber-700 mb-2"><i className="ti ti-alert-triangle mr-1" />{providersData.notice}</p>
-          )}
           {err && <p className="text-red-600 text-sm mb-3">{err.message}</p>}
           {/* ⚠️ An unreachable Google calendar and a clear one look identical
               on screen and are opposite facts, so the failure is said. */}
@@ -8316,8 +8326,11 @@
       if (err) return <p className="text-red-600 text-sm p-4">{err}</p>;
       if (!data) return <p className="text-sm text-stone-500 p-4">Loading appointments from OpenEMR…</p>;
       const today = todayYmd();
-      const upcoming = data.appointments.filter(a => a.date >= today && a.state === 'scheduled');
-      const past = data.appointments.filter(a => !(a.date >= today && a.state === 'scheduled')).reverse();
+      // A visit still ahead is upcoming even once its note is started: a note
+      // written ahead of the day must not move the visit into "Past".
+      const isUpcoming = (a) => a.date >= today && (a.state === 'scheduled' || a.state === 'documented');
+      const upcoming = data.appointments.filter(isUpcoming);
+      const past = data.appointments.filter(a => !isUpcoming(a)).reverse();
       const changed = () => { setPicked(null); setModal(null); load(); };
       // Every visit is documented on the one visit screen; the visit type
       // chosen there decides H&P or follow-up (owner, 2026-11-04).
@@ -8354,7 +8367,7 @@
                   {canWrite && <button className="btn gold !py-1.5" onClick={() => setModal({ mode: 'create' })}><i className="ti ti-calendar-plus" />New Appointment</button>}
                 </div>
                 <div className="p-4">
-                  {upcoming.length === 0 && <p className="text-sm text-stone-400">Nothing scheduled. Book the next visit — it goes straight onto the OpenEMR calendar.</p>}
+                  {upcoming.length === 0 && <p className="text-sm text-stone-400">Nothing scheduled.</p>}
                   {upcoming.map(a => <Row key={a.eid} a={a} />)}
                 </div>
               </div>
@@ -8459,8 +8472,12 @@
                   {s.label}
                   {/* Counted from the SERVER's blocker list. A tick the server
                       would refuse is worse than no tick at all. */}
+                  {/* Orders & Rx is optional, so it never reads "done"; Sign
+                      reads "signed" only once the note IS signed. */}
                   {!closed && n > 0 && <span className={`block text-[10px] ${on ? 'text-white' : 'text-amber-700'}`}>{n} to do</span>}
-                  {!closed && n === 0 && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>done</span>}
+                  {!closed && n === 0 && s.key === 'sign' && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>ready</span>}
+                  {!closed && n === 0 && s.key !== 'sign' && s.key !== 'actions' && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>done</span>}
+                  {closed && s.key === 'sign' && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>signed</span>}
                 </button>
               );
             })}
@@ -8490,7 +8507,9 @@
       const canWriteBhDx = useCan('behavioralDiagnosis');
       const canWriteProblemFor = (code) => canWriteAllProblems || (canWriteBhDx && /^F\d{2}/.test(String(code || '').toUpperCase()));
       const has = (code) => diagnoses.some(d => d.code === code);
-      const add = (r) => { if (!has(r.code)) setDiagnoses([...diagnoses, { code: r.code, description: r.description || '', source: r.source === 'typed' ? 'manual' : r.source, problemUuid: r.problemUuid || null, primary: diagnoses.length === 0 }]); };
+      // OpenEMR's search returns a 3-character code as "I10. " (dangling
+      // period, padding); the server drops both on save, so the box does too.
+      const add = (r0) => { const r = { ...r0, code: String(r0.code || '').trim().replace(/\.$/, '') }; if (!has(r.code)) setDiagnoses([...diagnoses, { code: r.code, description: r.description || '', source: r.source === 'typed' ? 'manual' : r.source, problemUuid: r.problemUuid || null, primary: diagnoses.length === 0 }]); };
       const remove = (code) => setDiagnoses(diagnoses.filter(d => d.code !== code).map((d, i, a) => ({ ...d, primary: a.some(x => x.primary) ? d.primary : i === 0 })));
       const setPrimary = (code) => setDiagnoses(diagnoses.map(d => ({ ...d, primary: d.code === code })));
       const pending = (candidates || []).filter(c => c.code && !has(c.code));
@@ -8787,7 +8806,7 @@
             <Field label="Quantity"><input className="inp" inputMode="numeric" value={f.quantity} onChange={e => setF({ ...f, quantity: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Unit"><select className="inp" value={f.quantityUnit} onChange={e => setF({ ...f, quantityUnit: e.target.value })}><option value="">Choose…</option>{(quantityUnits || []).map(x => <option key={x} value={x}>{x}</option>)}</select></Field>
             <Field label="Days Supply"><input className="inp" inputMode="numeric" value={f.daysSupply} onChange={e => setF({ ...f, daysSupply: e.target.value.replace(/\D/g, '') })} /></Field>
-            <Field label="Refills"><input className="inp" inputMode="numeric" value={f.refills} onChange={e => setF({ ...f, refills: e.target.value.replace(/\D/g, '') })} /></Field>
+            <Field label="Refills"><input className="inp" inputMode="numeric" value={f.refills} onFocus={e => e.target.select()} onChange={e => setF({ ...f, refills: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Date"><input className="inp" type="date" value={f.date} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
             <Field label="Directions" className="sm:col-span-2 md:col-span-3"><input className="inp" placeholder="Take with food" value={f.instructions} onChange={e => setF({ ...f, instructions: e.target.value })} /></Field>
             <Field label="Substitution">
@@ -8832,10 +8851,10 @@
                 scheduleTwoBlocked || deaMissing || deaUncovered || (controlled && !f.pdmp.checked)}
               onClick={() => onSave(f)}>{busy ? 'Saving…' : requestOnly ? 'Send Request' : 'Save for iPrescribe'}</button>
           </div>
-          <p className="text-[10.5px] text-stone-400">
+          <AdminOnly><p className="text-[10.5px] text-stone-400">
             The schedule is yours to declare. The server checks it against the drug name as a backstop and refuses a
             declaration that contradicts a term it is confident about — it is not a formulary and never will be.
-          </p>
+          </p></AdminOnly>
         </div>
       );
     };
@@ -9024,7 +9043,7 @@
               </Field>
               <label className="flex items-start gap-2 text-xs">
                 <input type="checkbox" className="mt-0.5" checked={!!f.priorAuthRequired} onChange={e => setF({ ...f, priorAuthRequired: e.target.checked })} />
-                <span>Prior authorization is required. <span className="text-stone-500">Medicare Advantage plans frequently require one; this is how it stops being forgotten.</span></span>
+                <span>Prior authorization required</span>
               </label>
               {f.priorAuthRequired && <Field label="Authorization number (if you already have it)"><input className="inp" value={f.priorAuthNumber || ''} onChange={e => setF({ ...f, priorAuthNumber: e.target.value })} /></Field>}
             </React.Fragment>
@@ -9094,7 +9113,7 @@
       const o = options || {};
       return (
         <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-          <p className="text-[11px] text-stone-600">Quest labs are entered in Quest Quanum, which prints the requisition. Record the requisition number on the order afterwards; it is how the result finds this order.</p>
+          <AdminOnly><p className="text-[11px] text-stone-600">Quest labs are entered in Quest Quanum, which prints the requisition. Record the requisition number on the order afterwards; it is how the result finds this order.</p></AdminOnly>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Field label="Lab">
               <select className="inp" value={f.performingLab || 'quest'} onChange={e => setF({ ...f, performingLab: e.target.value })}>
@@ -9336,6 +9355,7 @@
             <LabOrderFields f={f} setF={setF} options={labMeta.options} />
           )}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">Linked dx:
+            {diagnoses.length > 0 && f.diagnosisCodes.length === 0 && <span className="text-amber-700">pick one or more</span>}
             {diagnoses.length === 0 && <span className="text-amber-700">{diagnosesLocked ? 'this visit was signed with no diagnoses, so no order can be added to it' : canAddDx ? 'add a diagnosis for this order' : 'add a diagnosis to the visit and save the coding first'}</span>}
             {diagnoses.map(d => (
               <button key={d.code} type="button" className={`chip border ${f.diagnosisCodes.includes(d.code) ? 'bg-primary text-white border-primary' : 'bg-white text-primary border-stone-200'}`} onClick={() => toggleDx(d.code)}>{d.code}{isNewDx(d.code) ? ' · New' : ''}</button>
@@ -9571,7 +9591,7 @@
       return (
         <div className="grid gap-1.5" data-testid="lab-value-rows">
           <div className="text-[11.5px] font-semibold text-stone-700">Key values (optional)</div>
-          <p className="text-[11px] text-stone-500">Type each number exactly as the report shows it. The flag is worked out from the reference range. Leave the range blank to use the usual adult range shown in grey, or type the range printed on the report. The report stays the record. Patients do not see these values.</p>
+          <AdminOnly><p className="text-[11px] text-stone-500">Type each number exactly as the report shows it. The flag is worked out from the reference range. Leave the range blank to use the usual adult range shown in grey, or type the range printed on the report.</p></AdminOnly>
           {list.length > 0 && (
             <div className="hidden sm:grid grid-cols-[minmax(11rem,1.5fr)_8rem_10rem_7rem_3.5rem] gap-1.5 text-[10.5px] uppercase tracking-wide text-stone-500 font-semibold">
               <span>Test</span><span>Result</span><span>Reference range</span><span>Flag</span><span />
@@ -9864,11 +9884,10 @@
                 </div>
               </>) : (<>
               <p className="text-[12px] text-stone-700">
-                The app faxes this order's requisition to <b>{sendTo().name || 'the destination'}</b> at <b>{String(sendTo().fax).replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3')}</b> through RingRx, with a cover page, and records the send.
+                To <b>{sendTo().name || 'the destination'}</b> at <b>{String(sendTo().fax).replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3')}</b>
               </p>
-              <p className="text-[11px] text-stone-600">Wrong place or number? Fix it with {isImaging ? 'Update Imaging Centre' : 'Update Destination'} first; the fax goes where the order says.</p>
               </>)}
-              <Field label="Note for the order record (optional, not on the fax)"><input className="inp" value={faxNote} onChange={e => setFaxNote(e.target.value)} /></Field>
+              <Field label="Order Note (not faxed)"><input className="inp" value={faxNote} onChange={e => setFaxNote(e.target.value)} /></Field>
               <div className="flex justify-end">
                 <button className="btn !py-1.5" disabled={busy || (isLab && !faxOk(sendTo().fax) && (!labFax.name.trim() || !faxOk(labFax.fax)))}
                   onClick={() => onFax(isLab && !faxOk(sendTo().fax) ? { note: faxNote, recipientName: labFax.name, recipientFax: labFax.fax } : { note: faxNote }).then(r => { if (r) setMode(''); })}>{busy ? 'Sending…' : 'Send Fax'}</button>
@@ -9907,7 +9926,7 @@
 
           {mode === 'req' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <p className="text-[11px] text-stone-600">Type the requisition number Quest Quanum printed for this order. It is printed on the report that comes back, and it is how the result finds this order.</p>
+              
               {lab.requisitionNumber && <p className="text-[11px] text-stone-600">Now on the order: {lab.requisitionNumber}. Saving a new number keeps the old one in the history.</p>}
               <Field label="Quest requisition number"><input className="inp" value={reqNo} onChange={e => setReqNo(e.target.value)} /></Field>
               <div className="flex justify-end"><button className="btn !py-1.5" disabled={busy || reqNo.replace(/\s/g, '').length < 4}
@@ -9918,7 +9937,7 @@
           {mode === 'coll' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
               {lab.abn === 'needed' && <p className="text-[11px] text-amber-800">The ABN is not signed yet. Record whether the patient signed or declined it (Edit Lab Details) before the draw.</p>}
-              {lab.fasting && <p className="text-[11px] text-stone-600">This test needs fasting. Confirm the patient fasted before you record the draw.</p>}
+              {lab.fasting && <p className="text-[11px] text-stone-600">Fasting test.</p>}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <Field label="Drawn at">
                   <select className="inp" value={coll.collection} onChange={e => setColl({ ...coll, collection: e.target.value })}>
@@ -9960,10 +9979,6 @@
 
           {mode === 'result' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <p className="text-[11px] text-stone-600">
-                The PDF is the record; the interpretation is what decides who this reaches and how fast. It files into the
-                patient's chart, never into Drive.
-              </p>
               <Field label="Document (PDF, JPEG or PNG)">
                 <input className="inp" type="file" accept="application/pdf,image/jpeg,image/png" onChange={e => setRes({ ...res, file: e.target.files[0] || null })} />
               </Field>
@@ -10723,15 +10738,15 @@
         <div className="card mb-4">
           <div className="card-h"><h2><i className="ti ti-list-check mr-1 text-accent" />Visit Facts</h2></div>
           <div className="p-4 grid gap-3 text-sm">
-            <p className="text-xs text-stone-600">Confirm the facts of your visit: the problems you addressed, the data you reviewed, the risk, and the time. The level is worked out from what you confirm.</p>
+            <AdminOnly><p className="text-xs text-stone-600">Confirm the facts of your visit: the problems you addressed, the data you reviewed, the risk, and the time. The level is worked out from what you confirm.</p></AdminOnly>
             {!run && <button className="btn w-fit" disabled={!!busy} onClick={start}><i className="ti ti-sparkles" />{busy === 'read' ? 'Starting…' : 'Read My Note'}</button>}
             {run && run.status === 'running' && <p className="text-xs text-stone-500">Reading your note…</p>}
             {run && run.status === 'failed' && <p className="text-xs text-red-600">The note could not be read{run.error ? `: ${run.error}` : ''}. <button className="underline" onClick={start}>Try again</button></p>}
             {facts && (
               <>
-                <div className="border-2 border-amber-400 bg-amber-50 rounded-lg p-2.5 text-[12.5px] text-amber-900">
-                  <b>Drafted by AI from your note.</b> Unverified and not saved to the chart. Confirm, correct or remove each fact, and add anything it missed.
-                </div>
+                {!result && <div className="border-2 border-amber-400 bg-amber-50 rounded-lg p-2.5 text-[12.5px] text-amber-900">
+                  <b>Drafted by AI from your note.</b> Not yet confirmed.
+                </div>}
                 <div className="grid gap-2">
                   <b className="text-primary text-[13px]">Problems addressed</b>
                   {facts.problemsAddressed.map((x, i) => (
@@ -11092,7 +11107,7 @@
               <p className="text-xs text-stone-500">
                 {d.riskRequired
                   ? 'This visit type cannot be signed until a risk assessment is recorded. Documenting the visit is not blocked.'
-                  : 'Not required for this visit type. Record one anyway if the visit warrants it.'}
+                  : 'None recorded.'}
               </p>
             )}
             {/* Appended, never rewritten: risk changes inside one visit and
@@ -11202,7 +11217,7 @@
             {seeded ? 'This note was written before notes could be edited. It is loaded from OpenEMR — saving makes it a shared draft.'
               : sn.meta.narrativeSyncError
                 ? <span className="text-red-700">Saved in the app, but OpenEMR did not take the latest version ({sn.meta.narrativeSyncError}). Save draft again to retry.</span>
-                : 'Saved to the app and OpenEMR. Anyone writing on this chart can keep editing it until it is signed.'}
+                : 'Saved.'}
           </div>
           {sn.conflict && (
             <NoteConflict conflict={sn.conflict}
@@ -11290,9 +11305,7 @@
               <>
                 {(d.required || []).length === 0 && (d.filed || []).length === 0 && (
                   <p className="text-xs text-stone-400">
-                    {d.appointmentType
-                      ? 'This visit type asks for no documents, and none has been filed against it.'
-                      : 'No visit type is set on this encounter, so nothing is being asked for.'}
+                    {d.appointmentType ? 'None.' : 'No visit type set.'}
                   </p>
                 )}
                 {(d.required || []).length > 0 && (
@@ -11329,9 +11342,9 @@
                     </ul>
                   </div>
                 )}
-                <p className="text-[10.5px] text-stone-400 mt-2">
+                <AdminOnly><p className="text-[10.5px] text-stone-400 mt-2">
                   Documents are filed from the chart's Documents area or by the office. This card says what this visit asks for.
-                </p>
+                </p></AdminOnly>
               </>
             )}
           </div>
@@ -11521,6 +11534,10 @@
       const [clinAddendum, setClinAddendum] = useState('');
       const [totalMins, setTotalMins] = useState('');
       const [clinAttest, setClinAttest] = useState(false);
+      // The minutes the clinician confirmed in Visit Facts fill the total-time
+      // box, so the same number is not typed twice. Never over a typed value.
+      const factsMinutes = d && d.emDerivation && d.emDerivation.time && d.emDerivation.time.statementPresent ? d.emDerivation.time.minutes : null;
+      useEffect(() => { if (factsMinutes && !(d && d.totalTime)) setTotalMins(m => m || String(factsMinutes)); }, [factsMinutes]);
       const [coSignAttest, setCoSignAttest] = useState(false);
       const [attachOpen, setAttachOpen] = useState(false);
       const [attachAppts, setAttachAppts] = useState(null);
@@ -11532,6 +11549,8 @@
       // One step per screen at every width (owner, 2026-11-04). The whole
       // encounter as one scroll was fifteen cards deep on a laptop.
       const [step, setStep] = useState(initialStep && ENCOUNTER_STEPS.some(x => x.key === initialStep) ? initialStep : 'visit');
+      // A message belongs to the step it came from: moving on clears it.
+      useEffect(() => { setMsg(null); }, [step]);
       const goSign = () => { setStep('sign'); try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { /* old browser */ } };
       // 4.3: clinician-authored patient-facing text — the only visit text the
       // patient portal ever shows (never the narrative note)
@@ -11633,7 +11652,7 @@
       const codingLocked = closed ? !na.canAddClinicianAddendum : !canWrite;
       const awaitingAddendum = d.record.coSignStatus === 'pending';
       const BILLING_STATUS_TEXT = {
-        awaiting_billing: 'With billing — service codes are added and the visit submitted by billing.',
+        awaiting_billing: 'With billing.',
         billed: 'Submitted to billing.',
         no_charge: 'Closed by billing with no charge.'
       };
@@ -11646,7 +11665,7 @@
       const facingDirty = (facing.patientSummary || '') !== (d.record.patientSummary || '') || (facing.followUpInstructions || '') !== (d.record.followUpInstructions || '');
       // Ticking "add to problem list" is a change too: without it, Save stayed disabled.
       const dirty = JSON.stringify(diagnoses) !== JSON.stringify(d.record.diagnoses || []) || JSON.stringify(services) !== JSON.stringify(d.record.services || []) || facingDirty || (addToProblemList || []).length > 0;
-      const ORDER_LABEL = { ordered: 'Ordered', sent: 'Sent', scheduled: 'Scheduled', accepted: 'Accepted', resulted: 'Resulted', completed: 'Completed', cancelled: 'Cancelled' };
+      const ORDER_LABEL = { ordered: 'Ordered', submitted: 'Submitted', collected: 'Collected', sent: 'Sent', scheduled: 'Scheduled', accepted: 'Accepted', resulted: 'Resulted', completed: 'Completed', cancelled: 'Cancelled' };
       // Every step stays MOUNTED and only the current one shows, so a note
       // half typed on Visit survives a look at Coding.
       return (
@@ -11660,12 +11679,12 @@
             <div className="card-h"><h2>{d.encounter.reason || 'Encounter'}</h2><EncStateChip state={d.state} /></div>
             <div className="p-4 text-sm grid gap-1">
               <div className="flex flex-wrap gap-4 text-xs text-stone-500">
-                <span>Date <b>{d.encounter.date || '—'}</b></span>
-                <span>OpenEMR encounter <b>#{d.encounter.eid || '—'}</b></span>
+                <span>Date <b>{d.encounter.date ? fmtDate(d.encounter.date) : '—'}</b></span>
+                <AdminOnly><span>OpenEMR encounter <b>#{d.encounter.eid || '—'}</b></span></AdminOnly>
                 <span>Rendering clinician <b>{npiLabel(d.record.renderingProvider)}</b></span>
                 {ba.canBill && <span>Billing provider NPI <b>{d.billingNpiUsed || <span className="text-red-600">not configured (Settings)</span>}</b></span>}
               </div>
-              {d.encounter.billingNote && <div className="text-xs text-stone-500">OpenEMR billing note: {d.encounter.billingNote}</div>}
+              {d.encounter.billingNote && <AdminOnly><div className="text-xs text-stone-500">OpenEMR billing note: {d.encounter.billingNote}</div></AdminOnly>}
               <div className="flex flex-wrap items-center gap-2 text-xs mt-1">
                 {d.linkedAppointmentEid
                   ? <span className="chip bg-primary-50 text-primary"><i className="ti ti-calendar-check mr-1" />Attached to appointment #{d.linkedAppointmentEid}</span>
@@ -11734,7 +11753,7 @@
               )}
               {closed && !(d.attestation && d.attestation.ordersOnly) && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 text-xs text-emerald-900 mt-1">
-                  <b>Signed {fmtTs(d.attestation.signedAt)} by {npiLabel(d.attestation.signedBy)}{awaitingAddendum ? ' as the note\'s author' : ''}.</b> The note is locked for clinicians. Corrections go in as addenda below, each with its own signer and timestamp.
+                  <b>Signed {fmtTs(d.attestation.signedAt)} by {npiLabel(d.attestation.signedBy)}{awaitingAddendum ? ' as the note\'s author' : ''}.</b>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     <a className="chip border bg-white text-primary border-stone-200" href={api.signedNoteUrl(patient.id, euuid)} target="_blank" rel="noopener noreferrer"><i className="ti ti-file-download" /> Download note PDF</a>
                     <a className="chip border bg-white text-primary border-stone-200" href={api.visitSummaryUrl(patient.id, euuid)} target="_blank" rel="noopener noreferrer"><i className="ti ti-file-heart" /> Visit summary for the patient (PDF)</a>
@@ -11873,7 +11892,7 @@
                       {r.schedule && r.schedule !== 'non_controlled' && <span className="chip bg-amber-50 text-amber-800 ml-1">{r.schedule === 'unclassified' ? 'schedule not recorded' : r.schedule}</span>}
                       <RxStatusChip rx={r} labels={d.rxTransmissionLabels} />
                     </div>
-                    <div className="text-xs text-stone-500">qty {r.quantity}{r.quantityUnit ? ` ${r.quantityUnit}` : ''}{r.daysSupply ? ` · ${r.daysSupply} days` : ''} · refills {r.refills} · {r.date} · {npiLabel(r.prescriber)}{r.enteredBy && r.prescriber && r.enteredBy.id !== r.prescriber.id ? ` · entered by ${r.enteredBy.name}` : ''}{r.emrPrescriptionId ? ' · in OpenEMR' : (r.emrWriteError ? ' · OpenEMR write failed' : '')}</div>
+                    <div className="text-xs text-stone-500">qty {r.quantity}{r.quantityUnit ? ` ${r.quantityUnit}` : ''}{r.daysSupply ? ` · ${r.daysSupply} days` : ''} · refills {r.refills} · {r.date ? fmtDate(r.date) : ''} · {npiLabel(r.prescriber)}{r.enteredBy && r.prescriber && r.enteredBy.id !== r.prescriber.id ? ` · entered by ${r.enteredBy.name}` : ''}{r.emrPrescriptionId ? ' · in OpenEMR' : (r.emrWriteError ? ' · OpenEMR write failed' : '')}</div>
                     {r.instructions && <div className="text-xs text-stone-500">{r.instructions}</div>}
                     {r.transmission === 'pending' && (
                       sendingRx === r.id
@@ -11907,7 +11926,7 @@
                     ? `Referral · ${(o.referral && o.referral.specialty) || ''}${toWho ? ` → ${toWho}` : ''}`
                     : o.orderType === 'dme'
                       ? `DME · ${(o.dme && o.dme.itemDescription) || ''}${o.dme && o.dme.quantity ? ` ×${o.dme.quantity}` : ''}`
-                      : `${o.orderType} · ${o.priority} — ${(o.tests || []).join(', ')}`;
+                      : `${TYPE_LABEL[o.orderType] || o.orderType} · ${o.priority === 'stat' ? 'STAT' : (String(o.priority || '').charAt(0).toUpperCase() + String(o.priority || '').slice(1))} — ${(o.tests || []).join(', ')}`;
                   return (
                   <div key={o.id} className="py-1.5 border-b border-stone-100 last:border-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -12117,7 +12136,7 @@
                     <FormattedView markup={a.text} />
                   </div>
                 ))}
-                {canWrite && <FormattedField label="Add an addendum (signed as you, timestamped now)" value={addendum} onChange={setAddendum} />}
+                {canWrite && <FormattedField label="Add an Addendum" value={addendum} onChange={setAddendum} />}
                 {canWrite && <button className="btn w-fit" disabled={NF.isBlank(addendum) || busy === 'addendum'} onClick={() => run('addendum', () => api.addAddendum(patient.id, euuid, addendum)).then(onOk(() => setAddendum('')))}>
                   {busy === 'addendum' ? 'Recording…' : 'Sign Addendum'}
                 </button>}
@@ -12945,8 +12964,11 @@
         if (legacy && legacy.href) { window.location.assign(legacy.href); return; }
         if (legacy) { setInboxTab(legacy.inboxTab); setViewRaw(legacy.view); return; }
         if (v === 'inbox') setInboxTab('work');
+        setScheduleDate(null);
         setViewRaw(v);
       }, []);
+      // A visit opened from the digest lands the calendar on that visit's day.
+      const [scheduleDate, setScheduleDate] = useState(null);
       const [hpApptEid, setHpApptEid] = useState(null); // H&P opened from an appointment
       const [encTarget, setEncTarget] = useState(null); // encounter to open on the Encounters tab (4.4)
 
@@ -13204,7 +13226,7 @@
             {view === 'myday' && <SetupCard setup={emrStatus && emrStatus.mySetup} />}
             {view === 'myday' && (
               <MyDayView user={user} onOpenChart={(clientId, opts) => openChartById(clientId, opts)}
-                onAddVisit={() => setView('schedule')} onGo={(v) => setView(v)} />
+                onAddVisit={() => setView('schedule')} onGo={(v, opts) => { setView(v); setScheduleDate((opts && opts.date) || null); }} />
             )}
             {view === 'queues' && (
               <TasksShell onOpenChart={(clientId, opts) => openChartById(clientId, opts)}>
@@ -13243,7 +13265,7 @@
             )}
             {view === 'more' && <MoreView badges={badges} onPick={goView} access={access} />}
             {view === 'schedule' && (
-              <ScheduleView user={user} patients={patients || []}
+              <ScheduleView user={user} patients={patients || []} initialDate={scheduleDate}
                 onOpenChart={(clientId) => openChartById(clientId)}
                 onDocument={documentFromSchedule} />
             )}

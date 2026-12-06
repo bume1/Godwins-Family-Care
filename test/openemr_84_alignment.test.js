@@ -26,7 +26,12 @@ test('config requests the five Phase 6B scopes', () => {
   // (insurance write + the insurance-company list): the v4 client's 54 plus
   // those two. Requesting a scope a client lacks is safe; dropping one is not.
   assert.ok(scopes.includes('user/insurance.write') && scopes.includes('user/insurance_company.read'), 'B1 insurance scopes requested');
-  assert.strictEqual(scopes.length, 56, 'scope list = the v4 client (54) + the two B1 insurance scopes');
+  // 2026-12-05: four More Records reads (Immunization, Device, Media,
+  // QuestionnaireResponse) requested ahead of the successor client too.
+  for (const s of ['user/Immunization.read', 'user/Device.read', 'user/Media.read', 'user/QuestionnaireResponse.read']) {
+    assert.ok(scopes.includes(s), `More Records scope ${s} requested`);
+  }
+  assert.strictEqual(scopes.length, 60, 'scope list = the v4 client (54) + two B1 insurance + four More Records reads');
 });
 
 test('prescription scopes are requested (8.4 native Rx write)', () => {

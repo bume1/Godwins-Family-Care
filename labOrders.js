@@ -22,7 +22,7 @@
 const LAB_PERFORMERS = Object.freeze(['quest', 'other']);
 const LAB_PERFORMER_LABELS = Object.freeze({ quest: 'Quest Diagnostics', other: 'Another lab' });
 const LAB_COLLECTIONS = Object.freeze(['in_house', 'psc']);
-const LAB_COLLECTION_LABELS = Object.freeze({ in_house: 'Drawn in-house', psc: 'Quest patient service centre' });
+const LAB_COLLECTION_LABELS = Object.freeze({ in_house: 'Drawn in-house', psc: 'Quest patient service center' });
 const LAB_BILL_TO = Object.freeze(['insurance', 'patient', 'practice']);
 const LAB_BILL_TO_LABELS = Object.freeze({ insurance: 'Patient insurance', patient: 'Patient (self-pay)', practice: 'GFC (client bill)' });
 // A Medicare Advance Beneficiary Notice. "needed" means somebody decided this
@@ -212,7 +212,7 @@ const applyLabCollected = ({ order, input, actor, at }) => {
   }
   const collection = i.collection ? pick(i.collection, LAB_COLLECTIONS, null) : lab.collection;
   if (!collection) {
-    return { error: 'Say where the specimen was drawn: in-house or at a Quest patient service centre.', code: 'LAB_NO_COLLECTION', status: 400 };
+    return { error: 'Say where the specimen was drawn: in-house or at a Quest patient service center.', code: 'LAB_NO_COLLECTION', status: 400 };
   }
   const now = at || new Date().toISOString();
   // Today IN GEORGIA, not in UTC: an evening draw is still today here, while

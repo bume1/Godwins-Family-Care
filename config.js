@@ -375,6 +375,8 @@ const OPENEMR = Object.freeze({
     'user/CarePlan.read', 'user/DocumentReference.read', 'user/Binary.read', 'user/Observation.read',
     'user/Practitioner.read', 'user/Organization.read', 'user/Coverage.read', 'user/Goal.read',
     'user/Procedure.read', 'user/DiagnosticReport.read', 'user/Appointment.read',
+    // More Records tab (owner, 2026-12-05: keep all five sections).
+    'user/Immunization.read', 'user/Device.read', 'user/Media.read', 'user/QuestionnaireResponse.read',
     'user/patient.read', 'user/patient.write', 'user/encounter.read', 'user/encounter.write',
     'user/vital.read', 'user/vital.write', 'user/medical_problem.read', 'user/medical_problem.write',
     'user/medication.read', 'user/medication.write', 'user/allergy.read', 'user/allergy.write',

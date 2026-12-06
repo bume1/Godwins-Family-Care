@@ -356,7 +356,7 @@ const buildDigest = ({
     upcoming.push({
       kind: 'visit', id: `visit:${a.eid}`, clientId: a.clientId, patientName: a.patientName || name(a.clientId),
       title: a.title || 'Clinical visit', when: a.date, time: a.startTime || null,
-      open: { view: 'schedule' }
+      open: { view: 'schedule', date: a.date }
     });
   }
 

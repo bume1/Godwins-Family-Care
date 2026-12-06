@@ -66,4 +66,16 @@ const TEST_BILLING_REFUSAL = Object.freeze({
   error: 'This is a test patient. Its visits are never billed: mark the visit No Charge.'
 });
 
-module.exports = { isTestRecord, testFaxRefusal, testEmailAllowed, testInboxesFromEnv, plusBase, TEST_BILLING_REFUSAL, TEST_NAME };
+// A test patient's prescription must never land in a real prescriber's
+// iPrescribe queue or inbox under their NPI (found 2026-12-06: a TEST Rx was
+// queued to the practice licence holder and emailed her). When a TEST staff
+// member enters it, they are the prescriber of record; otherwise the practice
+// licence holder stands, unless that holder is a real person, in which case
+// nobody is, and the entry is refused by the normal "no licence holder" rule.
+const testLicenseHolder = (client, actor, holder) => {
+  if (!isTestRecord(client)) return holder;
+  if (actor && isTestRecord(actor)) return actor;
+  return holder && isTestRecord(holder) ? holder : (actor && actor.role === 'admin' ? actor : null);
+};
+
+module.exports = { testLicenseHolder, isTestRecord, testFaxRefusal, testEmailAllowed, testInboxesFromEnv, plusBase, TEST_BILLING_REFUSAL, TEST_NAME };

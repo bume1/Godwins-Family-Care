@@ -267,11 +267,16 @@ const summarizeMedicationRequest = (r) => ({
   authoredOn: r.authoredOn || null,
   instructions: (((r.dosageInstruction || [])[0] || {}).text) || ''
 });
+// OpenEMR stores an encounter's date as clinic wall time with no zone, and its
+// FHIR mapper labels that wall time "+00:00". Read as UTC, a visit dated
+// Dec 7 shows as Dec 6 anywhere west of Greenwich (found in the Dec 5 2026
+// walkthrough). The label is dropped so the wall time reads as written.
+const encounterWallTime = (v) => (v ? String(v).replace(/(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:Z|[+-]00:?00)$/, '$1') : null);
 const summarizeEncounter = (r) => ({
   id: r.id,
   type: codeableText((r.type || [])[0]) || (r.class && (r.class.display || r.class.code)) || 'Encounter',
   status: r.status || null,
-  start: (r.period && r.period.start) || null,
+  start: encounterWallTime(r.period && r.period.start),
   provider: (((r.participant || [])[0] || {}).individual || {}).display || null
 });
 const summarizeDocument = (r) => ({
