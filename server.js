@@ -22433,7 +22433,8 @@ app.get('/api/clinical/my-day/map/:mapId', authenticateToken, requireClinicalRea
     res.set('Cache-Control', 'private, no-store');
     res.send(out.image);
   } catch (error) {
-    console.error('Day map error:', error.name || '', error.message);
+    console.error('Day map error:', error.name || '', error.message,
+      error.$response && error.$response.statusCode ? `(AWS answered HTTP ${error.$response.statusCode})` : '');
     res.status(502).json({ error: 'The map could not be drawn.', code: 'DAY_MAP_UNAVAILABLE' });
   }
 });

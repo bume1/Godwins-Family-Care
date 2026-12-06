@@ -42,6 +42,52 @@ const validPoint = (p) => p && isFinite(Number(p.lat)) && isFinite(Number(p.lng)
 // (about 10 cm), which is all a front door needs.
 const position = (p) => [Math.round(Number(p.lng) * 1e6) / 1e6, Math.round(Number(p.lat) * 1e6) / 1e6];
 
+// GetStaticMap takes the overlay in the URL's QUERY STRING, and a full road
+// line for a day is thousands of points: tens of kilobytes of URL. AWS answers
+// that with an HTML error page, which the SDK then fails to parse as JSON
+// ("Unexpected token '<'"), so the picture never draws (live, 2026-12-06).
+// The line is therefore thinned (Douglas-Peucker, tolerance raised until it
+// fits) and rounded to 5 places (about 1 m) before it is sent. At map scale
+// the thinned line is indistinguishable from the full one.
+// Measured URL-ENCODED, since that is what travels: quotes and braces triple.
+const MAX_OVERLAY_CHARS = 6000;
+const encodedLength = (obj) => encodeURIComponent(JSON.stringify(obj)).length;
+const round5 = (c) => [Math.round(c[0] * 1e5) / 1e5, Math.round(c[1] * 1e5) / 1e5];
+const perpDist = (p, a, b) => {
+  const dx = b[0] - a[0]; const dy = b[1] - a[1];
+  if (dx === 0 && dy === 0) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+};
+const simplifyLine = (coords, tol) => {
+  if (coords.length < 3) return coords.slice();
+  const keep = new Uint8Array(coords.length); keep[0] = 1; keep[coords.length - 1] = 1;
+  const stack = [[0, coords.length - 1]];
+  while (stack.length) {
+    const [s, e] = stack.pop();
+    let max = -1; let idx = -1;
+    for (let i = s + 1; i < e; i++) { const d = perpDist(coords[i], coords[s], coords[e]); if (d > max) { max = d; idx = i; } }
+    if (max > tol && idx > 0) { keep[idx] = 1; stack.push([s, idx], [idx, e]); }
+  }
+  return coords.filter((_, i) => keep[i]);
+};
+// Thins `geometry` until the encoded overlay fits the budget. Returns
+// the thinned line, or null when even a two-point line will not fit.
+const fitLine = (geometry, build, budget = MAX_OVERLAY_CHARS) => {
+  const clean = (geometry || []).filter(c => Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])).map(round5)
+    .filter((c, i, a) => i === 0 || c[0] !== a[i - 1][0] || c[1] !== a[i - 1][1]);
+  if (clean.length < 2) return null;
+  let tol = 0.00002; // about 2 m
+  let line = clean;
+  for (let i = 0; i < 24; i++) {
+    if (encodedLength(build(line)) <= budget) return line;
+    tol *= 2;
+    line = simplifyLine(clean, tol);
+  }
+  line = [clean[0], clean[clean.length - 1]];
+  return encodedLength(build(line)) <= budget ? line : null;
+};
+
 const toMiles = (meters) => (typeof meters === 'number' ? Math.round((meters / METERS_PER_MILE) * 10) / 10 : null);
 const toMinutes = (seconds) => (typeof seconds === 'number' ? Math.round(seconds / 60) : null);
 
@@ -142,20 +188,20 @@ const createRouter = ({ env = process.env, routesClient, mapsClient, now = () =>
   const dayMapImage = async ({ stops, geometry, width = 720, height = 480 }) => {
     const pts = (stops || []).filter(validPoint).slice(0, MAX_STOPS);
     if (!pts.length) return { ok: false, reason: 'no_stops' };
-    const features = [];
-    if (Array.isArray(geometry) && geometry.length > 1) {
-      features.push({
-        type: 'Feature',
-        geometry: { type: 'LineString', coordinates: geometry },
-        properties: { color: '#C9A44A', width: 5, 'outline-color': '#033D50', 'outline-width': 1 }
-      });
-    }
-    pts.forEach((p, i) => features.push({
+    const pins = pts.map((p, i) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: position(p) },
       properties: { color: '#033D50', size: 'large', label: String(i + 1),
         'text-color': '#FFFFFF', 'outline-color': '#FFFFFF', 'outline-width': 2 }
     }));
+    const lineFeature = (coords) => ({
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: coords },
+      properties: { color: '#C9A44A', width: 5, 'outline-color': '#033D50', 'outline-width': 1 }
+    });
+    const collection = (coords) => ({ type: 'FeatureCollection', features: coords ? [lineFeature(coords), ...pins] : pins });
+    const line = Array.isArray(geometry) && geometry.length > 1 ? fitLine(geometry, collection) : null;
+    const features = collection(line).features;
     const input = {
       FileName: 'map@2x',
       Width: Math.min(1400, Math.max(200, Math.round(width))),
@@ -178,4 +224,4 @@ const createRouter = ({ env = process.env, routesClient, mapsClient, now = () =>
   return { status: () => status(env), dayRoute, fastestOrder, dayMapImage };
 };
 
-module.exports = { createRouter, status, validPoint, position, toMiles, toMinutes, STRAIGHT_LINE, ROAD, MAX_STOPS };
+module.exports = { createRouter, status, validPoint, position, toMiles, toMinutes, STRAIGHT_LINE, ROAD, MAX_STOPS, fitLine, simplifyLine, MAX_OVERLAY_CHARS };

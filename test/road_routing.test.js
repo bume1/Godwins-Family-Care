@@ -122,3 +122,33 @@ test('the page carries no instruction text on the proposal or the map', () => {
   assert.doesNotMatch(page, /Relative positions only/);
   assert.match(page, /\/api\/clinical\/my-day\/map\//);
 });
+
+// Live, 2026-12-06: the overlay rides in the URL's query string, and a real
+// day's road line (thousands of points) made AWS answer with an HTML error
+// page, so the map never drew. The line is thinned until the encoded overlay
+// fits, keeping both ends and every numbered pin.
+test('a long road line is thinned so the map request fits in a URL', async () => {
+  const long = [];
+  for (let i = 0; i <= 5000; i++) {
+    const t = i / 5000;
+    long.push([A.lng + (C.lng - A.lng) * t + Math.sin(i / 7) * 0.002, A.lat + (C.lat - A.lat) * t + Math.cos(i / 11) * 0.002]);
+  }
+  const maps = fakeClient(() => ({ Blob: new Uint8Array([137, 80, 78, 71]), ContentType: 'image/png' }));
+  const r = roadRouting.createRouter({ env: ENV, routesClient: fakeClient(() => ({})), mapsClient: maps });
+  const out = await r.dayMapImage({ stops: [A, B, C], geometry: long });
+  assert.strictEqual(out.ok, true);
+  const raw = maps.sent[0].input.GeoJsonOverlay;
+  assert.ok(encodeURIComponent(raw).length <= roadRouting.MAX_OVERLAY_CHARS, `encoded overlay is ${encodeURIComponent(raw).length} chars`);
+  const overlay = JSON.parse(raw);
+  const line = overlay.features.find(f => f.geometry.type === 'LineString').geometry.coordinates;
+  assert.ok(line.length >= 2 && line.length < long.length);
+  assert.deepStrictEqual(line[0], [Math.round(long[0][0] * 1e5) / 1e5, Math.round(long[0][1] * 1e5) / 1e5]);
+  assert.deepStrictEqual(line[line.length - 1], [Math.round(long[5000][0] * 1e5) / 1e5, Math.round(long[5000][1] * 1e5) / 1e5]);
+  assert.deepStrictEqual(overlay.features.filter(f => f.geometry.type === 'Point').map(f => f.properties.label), ['1', '2', '3']);
+});
+
+test('a short road line is sent whole (only rounded)', () => {
+  const line = [[-84.465064, 33.864313], [-84.5, 33.87], [-84.517961, 33.885937]];
+  const fitted = roadRouting.fitLine(line, (c) => ({ c }));
+  assert.strictEqual(fitted.length, 3);
+});
