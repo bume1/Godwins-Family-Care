@@ -122,8 +122,10 @@ test('the rest-of-the-record read names WHICH failure it got, and never renders 
   assert.ok(!/\.rows/.test(log), 'the audit entry must not carry the rows themselves');
   assert.match(log, /sections\.filter\(s => s\.failure\)\.map\(s => s\.key\)/,
     'only the keys of the sections that failed');
-  // And the response says plainly that none of this is proven.
-  assert.match(body, /unproven: true/);
+  // Run live 2026-12-05: the build-era "unproven" banner is gone, and a 401
+  // beside a section that answered reads as a missing permission, not expiry.
+  assert.ok(!/unprovenNote/.test(body), 'build text is not served');
+  assert.match(body, /reason: 'SCOPE'/);
 });
 
 test('the screen restates no section list and no failure wording of its own', () => {
@@ -134,7 +136,7 @@ test('the screen restates no section list and no failure wording of its own', ()
   // copy on the page would be a second answer to why a read failed.
   assert.match(tab, /data\.sections\.map/);
   assert.match(tab, /\{sec\.failure\.message\}/, "the server's own sentence, not the page's");
-  assert.match(tab, /\{data\.unprovenNote\}/);
+  assert.ok(!tab.includes('unprovenNote'), 'no build-era banner on the clinician screen');
   for (const label of ['Immunizations', 'Goals', 'Devices']) {
     assert.ok(!tab.includes(`'${label}'`), `the page must not name the section ${label}; the list is served`);
   }

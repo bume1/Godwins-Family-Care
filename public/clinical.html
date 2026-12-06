@@ -2608,11 +2608,6 @@
       if (!data) return <p className="text-sm text-stone-500">Reading the rest of the record from OpenEMR…</p>;
       return (
         <div>
-          {data.unproven && (
-            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5 mb-4">
-              <i className="ti ti-alert-triangle mr-1" />{data.unprovenNote}
-            </p>
-          )}
           {data.sections.map(sec => (
             <div className="card mb-4" key={sec.key}>
               <div className="card-h">
