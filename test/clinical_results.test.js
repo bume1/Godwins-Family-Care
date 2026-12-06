@@ -304,7 +304,7 @@ test('C5: an ESCALATED result surfaces to everyone who can act, not only the per
   assert.deepEqual(seen.map(r => r.id), ['stale']);
   assert.equal(seen[0].escalated, true);
   // Before the threshold it is only the routed clinician's.
-  assert.deepEqual(results.buildInbox([stale], { user: OTHER_PROVIDER, now: '2026-09-22T02:00:00.000Z' }).map(r => r.id), []);
+  assert.deepEqual(results.buildInbox([stale], { user: OTHER_PROVIDER, now: '2026-09-22T00:10:00.000Z' }).map(r => r.id), []);
 });
 
 test('C5: an unmatched result is visible to every clinician — routed to nobody is not shown to nobody', () => {
@@ -352,28 +352,29 @@ test('C5: only a CRITICAL result sends a notice', () => {
   assert.match(notice, /result\.interpretation === 'critical'/);
 });
 
-test('C5: escalation — 4 hours for critical, 2 BUSINESS days for abnormal', () => {
-  assert.equal(results.CRITICAL_ESCALATION_HOURS, 4);
-  assert.equal(results.ABNORMAL_ESCALATION_BUSINESS_DAYS, 2);
+test('C5: escalation — 15 minutes for critical, 1 BUSINESS day for abnormal (P&P manual 11.6)', () => {
+  assert.equal(results.CRITICAL_ESCALATION_HOURS, 0.25);
+  assert.equal(results.ABNORMAL_ESCALATION_BUSINESS_DAYS, 1);
   const crit = row({ interpretation: 'critical', receivedAt: '2026-09-22T10:00:00.000Z' });
-  assert.equal(results.isEscalated(crit, '2026-09-22T13:59:00.000Z'), false, '3h59 is not yet');
-  assert.equal(results.isEscalated(crit, '2026-09-22T14:00:00.000Z'), true, '4h is');
+  assert.equal(results.isEscalated(crit, '2026-09-22T10:14:00.000Z'), false, '14 minutes is not yet');
+  assert.equal(results.isEscalated(crit, '2026-09-22T10:15:00.000Z'), true, '15 minutes is');
   // An ACKNOWLEDGED result never escalates.
   assert.equal(results.isEscalated({ ...crit, acknowledgedAt: AT }, '2026-12-01T00:00:00.000Z'), false);
   // A NORMAL result is not an emergency that nobody has looked at it yet.
   assert.equal(results.isEscalated(row({ interpretation: 'normal' }), '2026-12-01T00:00:00.000Z'), false);
 });
 
-test('C5: business days SKIP THE WEEKEND — a Friday result is not two days old on Sunday', () => {
+test('C5: business days SKIP THE WEEKEND — a Friday result is not escalated on Sunday', () => {
   // An escalation that fires over a weekend teaches people to ignore
   // escalations. 2026-09-18 is a Friday.
   const friday = row({ interpretation: 'abnormal', receivedAt: '2026-09-18T19:00:00.000Z' }); // 3pm ET Friday
+  assert.equal(results.isEscalated(friday, '2026-09-19T19:00:00.000Z'), false, 'Saturday: nobody was in the office');
   assert.equal(results.isEscalated(friday, '2026-09-20T19:00:00.000Z'), false, 'Sunday: nobody was in the office');
-  assert.equal(results.isEscalated(friday, '2026-09-21T19:00:00.000Z'), false, 'Monday is one business day');
-  assert.equal(results.isEscalated(friday, '2026-09-22T19:00:00.000Z'), true, 'Tuesday is two');
+  assert.equal(results.isEscalated(friday, '2026-09-21T19:00:00.000Z'), true, 'Monday is one business day');
   // And a mid-week result counts plainly.
   const tuesday = row({ interpretation: 'abnormal', receivedAt: '2026-09-15T19:00:00.000Z' });
-  assert.equal(results.isEscalated(tuesday, '2026-09-17T19:00:00.000Z'), true);
+  assert.equal(results.isEscalated(tuesday, '2026-09-16T18:00:00.000Z'), false);
+  assert.equal(results.isEscalated(tuesday, '2026-09-16T19:00:00.000Z'), true);
   assert.equal(results.businessDaysBetween('2026-09-18T19:00:00.000Z', '2026-09-21T19:00:00.000Z'), 1);
   assert.equal(results.businessDaysBetween('2026-09-18T19:00:00.000Z', '2026-09-22T19:00:00.000Z'), 2);
   // Degenerate inputs are 0, not NaN or a crash.
@@ -390,8 +391,8 @@ test('C5: the escalation list names the threshold it passed, and only an admin g
   ];
   const esc = results.buildEscalations(rows, '2026-09-22T14:00:00.000Z');
   assert.deepEqual(esc.map(r => r.id), ['c', 'a'], 'a normal result is not escalated');
-  assert.equal(esc[0].thresholdDescription, '4 hours');
-  assert.equal(esc[1].thresholdDescription, '2 business days');
+  assert.equal(esc[0].thresholdDescription, '15 minutes');
+  assert.equal(esc[1].thresholdDescription, '1 business day');
   assert.match(SERVER_CODE, /escalations: isAdmin \? clinicalResults\.buildEscalations\(results\) : \[\]/);
 });
 

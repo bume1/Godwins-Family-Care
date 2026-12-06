@@ -52,8 +52,10 @@ const categoryFor = (orderType) => CATEGORY_BY_ORDER_TYPE[String(orderType || ''
 // ---- Escalation and overdue clocks ------------------------------------
 // Owner-confirmed. Named constants: the numbers are a clinical policy decision
 // and changing one must be a one-line edit, not a hunt through a handler.
-const ABNORMAL_ESCALATION_BUSINESS_DAYS = 2;
-const CRITICAL_ESCALATION_HOURS = 4;
+const ABNORMAL_ESCALATION_BUSINESS_DAYS = 1;
+// Clinical P&P manual 11.6: a critical value not acted on within fifteen
+// minutes escalates. Expressed in hours so the existing arithmetic holds.
+const CRITICAL_ESCALATION_HOURS = 0.25;
 const HOUR_MS = 3600000;
 
 // BUSINESS days, not calendar days, and that is the whole reason this function
@@ -542,8 +544,8 @@ const buildEscalations = (results, now) => (Array.isArray(results) ? results : [
     receivedAt: r.receivedAt || r.createdAt,
     routeTo: r.routeTo || null,
     thresholdDescription: r.interpretation === 'critical'
-      ? `${CRITICAL_ESCALATION_HOURS} hours`
-      : `${ABNORMAL_ESCALATION_BUSINESS_DAYS} business days`
+      ? `${Math.round(CRITICAL_ESCALATION_HOURS * 60)} minutes`
+      : `${ABNORMAL_ESCALATION_BUSINESS_DAYS} business day${ABNORMAL_ESCALATION_BUSINESS_DAYS === 1 ? '' : 's'}`
   }))
   .sort((a, b) => (SEVERITY_RANK[a.interpretation] ?? 9) - (SEVERITY_RANK[b.interpretation] ?? 9) ||
     String(a.receivedAt).localeCompare(String(b.receivedAt)));

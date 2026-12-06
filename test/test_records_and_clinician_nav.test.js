@@ -95,9 +95,9 @@ test('setup checks name what a new clinician is missing', () => {
   const bare = setupChecks(np, { emr: { connected: false }, patientCount: 0 });
   assert.equal(bare.ready, false);
   const missing = bare.checks.filter(c => !c.ok).map(c => c.key).sort();
-  assert.deepEqual(missing, ['emrLogin', 'emrProvider', 'npi', 'patients', 'protocol']);
+  assert.deepEqual(missing, ['delegatingPhysician', 'emrLogin', 'emrProvider', 'npi', 'patients', 'protocol']);
   for (const c of bare.checks.filter(c => !c.ok)) assert.ok(c.fix && c.fix.length > 20, c.key);
-  const full = setupChecks({ ...np, npi: '1234567893', protocolNumber: '341150', openEmrProviderId: '9' }, { emr: { connected: true }, patientCount: 3 });
+  const full = setupChecks({ ...np, npi: '1234567893', protocolNumber: '341150', openEmrProviderId: '9', delegatingPhysician: { name: 'Dr. Test Physician', address: '1 Test St, Atlanta GA', phone: '770-555-0100' } }, { emr: { connected: true }, patientCount: 3 });
   assert.equal(full.ready, true);
   const md = setupChecks({ role: 'user', clinicalRole: 'provider', hasClinicalAccess: true, prescriberCredential: 'MD', npi: '1', openEmrProviderId: '2' }, { emr: { connected: true }, patientCount: null });
   assert.equal(md.ready, true, 'an MD needs no protocol, and an unscoped viewer has no patient count');
@@ -109,6 +109,9 @@ test('setup checks name what a new clinician is missing', () => {
   // route must read them off the stored user or the card is always wrong.
   assert.match(server, /prescriberCredential: me\.prescriberCredential/);
   assert.match(server, /protocolNumber: me\.protocolNumber/);
+  assert.match(server, /delegatingPhysician: me\.delegatingPhysician/);
+  const half = setupChecks({ ...np, npi: '1234567893', protocolNumber: '341150', openEmrProviderId: '9', delegatingPhysician: { name: 'Dr. X' } }, { emr: { connected: true }, patientCount: 3 });
+  assert.equal(half.ready, false, 'a delegating physician with no address or phone is not on file');
 });
 
 // Owner, 2026-12-05: one care management note; minutes count by who did it.

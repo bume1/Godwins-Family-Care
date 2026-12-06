@@ -1938,6 +1938,18 @@ async function generateRequisitionPDF(d) {
     err.code = 'REQUISITION_NO_NPI';
     throw err;
   }
+  // GEORGIA RULE 360-32-.02(5)(g): an order an APRN or PA issues names the
+  // delegating physician's name, address and phone. A requisition without them
+  // is not a valid order, so it is refused rather than sent incomplete.
+  const delegating = clinician.delegatingPhysician || null;
+  if (clinician.requiresDelegatingPhysician) {
+    const missing = ['name', 'address', 'phone'].filter(k => !String((delegating || {})[k] || '').trim());
+    if (missing.length) {
+      const err = new Error(`${clinician.name || 'The ordering clinician'} is an NP or PA, and Georgia requires the delegating physician's name, address and phone on every order. Missing: ${missing.join(', ')}. An admin adds them on Edit User, under the protocol number.`);
+      err.code = 'REQUISITION_NO_DELEGATING_PHYSICIAN';
+      throw err;
+    }
+  }
 
   const patientName = client.name || [intake.firstName, intake.lastName].filter(Boolean).join(' ') || 'Unknown patient';
   const dob = intake.dob || client.dob || '';
@@ -2153,6 +2165,13 @@ async function generateRequisitionPDF(d) {
         { label: 'Name and credential', value: [clinician.name, clinician.licenseLevel].filter(Boolean).join(', '), id: true, bold: true },
         { label: 'NPI', value: clinician.npi, id: true }
       );
+      if (clinician.requiresDelegatingPhysician && delegating) {
+        twoUp(
+          { label: 'Delegating physician', value: delegating.name, bold: true },
+          { label: 'Physician phone', value: delegating.phone }
+        );
+        pair('Physician address', delegating.address);
+      }
       // UNDER A STANDING ORDER THE AUTHORIZING PROVIDER IS THE ORDERING
       // CLINICIAN, and the document says so plainly — the person who carried it
       // out is named too, because a requisition that hides the execution is a

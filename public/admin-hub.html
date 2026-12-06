@@ -2605,7 +2605,7 @@
         // text that gates nothing. So both are structured, admin-set, and
         // nothing in the app infers either.
         prescriberCredential: '', employmentType: '', worksOutsideUs: false,
-        protocolNumber: '', protocolEffectiveDate: '',
+        protocolNumber: '', protocolEffectiveDate: '', delegatingPhysician: { name: '', address: '', phone: '' },
         deaNumber: '', deaSchedules: [], deaExpiresAt: '',
         medicareEnrollment: { status: '', effectiveDate: '' },
         // What WE PAY a caregiver — never the same number as the client's
@@ -2890,6 +2890,7 @@
           prescriberCredential: user.prescriberCredential || '',
           protocolNumber: user.protocolNumber || '',
           protocolEffectiveDate: user.protocolEffectiveDate || '',
+          delegatingPhysician: { name: '', address: '', phone: '', ...(user.delegatingPhysician || {}) },
           employmentType: user.employmentType || '',
           worksOutsideUs: user.worksOutsideUs === true,
           deaNumber: user.deaNumber || '',
@@ -3743,6 +3744,22 @@
                                 className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary" />
                               <p className="text-xs text-gray-500 mt-1">
                                 Required before this person can prescribe. Leave blank until the agreement is filed with the board.
+                              </p>
+                              <label className="block text-sm font-medium text-gray-700 mb-1 mt-3">Delegating physician</label>
+                              <input type="text" maxLength={120} value={(formData.delegatingPhysician || {}).name || ''}
+                                onChange={(e) => setFormData({ ...formData, delegatingPhysician: { ...(formData.delegatingPhysician || {}), name: e.target.value } })}
+                                placeholder="Name and credential, as on the agreement"
+                                className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary" />
+                              <input type="text" maxLength={200} value={(formData.delegatingPhysician || {}).address || ''}
+                                onChange={(e) => setFormData({ ...formData, delegatingPhysician: { ...(formData.delegatingPhysician || {}), address: e.target.value } })}
+                                placeholder="Physician address"
+                                className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary mt-2" />
+                              <input type="tel" maxLength={40} value={(formData.delegatingPhysician || {}).phone || ''}
+                                onChange={(e) => setFormData({ ...formData, delegatingPhysician: { ...(formData.delegatingPhysician || {}), phone: e.target.value } })}
+                                placeholder="Physician phone"
+                                className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary mt-2" />
+                              <p className="text-xs text-gray-500 mt-1">
+                                Printed on every lab, imaging and referral order this person places (Georgia Rule 360-32-.02).
                               </p>
                             </div>
                           )}

@@ -1319,7 +1319,29 @@ const orderIdempotencyKey = (userId, encounterUuid, key) => {
   return `${userId}:${encounterUuid}:${raw}`;
 };
 
+// ---- The delegating physician (Georgia Rule 360-32-.02(5)(g)) ---------------
+// Every order an APRN or PA issues names the delegating physician's name,
+// address and phone. It is per clinician, because each protocol names its own
+// physician, and it lives on the user record beside the protocol number.
+const DELEGATED_CREDENTIALS = ['NP', 'PA'];
+const needsDelegatingPhysician = (credential) => DELEGATED_CREDENTIALS.includes(String(credential || '').trim().toUpperCase());
+const normalizeDelegatingPhysician = (input) => {
+  const v = (input && typeof input === 'object') ? input : {};
+  const out = {
+    name: clean(v.name, 120) || null,
+    address: clean(v.address, 200) || null,
+    phone: clean(v.phone, 40) || null
+  };
+  return (out.name || out.address || out.phone) ? out : null;
+};
+// What is still missing, by field, so a refusal names it.
+const delegatingPhysicianGaps = (dp) => {
+  const v = dp || {};
+  return ['name', 'address', 'phone'].filter(k => !String(v[k] || '').trim());
+};
+
 module.exports = {
+  DELEGATED_CREDENTIALS, needsDelegatingPhysician, normalizeDelegatingPhysician, delegatingPhysicianGaps,
   publicOrder, orderPlacementTargets, afterSigningGate, signedDiagnoses, buildOrderAddendumText, orderIdempotencyKey,
   ORDER_NOTE_MAX, ORDER_FILE_LABEL_MAX, buildOrderNote, buildOrderFile, publicOrderFile,
   REFERRAL, DME, DOCUMENT_ORDER_TYPES,

@@ -3840,6 +3840,7 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       // NP or PA cannot record a prescription without one.
       protocolNumber: String(protocolNumber || '').trim().slice(0, 40) || null,
       protocolEffectiveDate: /^\d{4}-\d{2}-\d{2}$/.test(String(protocolEffectiveDate || '')) ? String(protocolEffectiveDate) : null,
+      delegatingPhysician: orderReq.normalizeDelegatingPhysician(req.body.delegatingPhysician),
       // 42 CFR 424.507 — whether the LAB's, IMAGING CENTRE's or SUPPLIER's claim
       // for an order this person places will be denied.
       //
@@ -5700,6 +5701,7 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       // 2026-11-30: the NP protocol / PA delegation agreement the Rx gate reads.
       protocolNumber: u.protocolNumber || null,
       protocolEffectiveDate: u.protocolEffectiveDate || null,
+      delegatingPhysician: u.delegatingPhysician || null,
       medicareEnrollment: orderReq.normalizeMedicareEnrollment(u.medicareEnrollment),
       // Session 4.11 B2 — A BLANK CREDENTIAL IS A DATA GAP AND IT SHOULD BE
       // VISIBLE. A clinician mapped to an OpenEMR provider with nothing on file
@@ -6041,6 +6043,15 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
       if (was !== users[idx].protocolNumber) {
         await logActivity(req.user.id, req.user.name || req.user.email, 'prescriber_protocol_set', 'user', users[idx].id, {
           onFile: !!users[idx].protocolNumber, targetName: users[idx].name
+        });
+      }
+    }
+    if (req.body.delegatingPhysician !== undefined) {
+      const was = JSON.stringify(users[idx].delegatingPhysician || null);
+      users[idx].delegatingPhysician = orderReq.normalizeDelegatingPhysician(req.body.delegatingPhysician);
+      if (was !== JSON.stringify(users[idx].delegatingPhysician)) {
+        await logActivity(req.user.id, req.user.name || req.user.email, 'delegating_physician_set', 'user', users[idx].id, {
+          onFile: !!users[idx].delegatingPhysician, targetName: users[idx].name
         });
       }
     }
@@ -11127,7 +11138,7 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
     // (which carries only what every route needs), so read them fresh here or
     // the card tells every provider their credential is missing.
     const me = users.find(u => u.id === req.user.id) || {};
-    const setupUser = { ...req.user, prescriberCredential: me.prescriberCredential || null, protocolNumber: me.protocolNumber || null };
+    const setupUser = { ...req.user, prescriberCredential: me.prescriberCredential || null, protocolNumber: me.protocolNumber || null, delegatingPhysician: me.delegatingPhysician || null };
     mySetup = clinicianSetup.setupChecks(setupUser, { emr: emrStatus, patientCount: ids ? ids.size : null });
   } catch (e) { mySetup = null; }
   res.json({
@@ -18091,7 +18102,10 @@ const renderOrderRequisition = async (req, order, client) => {
   const orderingClinician = {
     name: oc.name || (ocUser && ocUser.name) || null,
     licenseLevel: oc.licenseLevel || (ocUser && ocUser.licenseLevel) || null,
-    npi: oc.npi || (ocUser && ocUser.npi) || null
+    npi: oc.npi || (ocUser && ocUser.npi) || null,
+    // Georgia Rule 360-32-.02(5)(g): NP and PA orders name the delegating physician.
+    requiresDelegatingPhysician: orderReq.needsDelegatingPhysician(ocUser && ocUser.prescriberCredential),
+    delegatingPhysician: orderReq.normalizeDelegatingPhysician(ocUser && ocUser.delegatingPhysician)
   };
   // ICD-10 code PLUS DESCRIPTION. A bare code on a requisition makes the
   // performing lab look it up, and a wrong lookup is a wrong medical necessity
@@ -18178,7 +18192,7 @@ app.get('/api/clinical/orders/:orderId/requisition.pdf', authenticateToken, requ
       // A REFUSAL, NAMED. A requisition with no signature is a document a lab
       // cannot act on and a supplier cannot bill against; handing one over reads
       // as complete.
-      if (e.code === 'REQUISITION_NO_NPI') return res.status(409).json({ error: e.message, code: e.code });
+      if (e.code === 'REQUISITION_NO_NPI' || e.code === 'REQUISITION_NO_DELEGATING_PHYSICIAN') return res.status(409).json({ error: e.message, code: e.code });
       throw e;
     }
     const { buffer, fileName } = await fileAndStampRequisition(req, { rows, idx, order, client }, built);
@@ -18280,7 +18294,7 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
     try {
       built = await renderOrderRequisition(req, order, client);
     } catch (e) {
-      if (e.code === 'REQUISITION_NO_NPI') return res.status(409).json({ error: e.message, code: e.code });
+      if (e.code === 'REQUISITION_NO_NPI' || e.code === 'REQUISITION_NO_DELEGATING_PHYSICIAN') return res.status(409).json({ error: e.message, code: e.code });
       throw e;
     }
     let delivery;
