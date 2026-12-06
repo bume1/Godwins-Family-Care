@@ -4461,6 +4461,28 @@
                 ? `${m.screeningCompletionRate.complete} of ${m.screeningCompletionRate.due} signed visits that call for a screening`
                 : 'no signed visits that call for a screening yet'} />
           </div>
+          {m.unsignedPastStandard && (
+            <div className="card mb-5">
+              <div className="card-h"><h2><i className="ti ti-signature mr-1 text-accent" />Unsigned Past {m.unsignedPastStandard.hours} Hours</h2></div>
+              <div className="p-4">
+                {m.unsignedPastStandard.count === 0
+                  ? <p className="text-[12.5px] text-stone-500">Every note is signed within {m.unsignedPastStandard.hours} hours.</p>
+                  : (
+                    <table className="w-full text-[12.5px]">
+                      <thead><tr className="text-stone-500 text-left"><th className="py-1 font-medium">Clinician</th><th className="py-1 font-medium text-right">Notes</th><th className="py-1 font-medium text-right">Oldest</th></tr></thead>
+                      <tbody>
+                        {m.unsignedPastStandard.byClinician.map(c => (
+                          <tr key={c.clinicianId || c.name} className="border-t border-stone-100">
+                            <td className="py-1.5">{c.name}</td><td className="py-1.5 text-right">{c.count}</td>
+                            <td className="py-1.5 text-right">{c.oldestHours >= 48 ? `${Math.floor(c.oldestHours / 24)} days` : `${c.oldestHours} hours`}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+              </div>
+            </div>
+          )}
           {(m.screeningCompletionRate.byInstrument || []).length > 0 && (
             <div className="card mb-5">
               <div className="card-h"><h2><i className="ti ti-checklist mr-1 text-accent" />Screenings Recorded</h2></div>

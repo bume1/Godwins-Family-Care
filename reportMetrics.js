@@ -100,4 +100,39 @@ const drivingDays = ({ timings, clientsById, coordsOf, since }) => {
     .sort((a, b) => a.date.localeCompare(b.date));
 };
 
-module.exports = { SCREENING_SECTIONS, screeningCompletion, drivingDays, easternDate };
+// Notes left unsigned past the 48-hour standard (Clinical P&P manual 9.2:
+// "Unsigned notes past forty-eight hours are reported to the Clinical Director
+// weekly"). Counted from when the encounter was opened, grouped by the
+// clinician who documented it, so the weekly review names who is behind.
+// A voided (deleted) encounter, an orders-only visit with no note, and a note
+// already signed are not counted.
+const UNSIGNED_NOTE_HOURS = 48;
+const unsignedPastStandard = ({ billing, attestations, now, hours = UNSIGNED_NOTE_HOURS }) => {
+  const signed = new Set((attestations || [])
+    .filter(a => a && a.encounterUuid && a.signedAt).map(a => String(a.encounterUuid)));
+  const nowMs = new Date(now || Date.now()).getTime();
+  const byClinician = new Map();
+  let count = 0;
+  (billing || []).forEach(r => {
+    if (!r || !r.encounterUuid || r.noteStatus === 'voided') return;
+    if (signed.has(String(r.encounterUuid))) return;
+    if (r.ordersOnly === true && !r.note) return;
+    const opened = new Date(r.createdAt || '').getTime();
+    if (!Number.isFinite(opened)) return;
+    const ageHours = Math.floor((nowMs - opened) / 3600000);
+    if (ageHours < hours) return;
+    count += 1;
+    const rp = r.renderingProvider || {};
+    const key = String(rp.id || 'unknown');
+    const row = byClinician.get(key) || { clinicianId: rp.id || null, name: rp.name || 'Clinician not recorded', count: 0, oldestHours: 0 };
+    row.count += 1;
+    row.oldestHours = Math.max(row.oldestHours, ageHours);
+    byClinician.set(key, row);
+  });
+  return {
+    hours, count,
+    byClinician: Array.from(byClinician.values()).sort((a, b) => b.count - a.count || b.oldestHours - a.oldestHours)
+  };
+};
+
+module.exports = { SCREENING_SECTIONS, screeningCompletion, drivingDays, easternDate, UNSIGNED_NOTE_HOURS, unsignedPastStandard };
