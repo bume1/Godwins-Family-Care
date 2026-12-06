@@ -610,7 +610,7 @@ test('route optimisation PROPOSES and never applies', () => {
   ];
   const out = myDay.proposeRouteOrder({ visits, startCoords: { lat: 33.80, lng: -84.40 } });
   assert.deepStrictEqual(out.proposal.order.map(o => o.patientName), ['Near', 'Mid', 'Far']);
-  assert.match(out.proposal.caveat, /routing provider/i);
+  assert.strictEqual(out.proposal.basis, 'straight_line');
   assert.strictEqual(out.proposal.kind, 'straight_line_nearest_neighbour');
   // The module hands back a proposal and holds no power to apply one.
   assert.ok(!('applied' in out.proposal));
@@ -1345,7 +1345,7 @@ test('an unplotted stop says WHY, and a video visit is never counted as missing 
   const body = pageCode.slice(i, pageCode.indexOf('\n    const NearbyDue'));
   assert.match(body, /No visits on this day/, 'an empty day is not reported as missing coordinates');
   assert.match(body, /calendar could not be read/, 'an unreadable calendar is not reported as missing coordinates');
-  assert.match(pageCode, /<DayMap plot=\{day\.plot\} calendar=\{day\.calendar\} \/>/);
+  assert.match(pageCode, /<DayMap plot=\{day\.plot\} calendar=\{day\.calendar\} road=\{day\.road\} visits=\{day\.visits\} \/>/);
   assert.match(pageCode, /not linked to a client in this app/);
 });
 

@@ -115,7 +115,9 @@ const phoneLogin = require('./phoneLogin');           // sign in with a phone nu
 const staffOffers = require('./staffOffers'); // the offer letter as the first onboarding step (2026-11-19)
 const staffOfferRoutes = require('./routes/staffOffers');
 const passwordSetLinks = require('./passwordSetLinks'); // self-service "choose a new password" links (2026-11-17) // ONE payer vocabulary, verification, the claim gate (B1)
-const myDay = require('./myDay');                     // the day, the visit stamps and the pre-visit
+const myDay = require('./myDay');
+const roadRouting = require('./roadRouting');          // Amazon Location: road miles, drive time, the day's street map
+const roadRouter = roadRouting.createRouter();                     // the day, the visit stamps and the pre-visit
                                                       // packet (4.12). Pure — the clock is passed in.
 // Session 4.10 — orders that leave the building. The app GENERATES, a person
 // TRANSMITS: there is no fax API here and there never claims to be one.
@@ -22376,6 +22378,66 @@ const signedEidsFrom = (linkRows, attestations) => {
     .map(l => String(l.eid)));
 };
 
+// ---- Road routing for My Day (Amazon Location) ----------------------------
+// The map image is fetched by the page with the viewer's own token, so the day's
+// stops are held here under a random id for a short while rather than put in a
+// URL. Only coordinates and the road line are held, never a name.
+const DAY_MAP_TTL_MS = 30 * 60 * 1000;
+const dayMapRequests = new Map();
+const roadForDay = async (day, user) => {
+  const st = roadRouter.status();
+  if (!st.configured) return { route: null, summary: { ok: false, basis: 'straight_line', reason: 'not_configured' } };
+  const stops = myDay.routeStops(day);
+  if (!stops.length) return { route: null, summary: { ok: false, basis: 'straight_line', reason: 'no_stops' } };
+  let route = null;
+  if (stops.length > 1) {
+    try {
+      route = await roadRouter.dayRoute(stops.map(v => v.coords));
+    } catch (e) {
+      console.warn('Road routing unavailable:', e.name || e.code || 'error', e.message);
+      route = null;
+    }
+  }
+  const now = Date.now();
+  for (const [k, v] of dayMapRequests) if (v.exp < now) dayMapRequests.delete(k);
+  const mapId = require('crypto').randomBytes(16).toString('hex');
+  dayMapRequests.set(mapId, {
+    userId: String(user.id), exp: now + DAY_MAP_TTL_MS,
+    stops: stops.map(v => ({ lat: v.coords.lat, lng: v.coords.lng })),
+    geometry: route && route.ok ? route.geometry : null
+  });
+  return {
+    route: route && route.ok ? route : null,
+    summary: {
+      ok: !!(route && route.ok) || stops.length === 1,
+      basis: route && route.ok ? 'road' : 'straight_line',
+      reason: route && route.ok ? null : (stops.length === 1 ? 'one_stop' : 'route_unavailable'),
+      mapId
+    }
+  };
+};
+
+// GET /api/clinical/my-day/map/:mapId — the day's street map image. The id was
+// issued to THIS viewer by GET /api/clinical/my-day and expires in 30 minutes.
+app.get('/api/clinical/my-day/map/:mapId', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const entry = dayMapRequests.get(String(req.params.mapId || ''));
+    if (!entry || entry.exp < Date.now() || entry.userId !== String(req.user.id)) {
+      return res.status(404).json({ error: 'Map not found. Refresh the day to draw it again.', code: 'DAY_MAP_NOT_FOUND' });
+    }
+    const width = Math.min(1400, Math.max(200, Number(req.query.w) || 720));
+    const height = Math.min(1400, Math.max(200, Number(req.query.h) || 480));
+    const out = await roadRouter.dayMapImage({ stops: entry.stops, geometry: entry.geometry, width, height });
+    if (!out.ok) return res.status(502).json({ error: 'The map could not be drawn.', code: 'DAY_MAP_UNAVAILABLE' });
+    res.set('Content-Type', out.contentType);
+    res.set('Cache-Control', 'private, no-store');
+    res.send(out.image);
+  } catch (error) {
+    console.error('Day map error:', error.name || '', error.message);
+    res.status(502).json({ error: 'The map could not be drawn.', code: 'DAY_MAP_UNAVAILABLE' });
+  }
+});
+
 // GET /api/clinical/my-day?date=YYYY-MM-DD — the default landing screen.
 // Eastern, always: the date defaults to today IN GEORGIA, never to the
 // container's UTC day, which for four hours of every evening is tomorrow and
@@ -22527,7 +22589,9 @@ app.get('/api/clinical/my-day', authenticateToken, requireClinicalRead, async (r
       width: 100, height: 100,
       clients: Array.from(clientsById.values())
     });
-    res.json({ ...day, plot, calendar, providerId: scope.providerId || null, locked: !!scope.locked });
+    const road = await roadForDay(day, req.user);
+    res.json({ ...myDay.applyRoadRoute(day, road.route), plot, road: road.summary,
+      calendar, providerId: scope.providerId || null, locked: !!scope.locked });
   } catch (error) {
     console.error('My Day error:', error);
     res.status(500).json({ error: 'Server error' });
@@ -22744,7 +22808,23 @@ app.post('/api/clinical/my-day/optimize', authenticateToken, requireClinicalDocu
   try {
     const visits = Array.isArray((req.body || {}).visits) ? req.body.visits : null;
     if (!visits) return res.status(400).json({ error: 'The day\'s visits are required', code: 'NO_VISITS' });
-    const out = myDay.proposeRouteOrder({ visits, startCoords: (req.body || {}).startCoords || null });
+    // Drive time first, when Amazon Location is switched on; straight-line
+    // nearest-neighbour when it is not or cannot answer.
+    let road = {};
+    const movable = myDay.movableStops(visits);
+    if (roadRouter.status().configured && movable.length >= 2) {
+      try {
+        const coords = movable.map(v => v.coords);
+        const [best, current] = await Promise.all([roadRouter.fastestOrder(coords), roadRouter.dayRoute(coords)]);
+        if (best && best.ok) {
+          road = { roadOrder: best.order, minutesAfter: best.minutes,
+            minutesBefore: current && current.ok ? current.totals.minutes : null };
+        }
+      } catch (e) {
+        console.warn('Route optimisation by road unavailable:', e.name || e.code || 'error', e.message);
+      }
+    }
+    const out = myDay.proposeRouteOrder({ visits, startCoords: (req.body || {}).startCoords || null, ...road });
     res.json({ ...out, applied: false });
   } catch (error) {
     console.error('Route optimize error:', error);
