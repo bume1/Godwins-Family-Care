@@ -1161,7 +1161,7 @@ const ROI_ORG = {
   name: 'Godwins Family Care LLC',
   address: '4300 Paces Ferry Rd SE, Ste 500, Atlanta, GA 30339',
   tel: '404-913-6705',
-  fax: '678-692-7445'
+  fax: '770-275-8991'
 };
 
 // Verbatim static blocks — required 45 CFR 164.508 elements (right to revoke +

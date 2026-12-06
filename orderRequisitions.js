@@ -1149,11 +1149,24 @@ const normalizeRequisitionSettings = (stored, fallback) => {
 };
 // Returns { settings, changed, reason } — pure, so the boot path and the test
 // exercise the same function rather than two copies of the rule.
+// Numbers an earlier build SEEDED and the practice has since retired. A stored
+// value equal to one of these that no admin ever saved (no updatedBy) is the old
+// seed, not a choice, so it is replaced by the current seed. An admin who saved
+// it on purpose keeps it.
+const RETIRED_SEED_FAXES = ['6786927445'];
 const seedReturnFax = (stored, seedValue) => {
   const s = (stored && typeof stored === 'object') ? { ...stored } : {};
   const seed = normalizeFax(seedValue);
   if (!seed) return { settings: s, changed: false, reason: 'no valid seed value supplied' };
-  if (normalizeFax(s.returnFax)) {
+  const current = normalizeFax(s.returnFax);
+  if (current && current !== seed && RETIRED_SEED_FAXES.includes(current) && !s.updatedBy) {
+    return {
+      settings: { ...s, returnFax: seed, seededAt: new Date().toISOString(), seededFrom: 'migration', replacedSeed: current },
+      changed: true,
+      reason: `replaced the retired seed ${formatFax(current)} with ${formatFax(seed)}`
+    };
+  }
+  if (current) {
     return { settings: s, changed: false, reason: `already set to ${formatFax(s.returnFax)} — left alone` };
   }
   return {

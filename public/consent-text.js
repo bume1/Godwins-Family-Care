@@ -63,7 +63,7 @@
     name: 'Godwins Family Care LLC',
     address: '4300 Paces Ferry Rd SE, Suite 500, Atlanta, GA 30339',
     phone: '404-913-6705',
-    fax: '678-692-7445',
+    fax: '770-275-8991',
     email: 'admin@godwinsfamilycarellc.com',
     // A separate after-hours line, when GFC has one. Until then the main line
     // reaches on-call after hours (the wording the consent packet already uses),
