@@ -15,6 +15,25 @@
 // prevented it — a form is styling; the refusal is the control.
 
 const roles = require('./clinicalRoles');
+const gfcTime = require('./public/gfc-time.js');
+
+// A bare calendar date on a protocol is an EASTERN calendar day, never UTC
+// midnight. "Expires 12/31/2026" means the protocol can be used all of Dec 31
+// in Georgia; read as UTC midnight it lapsed at 7 PM on Dec 30 and displayed
+// as Dec 30. Effective = the first instant of that day, expiry = the last.
+const BARE_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const startOfPracticeDay = (ymd) => gfcTime.instantFromZoned(ymd, '00:00');
+const endOfPracticeDay = (ymd) => {
+  const next = gfcTime.addDays(ymd, 1);
+  const start = next && gfcTime.instantFromZoned(next, '00:00');
+  return start ? new Date(Date.parse(start) - 1).toISOString() : null;
+};
+const practiceDate = (iso) => {
+  const p = iso ? gfcTime.zonedParts(new Date(iso)) : null;
+  if (!p) return String(iso || '').slice(0, 10);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+};
 
 const STATUSES = Object.freeze(['draft', 'active', 'expired', 'retired']);
 const EXECUTABLE_STATUS = 'active';
@@ -89,8 +108,9 @@ const buildStandingOrder = ({ id, input, author, at, existing }) => {
     return { error: 'expiresAt is required — a standing order with no expiry is refused. Annual review is the norm.', code: 'STANDING_ORDER_NO_EXPIRY' };
   }
   const now = at || new Date().toISOString();
-  const effectiveAt = isIsoDate(i.effectiveAt) ? new Date(i.effectiveAt).toISOString() : now;
-  const expiresAt = new Date(i.expiresAt).toISOString();
+  const effectiveAt = !isIsoDate(i.effectiveAt) ? now
+    : (BARE_DATE.test(i.effectiveAt.trim()) ? startOfPracticeDay(i.effectiveAt.trim()) : new Date(i.effectiveAt).toISOString());
+  const expiresAt = BARE_DATE.test(i.expiresAt.trim()) ? endOfPracticeDay(i.expiresAt.trim()) : new Date(i.expiresAt).toISOString();
   if (expiresAt <= effectiveAt) {
     return { error: 'expiresAt must be after effectiveAt', code: 'STANDING_ORDER_BAD_DATES' };
   }
@@ -207,7 +227,7 @@ const authorizeExecution = ({ standingOrder, actor, orderType, tests, diagnosisC
   if (status !== EXECUTABLE_STATUS) {
     const why = {
       draft: 'This standing order is still a draft — it has not been signed and activated.',
-      expired: `This standing order expired ${String(standingOrder.expiresAt || '').slice(0, 10)}. A provider must revise it before it can be executed again.`,
+      expired: `This standing order expired ${practiceDate(standingOrder.expiresAt)}. A provider must revise it before it can be executed again.`,
       retired: 'This standing order has been retired.'
     }[status] || 'This standing order is not active.';
     return { error: why, code: `STANDING_ORDER_${String(status).toUpperCase()}`, status: 409 };

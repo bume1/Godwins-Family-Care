@@ -584,6 +584,13 @@
     // A bare calendar date ("2026-10-01") parses as UTC midnight: the evening
     // BEFORE in Georgia, so every date-only value read a day early. Read it at
     // midday UTC, which is the same calendar day in every US zone.
+    // A wait in hours reads in minutes under an hour ("15 minutes", not "0.25 hours").
+    const escalationWait = (hours) => {
+      const h = Number(hours);
+      if (!Number.isFinite(h) || h <= 0) return 'a short wait';
+      if (h < 1) { const m = Math.round(h * 60); return `${m} ${m === 1 ? 'minute' : 'minutes'}`; }
+      return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+    };
     const fmtDate = (iso) => iso
       ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? `${iso}T12:00:00Z` : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
       : '—';
@@ -696,7 +703,7 @@
       const padRef = useRef(null);
       const blank = {
         title: '', permittedOrderTypes: [], permittedTests: '', permittedExecutorRoles: [],
-        indications: '', patientScope: 'panel', effectiveAt: '', expiresAt: '',
+        indications: '', patientScope: 'panel', namedClientIds: [], effectiveAt: '', expiresAt: '',
         requiresCoSign: false, coSignWithinDays: '', notes: ''
       };
       // A revision starts from the version it supersedes — retyping a protocol
@@ -708,12 +715,22 @@
         permittedExecutorRoles: [...(o.permittedExecutorRoles || [])],
         indications: (o.indications || []).join(', '),
         patientScope: o.patientScope || 'panel',
+        namedClientIds: [...(o.namedClientIds || [])],
         effectiveAt: '', expiresAt: '',
         requiresCoSign: !!o.requiresCoSign,
         coSignWithinDays: o.coSignWithinDays == null ? '' : String(o.coSignWithinDays),
         notes: o.notes || ''
       });
       const [f, setF] = useState(() => (existing ? fromExisting(existing) : blank));
+      // "Named patients only" was unsaveable: the server requires the names
+      // and the form had no way to give them.
+      const [patients, setPatients] = useState(null);
+      useEffect(() => {
+        if (f.patientScope !== 'named' || patients) return;
+        let live = true;
+        api.patients('').then(r => { if (live) setPatients(r.patients || []); }).catch(() => { if (live) setPatients([]); });
+        return () => { live = false; };
+      }, [f.patientScope, patients]);
       const [busy, setBusy] = useState(false);
       const [err, setErr] = useState('');
       const toggle = (key, val) => setF(x => ({
@@ -733,6 +750,7 @@
           permittedExecutorRoles: f.permittedExecutorRoles,
           indications: protoList(f.indications),
           patientScope: f.patientScope,
+          ...(f.patientScope === 'named' ? { namedClientIds: f.namedClientIds } : {}),
           ...(f.effectiveAt ? { effectiveAt: f.effectiveAt } : {}),
           expiresAt: f.expiresAt,
           requiresCoSign: f.requiresCoSign,
@@ -786,26 +804,20 @@
                 </button>
               ))}
             </div>
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              A provider needs no protocol, so a provider is not an option. Each role is additionally held to its own
-              licence ceiling at execution, so naming a role here cannot widen what their licence allows.
-            </p>
+            <Hint>A provider needs no protocol, so a provider is not an option. Each role is still held to its own licence ceiling at execution, so naming a role here cannot widen what their licence allows.</Hint>
           </Field>
 
           <Field label="Tests this protocol permits">
             <textarea className="inp" rows={4} value={f.permittedTests}
               onChange={e => setF({ ...f, permittedTests: e.target.value })}
               placeholder={'One per line, e.g.\nHbA1c\nLipid panel\nUrine microalbumin'} />
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              Nothing outside this list can be ordered under the protocol — a test typed in at execution is refused.
-              A protocol with no list authorises nothing.
-            </p>
+            <Hint>Only tests on this list can be ordered under the protocol.</Hint>
           </Field>
 
           <Field label="ICD-10 indications">
             <input className="inp" value={f.indications} onChange={e => setF({ ...f, indications: e.target.value })}
               placeholder="e.g. E11.9, I10" />
-            <p className="text-[11.5px] text-stone-500 mt-1">An order executed under this protocol must link to one of these.</p>
+            <Hint>An order placed under this protocol must link to one of these.</Hint>
           </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -821,10 +833,19 @@
             <Field label="Expires"><input className="inp" type="date" value={f.expiresAt}
               onChange={e => setF({ ...f, expiresAt: e.target.value })} /></Field>
           </div>
-          <p className="text-[11.5px] text-stone-500 -mt-1">
-            An expiry is required. A protocol with no end date is a permission flag wearing a document's clothes;
-            annual review is the norm. Leave "effective from" blank to start today.
-          </p>
+          {f.patientScope === 'named' && (
+            <Field label="Named patients">
+              {!patients ? <div className="text-[12.5px] text-stone-500">Loading patients…</div> : (
+                <div className="flex flex-wrap gap-2">
+                  {patients.map(p => (
+                    <button key={p.id} type="button" onClick={() => toggle('namedClientIds', p.id)}
+                      className={`chip ${f.namedClientIds.includes(p.id) ? 'bg-primary text-white' : 'bg-stone-100 text-stone-700'}`}>{p.name}</button>
+                  ))}
+                </div>
+              )}
+            </Field>
+          )}
+          <div className="-mt-1"><Hint>An expiry is required; annual review is usual. Leave "effective from" blank to start today.</Hint></div>
 
           <Field label="Co-signature">
             <label className="flex items-center gap-2 text-[13px]">
@@ -842,9 +863,7 @@
 
           <Field label="Your signature">
             <SignaturePad padRef={padRef} />
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              Signing is what makes this a signed clinical document. Unsigned it stays a draft and nobody can act on it.
-            </p>
+            <Hint>Unsigned, the protocol stays a draft and nobody can act on it.</Hint>
           </Field>
 
           {err && <div className="card border-red-200 bg-red-50 text-red-700 text-sm px-4 py-3">{err}</div>}
@@ -977,10 +996,7 @@
             <h1 className="cw-title">Standing orders</h1>
             {canAuthor && <button className="btn gold" onClick={() => { setFlash(''); setMode({ kind: 'new' }); }}><i className="ti ti-plus" />New Protocol</button>}
           </div>
-          <p className="text-[13px] text-stone-600 mb-3">
-            A signed protocol lets an RN, LCSW or LMSW place an order under a provider's authority, within the tests and
-            diagnoses it names.
-          </p>
+          <div className="mb-3"><Hint>A signed protocol lets an RN, LCSW or LMSW place an order under a provider's authority, within the tests and diagnoses it names.</Hint></div>
           {/* Not a hidden button: a reader is told who may write one, in the
               server's own words, rather than wondering where the control is. */}
           {!canAuthor && <div className="card px-4 py-3 text-[13px] text-stone-600 mb-3">{data.authorRefusal}</div>}
@@ -1009,8 +1025,10 @@
     };
 
     // ── Pre-filled field wrapper: visibly marked until clinician-confirmed ──
-    const Prefilled = ({ fieldKey, confirmed, onConfirm, children }) => {
+    // quiet: nothing was pre-filled, so show the field plainly (no badge).
+    const Prefilled = ({ fieldKey, confirmed, onConfirm, children, quiet }) => {
       const isConfirmed = confirmed.includes(fieldKey);
+      if (quiet) return <div>{children}</div>;
       return (
         <div className={`rounded-lg p-2 ${isConfirmed ? '' : 'prefill'}`}>
           {children}
@@ -2785,12 +2803,15 @@
       })() : [];
       const facts = Object.entries(bucket)
         // The pending flags are shown as the amber chip, never as a raw "Yes".
-        .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending')
+        .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending'
+          // Internal record ids mean nothing to a clinician.
+          && !/Id$/.test(k))
         .map(([k, v]) => {
           const label = ({ facilityName: 'Imaging Centre', facilityFax: 'Imaging Centre Fax', facilityPhone: 'Imaging Centre Phone' })[k]
             || k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
           const digits = String(v).replace(/\D/g, '');
           const shown = typeof v === 'boolean' ? (v ? 'Yes' : 'No')
+            : k === 'destination' ? (({ external: 'Outside provider', internal: 'Our care team' })[v] || String(v))
             : /(Fax|Phone)$/.test(k) && digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
             : /Date$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? fmtDate(v)
             : /Time$/.test(k) && /^\d{2}:\d{2}$/.test(String(v)) ? (() => { const [h, m] = String(v).split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; })()
@@ -6795,8 +6816,10 @@
         switch (block) {
           case 'chiefConcern': return (
             <div className="grid gap-3">
-              <Prefilled fieldKey="chiefConcern" confirmed={confirmed} onConfirm={confirm}>
-                <FormattedField label={label || 'Chief concern'} value={f.chiefConcern} onChange={v => set('chiefConcern', v)}
+              {/* Marked "from intake" only when intake actually supplied it,
+                  and typing in it is the clinician's own confirmation. */}
+              <Prefilled fieldKey="chiefConcern" confirmed={pf.chiefConcern ? confirmed : ['chiefConcern']} onConfirm={confirm} quiet={!pf.chiefConcern}>
+                <FormattedField label={label || 'Chief concern'} value={f.chiefConcern} onChange={v => { set('chiefConcern', v); confirm('chiefConcern'); }}
                   carried={isCarried('chiefConcern')} onConfirmCarried={() => sn.confirm('chiefConcern')} />
               </Prefilled>
               {(pf.conditions || []).length > 0 && (
@@ -7611,25 +7634,21 @@
       const goalChoices = f.goalItems.filter(g => g.statement.trim());
       return (
         <div className="p-4 grid gap-2">
-          {reqs.length > 0 && <div className="text-[12px] text-stone-500">To save, this {line === 'PHC' ? 'home care' : 'clinical'} plan needs {reqs.map(r => r.label).join('; ')}.</div>}
+          {reqs.length > 0 && <div className="flex items-center gap-1.5"><Hint>To save, this {line === 'PHC' ? 'home care' : 'clinical'} plan needs {reqs.map(r => r.label).join('; ')}.</Hint></div>}
           {(cat.pathways || []).length > 0 && (
             <div className="rounded-xl border border-stone-200 bg-[#FBF8F2] p-3">
-              <div className="lblu mb-1.5">Start from a pathway</div>
+              <div className="lblu mb-1.5 flex items-center gap-1.5">Start from a pathway
+                <Hint>
+                  Adds the usual problem, goals, {on('interventions') ? 'interventions, ' : ''}{on('eachVisit') ? 'caregiver tasks ' : ''}and warning signs. Edit or remove anything before signing.
+                  {' '}Sources: {cat.pathways.map(p => `${p.label}: ${p.source}`).join('; ')}. Interventions follow the Omaha System categories. Targets and warning signs are starting points; individualize them for this patient.
+                </Hint>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {cat.pathways.map(p => (
                   <button key={p.key} type="button" className="chip border bg-white text-primary border-stone-200" title={`Based on: ${p.source}`}
                     onClick={() => setF(prev => applyPathway(prev, p, on))}><i className="ti ti-plus" />{p.label}</button>
                 ))}
               </div>
-              <details className="mt-1.5">
-                <summary className="text-[11px] text-stone-500 cursor-pointer">Evidence behind these suggestions</summary>
-                <ul className="text-[11px] text-stone-500 mt-1 space-y-0.5">
-                  {cat.pathways.map(p => <li key={p.key}><b>{p.label}:</b> {p.source}</li>)}
-                  <li><b>Interventions:</b> grouped by the Omaha System intervention categories (public-domain home health terminology).</li>
-                  <li>Targets and warning signs are starting points. Individualize them for this patient.</li>
-                </ul>
-              </details>
-              <p className="text-[11px] text-stone-500 mt-1.5">Adds the usual problem, goals, {on('interventions') ? 'interventions, ' : ''}{on('eachVisit') ? 'caregiver tasks ' : ''}and warning signs. Edit or remove anything before signing.</p>
             </div>
           )}
           <datalist id="cp-prognosis">{(cat.prognosisOptions || []).map(o => <option key={o} value={o} />)}</datalist>
@@ -9078,7 +9097,7 @@
             <React.Fragment>
               {chosenSaved && !editing && (
                 <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-stone-600 -mt-1">
-                  <span>Saved fax {chosenSaved.faxFormatted}. A change typed below applies to this referral only.</span>
+                  <span className="flex items-center gap-1">Saved fax {chosenSaved.faxFormatted} <Hint>A change typed below applies to this referral only. Use Edit Saved Provider to change the saved entry.</Hint></span>
                   {targets.canEditProviders && <button type="button" className="chip border bg-white text-primary border-stone-200" onClick={() => setEditing(true)}>Edit Saved Provider</button>}
                 </div>
               )}
@@ -9119,7 +9138,7 @@
               {isNew && (
                 <label className="flex items-start gap-2 text-xs mt-1">
                   <input type="checkbox" className="mt-0.5" checked={!!f.agencyPending} onChange={e => setF({ ...f, agencyPending: e.target.checked })} />
-                  <span><b>Agency not confirmed yet.</b> Place the order now and leave the fax blank. It shows as "Needs agency" until the office or social work adds the agency and fax with Update Destination. Nothing can be faxed before then.</span>
+                  <span><b>Agency not confirmed yet</b> <Hint>Place the order now and leave the fax blank. It shows as "Needs agency" until the office or social work adds the agency and fax with Update Destination. Nothing can be faxed before then.</Hint></span>
                 </label>
               )}
               <Field label="Reason for referral"><input className="inp" value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
@@ -9399,7 +9418,7 @@
               </select>
               {requireStandingOrder && protocols.length === 0 && !canRefer &&
                 <p className="text-[11px] text-amber-700 mt-1">No active standing order authorises your credential for this work. A provider authors and signs one.</p>}
-              {picked && <p className="text-[11px] text-stone-500 mt-1">Ordering clinician of record: {picked.authorizingProvider && picked.authorizingProvider.name}. Expires {String(picked.expiresAt || '').slice(0, 10)}.</p>}
+              {picked && <p className="text-[11px] text-stone-500 mt-1">Ordering clinician of record: {picked.authorizingProvider && picked.authorizingProvider.name}. Expires {fmtDate(picked.expiresAt)}.</p>}
             </Field>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -9425,7 +9444,7 @@
             : <Field label="Tests / studies (one per line)"><textarea className="inp" rows={2} value={f.tests} onChange={e => setF({ ...f, tests: e.target.value })} /></Field>}
           {f.orderType === 'imaging' && (
             <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <p className="text-[11px] text-stone-600">Imaging centre. Leave the fax blank if it is not confirmed yet; the order is saved as waiting on an imaging centre and a coordinator adds it later.</p>
+              <p className="text-[11px] font-semibold text-stone-700 flex items-center gap-1">Imaging centre <Hint>Leave the fax blank if it is not confirmed yet. The order waits on an imaging centre until a coordinator adds it.</Hint></p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <Field label="Imaging centre"><input className="inp" value={f.facilityName || ''} onChange={e => setF({ ...f, facilityName: e.target.value })} /></Field>
                 <Field label="Fax">
@@ -10080,7 +10099,7 @@
                 <Field label="Summary / impression"><input className="inp" value={res.summary} onChange={e => setRes({ ...res, summary: e.target.value })} /></Field>
               </div>
               {isLab && <LabValueRows rows={res.values} onChange={(values) => setRes(x => ({ ...x, values }))} catalog={labMeta.valueCatalog} panels={labMeta.panels} />}
-              <p className="text-[11px] text-stone-600">If anything on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. Values you type set this for you. A clinician reviews every result.</p>
+              <p className="text-[11px] text-stone-600 flex items-center gap-1">Interpretation <Hint>If anything on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. Values you type set this for you. A clinician reviews every result.</Hint></p>
               {res.interpretation === 'critical' && <p className="text-[11px] text-amber-800">A critical result notifies the ordering clinician immediately. The notice carries no patient or clinical detail.</p>}
               <div className="flex justify-end">
                 <button className="btn !py-1.5" disabled={busy || !res.file || !res.interpretation || !res.performedBy || !res.summary || !String(res.testName || '').trim() || (res.values || []).some(v => v.key && !String(v.value || '').trim())}
@@ -10187,10 +10206,10 @@
               </div>
             </div>
           ))}
-          <p className="text-[11.5px] text-stone-400">
-            An unacknowledged critical result escalates to the office after {d.thresholds && d.thresholds.criticalHours} hours;
-            an abnormal one after {d.thresholds && d.thresholds.abnormalBusinessDays} business days.
-          </p>
+          <p className="text-[11.5px] text-stone-400 flex items-center gap-1">Escalation <Hint>
+            An unacknowledged critical result escalates to the office after {escalationWait(d.thresholds && d.thresholds.criticalHours)};
+            an abnormal one after {d.thresholds && d.thresholds.abnormalBusinessDays} business {d.thresholds && d.thresholds.abnormalBusinessDays === 1 ? 'day' : 'days'}.
+          </Hint></p>
           {(d.escalations || []).length > 0 && (
             <div className="card mt-5">
               <div className="card-h"><h2>Escalated (No Answer Yet)</h2><span className="chip bg-red-600 text-white">{d.escalations.length}</span></div>
