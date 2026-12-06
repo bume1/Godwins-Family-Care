@@ -135,3 +135,14 @@ test('digest visit line opens the schedule on its date; no provider-directory no
   assert.ok(html.includes('initialDate={scheduleDate}'), 'schedule receives the date');
   assert.ok(!html.includes('{providersData.notice}'), 'build text about the EMR ACL is not shown to clinicians');
 });
+
+test('a note opened from a booked visit takes the visit\'s place and date; the banner claims nothing while loading', () => {
+  const page = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.match(page, /String\(x\.eid\) === String\(appointmentEid\)/, 'the note looks up its own appointment');
+  assert.match(page, /if \(a\.location === 'telehealth'\) setVisit\(v => \(\{ \.\.\.v, modality: 'telehealth' \}\)\)/);
+  assert.match(page, /else if \(known\) setVisit\(v => \(\{ \.\.\.v, location: a\.location \}\)\)/, 'the booking wins over the usual location');
+  assert.match(page, /\}, \[patient\.id, appointmentEid\]\);/);
+  assert.match(page, /apptInfo && apptInfo\.date \? new Date\(`\$\{apptInfo\.date\}T12:00:00`\)/, 'the header shows the visit date, read at midday so it is not a day early');
+  assert.match(page, /\{!banner \? 'Loading…' : \(idBits\.length/);
+  assert.match(page, /\{banner \? <AllergyStrip allergies=\{b\.allergies\} \/> : <div[^>]*>Loading allergies…<\/div>\}/);
+});

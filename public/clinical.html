@@ -2296,7 +2296,7 @@
                 {b.codeStatus && <span className="chip bg-red-100 text-red-800">{b.codeStatus}</span>}
                 {/^TEST\s/.test(name) && <span className="pill bg-violet-50 text-violet-700 border-violet-200" title="Test patient: never billed, emailed or texted; faxes go only to GFC's own line.">Test Patient</span>}
               </div>
-              <div className="text-[13.5px] text-stone-600 mt-0.5 break-words">{idBits.length ? idBits.join(' • ') : 'No identifiers on file'}</div>
+              <div className="text-[13.5px] text-stone-600 mt-0.5 break-words">{!banner ? 'Loading…' : (idBits.length ? idBits.join(' • ') : 'No identifiers on file')}</div>
             </div>
             <div className="flex items-center gap-2 shrink-0 relative">
               {onMessage && (
@@ -2327,7 +2327,10 @@
             </div>
           </div>
           <ChartQuickActions onGo={onGo} />
-          <div className="mt-3"><AllergyStrip allergies={b.allergies} /></div>
+          {/* While the chart loads there is no answer yet, so nothing is claimed:
+              "Allergies unknown" and "No identifiers on file" are statements
+              about the record, and a loading screen has not read it. */}
+          <div className="mt-3">{banner ? <AllergyStrip allergies={b.allergies} /> : <div className="text-[12.5px] text-stone-400 px-1 py-1.5">Loading allergies…</div>}</div>
           {open && (
             <div className="mt-3 space-y-3 bg-cream border border-stone-200 rounded-xl p-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -6503,6 +6506,7 @@
       // normally has a primary-care visit can have a psych evaluation, and the
       // note has to follow the visit rather than the chart.
       const [visit, setVisit] = useState({ appointmentType: '', modality: 'in_person', location: '' });
+      const [apptInfo, setApptInfo] = useState(null);
       const [catalog, setCatalog] = useState(null);
       const myRole = useClinicalRole();
       useEffect(() => {
@@ -6514,6 +6518,21 @@
             // The patient's usual location is a DEFAULT the clinician
             // confirms. Pre-filled, never locked.
             if (d.usualLocation) setVisit(v => v.location ? v : { ...v, location: d.usualLocation });
+            // A visit opened from a booked appointment takes the appointment's
+            // own place first: the booking is authoritative, the patient's
+            // usual location only a default (owner rule, 2026-09-23). Found in
+            // the Dec 5 2026 walkthrough: a home visit opened with "choose".
+            if (appointmentEid) {
+              api.patientAppointments(patient.id).then(r => {
+                if (!live) return;
+                const a = ((r && r.appointments) || []).find(x => String(x.eid) === String(appointmentEid));
+                if (!a) return;
+                setApptInfo({ date: a.date || null });
+                const known = (d.locations || []).some(l => l.key === a.location);
+                if (a.location === 'telehealth') setVisit(v => ({ ...v, modality: 'telehealth' }));
+                else if (known) setVisit(v => ({ ...v, location: a.location }));
+              }).catch(() => {});
+            }
             // Every note gets a type (owner, 2026-10-12): once the initial
             // visit is done, Follow-up is the default, so a follow-up opens as
             // its SOAP note and never saves as an H&P. A social worker picks
@@ -6523,7 +6542,7 @@
           })
           .catch(() => { /* the picker still works; it just has no default */ });
         return () => { live = false; };
-      }, [patient.id]);
+      }, [patient.id, appointmentEid]);
       const noteSections = useMemo(() => {
         if (!catalog || !visit.appointmentType) return [];
         const type = (catalog.appointmentTypes || []).find(t => t.key === visit.appointmentType);
@@ -6851,7 +6870,7 @@
             <div className="mb-4">
               <h1 className="cw-title !text-[28px] lg:!text-[32px]">{sn.euuid ? 'Encounter Draft' : 'New Encounter'}</h1>
               <div className="text-[13px] text-stone-500">
-                {[patient && patient.name, new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })].filter(Boolean).join(' · ')}
+                {[patient && patient.name, (apptInfo && apptInfo.date ? new Date(`${apptInfo.date}T12:00:00`) : new Date()).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })].filter(Boolean).join(' · ')}
               </div>
             </div>
           )}
