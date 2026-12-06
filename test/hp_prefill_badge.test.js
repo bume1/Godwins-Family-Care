@@ -25,3 +25,11 @@ test('a quiet Prefilled renders no badge', () => {
   const body = src.slice(i, src.indexOf('};', i));
   assert.ok(/if \(quiet\) return <div>\{children\}<\/div>;/.test(body));
 });
+
+test('order form guidance sits behind Hint, not on screen for clinicians', () => {
+  const fs = require('fs');
+  const page = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.doesNotMatch(page, /<p className="text-\[11px\] text-stone-600">Imaging centre\. Leave the fax blank/);
+  assert.match(page, /Imaging centre <Hint>Leave the fax blank/);
+  assert.match(page, /<b>Agency not confirmed yet<\/b> <Hint>Place the order now/);
+});

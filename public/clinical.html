@@ -9119,7 +9119,7 @@
               {isNew && (
                 <label className="flex items-start gap-2 text-xs mt-1">
                   <input type="checkbox" className="mt-0.5" checked={!!f.agencyPending} onChange={e => setF({ ...f, agencyPending: e.target.checked })} />
-                  <span><b>Agency not confirmed yet.</b> Place the order now and leave the fax blank. It shows as "Needs agency" until the office or social work adds the agency and fax with Update Destination. Nothing can be faxed before then.</span>
+                  <span><b>Agency not confirmed yet</b> <Hint>Place the order now and leave the fax blank. It shows as "Needs agency" until the office or social work adds the agency and fax with Update Destination. Nothing can be faxed before then.</Hint></span>
                 </label>
               )}
               <Field label="Reason for referral"><input className="inp" value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
@@ -9425,7 +9425,7 @@
             : <Field label="Tests / studies (one per line)"><textarea className="inp" rows={2} value={f.tests} onChange={e => setF({ ...f, tests: e.target.value })} /></Field>}
           {f.orderType === 'imaging' && (
             <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <p className="text-[11px] text-stone-600">Imaging centre. Leave the fax blank if it is not confirmed yet; the order is saved as waiting on an imaging centre and a coordinator adds it later.</p>
+              <p className="text-[11px] font-semibold text-stone-700 flex items-center gap-1">Imaging centre <Hint>Leave the fax blank if it is not confirmed yet. The order waits on an imaging centre until a coordinator adds it.</Hint></p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <Field label="Imaging centre"><input className="inp" value={f.facilityName || ''} onChange={e => setF({ ...f, facilityName: e.target.value })} /></Field>
                 <Field label="Fax">

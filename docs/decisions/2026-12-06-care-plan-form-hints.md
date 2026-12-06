@@ -23,3 +23,6 @@ even when intake supplied nothing, and the badge stayed after the clinician
 typed their own text. Now the field is shown plainly when intake gave no
 chief concern, and typing in it counts as confirming it. Guard:
 `test/hp_prefill_badge.test.js` (fails on the old code).
+
+## Also (walkthrough video 5)
+The imaging-centre box on New Order and the referral "Agency not confirmed yet" box printed their how-it-works sentence on screen for clinicians. Both now sit behind the "?" Hint (Super Admin still sees them in full).
