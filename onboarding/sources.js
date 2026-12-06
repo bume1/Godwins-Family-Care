@@ -47,19 +47,19 @@ const RAW_SOURCES = Object.freeze({
     key: 'CLINICAL_MANUAL',
     title: 'Clinical Policies and Procedures Manual',
     docNumber: 'GFC-CLIN',
-    driveFileId: '1kJSUsvkN-eNdJEn-8qvjZ-bQErZD6tis',
+    driveFileId: '1B-PViR_yTzy6JyCnBXbPJskNRv5QybKx',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.3'
+    transcribedFromVersion: '2.4'
   }),
   CLINICAL_SOPS_SET1: Object.freeze({
     key: 'CLINICAL_SOPS_SET1',
     title: 'Clinical Standard Operating Procedures, Set 1',
     docNumber: 'GFC-CLIN-SOP-S1',
-    driveFileId: '1revc2syOQx_I92Vvj68Sm4AToRWEzj3d',
+    driveFileId: '1s1gHQ2HSo7oyhwZ9UkTIA3O2hiV9PNQD',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.4'
+    transcribedFromVersion: '1.5'
   }),
   TRAINING_LIBRARY: Object.freeze({
     key: 'TRAINING_LIBRARY',
@@ -125,7 +125,7 @@ const RAW_SOURCES = Object.freeze({
     driveFileId: '1jqOm5e2_-gx75cxt-ZwbVgauNRTYOWk3',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.3'
+    transcribedFromVersion: '2.4'
   }),
   ADMIN_SOPS_SET2: Object.freeze({
     key: 'ADMIN_SOPS_SET2',

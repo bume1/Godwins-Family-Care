@@ -23,7 +23,7 @@ test('every source carries a Drive file id and a transcribed-from version', () =
     // A live Google Doc (the Team Directory) has no version to pin; a file does.
     if (s.mimeType !== 'application/vnd.google-apps.document') assert.match(s.transcribedFromVersion, /^\d+\.\d+$/, s.key);
   }
-  assert.match(driveViewUrl('CLINICAL_MANUAL'), /^https:\/\/drive\.google\.com\/file\/d\/1kJSUsvkN/);
+  assert.match(driveViewUrl('CLINICAL_MANUAL'), /^https:\/\/drive\.google\.com\/file\/d\/1B-PViR_yTzy6/);
   assert.throws(() => ref('NOPE', '1'), /Unknown onboarding source/);
   assert.throws(() => ref('PLAYBOOK', ''), /needs a section/);
 });
@@ -111,7 +111,9 @@ test('clinicians acknowledge Clinical P&P 2.2, and the titles-only 2.3 does not 
   const ack = C.ACKNOWLEDGMENTS.find(a => a.id === 'CLINICAL_MANUAL');
   assert.strictEqual(ack.version, '2.2');
   // 2.3 (Dec 4 2026) changed job titles only, so a 2.2 acknowledgment still counts.
-  assert.strictEqual(SOURCES.CLINICAL_MANUAL.transcribedFromVersion, '2.3');
+  // 2.4 (Dec 6 2026) aligned 9.2, 11.5, 11.6 and 23.2 to the app; whether
+  // clinicians re-acknowledge is the owner's call, so the ack stays at 2.2.
+  assert.strictEqual(SOURCES.CLINICAL_MANUAL.transcribedFromVersion, '2.4');
   assert.strictEqual(ack.playbookStates, '2.0');
   assert.match(ack.versionSetBy, /Owner decision/);
 });
@@ -304,7 +306,7 @@ test('readiness gates sit under GFC\'s three service lines, never presented as l
 
 test('acknowledged documents link their canonical copies in Policies / Current, never #260\'s duplicates', () => {
   const ids = C.ACKNOWLEDGMENTS.flatMap(a => a.driveFileIds || []);
-  assert.ok(ids.includes('1kJSUsvkN-eNdJEn-8qvjZ-bQErZD6tis'), 'Clinical P&P v2.3');
+  assert.ok(ids.includes('1B-PViR_yTzy6JyCnBXbPJskNRv5QybKx'), 'Clinical P&P v2.4');
   assert.ok(!ids.includes('1R9PhvBNaqmebOKKm_i6kPbGd5DK0OAVU'), 'the superseded Clinical P&P v2.0 copy');
   assert.ok(!ids.includes('1ZOdrECrlD1C7k5byIyE77K5XFT7fypz3bEnBbvHV-eU'), 'the Employee Handbook duplicate');
 });
