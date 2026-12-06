@@ -7611,25 +7611,21 @@
       const goalChoices = f.goalItems.filter(g => g.statement.trim());
       return (
         <div className="p-4 grid gap-2">
-          {reqs.length > 0 && <div className="text-[12px] text-stone-500">To save, this {line === 'PHC' ? 'home care' : 'clinical'} plan needs {reqs.map(r => r.label).join('; ')}.</div>}
+          {reqs.length > 0 && <div className="flex items-center gap-1.5"><Hint>To save, this {line === 'PHC' ? 'home care' : 'clinical'} plan needs {reqs.map(r => r.label).join('; ')}.</Hint></div>}
           {(cat.pathways || []).length > 0 && (
             <div className="rounded-xl border border-stone-200 bg-[#FBF8F2] p-3">
-              <div className="lblu mb-1.5">Start from a pathway</div>
+              <div className="lblu mb-1.5 flex items-center gap-1.5">Start from a pathway
+                <Hint>
+                  Adds the usual problem, goals, {on('interventions') ? 'interventions, ' : ''}{on('eachVisit') ? 'caregiver tasks ' : ''}and warning signs. Edit or remove anything before signing.
+                  {' '}Sources: {cat.pathways.map(p => `${p.label}: ${p.source}`).join('; ')}. Interventions follow the Omaha System categories. Targets and warning signs are starting points; individualize them for this patient.
+                </Hint>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {cat.pathways.map(p => (
                   <button key={p.key} type="button" className="chip border bg-white text-primary border-stone-200" title={`Based on: ${p.source}`}
                     onClick={() => setF(prev => applyPathway(prev, p, on))}><i className="ti ti-plus" />{p.label}</button>
                 ))}
               </div>
-              <details className="mt-1.5">
-                <summary className="text-[11px] text-stone-500 cursor-pointer">Evidence behind these suggestions</summary>
-                <ul className="text-[11px] text-stone-500 mt-1 space-y-0.5">
-                  {cat.pathways.map(p => <li key={p.key}><b>{p.label}:</b> {p.source}</li>)}
-                  <li><b>Interventions:</b> grouped by the Omaha System intervention categories (public-domain home health terminology).</li>
-                  <li>Targets and warning signs are starting points. Individualize them for this patient.</li>
-                </ul>
-              </details>
-              <p className="text-[11px] text-stone-500 mt-1.5">Adds the usual problem, goals, {on('interventions') ? 'interventions, ' : ''}{on('eachVisit') ? 'caregiver tasks ' : ''}and warning signs. Edit or remove anything before signing.</p>
             </div>
           )}
           <datalist id="cp-prognosis">{(cat.prognosisOptions || []).map(o => <option key={o} value={o} />)}</datalist>

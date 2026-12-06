@@ -99,7 +99,19 @@ test('every pathway names its guideline source, and the form shows it', () => {
   assert.ok(/AHA\/ACC\/HFSA/.test(cat.PATHWAYS.find(p => p.key === 'chf').source));
   assert.ok(/STEADI/.test(cat.PATHWAYS.find(p => p.key === 'falls').source));
   assert.ok(/ADA Standards/.test(cat.PATHWAYS.find(p => p.key === 'diabetes').source));
-  assert.ok(CLINICAL.includes('title={`Based on: ${p.source}`}') && CLINICAL.includes('Evidence behind these suggestions'));
+  assert.ok(CLINICAL.includes('title={`Based on: ${p.source}`}') && CLINICAL.includes('Sources: {cat.pathways.map(p => `${p.label}: ${p.source}`)'));
+});
+
+// Owner, 2026-12-05: no instruction text in a clinician's view. The save
+// requirements and the pathway guidance sit behind the "?" Hint (full text
+// for the Super Admin only), never as a standing paragraph.
+test('care plan form keeps its guidance behind Hint, not on screen', () => {
+  const i = CLINICAL.indexOf('const CarePlanForm');
+  const form = CLINICAL.slice(i, CLINICAL.indexOf('<CpSection title="Problems"', i));
+  assert.ok(/<Hint>To save, this/.test(form), 'save requirements must be inside Hint');
+  assert.ok(!/<div className="text-\[12px\] text-stone-500">To save/.test(form), 'save requirements shown as a standing paragraph');
+  assert.ok(!/<p className="text-\[11px\] text-stone-500 mt-1.5">Adds the usual/.test(form), 'pathway guidance shown as a standing paragraph');
+  assert.ok(!form.includes('<details'), 'evidence list shown as a standing control');
 });
 
 test('guideline thresholds: CHF weight 2-3 lb a day or 5 lb a week; BP goal under 130/80; low sugar under 70', () => {
