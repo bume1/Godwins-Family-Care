@@ -16,3 +16,9 @@ stored user before building the checks. Found while setting up the TEST Provider
 - Opening Document Visit from a calendar appointment now reads that appointment and pre-fills the note: a telehealth booking sets Mode to Telehealth, any other known location sets Location. The booking wins over the patient's usual location; both stay editable. Visit type is not pre-filled because the booking stores no type key.
 - The New Encounter header shows the appointment's date, not today's.
 - While a chart is loading, the patient banner says "Loading…" instead of "No identifiers on file" and "Allergies unknown", which are statements about the record it has not yet read.
+
+## Visit dates and the Visits list (walkthrough fix, Dec 6 2026)
+
+- OpenEMR's FHIR encounter date is clinic wall time labelled "+00:00". The app read it as UTC, so a Dec 7 visit showed as Dec 6. `summarizeEncounter` now drops that label so the date reads as written (every chart, timeline and pre-visit read goes through it).
+- A future visit stays under Upcoming once its note is started; before, it moved to Past and Upcoming said "Nothing scheduled".
+- Removed the build text "Book the next visit — it goes straight onto the OpenEMR calendar."

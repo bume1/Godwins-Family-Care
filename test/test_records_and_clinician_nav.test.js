@@ -146,3 +146,17 @@ test('a note opened from a booked visit takes the visit\'s place and date; the b
   assert.match(page, /\{!banner \? 'Loading…' : \(idBits\.length/);
   assert.match(page, /\{banner \? <AllergyStrip allergies=\{b\.allergies\} \/> : <div[^>]*>Loading allergies…<\/div>\}/);
 });
+
+test('an encounter dated Dec 7 reads Dec 7: OpenEMR wall time is not UTC', () => {
+  const repo = require('../clinicalRepository');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: { start: '2026-12-07T00:00:00+00:00' } }).start, '2026-12-07T00:00:00');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: { start: '2026-12-07T09:00:00Z' } }).start, '2026-12-07T09:00:00');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: { start: '2026-12-07' } }).start, '2026-12-07');
+  assert.strictEqual(repo.summarizeEncounter({ id: 'e', period: {} }).start, null);
+});
+
+test('a future visit stays Upcoming after its note is started; no build text under the list', () => {
+  const page = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.match(page, /const isUpcoming = \(a\) => a\.date >= today && \(a\.state === 'scheduled' \|\| a\.state === 'documented'\);/);
+  assert.ok(!/Book the next visit/.test(page));
+});

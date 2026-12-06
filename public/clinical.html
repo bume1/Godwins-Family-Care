@@ -8327,8 +8327,11 @@
       if (err) return <p className="text-red-600 text-sm p-4">{err}</p>;
       if (!data) return <p className="text-sm text-stone-500 p-4">Loading appointments from OpenEMR…</p>;
       const today = todayYmd();
-      const upcoming = data.appointments.filter(a => a.date >= today && a.state === 'scheduled');
-      const past = data.appointments.filter(a => !(a.date >= today && a.state === 'scheduled')).reverse();
+      // A visit still ahead is upcoming even once its note is started: a note
+      // written ahead of the day must not move the visit into "Past".
+      const isUpcoming = (a) => a.date >= today && (a.state === 'scheduled' || a.state === 'documented');
+      const upcoming = data.appointments.filter(isUpcoming);
+      const past = data.appointments.filter(a => !isUpcoming(a)).reverse();
       const changed = () => { setPicked(null); setModal(null); load(); };
       // Every visit is documented on the one visit screen; the visit type
       // chosen there decides H&P or follow-up (owner, 2026-11-04).
@@ -8365,7 +8368,7 @@
                   {canWrite && <button className="btn gold !py-1.5" onClick={() => setModal({ mode: 'create' })}><i className="ti ti-calendar-plus" />New Appointment</button>}
                 </div>
                 <div className="p-4">
-                  {upcoming.length === 0 && <p className="text-sm text-stone-400">Nothing scheduled. Book the next visit — it goes straight onto the OpenEMR calendar.</p>}
+                  {upcoming.length === 0 && <p className="text-sm text-stone-400">Nothing scheduled.</p>}
                   {upcoming.map(a => <Row key={a.eid} a={a} />)}
                 </div>
               </div>
