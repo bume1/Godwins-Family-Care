@@ -42,4 +42,4 @@ Found signing the TEST Vinings note. The signed banner, billing status, addendum
 The RingRx send panel now shows only where the fax goes; Visit Documents reads "None." when nothing is asked; visit and prescription dates read as "Dec 7, 2026".
 
 ## Results screens text (Dec 6 2026)
-Removed staff-facing instructions from Attach Result, key values, Lab Trends and the results table footer (key-values note kept for admins only). Lab statuses Submitted and Collected now show as words. The patient column reads Discussed with Patient.
+Removed staff-facing instructions from Attach Result, key values, Lab Trends and the results table footer (key-values note kept for admins only). Lab statuses Submitted and Collected now show as words.

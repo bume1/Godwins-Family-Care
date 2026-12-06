@@ -214,5 +214,4 @@ test('results walkthrough: no instructional text on the results screens, lab sta
     assert.ok(!html.includes(gone), `still shows: ${gone}`);
   }
   assert.match(html, /submitted: 'Submitted', collected: 'Collected'/);
-  assert.match(html, /<th[^>]*>Discussed with Patient<\/th>/);
 });

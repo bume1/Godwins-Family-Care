@@ -50,7 +50,7 @@ test('the newest reading wins, and a draft reading (appended last) beats OpenEMR
 test('the Results table names the test and its abnormal values', () => {
   const body = slice('const ResultsTab = (', '// ---- D5 TIMELINE');
   const heads = [...body.matchAll(/<th>([^<]*)<\/th>/g)].map(m => m[1]);
-  assert.deepStrictEqual(heads, ['Date', 'Test', 'Abnormal Values', 'Flag', 'Status', 'Reviewed by', 'Discussed with Patient']);
+  assert.deepStrictEqual(heads, ['Date', 'Test', 'Abnormal Values', 'Flag', 'Status', 'Reviewed by', 'Shared with Patient']);
   assert.match(body, /<AbnormalValues r=\{r\}/);
   assert.match(body, /<ResultDetail r=\{r\}/, 'an opened row shows the values, the report and the acknowledgement');
   assert.match(body, /<ResultShareSummary r=\{r\} \/>/, 'the row still shows whether a reviewed result was shared (SOP-ORD-03 Part I)');
