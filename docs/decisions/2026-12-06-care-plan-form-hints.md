@@ -15,3 +15,11 @@ own "required" marker, so nothing a clinician needs to save is hidden.
 
 Guard: `test/care_plan_catalog.test.js` fails if any of the three returns as a
 standing paragraph or control (confirmed to fail on the old form).
+
+## Also: the chief complaint "from intake" badge
+
+The New Patient note marked Chief Complaint "FROM INTAKE — TAP TO CONFIRM"
+even when intake supplied nothing, and the badge stayed after the clinician
+typed their own text. Now the field is shown plainly when intake gave no
+chief concern, and typing in it counts as confirming it. Guard:
+`test/hp_prefill_badge.test.js` (fails on the old code).

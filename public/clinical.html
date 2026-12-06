@@ -1009,8 +1009,10 @@
     };
 
     // ── Pre-filled field wrapper: visibly marked until clinician-confirmed ──
-    const Prefilled = ({ fieldKey, confirmed, onConfirm, children }) => {
+    // quiet: nothing was pre-filled, so show the field plainly (no badge).
+    const Prefilled = ({ fieldKey, confirmed, onConfirm, children, quiet }) => {
       const isConfirmed = confirmed.includes(fieldKey);
+      if (quiet) return <div>{children}</div>;
       return (
         <div className={`rounded-lg p-2 ${isConfirmed ? '' : 'prefill'}`}>
           {children}
@@ -6795,8 +6797,10 @@
         switch (block) {
           case 'chiefConcern': return (
             <div className="grid gap-3">
-              <Prefilled fieldKey="chiefConcern" confirmed={confirmed} onConfirm={confirm}>
-                <FormattedField label={label || 'Chief concern'} value={f.chiefConcern} onChange={v => set('chiefConcern', v)}
+              {/* Marked "from intake" only when intake actually supplied it,
+                  and typing in it is the clinician's own confirmation. */}
+              <Prefilled fieldKey="chiefConcern" confirmed={pf.chiefConcern ? confirmed : ['chiefConcern']} onConfirm={confirm} quiet={!pf.chiefConcern}>
+                <FormattedField label={label || 'Chief concern'} value={f.chiefConcern} onChange={v => { set('chiefConcern', v); confirm('chiefConcern'); }}
                   carried={isCarried('chiefConcern')} onConfirmCarried={() => sn.confirm('chiefConcern')} />
               </Prefilled>
               {(pf.conditions || []).length > 0 && (
