@@ -15,7 +15,7 @@ const skip = !(has('git') && has('flock') && has('curl')) && 'needs git, flock a
 
 function sh(cwd, ...args) { return execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim(); }
 
-function setup({ buildFails = false, healthReports = true } = {}) {
+function setup({ buildFails = false, healthReports = true, viaContainer = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'autodeploy-'));
   const origin = path.join(root, 'origin.git');
   const seed = path.join(root, 'seed');
@@ -29,16 +29,18 @@ function setup({ buildFails = false, healthReports = true } = {}) {
   const calls = path.join(root, 'docker-calls');
   const docker = path.join(root, 'docker');
   fs.writeFileSync(docker, `#!/bin/sh
+if [ "$2" = "exec" ]; then echo "$*" >> "${calls}.exec"; cat "${health}"; exit $?; fi
 echo "$*" >> "${calls}"
 ${buildFails ? 'exit 1' : ''}
 ${healthReports ? `printf '{"ok":true,"version":"%s"}' "$(cat "${app}/BUILD_SHA")" > "${health}"` : ''}
 `, { mode: 0o755 });
-  const env = { ...process.env, APP_DIR: app, DOCKER: docker, HEALTH_URL: 'file://' + health,
+  const env = { ...process.env, APP_DIR: app, DOCKER: docker, ...(viaContainer ? {} : { HEALTH_URL: 'file://' + health }),
     LOCK_FILE: path.join(root, 'lock'), HEALTH_TRIES: '2', HEALTH_WAIT: '0' };
   const run = () => spawnSync('bash', [SCRIPT], { env, encoding: 'utf8' });
   const push = (name) => { fs.writeFileSync(path.join(seed, 'server.js'), name + '\n'); sh(seed, 'commit', '-qam', name); sh(seed, 'push', '-q', 'origin', 'HEAD:main'); return sh(seed, 'rev-parse', 'HEAD'); };
   const builds = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').length : 0;
-  return { root, app, run, push, builds, health };
+  const execs = () => fs.existsSync(calls + '.exec') ? fs.readFileSync(calls + '.exec', 'utf8') : '';
+  return { root, app, run, push, builds, health, execs };
 }
 
 test('first run deploys the current commit and reports it live', { skip }, () => {
@@ -48,6 +50,14 @@ test('first run deploys the current commit and reports it live', { skip }, () =>
   assert.match(r.stdout, /LIVE/);
   assert.strictEqual(t.builds(), 1);
   assert.strictEqual(fs.readFileSync(path.join(t.app, 'BUILD_SHA'), 'utf8').trim(), sh(t.app, 'rev-parse', 'HEAD'));
+});
+
+test('by default health is read from inside the app container, not a host port', { skip }, () => {
+  const t = setup({ viaContainer: true });
+  const r = t.run();
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /LIVE/);
+  assert.match(t.execs(), /compose exec -T app wget -qO- -T 5 http:\/\/127\.0\.0\.1:3000\/healthz/);
 });
 
 test('nothing new means no rebuild', { skip }, () => {
