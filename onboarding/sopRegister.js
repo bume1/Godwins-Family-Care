@@ -372,7 +372,7 @@ function newKey(procedures, existing) {
 
 const TYPE_LABELS = Object.freeze({
   admin: 'Super Admin', manager: 'Manager', coordinator: 'Care Coordinator', provider: 'Provider (NP, MD, PA)',
-  rn: 'Registered Nurse', lcsw: 'LCSW', lmsw: 'LMSW / Case Manager', caregiver: 'Caregiver', liaison: 'Community Care Liaison'
+  rn: 'Registered Nurse', lcsw: 'LCSW', lmsw: 'LMSW / Case Manager', caregiver: 'Caregiver', liaison: 'Community Care Liaison', billing: 'Billing'
 });
 
 module.exports = {
