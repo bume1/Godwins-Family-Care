@@ -36,3 +36,8 @@ The imaging-centre box on New Order and the referral "Agency not confirmed yet" 
 - **Named patients can be chosen.** "Named patients only" could never be saved: the server needs `namedClientIds` and the form had no picker. It has one now.
 - **Form guidance sits behind Hint**, the executor wording kept for the existing authoring test.
 - **A bare expiry date is an Eastern calendar day.** `12/31/2026` was stored as UTC midnight, so the protocol lapsed at 7 PM on Dec 30 and displayed as Dec 30. A bare `expiresAt` is now the last instant of that day in Georgia and a bare `effectiveAt` the first. The expired refusal and the order form's "Expires" line show the Georgia date. Protocols already saved keep their stored instant; revise to correct one.
+
+## Walkthrough video 8, results
+
+- The results inbox said a critical result escalates "after 0.25 hours" and an abnormal one "after 1 business days". It now reads "15 minutes" and "1 business day", and the escalation note and the attach-result interpretation guidance sit behind Hint.
+- "Shared with Patient" on the chart's Results table is the clinician's record of telling the patient (phone, video, in person, portal message). It is separate from the portal release, which happens on filing. Not changed; the SOP explains it.

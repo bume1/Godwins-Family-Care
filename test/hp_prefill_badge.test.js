@@ -74,3 +74,15 @@ test('a standing order with a bare expiry date lasts through that whole day in G
   const r = so.authorizeExecution({ standingOrder: live, actor: { clinicalRole: 'rn' }, orderType: 'lab', tests: ['HbA1c'], diagnosisCodes: ['E11.9'], clientId: 'c', at: '2027-01-02T12:00:00.000Z' });
   assert.match(r.error, /expired 2026-12-31\./);
 });
+
+test('results inbox reads the escalation wait in minutes and keeps its guidance behind Hint', () => {
+  const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  const m = page.match(/const escalationWait = \(hours\) => \{[\s\S]*?\n    \};/);
+  assert.ok(m, 'escalationWait helper present');
+  const escalationWait = new Function(`${m[0]}; return escalationWait;`)();
+  assert.equal(escalationWait(0.25), '15 minutes');
+  assert.equal(escalationWait(4), '4 hours');
+  assert.equal(escalationWait(1), '1 hour');
+  assert.match(page, /<Hint>If anything on the report is flagged high, low or abnormal/);
+  assert.match(page, /Escalation <Hint>/);
+});

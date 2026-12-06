@@ -584,6 +584,13 @@
     // A bare calendar date ("2026-10-01") parses as UTC midnight: the evening
     // BEFORE in Georgia, so every date-only value read a day early. Read it at
     // midday UTC, which is the same calendar day in every US zone.
+    // A wait in hours reads in minutes under an hour ("15 minutes", not "0.25 hours").
+    const escalationWait = (hours) => {
+      const h = Number(hours);
+      if (!Number.isFinite(h) || h <= 0) return 'a short wait';
+      if (h < 1) { const m = Math.round(h * 60); return `${m} ${m === 1 ? 'minute' : 'minutes'}`; }
+      return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+    };
     const fmtDate = (iso) => iso
       ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? `${iso}T12:00:00Z` : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
       : '—';
@@ -10092,7 +10099,7 @@
                 <Field label="Summary / impression"><input className="inp" value={res.summary} onChange={e => setRes({ ...res, summary: e.target.value })} /></Field>
               </div>
               {isLab && <LabValueRows rows={res.values} onChange={(values) => setRes(x => ({ ...x, values }))} catalog={labMeta.valueCatalog} panels={labMeta.panels} />}
-              <p className="text-[11px] text-stone-600">If anything on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. Values you type set this for you. A clinician reviews every result.</p>
+              <p className="text-[11px] text-stone-600 flex items-center gap-1">Interpretation <Hint>If anything on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. Values you type set this for you. A clinician reviews every result.</Hint></p>
               {res.interpretation === 'critical' && <p className="text-[11px] text-amber-800">A critical result notifies the ordering clinician immediately. The notice carries no patient or clinical detail.</p>}
               <div className="flex justify-end">
                 <button className="btn !py-1.5" disabled={busy || !res.file || !res.interpretation || !res.performedBy || !res.summary || !String(res.testName || '').trim() || (res.values || []).some(v => v.key && !String(v.value || '').trim())}
@@ -10199,10 +10206,10 @@
               </div>
             </div>
           ))}
-          <p className="text-[11.5px] text-stone-400">
-            An unacknowledged critical result escalates to the office after {d.thresholds && d.thresholds.criticalHours} hours;
-            an abnormal one after {d.thresholds && d.thresholds.abnormalBusinessDays} business days.
-          </p>
+          <p className="text-[11.5px] text-stone-400 flex items-center gap-1">Escalation <Hint>
+            An unacknowledged critical result escalates to the office after {escalationWait(d.thresholds && d.thresholds.criticalHours)};
+            an abnormal one after {d.thresholds && d.thresholds.abnormalBusinessDays} business {d.thresholds && d.thresholds.abnormalBusinessDays === 1 ? 'day' : 'days'}.
+          </Hint></p>
           {(d.escalations || []).length > 0 && (
             <div className="card mt-5">
               <div className="card-h"><h2>Escalated (No Answer Yet)</h2><span className="chip bg-red-600 text-white">{d.escalations.length}</span></div>
