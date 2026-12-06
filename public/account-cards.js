@@ -141,9 +141,6 @@ const PasswordCard = ({ account, onChanged }) => {
           <input type="password" value={again} autoComplete="new-password" onChange={e => setAgain(e.target.value)} /></div>
       </div>
       <button className="btn" disabled={busy || !next} onClick={submit}>{busy ? 'Saving…' : 'Change Password'}</button>
-      <p className="mu" style={{ marginTop: 9 }}>
-        Changing it signs out every other device. That is how you lock someone else out.
-      </p>
     </Card>
   );
 };
@@ -210,10 +207,6 @@ const MfaCard = ({ s, reload }) => {
           <button className="btn" disabled={busy || code.trim().length < 6} onClick={regenerate}>
             {busy ? 'Checking…' : 'Make New Backup Codes'}
           </button>
-          <p className="mu" style={{ marginTop: 9 }}>
-            We ask for a live code first, so a stolen session cannot mint itself a permanent way in.
-            Making a new set cancels the old one.
-          </p>
         </>
       )}
     </Card>
@@ -253,14 +246,8 @@ const SessionsCard = ({ rows, err }) => {
       {others > 0 && (
         <div className="note">
           <b>{others === 1 ? 'One other device is signed in as you.' : `${others} other devices are signed in as you.`}</b>{' '}
-          If one of them is not yours, change your password above. That signs them all out at once.
-          There is no way to sign out a single device on its own.
         </div>
       )}
-      <p className="mu" style={{ marginTop: 9 }}>
-        Any device idle for 15 minutes is signed out on its own. The device name is read from what the
-        browser reported, so treat it as a hint rather than proof.
-      </p>
     </Card>
   );
 };
@@ -297,8 +284,7 @@ const EmrCard = ({ emr, reload }) => {
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
   return (
-    <Card title="Your OpenEMR sign-in"
-          sub="This app never holds your OpenEMR password. It holds your own sign-in to OpenEMR, and only yours.">
+    <Card title="Your OpenEMR sign-in">
       {err && <div className="err">{err}</div>}
       {msg && <div className="ok">{msg}</div>}
       <div className="fact"><span>Connected</span>
@@ -314,20 +300,11 @@ const EmrCard = ({ emr, reload }) => {
             <button className="btn warn" style={{ marginTop: 12 }} disabled={busy} onClick={disconnect}>
               {busy ? 'Disconnecting…' : 'Disconnect OpenEMR'}
             </button>
-            <p className="mu" style={{ marginTop: 9 }}>
-              Do this if you signed in on a device you no longer have. It clears this app's pointer to your
-              OpenEMR sign-in. It does not change anything in OpenEMR and it does not touch your password.
-            </p>
           </>
         : <>
             <button className="btn" style={{ marginTop: 12 }} disabled={busy} onClick={connect}>
               {busy ? 'Opening OpenEMR…' : 'Connect OpenEMR'}
             </button>
-            <p className="mu" style={{ marginTop: 9 }}>
-              This opens OpenEMR's own sign-in page. Sign in with the OpenEMR username and password an admin
-              gave you, then you come back here. You do this once. After that, anything you do in the
-              app that reaches OpenEMR is recorded under your own name.
-            </p>
           </>}
     </Card>
   );
@@ -347,11 +324,6 @@ const EmailCard = ({ account }) => (
         own signed token; the setting is otherwise an admin's. A switch here
         would need a route that does not exist, and a switch that silently did
         nothing is the worse outcome. */}
-    <p className="mu" style={{ marginTop: 10 }}>
-      {account.emailUnsubscribed
-        ? 'Somebody used the unsubscribe link at the foot of a GFC email, or an admin turned this off. Ask an admin to turn it back on.'
-        : 'To stop these, use the unsubscribe link at the foot of any GFC email, or ask an admin. Messages about your care or your shifts are not marketing and are worth keeping on.'}
-    </p>
   </Card>
 );
 

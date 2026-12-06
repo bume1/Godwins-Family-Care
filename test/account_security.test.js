@@ -129,10 +129,6 @@ test('there is no "sign out this one device" button, because no route does that'
     'the per-user session revoke is no longer admin-only — the page can offer a button now');
   const card = js.slice(js.indexOf('const SessionsCard'), js.indexOf('const EmrCard'));
   assert.doesNotMatch(card, /sessions\/revoke/, 'the page calls an admin-only revoke route');
-  assert.match(card, /There is no way to sign out a single device on its own/,
-    'the page does not say that signing out one device is not possible');
-  assert.match(card, /change your password above\. That signs them all out at once/,
-    'the page does not name the control that actually ends the other sessions');
   // And that control is real: changing the password revokes every other session.
   const pw = server.slice(server.indexOf("app.post('/api/auth/change-password'"));
   assert.match(pw.slice(0, 2200), /revokeAllForUser\(user\.id, 'password_changed'/,
@@ -216,8 +212,6 @@ test('the email card states what is true and offers no switch it cannot honour',
   // that shows it. Assert the thing a person actually sees.
   assert.match(card, /account\.emailUnsubscribed \? <span className="chip r">Turned off<\/span> : <span className="chip">On<\/span>/,
     'the card no longer shows whether automated email is on or off');
-  assert.match(card, /unsubscribe link at the foot/,
-    'the card does not say how this is actually changed');
   assert.doesNotMatch(card, /method: 'P(UT|OST)'|call\(/,
     'the card writes a setting through a route that cannot take it');
 });
@@ -245,8 +239,12 @@ test('a device name is read from the user agent, and labelled as a guess', () =>
   // Edge and Opera both carry "Chrome/" in their user agent, so a naive check
   // calls every Edge session Chrome.
   assert.match(deviceOf('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120.0 Safari/537.36 Edg/120.0'), /Edge on Windows/);
-  assert.match(js, /treat it as a hint rather than proof/,
-    'the page presents a guessed device name as fact');
+  // Owner rule (Dec 5 2026): no instruction or disclaimer text in non-admin views.
+  for (const line of [/treat it as a hint rather than proof/, /lock someone else out/,
+                      /never holds your OpenEMR password/, /stolen session cannot mint/,
+                      /unsubscribe link at the foot of any GFC email/, /Do this if you signed in/]) {
+    assert.doesNotMatch(js, line, 'instruction text is back on the account page');
+  }
 });
 
 test('one account area: a staff member opening /account is sent to My GFC → My Profile', () => {
