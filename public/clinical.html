@@ -1800,7 +1800,7 @@
       for (const [k, , kinds] of INBOX_GROUPS) if (Array.isArray(kinds) && kinds.includes(kind)) return k;
       return 'other';
     };
-    const InboxView = ({ onOpenEncounter, onOpenChart }) => {
+    const InboxView = ({ onOpenEncounter, onOpenChart, onChanged }) => {
       const [data, setData] = useState(null);
       const [err, setErr] = useState('');
       const [mineOnly, setMineOnly] = useState(true);
@@ -1812,7 +1812,9 @@
       const [rowBusy, setRowBusy] = useState('');
       // 2026-11-30: the iPrescribe copy panel open on a prescription row.
       const [sendingRx, setSendingRx] = useState(null);
-      const load = () => api.inbox().then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message));
+      // Every reload after an action also refreshes the sidebar and tab counts,
+      // so a finished item stops being counted without a page reload.
+      const load = () => api.inbox().then(r => { setData(r); setErr(''); if (onChanged) onChanged(); }).catch(e => setErr(e.message));
       useEffect(() => { load(); }, []);
       if (err) return <div className="p-4 lg:p-7"><div className="card p-4 text-sm text-red-600">{err}</div></div>;
       if (!data) return <div className="p-4 lg:p-7"><div className="card p-6 text-stone-500 text-sm">Loading your inbox…</div></div>;
@@ -10128,7 +10130,7 @@
     // consult), and any value out of range (owner review, 2026-12-05); the
     // opened row shows every value with its range and opens the report.
     const RESULT_ROW_TONE = { critical: 'bg-red-50 text-red-600', abnormal: 'bg-amber-50 text-amber-700', normal: 'bg-[#F6EFE2] text-[#9A7430]' };
-    const ResultsInbox = ({ onOpenChart }) => {
+    const ResultsInbox = ({ onOpenChart, onChanged }) => {
       const [d, setD] = useState(null);
       const [err, setErr] = useState('');
       const [openId, setOpenId] = useState(null);
@@ -10198,7 +10200,7 @@
                             <button className="btn ghost !py-1.5" onClick={() => onOpenChart(r.clientId, { tab: 'results' })}>Open Chart</button>
                           )}
                         </div>
-                        <div className="mt-3"><ResultAckForm r={r} onDone={() => { setOpenId(null); load(); }} /></div>
+                        <div className="mt-3"><ResultAckForm r={r} onDone={() => { setOpenId(null); load(); if (onChanged) onChanged(); }} /></div>
                       </div>
                     )}
                   </div>
@@ -13387,9 +13389,9 @@
                 {inboxTab === 'work' && (
                   <InboxView
                     onOpenEncounter={(clientId, euuid) => openChartById(clientId, { tab: 'encounters', encounterUuid: euuid })}
-                    onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />
+                    onOpenChart={(clientId, opts) => openChartById(clientId, opts)} onChanged={loadBadges} />
                 )}
-                {inboxTab === 'results' && <ResultsInbox onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />}
+                {inboxTab === 'results' && <ResultsInbox onOpenChart={(clientId, opts) => openChartById(clientId, opts)} onChanged={loadBadges} />}
                 {inboxTab === 'faxes' && access.inboundFaxDesk && <IncomingFaxes onOpenChart={(clientId, opts) => openChartById(clientId, opts)} onChanged={loadBadges} />}
                 {inboxTab === 'overdue' && <OverdueOrders onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />}
               </>
