@@ -133,14 +133,16 @@ const unmark = (page) => page.evaluate(() => document.querySelectorAll('.sop-mar
   await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
   await page.goto(`${BASE}/onboarding?person=${encodeURIComponent(idOf('riley.brooks@example.com'))}`); await page.waitForTimeout(2500);
   await page.locator('.tabs button', { hasText: /^Training$/ }).first().click(); await page.waitForTimeout(800);
-  const osec = page.locator('[data-training-code]').filter({ has: page.locator('button', { hasText: 'Sign Off' }) }).first();
-  if (!(await osec.count())) { await page.locator('[data-training-code] .acc-h').first().click(); await page.waitForTimeout(400); }
-  const so = page.locator('[data-training-by-code] button', { hasText: 'Sign Off' }).first();
-  const ocard = page.locator('[data-module-card]').filter({ has: so }).first();
-  const osec2 = page.locator('[data-training-code]').filter({ has: ocard }).first();
-  await osec2.locator('.acc-h').scrollIntoViewIfNeeded(); await page.evaluate(() => window.scrollBy(0, -20));
+  // Open code sections one at a time until a Sign Off shows in a real SOP-code group (not "Other").
+  const hs = page.locator('[data-training-code]:not([data-training-code="other"]) .acc-h'); const n = await hs.count();
+  const goodSo = () => page.locator('[data-training-code]:not([data-training-code="other"]) [data-module-card]').filter({ hasNotText: 'Pending' }).locator('button', { hasText: 'Sign Off' });
+  for (let i = 0; i < n && !(await goodSo().count()); i++) { await hs.nth(i).click(); await page.waitForTimeout(300); }
+  const so = goodSo().first();
+  const ocard = so.locator('xpath=ancestor::*[@data-module-card][1]');
+  const osec2 = so.locator('xpath=ancestor::*[@data-training-code][1]');
+  await page.setViewportSize({ width: 800, height: 1600 }); await osec2.locator('.acc-h').evaluate(el => el.scrollIntoView({ block: 'start' })); await page.evaluate(() => window.scrollBy(0, -40)); await page.waitForTimeout(300);
   await mark(page, [['1', osec2.locator('.acc-h')], ['2', so]]);
-  const hb = await osec2.locator('.acc-h').boundingBox(); const cb = await ocard.boundingBox();
+  await page.waitForTimeout(400); const hb = await osec2.locator('.acc-h').boundingBox(); const cb0 = await ocard.boundingBox(); const sb = await so.boundingBox(); const cb = { y: cb0.y, height: Math.max(cb0.y + cb0.height, sb.y + sb.height + 16) - cb0.y };
   await page.screenshot({ path: path.join(OUT, 'sop20_sign_off.png'), clip: { x: Math.max(0, hb.x - 24), y: Math.max(0, hb.y - 24), width: Math.min(800 - Math.max(0, hb.x - 24), hb.width + 48), height: cb.y + cb.height - hb.y + 48 } });
 
   console.log(errs.length ? 'page errors: ' + errs.join(' | ') : 'no page errors');

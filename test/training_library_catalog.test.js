@@ -158,7 +158,7 @@ test('the office can edit the policy line a training ties to, and staff see the 
 test('the app training and the office payroll SOP link the right Drive files (owner, 2026-11-11)', () => {
   const LC = require('../onboarding/libraryCatalog');
   // The app training was split into one module per SOP (owner, 2026-12-04).
-  const SET1 = 'https://drive.google.com/file/d/1jqOm5e2_-gx75cxt-ZwbVgauNRTYOWk3/view';
+  const SET1 = 'https://drive.google.com/file/d/1RdxOQNb9bHwlyH5AxXBaFzCcen2oZIFy/view';
   for (const [id, sop] of [['TRN-010', 'SOP-ACC-01'], ['TRN-011', 'SOP-ONB-01']]) {
     const p = LC.policyFor(id);
     assert.match(p.document, /Administrative SOPs Set 1/, id);
