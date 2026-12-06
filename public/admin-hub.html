@@ -6345,6 +6345,7 @@
     const SopRegisterCard = ({ token }) => {
       const [d, setD] = useState(null); const [err, setErr] = useState(''); const [ok, setOk] = useState(''); const [busy, setBusy] = useState(false);
       const [edit, setEdit] = useState(null); const [form, setForm] = useState({}); const [codeEdit, setCodeEdit] = useState(null); const [showRetired, setShowRetired] = useState(false);
+      const [procEdit, setProcEdit] = useState(null); const [procQ, setProcQ] = useState('');
       const req = async (url, opts) => {
         const r = await fetch(url, Object.assign({}, opts, { headers: Object.assign({ Authorization: `Bearer ${token}` }, opts && opts.body ? { 'Content-Type': 'application/json' } : {}) }));
         const j = await r.json().catch(() => ({}));
@@ -6365,12 +6366,17 @@
       };
       const setRetired = (doc, retired) => run(() => req(`/api/onboarding/admin/sops/docs/${encodeURIComponent(doc.key)}`, { method: 'PUT', body: JSON.stringify({ retired }) }), retired ? 'Retired. Staff no longer see it.' : 'Restored.');
       const saveCode = () => run(() => req(`/api/onboarding/admin/sops/codes/${encodeURIComponent(codeEdit.code)}`, { method: 'PUT', body: JSON.stringify(codeEdit) }), 'Code saved.');
+      // The one table (owner, 2026-12-06): who must train on each procedure.
+      const saveProc = (body) => run(() => req(`/api/onboarding/admin/sops/procedures/${encodeURIComponent(procEdit.id)}`, { method: 'PUT', body: JSON.stringify(body) }).then(j => { setProcEdit(null); return j; }),
+        body.reset ? 'Back to the default. Checklists follow on their next load.' : 'Saved. Every checklist and Training Library follows this row on its next load.');
+      const toggleProcRole = (v) => setProcEdit(pe => Object.assign({}, pe, { train: pe.train.includes(v) ? pe.train.filter(x => x !== v) : pe.train.concat(v) }));
+      const chip = (r, strong) => <span key={r} className="text-xs" style={{ background: strong ? '#1F3A4D' : '#EFE8DA', color: strong ? '#fff' : undefined, borderRadius: 999, padding: '1px 8px' }}>{roleLabel(r)}</span>;
       const toggleRole = (v) => setForm(f => Object.assign({}, f, { roles: f.roles.includes(v) ? f.roles.filter(x => x !== v) : f.roles.concat(v) }));
       const docForm = (
         <div data-sop-form style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: 10, margin: '8px 0', background: '#fafaf7' }}>
           <label className="text-sm" style={{ display: 'block' }}>Title<input value={form.title || ''} onChange={e => setForm(Object.assign({}, form, { title: e.target.value }))} className="border rounded px-2 py-1 text-sm" style={{ width: '100%' }} /></label>
           <label className="text-sm" style={{ display: 'block', marginTop: 6 }}>Procedures, one per line (SOP-ORD-03 Care coordination of orders)<textarea rows={3} value={form.procedures || ''} onChange={e => setForm(Object.assign({}, form, { procedures: e.target.value }))} className="border rounded px-2 py-1 text-sm" style={{ width: '100%' }} /></label>
-          <div className="text-sm" style={{ marginTop: 6 }}>Shown to
+          <div className="text-sm" style={{ marginTop: 6 }}>Can read (anyone who must train on one of its procedures can always read it)
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>{((d && d.roles) || []).map(r => <label key={r.value} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={(form.roles || []).includes(r.value)} onChange={() => toggleRole(r.value)} />{r.label}</label>)}</div>
           </div>
           {form.source ? <p className="mg-note" style={{ marginTop: 6 }}>This SOP opens the file set in the Policy &amp; SOP Files list below. Change its link there.</p>
@@ -6426,12 +6432,45 @@
                       {d.canEdit && <button className="mg-btn mg-ghost mg-sm" disabled={busy} onClick={() => setRetired(doc, !doc.retired)}>{doc.retired ? 'Restore' : 'Retire'}</button>}
                     </div>
                     <div className="text-xs text-gray-600">{doc.procedures.filter(p => p.id.split('-')[1] === c.code).map(p => `${p.id}${p.title ? ' ' + p.title : ''}`).join(' · ')}</div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 }}>{doc.roles.map(r => <span key={r} className="text-xs" style={{ background: '#EFE8DA', borderRadius: 999, padding: '1px 8px' }}>{roleLabel(r)}</span>)}</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3, alignItems: 'center' }}><span className="text-xs text-gray-600">Can read:</span>{doc.roles.map(r => chip(r))}</div>
                     {doc.changedByName && <div className="text-xs text-gray-500">Changed by {doc.changedByName}</div>}
                     {edit === doc.key && docForm}
                   </div>
                 ))}
               </div>) : null; })}
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '18px 0 4px', flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0, flex: 1 }}>Who Trains and Who Reads</h3>
+              <input placeholder="Find a procedure, e.g. ORD-03" value={procQ} onChange={e => setProcQ(e.target.value)} className="border rounded px-2 py-1 text-sm" data-proc-search />
+            </div>
+            <p className="mg-note" style={{ margin: '0 0 6px' }}>One row per procedure. Must train decides who gets every training tied to it, on their onboarding checklist and in their Training Library. Can read is the document's list plus everyone who must train. A row nobody has edited follows each role's usual trainings.</p>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="w-full text-sm" data-proc-table>
+                <thead><tr className="text-left text-gray-600"><th className="py-2 pr-3">Procedure</th><th className="py-2 pr-3">Must train</th><th className="py-2 pr-3">Can read</th><th className="py-2 pr-3">Trainings</th><th className="py-2"></th></tr></thead>
+                <tbody>{(d.procedures || []).filter(p => { const n = procQ.trim().toLowerCase(); return !n || `${p.id} ${p.title}`.toLowerCase().includes(n); }).map(p => (
+                  <tr key={p.id} className="border-t align-top" data-proc={p.id}>
+                    <td className="py-2 pr-3"><b style={{ whiteSpace: 'nowrap' }}>{p.id}</b><div className="text-xs text-gray-600">{p.title}</div></td>
+                    <td className="py-2 pr-3">{procEdit && procEdit.id === p.id ? (
+                      <div data-proc-form>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{(d.roles || []).map(r => <label key={r.value} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={procEdit.train.includes(r.value)} onChange={() => toggleProcRole(r.value)} />{r.label}</label>)}</div>
+                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                          <button className="mg-btn mg-sm" disabled={busy} onClick={() => saveProc({ train: procEdit.train })}>Save</button>
+                          {p.edited && <button className="mg-btn mg-ghost mg-sm" disabled={busy} onClick={() => saveProc({ reset: true })}>Back to default</button>}
+                          <button className="mg-btn mg-ghost mg-sm" onClick={() => setProcEdit(null)}>Cancel</button>
+                        </div>
+                      </div>) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{p.train.length ? p.train.map(r => chip(r, true)) : <span className="text-xs text-gray-500">No one</span>}
+                        {p.edited && <span className="text-xs text-gray-500" style={{ width: '100%' }}>Set by {p.editedBy || 'the office'}</span>}</div>)}</td>
+                    <td className="py-2 pr-3"><div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{p.readRoles.map(r => chip(r))}</div></td>
+                    <td className="py-2 pr-3 text-xs">{p.trainings.length ? p.trainings.map(t => <div key={t.id}>{t.id} {t.title}</div>) : <span className="text-gray-500">None yet</span>}</td>
+                    <td className="py-2">{d.canEdit && !(procEdit && procEdit.id === p.id) && <button className="mg-btn mg-ghost mg-sm" onClick={() => setProcEdit({ id: p.id, train: p.train.slice() })}>Edit</button>}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            {(d.unlinkedTrainings || []).length > 0 && <div data-proc-unlinked style={{ marginTop: 10 }}>
+              <div className="text-sm" style={{ fontWeight: 700, color: '#1F3A4D' }}>Trainings not tied to an SOP ({d.unlinkedTrainings.length})</div>
+              <p className="mg-note" style={{ margin: '2px 0 4px' }}>These follow each role's usual trainings. Tie one to a procedure by putting its SOP number in the training's policy line in the Training Library.</p>
+              {d.unlinkedTrainings.map(t => <div key={t.id} className="text-xs border-t" style={{ padding: '3px 0' }}>{t.id} {t.title} <span className="text-gray-500">· {t.forTypes.map(roleLabel).join(', ') || 'no one'}</span></div>)}
+            </div>}
           </>}
         </div>
       );

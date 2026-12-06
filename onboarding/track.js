@@ -675,7 +675,7 @@ function applyItemOverrides(list, overrides, phases) {
     });
 }
 
-function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersion, moduleReviews, legacy, packetRows, customTasks, libraryTrainings, accountType, materialReady, itemOverrides } = {}) {
+function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersion, moduleReviews, legacy, packetRows, customTasks, libraryTrainings, accountType, materialReady, itemOverrides, moduleTrain } = {}) {
   const i = normalizeInputs(Object.assign({}, inputs || {}, accountType ? { accountType } : {}));
   const ch = chapterOf(i);
   const rec = record || {};
@@ -770,11 +770,17 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
   // general modules and the trainings the office scoped to their account
   // type, in their chapter's training phase (libraryTrainings.js).
   const own = chapterTraining(ch);
-  const base = MODULES.filter(m => !m.audience && (own ? own.has(m.id) : (ch === C || ch.CHAPTER.usesTrainingLibrary === true)) && moduleApplies(m, i));
-  const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id),
+  const alsoTypes = [...new Set((i.alsoTypes || []).concat(i.careCoordinator ? ['coordinator'] : []))];
+  // The procedure table (owner, 2026-12-06): a training whose procedure the
+  // office edited goes only to the roles listed there, whichever rule gave it.
+  const myTypes = accountType ? [accountType].concat(alsoTypes) : [];
+  const mt = moduleTrain || {};
+  const base = MODULES.filter(m => !m.audience && (own ? own.has(m.id) : (ch === C || ch.CHAPTER.usesTrainingLibrary === true)) && moduleApplies(m, i)
+    && !(myTypes.length && Array.isArray(mt[m.id]) && !mt[m.id].some(t => myTypes.includes(t))));
+  const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id), moduleTrain: mt,
     // A manager who is also a care coordinator gets the coordinator trainings (owner, 2026-12-04).
     // Every other role they hold adds that role's trainings too.
-    alsoTypes: [...new Set((i.alsoTypes || []).concat(i.careCoordinator ? ['coordinator'] : []))] });
+    alsoTypes });
   const extraPhase = new Map(extras.map(x => [x.module.id, x.phase]));
   const extraOf = new Map(extras.map(x => [x.module.id, x]));
   const modules = base.concat(extras.map(x => x.module)).map(m => {
