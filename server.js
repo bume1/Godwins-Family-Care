@@ -23356,6 +23356,8 @@ app.get('/api/clinical/analytics', authenticateToken, requireClinicalRead, async
         milesDriven: await milesDrivenSince(timingRows, sinceYmd),
         averageVisitMinutes: { value: avgVisitMinutes, sampleSize: lengths.length },
         unsignedNotesAgeing: bucket(unsignedAges),
+        // The manual's 48-hour signing standard, by clinician (P&P 9.2).
+        unsignedPastStandard: reportMetrics.unsignedPastStandard({ billing, attestations, now: new Date() }),
         openOrdersAgeing: bucket(openOrderAges),
         // Of signed visits whose type requires a screening, the share with a
         // scored screening answering every required one (reportMetrics.js).

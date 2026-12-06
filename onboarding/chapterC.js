@@ -118,7 +118,7 @@ const ACKNOWLEDGMENTS = require('./sources').linkAll([
     driveFileIds: ['14EH51ldVGQZXWt_bSoSI8kYUWLLkJYAP'] },
   { id: 'CLINICAL_MANUAL', title: 'Clinical Policies and Procedures', version: '2.2', source: 'CLINICAL_MANUAL',
     ref: P('R3.3'), playbookStates: '2.0', versionSetBy: 'Owner decision, 2026-11-08',
-    driveFileIds: ['1kJSUsvkN-eNdJEn-8qvjZ-bQErZD6tis'] },
+    driveFileIds: ['1B-PViR_yTzy6JyCnBXbPJskNRv5QybKx'] },
   // No canonical job description is in Current; the office files the one for
   // the role.
   { id: 'JOB_DESCRIPTION', title: 'Job description for the assigned role', version: 'Current', ref: P('R3.3'),

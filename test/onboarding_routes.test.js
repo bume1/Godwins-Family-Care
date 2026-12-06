@@ -135,7 +135,7 @@ test('the office files an older signed copy, and it reads stale, never complete'
   const p = await h.call('GET', `/api/onboarding/admin/people/${NP.id}`);
   const ack = p.data.track.items.find(i => i.id === 'C.5.04').acknowledgments.find(a => a.id === 'CLINICAL_MANUAL');
   assert.strictEqual(ack.stale, true);
-  assert.ok(ack.links[0].includes('1kJSUsvkN-eNdJEn-8qvjZ-bQErZD6tis'), 'the canonical copy');
+  assert.ok(ack.links[0].includes('1B-PViR_yTzy6JyCnBXbPJskNRv5QybKx'), 'the canonical copy');
 });
 
 test('an upload lands in her clinician folder, completes her send step, and the Drive id never leaves the server', async (t) => {
