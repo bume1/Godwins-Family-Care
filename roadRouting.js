@@ -185,6 +185,9 @@ const createRouter = ({ env = process.env, routesClient, mapsClient, now = () =>
 
   // A street map image of the day: the road line and numbered pins. Pins
   // carry a number only, never a name.
+  // A retina ("@2x") image is capped by AWS at 700 pixels on each side
+  // (ValidationException otherwise). Shrink both sides by the same factor so
+  // the map keeps its shape; the browser scales it to fit the card anyway.
   const dayMapImage = async ({ stops, geometry, width = 720, height = 480 }) => {
     const pts = (stops || []).filter(validPoint).slice(0, MAX_STOPS);
     if (!pts.length) return { ok: false, reason: 'no_stops' };
@@ -204,8 +207,7 @@ const createRouter = ({ env = process.env, routesClient, mapsClient, now = () =>
     const features = collection(line).features;
     const input = {
       FileName: 'map@2x',
-      Width: Math.min(1400, Math.max(200, Math.round(width))),
-      Height: Math.min(1400, Math.max(200, Math.round(height))),
+      ...fitSize(width, height),
       Style: 'Standard',
       ScaleBarUnit: 'Miles',
       Padding: 60,
@@ -224,4 +226,14 @@ const createRouter = ({ env = process.env, routesClient, mapsClient, now = () =>
   return { status: () => status(env), dayRoute, fastestOrder, dayMapImage };
 };
 
-module.exports = { createRouter, status, validPoint, position, toMiles, toMinutes, STRAIGHT_LINE, ROAD, MAX_STOPS, fitLine, simplifyLine, MAX_OVERLAY_CHARS };
+const MAX_2X_SIDE = 700;
+function fitSize(width, height) {
+  let w = Math.max(200, Math.round(Number(width) || 720));
+  let h = Math.max(200, Math.round(Number(height) || 480));
+  const k = Math.min(1, MAX_2X_SIDE / w, MAX_2X_SIDE / h);
+  w = Math.max(200, Math.floor(w * k));
+  h = Math.max(200, Math.floor(h * k));
+  return { Width: Math.min(MAX_2X_SIDE, w), Height: Math.min(MAX_2X_SIDE, h) };
+}
+
+module.exports = { fitSize, MAX_2X_SIDE, createRouter, status, validPoint, position, toMiles, toMinutes, STRAIGHT_LINE, ROAD, MAX_STOPS, fitLine, simplifyLine, MAX_OVERLAY_CHARS };

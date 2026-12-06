@@ -152,3 +152,13 @@ test('a short road line is sent whole (only rounded)', () => {
   const fitted = roadRouting.fitLine(line, (c) => ({ c }));
   assert.strictEqual(fitted.length, 3);
 });
+
+test('a retina map never asks AWS for more than 700 pixels a side, and keeps its shape', () => {
+  const rr = require('../roadRouting');
+  const s = rr.fitSize(720, 480);
+  assert.ok(s.Width <= 700 && s.Height <= 700);
+  assert.ok(Math.abs(s.Width / s.Height - 1.5) < 0.01);
+  assert.deepStrictEqual(rr.fitSize(400, 300), { Width: 400, Height: 300 });
+  const big = rr.fitSize(1400, 1400);
+  assert.ok(big.Width <= 700 && big.Height <= 700);
+});
