@@ -55,7 +55,7 @@ const chart = P.buildPublishedChart({ clientId: 'c-1', at: '2026-09-28T15:01:00Z
 const visit = (hold, over) => P.buildPublishedVisit({ clientId: 'c-1', encounterUuid: 'e1', record: { ...REC, ...(over || {}) }, attestation: ATT, prescriptions: RX, orders: ORDERS,
   addenda: [{ text: 'Reviewed her blood pressure log.', by: { name: 'Bethel Godwins', licenseLevel: 'FNP' }, at: '2026-09-29T10:00:00Z' }], hold, at: '2026-09-28T15:01:00Z' });
 const RESULTS = [
-  { id: 'r1', orderType: 'lab', resultDate: '2026-09-27', performedBy: 'Quest Diagnostics', releasedToPatientAt: '2026-09-27T20:00:00Z', patientCopy: { storageRef: 'x' }, acknowledgedAt: null },
+  { id: 'r1', orderType: 'lab', testName: 'Comprehensive metabolic panel', values: [{ key: 'k', label: 'Potassium', unit: 'mmol/L', value: 5.9, flag: 'H', refText: '3.5–5.1' }, { key: 'na', label: 'Sodium', unit: 'mmol/L', value: 139, flag: null, refText: '135–145' }], resultDate: '2026-09-27', performedBy: 'Quest Diagnostics', releasedToPatientAt: '2026-09-27T20:00:00Z', patientCopy: { storageRef: 'x' }, acknowledgedAt: null },
   { id: 'r2', orderType: 'imaging', resultDate: '2026-09-20', performedBy: 'Peachtree Imaging', releasedToPatientAt: '2026-09-20T20:00:00Z', patientCopy: { storageRef: 'x' }, acknowledgedAt: '2026-09-21T14:00:00Z', acknowledgedBy: { name: 'Bethel Godwins' }, patientNote: 'Your X-ray looks fine. No changes needed.' }
 ].map(P.resultForPatient);
 
@@ -277,6 +277,7 @@ const srv = http.createServer((req, res) => {
     expect('schedule: the Schedule tab shows the month grid, both kinds of visit and the recent visit', has(P.scheduleText, /appointments/i) && has(P.scheduleText, /(mon|tue|wed|thu|fri|sat|sun), [a-z]{3} \d+/i) && has(P.scheduleText, /Telehealth check-in/) && has(P.scheduleText, /Maria Lopez/) && has(P.scheduleText, /Video( \/ phone)? visit/));
     expect('schedule: family without shared visits sees no clinical visits on the calendar', !has(F.scheduleText, /Telehealth check-in/) || R.sectionsFor('family', {}).appointments !== 'none');
     expect('results: filed under Lab and Imaging, each still saying whether it was reviewed', has(P.resultsText, /All Results/) && has(P.resultsText, /\bLab\b/) && has(P.resultsText, /Imaging/) && has(P.resultsText, /not yet reviewed/i) && has(P.resultsText, /Reviewed by Bethel Godwins/));
+    expect('results: the patient sees the test name and each value with its range and High/Low (owner, 2026-12-06)', has(P.resultsText, /Comprehensive metabolic panel/) && has(P.resultsText, /Potassium/) && has(P.resultsText, /5\.9 mmol\/L/) && has(P.resultsText, /High/) && has(P.resultsText, /3\.5–5\.1/) && !has(P.resultsText, /HH|critical/i));
     expect('results: family not sharing results are told so, and see no result', !has(F.resultsText || '', /not yet reviewed/i));
     if (OUT.picker) {
       expect('picker: a family login linked to two patients is asked whose portal to open', /Whose portal would you like to open\?/.test(OUT.picker.homeText) && /Juanita/.test(OUT.picker.homeText) && /Ray Guess/.test(OUT.picker.homeText));

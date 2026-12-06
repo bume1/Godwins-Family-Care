@@ -5402,7 +5402,7 @@ const GfcIntakeFlow = ({ token, me, onBack, onComplete }) => {
         <div className="card" style={{ margin: '0 0 10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
             <div>
-              <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--navy)' }}>{r.label}</div>
+              <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--navy)' }}>{r.testName || r.label}</div>
               <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 2 }}>{[r.resultDate ? prettyDate(r.resultDate) : null, r.performedBy].filter(Boolean).join(' · ')}</div>
             </div>
             <span className="pill" style={{ marginTop: 0, whiteSpace: 'nowrap', background: reviewed ? 'rgba(3,61,80,.08)' : 'rgba(245,205,133,.25)', color: 'var(--navy)', borderColor: 'var(--line2)' }}>
@@ -5415,6 +5415,24 @@ const GfcIntakeFlow = ({ token, me, onBack, onComplete }) => {
               : 'Not yet reviewed by your care team. You may see it before they have had a chance to go over it with you.'}
           </div>
           {r.patientNote && <div style={{ fontSize: 14, color: 'var(--navy)', marginTop: 8, lineHeight: 1.5 }}><b>From your care team:</b> {r.patientNote}</div>}
+          {(r.labValues || []).length > 0 && (
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 12, fontSize: 13 }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--mut)', fontSize: 11.5 }}>
+                <th style={{ padding: '4px 6px 4px 0', fontWeight: 600 }}>Test</th><th style={{ padding: '4px 6px', fontWeight: 600 }}>Result</th><th style={{ padding: '4px 0 4px 6px', fontWeight: 600 }}>Normal range</th>
+              </tr></thead>
+              <tbody>
+                {r.labValues.map((v, i) => (
+                  <tr key={i} style={{ borderTop: '1px solid var(--line2)' }}>
+                    <td style={{ padding: '6px 6px 6px 0', color: 'var(--ink)' }}>{v.label}</td>
+                    <td style={{ padding: '6px', fontWeight: v.flag ? 700 : 500, color: v.flag ? '#9a3412' : 'var(--navy)', whiteSpace: 'nowrap' }}>
+                      {v.value}{v.unit ? ` ${v.unit}` : ''}{v.flag && <span style={{ marginLeft: 6, fontSize: 11, padding: '1px 6px', borderRadius: 8, background: '#fff1e6' }}>{v.flag}</span>}
+                    </td>
+                    <td style={{ padding: '6px 0 6px 6px', color: 'var(--mut)', whiteSpace: 'nowrap' }}>{v.range || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {r.hasFile && (
             <button className="btn ghost" style={{ marginTop: 12 }} disabled={busy}
               onClick={async () => { setBusy(true); await openPdfSecurely(`${API_URL}/api/gfc/clinical/documents/${encodeURIComponent(`result:${r.id}`)}/file`, token, undefined, `${r.label}${r.resultDate ? ` ${r.resultDate}` : ''}.pdf`); setBusy(false); }}>

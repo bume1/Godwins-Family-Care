@@ -475,7 +475,7 @@ test('lab values: a fixed catalog, numbers only, no LOINC, no reference ranges, 
   assert.equal(typeof result.summary, 'string');
   assert.ok(results.INTERPRETATIONS.includes(result.interpretation));
   const patientRead = require('../patientReadRepository');
-  assert.ok(patientRead.RESULT_CLINICIAN_ONLY_FIELDS.includes('values'), 'lab values never reach the patient portal');
+  assert.ok(patientRead.RESULT_CLINICIAN_ONLY_FIELDS.includes('values'), 'the raw values rows stay clinician-only; the patient gets labValues (owner, 2026-12-06)');
 });
 
 test('non-goals: the SCREENING standing-order defect is untouched and still OPEN', () => {

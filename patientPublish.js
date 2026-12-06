@@ -315,12 +315,23 @@ const visitForAudience = (row, level) => {
 
 // ---- Results, visible on filing, notified on review (owner, 2026-09-29) ----
 const ORDER_LABELS = Object.freeze({ lab: 'Lab results', imaging: 'Imaging report', procedure: 'Procedure report', referral: 'Consult report', dme: 'Equipment order' });
+// Owner, 2026-12-06: the patient's results match the clinician Results view.
+// The patient sees the ordered test name and each lab value with its unit, the
+// reference range, and High or Low (computed from the range, never typed). The
+// overall Normal/Abnormal/Critical call, the summary and follow-up stay the
+// care team's. A critical value reads High or Low like any other.
+const PATIENT_FLAG = Object.freeze({ H: 'High', HH: 'High', L: 'Low', LL: 'Low' });
+const labValuesForPatient = (values) => (Array.isArray(values) ? values : [])
+  .filter(v => v && v.label && Number.isFinite(Number(v.value)))
+  .map(v => ({ label: String(v.label), value: Number(v.value), unit: v.unit || '', range: v.refText || '', flag: PATIENT_FLAG[v.flag] || null }));
 const resultForPatient = (r) => {
   if (!r || !r.releasedToPatientAt) return null;
   const reviewed = !!r.acknowledgedAt;
   return {
     id: String(r.id),
     label: r.orderType ? (ORDER_LABELS[r.orderType] || 'Test results') : 'Outside record',
+    testName: r.testName ? String(r.testName).slice(0, 200) : null,
+    labValues: labValuesForPatient(r.values),
     // What kind of result it is, so the portal can file it under Lab or Imaging.
     // The order's type only; nothing a clinician wrote.
     kind: ORDER_LABELS[r.orderType] ? r.orderType : 'outside',
@@ -471,5 +482,5 @@ module.exports = {
   buildPublishedChart, mergeChart, CHART_SECTIONS, appHeldHealth, reconciledAppMeds, CHART_HISTORY_MAX,
   vitalsFromNote, noteFromShared, noteFromLegacy,
   buildPublishedVisit, visitContentHash, visitForAudience,
-  resultForPatient, ORDER_LABELS, sentPrescriptions, PRESCRIPTION_NOT_SENT
+  resultForPatient, labValuesForPatient, ORDER_LABELS, sentPrescriptions, PRESCRIPTION_NOT_SENT
 };
