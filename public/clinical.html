@@ -4492,7 +4492,27 @@
         ))}
       </ul>
     );
-    const DayMap = ({ plot, calendar }) => {
+    // The day on a real street map (Amazon Location, inside the AWS BAA). The
+    // server draws the image; the page fetches it with the viewer's token and
+    // shows it. Pins are numbered only; the names sit in the list beneath.
+    // Any failure falls back to the relative plot, never to a blank box.
+    const DayStreetMap = ({ mapId, onFail }) => {
+      const [src, setSrc] = useState(null);
+      useEffect(() => {
+        let live = true, url = null;
+        fetch(`${API_URL}/api/clinical/my-day/map/${encodeURIComponent(mapId)}?w=720&h=480`,
+          { headers: { Authorization: `Bearer ${getToken()}` } })
+          .then(res => { if (!res.ok) throw new Error('map'); return res.blob(); })
+          .then(b => { if (!live) return; url = URL.createObjectURL(b); setSrc(url); })
+          .catch(() => { if (live) onFail(); });
+        return () => { live = false; if (url) URL.revokeObjectURL(url); };
+      }, [mapId]);
+      if (!src) return <div className="w-full rounded-lg bg-stone-100 animate-pulse" style={{ aspectRatio: '3 / 2' }} />;
+      return <img src={src} alt="Today's route on a street map" className="w-full rounded-lg border border-stone-200 block" />;
+    };
+
+    const DayMap = ({ plot, calendar, road, visits }) => {
+      const [streetFailed, setStreetFailed] = useState(false);
       // SERVED, not computed here. The module that places a stop reaches into
       // the scheduling module for the one coordinate reader, and that chain
       // does not load in a page — so the page renders the server's answer and
@@ -4517,6 +4537,36 @@
           </div>
         );
       }
+      if (road && road.mapId && !streetFailed) {
+        const legs = (visits || []).filter(v => v.distance && v.distance.kind === 'road');
+        const legByEid = new Map(legs.map(v => [String(v.eid), v.distance]));
+        return (
+          <div className="p-4">
+            <DayStreetMap mapId={road.mapId} onFail={() => setStreetFailed(true)} />
+            <ol className="mt-3 text-[12.5px] divide-y divide-stone-100">
+              {plot.points.map(p => {
+                const leg = legByEid.get(String(p.eid));
+                return (
+                  <li key={p.eid} className="flex items-center gap-2 py-1.5">
+                    <span className="w-5 h-5 rounded-full bg-primary text-white text-[11px] font-bold flex items-center justify-center shrink-0">{p.order}</span>
+                    <span className="font-semibold">{p.label}</span>
+                    {p.time && <span className="text-stone-500">{p.time}</span>}
+                    {leg && <span className="ml-auto text-stone-500">{leg.roadMiles} mi · {leg.driveMinutes} min drive</span>}
+                  </li>
+                );
+              })}
+            </ol>
+            {plot.unplaceable > 0 && (
+              <div className="mt-2">
+                <p className="text-[11.5px] text-amber-700">
+                  {plot.unplaceable} {plot.unplaceable === 1 ? 'stop' : 'stops'} could not be mapped:
+                </p>
+                <UnplacedList rows={plot.unplaced || []} />
+              </div>
+            )}
+          </div>
+        );
+      }
       return (
         <div className="p-4">
           <svg viewBox="0 0 100 100" className="w-full max-w-md mx-auto block" style={{ aspectRatio: '1 / 1', overflow: 'visible' }}
@@ -4536,9 +4586,6 @@
               </g>
             ))}
           </svg>
-          <p className="text-[11px] text-stone-400 text-center mt-2">
-            Relative positions only — north is up. Not a street map, and no coordinates leave this app.
-          </p>
           {plot.unplaceable > 0 && (
             <div className="mt-2">
               <p className="text-[11.5px] text-amber-700">
@@ -4636,6 +4683,9 @@
       if (d.reason === 'first_stop') return <span className="text-[11.5px] text-stone-400">First stop</span>;
       if (d.reason === 'no_coordinates') {
         return <span className="text-[11.5px] text-amber-700">No address coordinates — distance cannot be shown</span>;
+      }
+      if (d.kind === 'road' && typeof d.roadMiles === 'number') {
+        return <span className="text-[11.5px] text-stone-500">{d.roadMiles} mi · {d.driveMinutes} min drive from the last stop</span>;
       }
       if (typeof d.miles !== 'number') return null;
       // LABELLED as straight-line, deliberately. A 3-mile straight line across a
@@ -5130,7 +5180,7 @@
                   )}
                 </div>
               </div>
-              {mode === 'map' && day && <DayMap plot={day.plot} calendar={day.calendar} />}
+              {mode === 'map' && day && <DayMap plot={day.plot} calendar={day.calendar} road={day.road} visits={day.visits} />}
               {mode === 'nearby' && (
                 <div className="p-4">
                   {selected
@@ -5177,7 +5227,9 @@
                 <div className="bg-cream border-t border-stone-100 px-4 lg:px-5 py-3 text-[12.5px] text-stone-600 flex gap-4 flex-wrap">
                   <span><b>{day.totals.visits}</b> {day.totals.visits === 1 ? 'visit' : 'visits'}</span>
                   <span>
-                    {day.totals.miles != null
+                    {day.totals.roadMiles != null
+                      ? <><b>{day.totals.roadMiles}</b> mi · <b>{day.totals.driveMinutes}</b> min driving</>
+                      : day.totals.miles != null
                       ? <><b>{day.totals.miles}</b> mi straight-line{day.totals.milesPartial ? ` (${day.totals.unplaceableStops} stop${day.totals.unplaceableStops === 1 ? '' : 's'} without coordinates)` : ''}</>
                       // No miles has three causes, and only one of them is
                       // missing coordinates. A one-visit day has no leg to
@@ -5224,21 +5276,24 @@
                 {!proposal.proposal && <p className="text-sm text-stone-500">Nothing to reorder.</p>}
                 {proposal.proposal && (
                   <>
-                    <p className="text-[12px] text-stone-500 mb-2">{proposal.proposal.caveat}</p>
                     {proposal.proposal.unchanged
-                      ? <p className="text-[13px] text-stone-700">The day is already in proximity order.</p>
-                      : proposal.proposal.order.map((o, i) => (
-                        <div key={o.eid} className="text-[13px] py-1 border-b border-stone-100 last:border-0">
-                          <b>{i + 1}.</b> {o.patientName} <span className="text-stone-500">({o.fromTime} → {o.toTime})</span>
-                        </div>
-                      ))}
-                    {/* NEVER auto-applied. Accepting rebooks through the
-                        appointment routes so the patient is told. */}
-                    <p className="text-[11.5px] text-amber-700 mt-3">
-                      Nothing has changed yet. Accepting this rebooks each visit through the normal reschedule
-                      route, which emails the patient. Accepting is not built in this pass — the order above is a
-                      proposal to work from.
-                    </p>
+                      ? <p className="text-[13px] text-stone-700">
+                        {proposal.proposal.basis === 'drive_time'
+                          ? 'The day is already in the fastest driving order.'
+                          : 'The day is already in order by distance.'}
+                      </p>
+                      : <>
+                        <p className="text-[12.5px] text-stone-600 mb-2">
+                          {proposal.proposal.basis === 'drive_time'
+                            ? <>Fastest driving order{proposal.proposal.savedMinutes ? <>, about <b>{proposal.proposal.savedMinutes} min</b> less driving</> : ''}.</>
+                            : 'Shortest order by distance.'}
+                        </p>
+                        {proposal.proposal.order.map((o, i) => (
+                          <div key={o.eid} className="text-[13px] py-1 border-b border-stone-100 last:border-0">
+                            <b>{i + 1}.</b> {o.patientName} <span className="text-stone-500">({o.fromTime} → {o.toTime})</span>
+                          </div>
+                        ))}
+                      </>}
                   </>
                 )}
               </div>

@@ -149,15 +149,11 @@ const visitTiming = (timing, { scheduledMinutes } = {}) => {
 };
 
 // ---- Drive time and distance ---------------------------------------------
-// THIS IS WHERE THE GEOCODING DECISION BITES, AND IT IS AN OPEN OWNER ITEM.
-// Drive times and miles need a routing provider, and one that handles patient
-// addresses needs a BAA or an architecture that never sends identifying data
-// with the coordinates. Until that is decided there is NO provider wired.
-//
-// So the day is built WITHOUT distances and says so, rather than showing a
-// plausible "8 min away" derived from nothing. The app must not claim a state
-// it cannot observe — the rule the ICD-10 correction bought and the geofence
-// followed: no coordinates is `unavailable` with a reason, never `0 miles`.
+// Drive times and road miles come from Amazon Location (roadRouting.js), chosen
+// 2026-12-06 because it sits inside the AWS BAA. The day is BUILT here with
+// straight-line legs, labelled so, and the server folds the road route in with
+// applyRoadRoute() when routing is switched on and answers. It never shows a
+// plausible "8 min away" derived from nothing: no route means no drive time.
 const DISTANCE_UNAVAILABLE = 'no_routing_provider';
 
 // Straight-line miles, which is the ONLY thing coordinates alone can honestly
@@ -207,14 +203,11 @@ const addressLineOf = (client) => {
 
 
 // ---- Scope B2/B5: plotting the day, and filling a trip ---------------------
-// NO MAP TILES, DELIBERATELY. A tile provider would receive the coordinates of
-// every patient's home on every render, which is a disclosure of where people
-// live to a third party with no BAA — and for the question this screen answers
-// ("in what order should I see these people") a street map adds nothing a
-// relative plot does not. The brief's own sketch is dots joined by lines.
-//
-// So the plot is computed HERE and drawn as an SVG from coordinates the app
-// already holds. Nothing leaves the boundary.
+// THE FALLBACK PLOT. When road routing is switched on (roadRouting.js, Amazon
+// Location inside the AWS BAA) the page shows a street map image instead. This
+// relative plot is what a day gets when it is not, or when Amazon Location
+// cannot answer: computed HERE from coordinates the app already holds, drawn
+// as an SVG, and nothing leaves the boundary.
 const MAP_PADDING = 0.08; // fraction of the box kept clear at each edge
 
 // WHY a stop is not on the map, named per stop. "No coordinates" was the only
@@ -533,23 +526,56 @@ const buildMyDay = ({
   };
 };
 
+// ---- Road distances (Amazon Location, roadRouting.js) --------------------
+// The stops a road route is asked for: the day's placed, non-cancelled visits
+// in time order. The SAME list the map numbers, so pin 3 on the map is the
+// third stop here.
+const routeStops = (day) => ((day && day.visits) || [])
+  .filter(v => v && v.coords && !v.remote && v.state !== VISIT_STATE.CANCELLED);
+
+// Folds a road route into the day. Pure: the route was fetched by the caller.
+// Each leg lands on the visit it ARRIVES at, beside the straight-line figure,
+// and the totals switch to road miles and drive minutes. A failed or absent
+// route leaves the day exactly as built, straight-line and labelled so.
+const applyRoadRoute = (day, road) => {
+  if (!day || !road || !road.ok) return day;
+  const stops = routeStops(day);
+  if (!Array.isArray(road.legs) || road.legs.length !== stops.length - 1) return day;
+  const legByEid = new Map();
+  road.legs.forEach((leg, i) => legByEid.set(String(stops[i + 1].eid), leg));
+  const visits = day.visits.map(v => {
+    const leg = legByEid.get(String(v.eid));
+    if (!leg) return v;
+    return { ...v, distance: { ...v.distance, kind: 'road', roadMiles: leg.miles, driveMinutes: leg.minutes, reason: null } };
+  });
+  return {
+    ...day,
+    visits,
+    totals: {
+      ...day.totals,
+      roadMiles: road.totals ? road.totals.miles : null,
+      driveMinutes: road.totals ? road.totals.minutes : null,
+      driveMinutesReason: null,
+      milesKind: 'road'
+    }
+  };
+};
+
 // ---- Route optimisation (Scope B4) ---------------------------------------
 // PROPOSES an order and never applies one. The clinician accepts or discards,
 // and accepting rebooks through the existing appointment routes so the patient
 // is told (the 4.11 reschedule notice). A schedule that silently rewrote itself
 // would move a visit a patient is expecting without anybody deciding to.
 //
-// Nearest-neighbour on straight-line distance. It is a HEURISTIC and says so:
-// without a routing provider there is no drive time to optimise against, so
-// this orders by proximity, which is better than booking order and is not the
-// same thing as an optimal route.
-const proposeRouteOrder = ({ visits, startCoords }) => {
-  const movable = (visits || []).filter(v =>
-    v && v.coords && v.state === VISIT_STATE.SCHEDULED);
-  const fixed = (visits || []).filter(v => !movable.includes(v));
-  if (movable.length < 2) {
-    return { proposal: null, reason: movable.length ? 'only_one_movable_stop' : 'nothing_to_reorder' };
-  }
+// Two bases, and the proposal names which one it used:
+//   drive_time    — Amazon Location's fastest order by road (roadRouting.js),
+//                   passed in as `roadOrder`, indices into the movable stops.
+//   straight_line — nearest-neighbour on straight-line distance, when road
+//                   routing is not switched on or could not answer.
+const movableStops = (visits) => (visits || []).filter(v =>
+  v && v.coords && v.state === VISIT_STATE.SCHEDULED);
+
+const nearestNeighbourOrder = (movable, startCoords) => {
   const remaining = movable.slice();
   const ordered = [];
   let at = startCoords || movable[0].coords;
@@ -563,9 +589,25 @@ const proposeRouteOrder = ({ visits, startCoords }) => {
     ordered.push(next);
     at = next.coords;
   }
+  return ordered;
+};
+
+const validRoadOrder = (order, n) => Array.isArray(order) && order.length === n &&
+  new Set(order).size === n && order.every(i => Number.isInteger(i) && i >= 0 && i < n);
+
+const proposeRouteOrder = ({ visits, startCoords, roadOrder, minutesBefore, minutesAfter }) => {
+  const movable = movableStops(visits);
+  const fixed = (visits || []).filter(v => !movable.includes(v));
+  if (movable.length < 2) {
+    return { proposal: null, reason: movable.length ? 'only_one_movable_stop' : 'nothing_to_reorder' };
+  }
+  const byRoad = validRoadOrder(roadOrder, movable.length);
+  const ordered = byRoad ? roadOrder.map(i => movable[i]) : nearestNeighbourOrder(movable, startCoords);
   const before = movable.map(v => v.eid);
   const after = ordered.map(v => v.eid);
   const changed = before.some((eid, i) => eid !== after[i]);
+  const saved = byRoad && changed && typeof minutesBefore === 'number' && typeof minutesAfter === 'number'
+    ? Math.max(0, minutesBefore - minutesAfter) : null;
   return {
     proposal: {
       // The TIMES stay where they are; what is proposed is which patient is
@@ -577,10 +619,13 @@ const proposeRouteOrder = ({ visits, startCoords }) => {
       })),
       unchanged: !changed,
       fixedStops: fixed.map(v => ({ eid: v.eid, state: v.state })),
-      kind: 'straight_line_nearest_neighbour',
-      caveat: 'Ordered by straight-line proximity. Drive time needs a routing provider, which is not configured.'
+      basis: byRoad ? 'drive_time' : 'straight_line',
+      kind: byRoad ? 'road_fastest' : 'straight_line_nearest_neighbour',
+      driveMinutesBefore: byRoad && typeof minutesBefore === 'number' ? minutesBefore : null,
+      driveMinutesAfter: byRoad && typeof minutesAfter === 'number' ? minutesAfter : null,
+      savedMinutes: saved
     },
-    reason: changed ? null : 'already_in_proximity_order'
+    reason: changed ? null : (byRoad ? 'already_fastest' : 'already_in_proximity_order')
   };
 };
 
@@ -627,6 +672,7 @@ const buildPreVisitPacket = ({
 };
 
 module.exports = {
+  movableStops, routeStops, applyRoadRoute,
   VISIT_STATE, VISIT_STATE_LABELS, NON_VISIT_KINDS,
   deriveVisitState,
   timingId, minutesBetween, totalVisitMinutes, timeStatement, MAX_VISIT_MINUTES,

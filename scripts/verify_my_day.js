@@ -207,8 +207,8 @@ const makeUserRaw = async (token, name, role, clinicalRole, extra) => {
   ok('  and says plainly that nothing was applied', prop.body.applied === false, prop.body.applied);
   ok('  the nearest stop is proposed first',
     prop.body.proposal && prop.body.proposal.order[0].patientName === 'Near', prop.body.proposal);
-  ok('  the caveat names the missing routing provider',
-    /routing provider/i.test(String(prop.body.proposal.caveat)), prop.body.proposal.caveat);
+  ok('  with routing off, the proposal says it is ordered by straight-line distance',
+    prop.body.proposal.basis === 'straight_line', prop.body.proposal.basis);
 
   // ---- 6. The pre-visit packet -------------------------------------------
   console.log('\n--- 6. the packet a clinician reads in the car ---');
