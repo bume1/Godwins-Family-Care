@@ -592,7 +592,7 @@ test('A6: under a standing order the requisition names the authorizing provider 
 
 test('A6: "Return results to" prints the STORED fax number, formatted, plus the phone', async () => {
   const { text } = await renderRequisition(LAB_ORDER());
-  assert.match(text, /Fax \(678\) 692-7445/);
+  assert.match(text, /Fax \(770\) 275-8991/);
   assert.match(text, new RegExp(consentText.ORG.phone.replace(/[-.]/g, '[-.]')));
   // An UNSET number says so rather than printing a wrong one.
   const unset = await pdfGenerator.generateRequisitionPDF({
@@ -713,7 +713,7 @@ test("A7: a referral's appointment date is required to mark it scheduled", () =>
 test('A8: the seed writes ONLY IF UNSET, and a second run changes nothing', () => {
   const fresh = orderReq.seedReturnFax({}, consentText.ORG.fax);
   assert.equal(fresh.changed, true);
-  assert.equal(fresh.settings.returnFax, '6786927445', 'stored as ten bare digits');
+  assert.equal(fresh.settings.returnFax, '7702758991', 'stored as ten bare digits (the RingRx fax line)');
 
   // A store an ADMIN has already set keeps the admin's value. This is the whole
   // safety of the migration: a boot after a settings edit must not undo it.
@@ -726,6 +726,18 @@ test('A8: the seed writes ONLY IF UNSET, and a second run changes nothing', () =
   const again = orderReq.seedReturnFax(fresh.settings, consentText.ORG.fax);
   assert.equal(again.changed, false);
   assert.deepEqual(again.settings, fresh.settings);
+});
+
+test('A8: the retired 678 seed is replaced, but only when no admin saved it', () => {
+  const old = orderReq.seedReturnFax({ returnFax: '6786927445', seededFrom: 'migration' }, consentText.ORG.fax);
+  assert.equal(old.changed, true);
+  assert.equal(old.settings.returnFax, '7702758991');
+  assert.equal(old.settings.replacedSeed, '6786927445');
+  const chosen = orderReq.seedReturnFax({ returnFax: '6786927445', updatedBy: 'Admin' }, consentText.ORG.fax);
+  assert.equal(chosen.changed, false, 'an admin who saved the old number keeps it');
+  assert.equal(chosen.settings.returnFax, '6786927445');
+  const again = orderReq.seedReturnFax(old.settings, consentText.ORG.fax);
+  assert.equal(again.changed, false);
 });
 
 test('A8: the stored number renders as (678) 692-7445', () => {
@@ -754,7 +766,11 @@ test('A8: THE NUMBER IS IN NO SOURCE FILE — it changes, and that must be a set
     // portal's ROI footer. They are the consent/ROI documents' org line, not the
     // requisition's return number, and collapsing them is its own change.
     'pdf-generator.js',
-    'public/portal.html'
+    'public/portal.html',
+    // The CCM program page and the TEST-record fax guard name the same RingRx
+    // line as reading material and as a test fixture, not as a return number.
+    'ccm-program/program.html',
+    'test/test_records_and_clinician_nav.test.js'
   ]);
   const skipDirs = new Set(['node_modules', '.git', 'docs', 'attached_assets']);
   const offenders = [];
@@ -765,7 +781,7 @@ test('A8: THE NUMBER IS IN NO SOURCE FILE — it changes, and that must be a set
       if (!/\.(js|json|html|md)$/.test(e.name)) continue;
       if (ALLOWED.has(r)) continue;
       const body = fs.readFileSync(path.join(ROOT, dir, e.name), 'utf8');
-      if (/678[-.\s]?692[-.\s]?7445|6786927445/.test(body)) offenders.push(r);
+      if (/770[-.\s)]*275[-.\s]?8991|7702758991/.test(body)) offenders.push(r);
     }
   };
   walk('.');
