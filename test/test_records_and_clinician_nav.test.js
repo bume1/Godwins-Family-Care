@@ -104,7 +104,11 @@ test('setup checks name what a new clinician is missing', () => {
   const none = setupChecks({ role: 'user' }, {});
   assert.equal(none.ready, false); assert.equal(none.checks[0].key, 'role');
   assert.match(page, /<SetupCard setup=\{emrStatus && emrStatus\.mySetup\} \/>/);
-  assert.match(server, /mySetup = clinicianSetup\.setupChecks\(req\.user/);
+  assert.match(server, /mySetup = clinicianSetup\.setupChecks\(setupUser/);
+  // req.user carries no prescriberCredential or protocolNumber, so the status
+  // route must read them off the stored user or the card is always wrong.
+  assert.match(server, /prescriberCredential: me\.prescriberCredential/);
+  assert.match(server, /protocolNumber: me\.protocolNumber/);
 });
 
 // Owner, 2026-12-05: one care management note; minutes count by who did it.

@@ -11120,7 +11120,12 @@ app.get('/api/clinical/status', authenticateToken, requireClinicalRead, async (r
   try {
     const users = await getUsers();
     const ids = patientScope.visibleClientIds(req.user, users);
-    mySetup = clinicianSetup.setupChecks(req.user, { emr: emrStatus, patientCount: ids ? ids.size : null });
+    // The credential and protocol live on the stored user, not on req.user
+    // (which carries only what every route needs), so read them fresh here or
+    // the card tells every provider their credential is missing.
+    const me = users.find(u => u.id === req.user.id) || {};
+    const setupUser = { ...req.user, prescriberCredential: me.prescriberCredential || null, protocolNumber: me.protocolNumber || null };
+    mySetup = clinicianSetup.setupChecks(setupUser, { emr: emrStatus, patientCount: ids ? ids.size : null });
   } catch (e) { mySetup = null; }
   res.json({
     mySetup,
