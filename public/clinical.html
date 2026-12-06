@@ -8807,7 +8807,7 @@
             <Field label="Quantity"><input className="inp" inputMode="numeric" value={f.quantity} onChange={e => setF({ ...f, quantity: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Unit"><select className="inp" value={f.quantityUnit} onChange={e => setF({ ...f, quantityUnit: e.target.value })}><option value="">Choose…</option>{(quantityUnits || []).map(x => <option key={x} value={x}>{x}</option>)}</select></Field>
             <Field label="Days Supply"><input className="inp" inputMode="numeric" value={f.daysSupply} onChange={e => setF({ ...f, daysSupply: e.target.value.replace(/\D/g, '') })} /></Field>
-            <Field label="Refills"><input className="inp" inputMode="numeric" value={f.refills} onChange={e => setF({ ...f, refills: e.target.value.replace(/\D/g, '') })} /></Field>
+            <Field label="Refills"><input className="inp" inputMode="numeric" value={f.refills} onFocus={e => e.target.select()} onChange={e => setF({ ...f, refills: e.target.value.replace(/\D/g, '') })} /></Field>
             <Field label="Date"><input className="inp" type="date" value={f.date} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
             <Field label="Directions" className="sm:col-span-2 md:col-span-3"><input className="inp" placeholder="Take with food" value={f.instructions} onChange={e => setF({ ...f, instructions: e.target.value })} /></Field>
             <Field label="Substitution">
@@ -8852,10 +8852,10 @@
                 scheduleTwoBlocked || deaMissing || deaUncovered || (controlled && !f.pdmp.checked)}
               onClick={() => onSave(f)}>{busy ? 'Saving…' : requestOnly ? 'Send Request' : 'Save for iPrescribe'}</button>
           </div>
-          <p className="text-[10.5px] text-stone-400">
+          <AdminOnly><p className="text-[10.5px] text-stone-400">
             The schedule is yours to declare. The server checks it against the drug name as a backstop and refuses a
             declaration that contradicts a term it is confident about — it is not a formulary and never will be.
-          </p>
+          </p></AdminOnly>
         </div>
       );
     };

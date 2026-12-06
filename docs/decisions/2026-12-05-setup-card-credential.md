@@ -31,3 +31,7 @@ Found while recording the Vinings H&P as the TEST Provider:
 - Record Order was greyed with no reason when no diagnosis chip was picked; it now says "pick one or more".
 - A code picked as "I10." shows as I10 straight away (the server already stored it that way).
 - "Quest patient service centre" reads "center".
+
+## A TEST patient's prescription stays with TEST staff (Dec 6 2026)
+
+Recording a TEST Rx as the TEST Provider made Bethel Godwins (the practice iPrescribe licence holder) the prescriber of record, under her real NPI, and emailed her that a prescription was waiting. For a TEST patient the prescriber of record is now the TEST staff member entering it, or a Super Admin testing; a real licence holder is never used (`testRecords.testLicenseHolder`, applied to entry and to the Rx form). An NP still needs a protocol number on their user record to prescribe, TEST staff included. Also: the Rx schedule footnote is admin-only, and the Refills box selects its "0" on focus so typing replaces it.

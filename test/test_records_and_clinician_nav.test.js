@@ -176,3 +176,19 @@ test('walkthrough text fixes: build text admin-only, honest stepper, dx hint, co
   assert.match(server, /notice: req\.user\.role !== 'admin' \? undefined/, 'code-search notice is admin-only');
   assert.ok(!server.includes('(transmission is manual)'), 'order message carries no build text');
 });
+
+test('a TEST patient Rx never lands with a real prescriber', () => {
+  const tr = require('../testRecords');
+  const bethel = { id: 'b', name: 'Bethel Godwins' };
+  const testNp = { id: 't', name: 'TEST Provider' };
+  const admin = { id: 'a', name: 'Owner', role: 'admin' };
+  const rn = { id: 'r', name: 'Real RN' };
+  const testPt = { id: 'p', name: 'TEST Vinings Patient' };
+  const realPt = { id: 'q', name: 'Jane Doe' };
+  assert.strictEqual(tr.testLicenseHolder(realPt, testNp, bethel), bethel, 'a real patient keeps the practice licence holder');
+  assert.strictEqual(tr.testLicenseHolder(testPt, testNp, bethel), testNp, 'TEST staff are prescriber of record on a TEST patient');
+  assert.strictEqual(tr.testLicenseHolder(testPt, admin, bethel), admin, 'a Super Admin testing is their own holder');
+  assert.strictEqual(tr.testLicenseHolder(testPt, rn, bethel), null, 'a real holder is never used for a TEST patient');
+  const server = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.strictEqual((server.match(/testRecords\.testLicenseHolder\(/g) || []).length, 2, 'entry and the form context both apply it');
+});

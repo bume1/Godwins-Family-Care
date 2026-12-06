@@ -16526,8 +16526,9 @@ app.put('/api/clinical/patients/:clientId/encounters/:euuid/coding', authenticat
 // that person's scope, the served vocabularies, and the pharmacy used last.
 const rxFormContext = async (req, settings, clientId) => {
   const users = await getUsers();
-  const holder = rxTransmission.resolveLicenseHolder(users, settings || await getClinicalSettings());
   const me = users.find(u => u && u.id === req.user.id) || req.user;
+  const client = users.find(u => u && String(u.id) === String(clientId));
+  const holder = testRecords.testLicenseHolder(client, me, rxTransmission.resolveLicenseHolder(users, settings || await getClinicalSettings()));
   const p = holder || me;
   const last = (await loadRows('prescriptions'))
     .filter(r => r && String(r.clientId) === String(clientId) && r.pharmacy && r.pharmacy.name)
@@ -16572,7 +16573,7 @@ const prepareRxEntry = async ({ req, client, encounterUuid, actor }) => {
   const body = req.body || {};
   const [rxUsers, settings] = await Promise.all([getUsers(), getClinicalSettings()]);
   const me = rxUsers.find(u => u && u.id === req.user.id) || req.user;
-  const holder = rxTransmission.resolveLicenseHolder(rxUsers, settings);
+  const holder = testRecords.testLicenseHolder(client, me, rxTransmission.resolveLicenseHolder(rxUsers, settings));
   const entry = rxTransmission.decideEntry({
     actor: me, licenseHolder: holder, schedule: body.schedule,
     canPrescribe: clinicalRoles.can(req.user, clinicalRoles.CAPABILITIES.PRESCRIBE),

@@ -398,7 +398,7 @@ test('the route reads the prescriber FRESH, not from the token', () => {
   // 2026-11-30: the check runs against the prescriber of RECORD (the iPrescribe
   // licence holder, else the person entering it), and both are read fresh from
   // the user list on this request.
-  assert.match(SERVER_CODE, /const \[rxUsers, settings\] = await Promise\.all\(\[getUsers\(\), getClinicalSettings\(\)\]\);\s*const me = rxUsers\.find\(u => u && u\.id === req\.user\.id\) \|\| req\.user;\s*const holder = rxTransmission\.resolveLicenseHolder\(rxUsers, settings\);/);
+  assert.match(SERVER_CODE, /const \[rxUsers, settings\] = await Promise\.all\(\[getUsers\(\), getClinicalSettings\(\)\]\);\s*const me = rxUsers\.find\(u => u && u\.id === req\.user\.id\) \|\| req\.user;\s*const holder = testRecords\.testLicenseHolder\(client, me, rxTransmission\.resolveLicenseHolder\(rxUsers, settings\)\);/);
   assert.match(SERVER_CODE, /decideEntry\(\{\s*actor: me, licenseHolder: holder/);
   assert.match(SERVER_CODE, /controlled\.evaluatePrescription\(\{\s*user: entry\.prescriberOfRecord/);
 });
