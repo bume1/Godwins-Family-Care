@@ -1,8 +1,8 @@
-# Clinical visits on the Scheduling team calendar: providers only (2026-12-05)
+# 2026-12-05 — No clinical visits on the Scheduling team calendar
 
-Owner: "it only needs to show clinical shifts to providers. no other group should see clinical visits on the provider schedule."
+**Owner:** Bianca, 2026-12-05 ("remove the clinical visits and legend").
 
-- The Scheduling team calendar read every provider's clinical visits for anyone able to read the clinical calendar (admin, case manager, care coordinator).
-- Now the server answers `access.seeClinicalVisits` = Super Admin or a viewer holding the `provider` clinical role. Anyone else gets no clinical fetch and no "Clinical visit" legend.
-- A provider still sees only their own visits (resolveProviderScope locks them). Coordinators and case managers keep the clinical workspace calendar, which their booking work needs; this rule is about the Scheduling page.
-- Reading assumed: the Super Admin keeps the view. Say if she should not.
+- The Scheduling team calendar (`/scheduling` → Team calendar) shows caregiver and staff shifts only. It no longer reads `/api/clinical/appointments` or `/api/clinical/providers`, and the "Clinical visit" legend and its styles are gone.
+- This supersedes the same day's earlier version that showed visits to providers only. The `seeClinicalVisits` access flag is removed.
+- Clinical visits stay on the clinical calendar in the clinical workspace, where a provider sees their own and admin, case managers and coordinators see all (`resolveProviderScope`, unchanged).
+- Guard: `test/team_calendar_clinical_scope.test.js` fails if the team calendar reads a clinical route, shows a clinical legend, or the flag returns.
