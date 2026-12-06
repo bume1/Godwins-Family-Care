@@ -4444,13 +4444,40 @@
               sub={m.unsignedNotesAgeing.oldestDays != null ? `oldest ${m.unsignedNotesAgeing.oldestDays} days` : null} />
             <Metric icon="ti-clipboard-list" label="Open Orders" value={m.openOrdersAgeing.count}
               sub={m.openOrdersAgeing.oldestDays != null ? `oldest ${m.openOrdersAgeing.oldestDays} days` : null} />
-            {/* Two metrics this app cannot observe yet. Reported as unavailable
-                with the reason rather than as a zero somebody would read as
-                "nobody drove anywhere" or "no screenings are done". */}
-            <Metric icon="ti-car" label="Miles Driven" unavailable={m.milesDriven.unavailable} reason={m.milesDriven.reason} />
+            {/* Miles between visits by road, and screening completion. An
+                unconfigured router still reads unavailable with its reason,
+                never a zero. */}
+            <Metric icon="ti-car" label="Miles Driven (by road)" unavailable={m.milesDriven.unavailable} reason={m.milesDriven.reason}
+              value={m.milesDriven.days ? `${m.milesDriven.value} mi` : null}
+              sub={m.milesDriven.days
+                ? `between visits on ${m.milesDriven.days} ${m.milesDriven.days === 1 ? 'day' : 'days'}, ${m.milesDriven.driveMinutes} min driving${m.milesDriven.daysNotMeasured ? `; ${m.milesDriven.daysNotMeasured} not measured` : ''}`
+                : 'no days with two or more home visits yet'} />
             <Metric icon="ti-checklist" label="Screening Completion"
-              unavailable={m.screeningCompletionRate.unavailable} reason={m.screeningCompletionRate.reason} />
+              value={m.screeningCompletionRate.value == null ? null : `${m.screeningCompletionRate.value}%`}
+              sub={m.screeningCompletionRate.due
+                ? `${m.screeningCompletionRate.complete} of ${m.screeningCompletionRate.due} signed visits that call for a screening`
+                : 'no signed visits that call for a screening yet'} />
           </div>
+          {(m.screeningCompletionRate.byInstrument || []).length > 0 && (
+            <div className="card mb-5">
+              <div className="card-h"><h2><i className="ti ti-checklist mr-1 text-accent" />Screenings Recorded</h2></div>
+              <div className="p-4">
+                <table className="w-full text-[12.5px]">
+                  <thead><tr className="text-stone-500 text-left"><th className="py-1 font-medium">Instrument</th><th className="py-1 font-medium text-right">Recorded</th><th className="py-1 font-medium text-right">Positive</th></tr></thead>
+                  <tbody>
+                    {m.screeningCompletionRate.byInstrument.map(b => (
+                      <tr key={b.instrument} className="border-t border-stone-100">
+                        <td className="py-1.5">{b.label}</td><td className="py-1.5 text-right">{b.count}</td><td className="py-1.5 text-right">{b.positive}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {(m.screeningCompletionRate.missing || []).length > 0 && (
+                  <p className="text-[12px] text-stone-500 mt-2">Most often missing: {m.screeningCompletionRate.missing.slice().sort((a, b) => b.count - a.count).map(x => `${x.label} (${x.count})`).join(', ')}.</p>
+                )}
+              </div>
+            </div>
+          )}
           <div className="card">
             <div className="card-h"><h2><i className="ti ti-chart-bar mr-1 text-accent" />Visits per Week</h2></div>
             <div className="p-4">
