@@ -1154,13 +1154,13 @@ test('results waiting are ordered critical first, then oldest', () => {
 });
 
 test('a metric this app cannot observe is reported as unavailable, never as zero', () => {
-  // Miles driven needs a routing provider and screening completion needs the
-  // Questionnaire surfacing of Scope J. A zero would read as "nobody drove
-  // anywhere" and "no screenings are done", which are different claims.
-  const body = routeBody(serverCode, "app.get('/api/clinical/analytics'");
-  assert.match(body, /milesDriven: \{ value: null, unavailable: true, reason: myDay\.DISTANCE_UNAVAILABLE \}/);
-  assert.match(body, /screeningCompletionRate: \{ value: null, unavailable: true/);
-  // Reworded without the dash in the 2026-10-12 redesign; the rule is unchanged.
+  // Repointed 2026-12-06: both metrics are now computed (reportMetrics.js).
+  // The rule that survives: unconfigured road routing reads unavailable with
+  // its reason, and no screening due reads as a dash, never 0%.
+  const helper = serverCode.slice(serverCode.indexOf('const milesDrivenSince = async'), serverCode.indexOf("app.get('/api/clinical/analytics'"));
+  assert.match(helper, /if \(!st\.configured\) return \{ value: null, unavailable: true, reason: 'not_configured' \}/);
+  const rm = require('../reportMetrics');
+  assert.strictEqual(rm.screeningCompletion({ billing: [], attestations: [], screenings: [] }).value, null);
   assert.match(pageCode, /Not available: /);
 });
 

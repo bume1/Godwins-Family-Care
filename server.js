@@ -116,6 +116,7 @@ const staffOffers = require('./staffOffers'); // the offer letter as the first o
 const staffOfferRoutes = require('./routes/staffOffers');
 const passwordSetLinks = require('./passwordSetLinks'); // self-service "choose a new password" links (2026-11-17) // ONE payer vocabulary, verification, the claim gate (B1)
 const myDay = require('./myDay');
+const reportMetrics = require('./reportMetrics');               // Reports: screening completion, miles driven
 const roadRouting = require('./roadRouting');          // Amazon Location: road miles, drive time, the day's street map
 const roadRouter = roadRouting.createRouter();                     // the day, the visit stamps and the pre-visit
                                                       // packet (4.12). Pure — the clock is passed in.
@@ -23239,6 +23240,42 @@ app.get('/api/clinical/digest', authenticateToken, requireTaskManager, async (re
 // in. Every one is COUNTED from what the app actually holds: a metric derived
 // from nothing is a number nobody can act on, and one this app cannot observe
 // is reported as unavailable rather than guessed.
+// MILES DRIVEN between visits, by road (Amazon Location). Each clinician's
+// arrivals on one day, in arrival order, at homes with coordinates. A day's
+// answer is remembered by its stops, so a page reload does not ask AWS again.
+// Unconfigured routing reports unavailable with its reason, never a zero.
+const milesMemo = new Map();
+const MILES_MAX_DAYS = 120;
+const milesDrivenSince = async (timingRows, sinceYmd) => {
+  const st = roadRouter.status();
+  if (!st.configured) return { value: null, unavailable: true, reason: 'not_configured' };
+  const users = await getUsers();
+  const clientsById = new Map((users || []).filter(u => u && u.role === 'client').map(u => [String(u.id), u]));
+  const days = reportMetrics.drivingDays({ timings: timingRows, clientsById, coordsOf: myDay.coordsOf, since: sinceYmd })
+    .slice(-MILES_MAX_DAYS);
+  let miles = 0; let minutes = 0; let measured = 0; let failed = 0;
+  for (const d of days) {
+    const key = d.stops.map(p => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join(';');
+    let out = milesMemo.get(key);
+    if (!out) {
+      try {
+        const r = await roadRouter.dayRoute(d.stops.map(p => ({ lat: p.lat, lng: p.lng })));
+        out = r && r.ok && r.totals ? { miles: r.totals.miles || 0, minutes: r.totals.minutes || 0 } : null;
+      } catch (e) {
+        console.warn('Miles driven routing unavailable:', e.name || e.code || 'error', e.message);
+        out = null;
+      }
+      if (out) { milesMemo.set(key, out); if (milesMemo.size > 2000) milesMemo.delete(milesMemo.keys().next().value); }
+    }
+    if (out) { miles += out.miles; minutes += out.minutes; measured += 1; } else failed += 1;
+  }
+  return {
+    value: Math.round(miles * 10) / 10, driveMinutes: minutes,
+    days: measured, daysNotMeasured: failed, basis: 'road', unavailable: false,
+    reason: days.length ? null : 'no_driving_days'
+  };
+};
+
 app.get('/api/clinical/analytics', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
     const today = practiceToday();
@@ -23246,9 +23283,9 @@ app.get('/api/clinical/analytics', authenticateToken, requireClinicalRead, async
     since.setUTCDate(since.getUTCDate() - 56); // eight weeks
     const sinceYmd = since.toISOString().slice(0, 10);
 
-    const [timingRows, attestations, billing, orderRows] = await Promise.all([
+    const [timingRows, attestations, billing, orderRows, screeningRows] = await Promise.all([
       loadVisitTimings(), loadRows('encounter_attestations'), loadRows('encounter_billing'),
-      loadRows('clinical_orders')
+      loadRows('clinical_orders'), loadRows('clinical_screenings')
     ]);
 
     const finished = (timingRows || []).filter(t => t && t.startedAt && t.endedAt);
@@ -23302,16 +23339,15 @@ app.get('/api/clinical/analytics', authenticateToken, requireClinicalRead, async
       today, since: sinceYmd,
       metrics: {
         visitsPerWeek: Object.values(perWeek).sort((a, b) => a.week.localeCompare(b.week)),
-        // MILES DRIVEN needs a routing provider, which is an open owner
-        // decision. Reported as unavailable with its reason rather than as a
-        // zero somebody would read as "nobody drove anywhere".
-        milesDriven: { value: null, unavailable: true, reason: myDay.DISTANCE_UNAVAILABLE },
+        milesDriven: await milesDrivenSince(timingRows, sinceYmd),
         averageVisitMinutes: { value: avgVisitMinutes, sampleSize: lengths.length },
         unsignedNotesAgeing: bucket(unsignedAges),
         openOrdersAgeing: bucket(openOrderAges),
-        // SCREENING COMPLETION needs the Questionnaire surfacing of Scope J,
-        // which is not built. Saying so beats a rate computed from nothing.
-        screeningCompletionRate: { value: null, unavailable: true, reason: 'no_screening_source' }
+        // Of signed visits whose type requires a screening, the share with a
+        // scored screening answering every required one (reportMetrics.js).
+        screeningCompletionRate: reportMetrics.screeningCompletion({
+          billing, attestations, screenings: screeningRows, since: sinceYmd
+        })
       }
     });
   } catch (error) {
