@@ -271,8 +271,11 @@ function collisions(reg) {
  * every role's SOPs (the office's view). Codes with nothing to show are left
  * out, and each code lists its documents with the procedures in that code.
  */
-function view(reg, { type, everyone } = {}) {
-  const docs = reg.docs.filter(d => !d.retired && (everyone || (type && (d.roles || []).includes(type))));
+function view(reg, { type, types, everyone } = {}) {
+  // Every role the viewer holds (owner, 2026-12-04: a person can hold several
+  // roles, and what they see is the union of them). `type` alone still works.
+  const mine = (Array.isArray(types) ? types : []).concat(type ? [type] : []);
+  const docs = reg.docs.filter(d => !d.retired && (everyone || (d.roles || []).some(r => mine.includes(r))));
   const groups = reg.codes.slice().sort((a, b) => a.order - b.order).map(c => ({
     code: c.code, name: c.name, covers: c.covers, owner: c.owner, area: c.area,
     documents: docs.filter(d => d.codes.includes(c.code)).map(d => ({
@@ -369,7 +372,7 @@ function newKey(procedures, existing) {
 
 const TYPE_LABELS = Object.freeze({
   admin: 'Super Admin', manager: 'Manager', coordinator: 'Care Coordinator', provider: 'Provider (NP, MD, PA)',
-  rn: 'Registered Nurse', lcsw: 'LCSW', lmsw: 'LMSW / Case Manager', caregiver: 'Caregiver', liaison: 'Community Care Liaison'
+  rn: 'Registered Nurse', lcsw: 'LCSW', lmsw: 'LMSW / Case Manager', caregiver: 'Caregiver', liaison: 'Community Care Liaison', billing: 'Billing'
 });
 
 module.exports = {
