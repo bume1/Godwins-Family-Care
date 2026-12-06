@@ -26,6 +26,9 @@
  *                                       // (the portal's "Ask a Question").
  *                                       // Ignored unless the server lists the
  *                                       // channel as available to this caller.
+ *             startText:     null,      // optional opening words for that new
+ *                                       // message (e.g. "About my appointment: ").
+ *                                       // Plain text; the person edits it freely.
  *           });
  *   Unmount: window.GFCMessaging.unmount('some-element-id');
  *
@@ -941,6 +944,8 @@
       if (!ch) return;
       state.composeChannel = ch.id;
       state.draft = newDraft();
+      var opening = typeof options.startText === 'string' ? options.startText.slice(0, 200) : '';
+      if (opening) { state.draft.plain = opening; state.draft.markup = opening; }
       state.recipients = null;
       state.view = 'compose';
       render(state);
