@@ -9,7 +9,7 @@ const src = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'cli
 
 test('the Inbox and Results tabs are handed loadBadges', () => {
   assert.match(src, /<InboxView[\s\S]{0,300}?onChanged=\{loadBadges\}/);
-  assert.match(src, /<ResultsInbox [^>]*onChanged=\{loadBadges\}/);
+  assert.match(src, /<ResultsInbox [^\n]*onChanged=\{loadBadges\}/);
 });
 
 test('acknowledging a result calls onChanged', () => {
