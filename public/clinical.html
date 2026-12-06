@@ -6142,7 +6142,7 @@
       <div className="text-xs">
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5" checked={!!hold.on} onChange={e => setHold({ ...hold, on: e.target.checked })} />
-          <span>Hold this note from the patient portal. The visit summary still publishes; the portal says the note is available on request.</span>
+          <span>Hold this note from the patient portal</span>
         </label>
         {hold.on && (
           <select className="inp mt-1.5" value={hold.reason || ''} onChange={e => setHold({ ...hold, reason: e.target.value })}>
@@ -6169,13 +6169,13 @@
           </div>
           <div className="p-4 grid gap-2 text-sm">
             {r.portalPublished && <p className="text-xs text-stone-600">The visit summary{held ? '' : ' and the signed note'} are on the patient's portal{r.portalPublishedAt ? ` (published ${fmtTs(r.portalPublishedAt)})` : ''}.</p>}
-            {!r.portalPublished && r.portalPublishError && <p className="text-xs text-amber-700">It did not publish: {r.portalPublishError}. Publishing again is safe.</p>}
-            {!r.portalPublished && !r.portalPublishError && <p className="text-xs text-stone-600">This visit was signed before portal publishing existed, or has not been published yet.</p>}
-            {held && <p className="text-xs text-stone-600"><b>Note held from the portal:</b> {heldLabel}. The patient sees the summary and "available on request".</p>}
+            {!r.portalPublished && r.portalPublishError && <p className="text-xs text-amber-700">It did not publish: {r.portalPublishError}.</p>}
+            {!r.portalPublished && !r.portalPublishError && <p className="text-xs text-stone-600">Not published yet.</p>}
+            {held && <p className="text-xs text-stone-600"><b>Note held from the portal:</b> {heldLabel}.</p>}
             {canWrite && (
               <div className="flex flex-wrap items-start gap-2">
                 <button className="btn w-fit" disabled={busy === 'portal'} onClick={() => onPublish(undefined)}>
-                  <i className="ti ti-world-upload" />{busy === 'portal' ? 'Publishing…' : 'Publish to Portal'}
+                  <i className="ti ti-world-upload" />{busy === 'portal' ? 'Publishing…' : (r.portalPublished ? 'Publish Again' : 'Publish to Portal')}
                 </button>
                 {held && <button className="btn ghost w-fit" disabled={busy === 'portal'} onClick={() => onPublish('release')}>Release to Portal</button>}
               </div>
@@ -9044,7 +9044,7 @@
               </Field>
               <label className="flex items-start gap-2 text-xs">
                 <input type="checkbox" className="mt-0.5" checked={!!f.priorAuthRequired} onChange={e => setF({ ...f, priorAuthRequired: e.target.checked })} />
-                <span>Prior authorization is required. <span className="text-stone-500">Medicare Advantage plans frequently require one; this is how it stops being forgotten.</span></span>
+                <span>Prior authorization required</span>
               </label>
               {f.priorAuthRequired && <Field label="Authorization number (if you already have it)"><input className="inp" value={f.priorAuthNumber || ''} onChange={e => setF({ ...f, priorAuthNumber: e.target.value })} /></Field>}
             </React.Fragment>
@@ -10744,15 +10744,15 @@
         <div className="card mb-4">
           <div className="card-h"><h2><i className="ti ti-list-check mr-1 text-accent" />Visit Facts</h2></div>
           <div className="p-4 grid gap-3 text-sm">
-            <p className="text-xs text-stone-600">Confirm the facts of your visit: the problems you addressed, the data you reviewed, the risk, and the time. The level is worked out from what you confirm.</p>
+            <AdminOnly><p className="text-xs text-stone-600">Confirm the facts of your visit: the problems you addressed, the data you reviewed, the risk, and the time. The level is worked out from what you confirm.</p></AdminOnly>
             {!run && <button className="btn w-fit" disabled={!!busy} onClick={start}><i className="ti ti-sparkles" />{busy === 'read' ? 'Starting…' : 'Read My Note'}</button>}
             {run && run.status === 'running' && <p className="text-xs text-stone-500">Reading your note…</p>}
             {run && run.status === 'failed' && <p className="text-xs text-red-600">The note could not be read{run.error ? `: ${run.error}` : ''}. <button className="underline" onClick={start}>Try again</button></p>}
             {facts && (
               <>
-                <div className="border-2 border-amber-400 bg-amber-50 rounded-lg p-2.5 text-[12.5px] text-amber-900">
-                  <b>Drafted by AI from your note.</b> Unverified and not saved to the chart. Confirm, correct or remove each fact, and add anything it missed.
-                </div>
+                {!result && <div className="border-2 border-amber-400 bg-amber-50 rounded-lg p-2.5 text-[12.5px] text-amber-900">
+                  <b>Drafted by AI from your note.</b> Not yet confirmed.
+                </div>}
                 <div className="grid gap-2">
                   <b className="text-primary text-[13px]">Problems addressed</b>
                   {facts.problemsAddressed.map((x, i) => (
@@ -11542,6 +11542,10 @@
       const [clinAddendum, setClinAddendum] = useState('');
       const [totalMins, setTotalMins] = useState('');
       const [clinAttest, setClinAttest] = useState(false);
+      // The minutes the clinician confirmed in Visit Facts fill the total-time
+      // box, so the same number is not typed twice. Never over a typed value.
+      const factsMinutes = d && d.emDerivation && d.emDerivation.time && d.emDerivation.time.statementPresent ? d.emDerivation.time.minutes : null;
+      useEffect(() => { if (factsMinutes && !(d && d.totalTime)) setTotalMins(m => m || String(factsMinutes)); }, [factsMinutes]);
       const [coSignAttest, setCoSignAttest] = useState(false);
       const [attachOpen, setAttachOpen] = useState(false);
       const [attachAppts, setAttachAppts] = useState(null);
@@ -11553,6 +11557,8 @@
       // One step per screen at every width (owner, 2026-11-04). The whole
       // encounter as one scroll was fifteen cards deep on a laptop.
       const [step, setStep] = useState(initialStep && ENCOUNTER_STEPS.some(x => x.key === initialStep) ? initialStep : 'visit');
+      // A message belongs to the step it came from: moving on clears it.
+      useEffect(() => { setMsg(null); }, [step]);
       const goSign = () => { setStep('sign'); try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { /* old browser */ } };
       // 4.3: clinician-authored patient-facing text — the only visit text the
       // patient portal ever shows (never the narrative note)
@@ -11654,7 +11660,7 @@
       const codingLocked = closed ? !na.canAddClinicianAddendum : !canWrite;
       const awaitingAddendum = d.record.coSignStatus === 'pending';
       const BILLING_STATUS_TEXT = {
-        awaiting_billing: 'With billing — service codes are added and the visit submitted by billing.',
+        awaiting_billing: 'With billing.',
         billed: 'Submitted to billing.',
         no_charge: 'Closed by billing with no charge.'
       };
@@ -11755,7 +11761,7 @@
               )}
               {closed && !(d.attestation && d.attestation.ordersOnly) && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 text-xs text-emerald-900 mt-1">
-                  <b>Signed {fmtTs(d.attestation.signedAt)} by {npiLabel(d.attestation.signedBy)}{awaitingAddendum ? ' as the note\'s author' : ''}.</b> The note is locked for clinicians. Corrections go in as addenda below, each with its own signer and timestamp.
+                  <b>Signed {fmtTs(d.attestation.signedAt)} by {npiLabel(d.attestation.signedBy)}{awaitingAddendum ? ' as the note\'s author' : ''}.</b>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
                     <a className="chip border bg-white text-primary border-stone-200" href={api.signedNoteUrl(patient.id, euuid)} target="_blank" rel="noopener noreferrer"><i className="ti ti-file-download" /> Download note PDF</a>
                     <a className="chip border bg-white text-primary border-stone-200" href={api.visitSummaryUrl(patient.id, euuid)} target="_blank" rel="noopener noreferrer"><i className="ti ti-file-heart" /> Visit summary for the patient (PDF)</a>
@@ -11928,7 +11934,7 @@
                     ? `Referral · ${(o.referral && o.referral.specialty) || ''}${toWho ? ` → ${toWho}` : ''}`
                     : o.orderType === 'dme'
                       ? `DME · ${(o.dme && o.dme.itemDescription) || ''}${o.dme && o.dme.quantity ? ` ×${o.dme.quantity}` : ''}`
-                      : `${o.orderType} · ${o.priority} — ${(o.tests || []).join(', ')}`;
+                      : `${TYPE_LABEL[o.orderType] || o.orderType} · ${o.priority === 'stat' ? 'STAT' : (String(o.priority || '').charAt(0).toUpperCase() + String(o.priority || '').slice(1))} — ${(o.tests || []).join(', ')}`;
                   return (
                   <div key={o.id} className="py-1.5 border-b border-stone-100 last:border-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -12138,7 +12144,7 @@
                     <FormattedView markup={a.text} />
                   </div>
                 ))}
-                {canWrite && <FormattedField label="Add an addendum (signed as you, timestamped now)" value={addendum} onChange={setAddendum} />}
+                {canWrite && <FormattedField label="Add an Addendum" value={addendum} onChange={setAddendum} />}
                 {canWrite && <button className="btn w-fit" disabled={NF.isBlank(addendum) || busy === 'addendum'} onClick={() => run('addendum', () => api.addAddendum(patient.id, euuid, addendum)).then(onOk(() => setAddendum('')))}>
                   {busy === 'addendum' ? 'Recording…' : 'Sign Addendum'}
                 </button>}

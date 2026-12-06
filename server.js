@@ -20012,7 +20012,7 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign', authenticate
     res.json({
       message: record.coSignStatus === 'pending'
         ? 'Signed as the note\'s author — it is locked. It is not billable until a provider (or an LCSW, for behavioral health) adds the clinician addendum.'
-        : 'Signed and sent to billing. The note is locked for clinicians; billing adds the service codes and submits.',
+        : 'Signed and sent to billing.',
       attestation, record, state: 'signed',
       coSignStatus: record.coSignStatus || 'not_required',
       billingStatus: clinicalRepo.deriveBillingStatus(record, attestation),

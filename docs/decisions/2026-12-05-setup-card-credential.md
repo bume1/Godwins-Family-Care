@@ -35,3 +35,7 @@ Found while recording the Vinings H&P as the TEST Provider:
 ## A TEST patient's prescription stays with TEST staff (Dec 6 2026)
 
 Recording a TEST Rx as the TEST Provider made Bethel Godwins (the practice iPrescribe licence holder) the prescriber of record, under her real NPI, and emailed her that a prescription was waiting. For a TEST patient the prescriber of record is now the TEST staff member entering it, or a Super Admin testing; a real licence holder is never used (`testRecords.testLicenseHolder`, applied to entry and to the Rx form). An NP still needs a protocol number on their user record to prescribe, TEST staff included. Also: the Rx schedule footnote is admin-only, and the Refills box selects its "0" on focus so typing replaces it.
+
+## Signing step text (Dec 6 2026)
+
+Found signing the TEST Vinings note. The signed banner, billing status, addendum label, portal card and sign response no longer explain themselves to clinicians. The AI-drafted banner on Visit Facts shows only until the facts are confirmed, and its instruction line is admin-only. The minutes confirmed in Visit Facts now fill the Sign card's total-time box. A message from one step clears when the clinician moves to another, so a refused fax no longer sits under the Sign card. Lab and imaging rows on the encounter read "Lab · Routine". The prior-authorization tick box lost its commentary.

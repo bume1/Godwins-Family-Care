@@ -192,3 +192,17 @@ test('a TEST patient Rx never lands with a real prescriber', () => {
   const server = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
   assert.strictEqual((server.match(/testRecords\.testLicenseHolder\(/g) || []).length, 2, 'entry and the form context both apply it');
 });
+
+test('signing walkthrough: no instructional text after signing, facts minutes carry to the sign card', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  const srv = fs.readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  for (const gone of ['Corrections go in as addenda below', 'signed as you, timestamped now', 'service codes are added and the visit submitted by billing',
+    'Publishing again is safe', 'signed before portal publishing existed', 'this is how it stops being forgotten', 'Unverified and not saved to the chart. Confirm']) {
+    assert.ok(!html.includes(gone), `still shows: ${gone}`);
+  }
+  assert.ok(!srv.includes('billing adds the service codes and submits'));
+  assert.match(html, /\{!result && <div className="border-2 border-amber-400/);
+  assert.match(html, /setTotalMins\(m => m \|\| String\(factsMinutes\)\)/);
+  assert.match(html, /useEffect\(\(\) => \{ setMsg\(null\); \}, \[step\]\)/);
+});
