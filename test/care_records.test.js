@@ -163,7 +163,8 @@ test('Enrollment is renamed Clients & Patients everywhere a person reads it; the
   assert.match(page, /<title>Godwins Family Care — Clients & Patients<\/title>/);
   assert.ok(!/Enrollment Submissions|Enrollment submissions/.test(page), 'no heading still says Enrollment Submissions');
   const clinical = read('public/clinical.html');
-  assert.match(clinical, /tab: 'Clients & Patients'/);
+  // Owner, 2026-12-06: the clinical workspace calls it Enrollment.
+  assert.match(clinical, /tab: 'Enrollment'/);
   assert.ok(!/>Open Enrollment</.test(clinical));
   assert.ok(!/<i className="ti ti-[a-z-]+" \/>Enrollment<\/a>/.test(clinical), 'no back link still says Enrollment');
   const oversight = at.hubTilesFor(at.fieldsFor('manager')).find(l => l.id === 'caregiverManagement');

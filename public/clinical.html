@@ -515,7 +515,7 @@
     const VIEW_TITLES = {
       myday: 'My Day', queues: 'Tasks', analytics: 'Reports', charts: 'Patients', schedule: 'Calendar', 
       inbox: 'Inbox',
-      messages: 'Messages', settings: 'Settings', patients: 'Patients', more: 'More', enrollment: 'Clients & Patients'
+      messages: 'Messages', settings: 'Settings', patients: 'Patients', more: 'More', enrollment: 'Enrollment'
     };
 
     // The nav strip, DECLARED ONCE (owner report 2026-09-23: the top bar was
@@ -551,7 +551,10 @@
       // Owner, 2026-10-14: Enrollment in the sidebar, under Reports. It is its
       // own page (/admin/enrollment), so `href` leaves the workspace rather
       // than switching a view. That page gates who may read and write it.
-      { key: 'enrollment', tab: 'Clients & Patients', icon: 'ti-clipboard-list', group: 'main', href: '/admin/enrollment' },
+      // Owner, 2026-12-06: in the clinical workspace this reads "Enrollment",
+      // because "Clients & Patients" read as a second patient list beside
+      // Patients. The page itself keeps its name elsewhere in the app.
+      { key: 'enrollment', tab: 'Enrollment', icon: 'ti-clipboard-list', group: 'main', href: '/admin/enrollment' },
       // Owner, 2026-11-04: claims are worked on their own page, so billing's
       // queue is a link out, and only billing sees it.
       { key: 'billing', tab: 'Billing', icon: 'ti-receipt', group: 'work', href: '/billing', billingOnly: true },
@@ -12339,6 +12342,35 @@
     const patientStatus = (p) => p.activatedAt
       ? { label: 'Active', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
       : { label: ENROLL_LABEL[p.enrollmentStatus] || 'Enrolling', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+    // Owner, 2026-12-06: a provider can print the patients assigned to them.
+    // The list printed is exactly the list on screen, which the server has
+    // already scoped to this clinician's care team. Every value is escaped
+    // before it is written into the print window.
+    const escPrint = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const printPatientList = (rows, printedBy) => {
+      const w = window.open('', '_blank');
+      if (!w) { window.alert('Allow pop-ups for this site to print the list.'); return; }
+      const today = GFC_TIME.zonedParts(new Date()).isoDate;
+      const body = rows.map(p => {
+        const age = ageFromDob(p.dob);
+        const care = (CARE_CHIPS[String(p.serviceLine || '').toUpperCase()] || []).map(c => c[1]).join(' + ');
+        return '<tr><td>' + escPrint(p.name) + (p.preferredName ? ' (' + escPrint(p.preferredName) + ')' : '') + '</td>' +
+          '<td>' + escPrint(p.dob ? fmtDate(p.dob) + (age != null ? ' (' + age + ')' : '') : '') + '</td>' +
+          '<td>' + escPrint(care) + '</td><td>' + escPrint(p.careTierLabel || p.careTier || '') + '</td>' +
+          '<td>' + escPrint(p.mrn ? 'MRN ' + p.mrn : '') + '</td><td>' + escPrint(patientStatus(p).label) + '</td></tr>';
+      }).join('');
+      w.document.write('<!DOCTYPE html><html><head><title>My Patients ' + escPrint(today) + '</title><style>' +
+        'body{font-family:Georgia,serif;color:#033d50;margin:32px}h1{font-size:22px;margin:0 0 4px}p{margin:0 0 16px;color:#555;font-size:12px}' +
+        'table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #ddd}' +
+        'th{border-bottom:2px solid #033d50}@media print{body{margin:12mm}}</style></head><body>' +
+        '<h1>Godwins Family Care · My Patients</h1>' +
+        '<p>' + escPrint([printedBy, 'Printed ' + fmtDate(today), rows.length + ' patient' + (rows.length === 1 ? '' : 's')].filter(Boolean).join(' · ')) + '. Confidential patient information.</p>' +
+        '<table><thead><tr><th>Name</th><th>DOB (Age)</th><th>Care type</th><th>Track</th><th>Chart</th><th>Status</th></tr></thead><tbody>' + body + '</tbody></table>' +
+        '</body></html>');
+      w.document.close();
+      w.focus();
+      setTimeout(() => { try { w.print(); } catch (_) { /* the person can print from the window */ } }, 250);
+    };
     const readRecent = () => {
       try { const v = JSON.parse(window.localStorage.getItem('gfc.clinical.recent') || '[]'); return Array.isArray(v) ? v : []; }
       catch { return []; }
@@ -12506,7 +12538,7 @@
       );
     };
 
-    const PatientsView = ({ patients, deactivatedPatients, err, q, setQ, onClearSearch, onRetry, onOpen, isAdmin, careTeamScoped, canEndEmergency, emergencyHours, onEmergencyGranted }) => {
+    const PatientsView = ({ patients, deactivatedPatients, err, q, setQ, onClearSearch, onRetry, onOpen, isAdmin, careTeamScoped, canEndEmergency, emergencyHours, onEmergencyGranted, printedBy }) => {
       const [tab, setTab] = useState('all');
       const recent = readRecent();
       const rows = tab === 'recent'
@@ -12521,6 +12553,9 @@
                 <button className="btn ghost" onClick={() => { setQ(''); onClearSearch(); }} title="Show every patient">
                   <i className="ti ti-x" />Clear “{q}”
                 </button>
+              )}
+              {rows.length > 0 && (
+                <button className="btn ghost" onClick={() => printPatientList(rows, printedBy)}><i className="ti ti-printer" />Print List</button>
               )}
               {isAdmin && (
                 <a className="btn gold" href="/admin" title="New patients are added in the admin hub"><i className="ti ti-plus" />Add Patient</a>
@@ -13357,7 +13392,7 @@
                 onClearSearch={() => api.patients('').then(r => { setPatients(r.patients); setDeactivatedPatients(r.deactivatedPatients || []); }).catch(e => setErr(e.message))}
                 onOpen={(p) => openPatient(p)} isAdmin={user.role === 'admin'}
                 careTeamScoped={!!access.careTeamScoped} canEndEmergency={!!access.canEndEmergencyAccess} emergencyHours={access.emergencyAccessHours}
-                onEmergencyGranted={(p) => { loadPatients(); openPatient(p); }} />
+                onEmergencyGranted={(p) => { loadPatients(); openPatient(p); }} printedBy={user && user.name} />
             )}
             {view === 'charts' && sel && (
               <div>
