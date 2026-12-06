@@ -26,3 +26,7 @@ chief concern, and typing in it counts as confirming it. Guard:
 
 ## Also (walkthrough video 5)
 The imaging-centre box on New Order and the referral "Agency not confirmed yet" box printed their how-it-works sentence on screen for clinicians. Both now sit behind the "?" Hint (Super Admin still sees them in full).
+
+## Also (walkthrough video 6, referrals)
+- Order detail no longer lists internal record ids (any `*Id` key, e.g. Referral Provider Id) and shows Destination as "Outside provider" / "Our care team" instead of `external` / `internal`.
+- The saved-fax line on the referral form keeps the fax number on screen; "a change typed below applies to this referral only" moved behind a Hint.

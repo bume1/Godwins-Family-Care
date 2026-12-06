@@ -2787,12 +2787,15 @@
       })() : [];
       const facts = Object.entries(bucket)
         // The pending flags are shown as the amber chip, never as a raw "Yes".
-        .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending')
+        .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending'
+          // Internal record ids mean nothing to a clinician.
+          && !/Id$/.test(k))
         .map(([k, v]) => {
           const label = ({ facilityName: 'Imaging Centre', facilityFax: 'Imaging Centre Fax', facilityPhone: 'Imaging Centre Phone' })[k]
             || k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
           const digits = String(v).replace(/\D/g, '');
           const shown = typeof v === 'boolean' ? (v ? 'Yes' : 'No')
+            : k === 'destination' ? (({ external: 'Outside provider', internal: 'Our care team' })[v] || String(v))
             : /(Fax|Phone)$/.test(k) && digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
             : /Date$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? fmtDate(v)
             : /Time$/.test(k) && /^\d{2}:\d{2}$/.test(String(v)) ? (() => { const [h, m] = String(v).split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; })()
@@ -9078,7 +9081,7 @@
             <React.Fragment>
               {chosenSaved && !editing && (
                 <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-stone-600 -mt-1">
-                  <span>Saved fax {chosenSaved.faxFormatted}. A change typed below applies to this referral only.</span>
+                  <span className="flex items-center gap-1">Saved fax {chosenSaved.faxFormatted} <Hint>A change typed below applies to this referral only. Use Edit Saved Provider to change the saved entry.</Hint></span>
                   {targets.canEditProviders && <button type="button" className="chip border bg-white text-primary border-stone-200" onClick={() => setEditing(true)}>Edit Saved Provider</button>}
                 </div>
               )}

@@ -33,3 +33,11 @@ test('order form guidance sits behind Hint, not on screen for clinicians', () =>
   assert.match(page, /Imaging centre <Hint>Leave the fax blank/);
   assert.match(page, /<b>Agency not confirmed yet<\/b> <Hint>Place the order now/);
 });
+
+test('order detail hides internal record ids and names the referral destination in words', () => {
+  const fs = require('fs');
+  const src = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.ok(src.includes("&& !/Id$/.test(k))"), 'order detail must drop *Id keys from the facts list');
+  assert.ok(src.includes("external: 'Outside provider', internal: 'Our care team'"), 'destination is shown in words');
+  assert.ok(!src.includes('Saved fax {chosenSaved.faxFormatted}. A change typed below applies to this referral only.'), 'saved-fax guidance sits behind Hint');
+});
