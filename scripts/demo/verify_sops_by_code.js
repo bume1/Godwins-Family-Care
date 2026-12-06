@@ -50,7 +50,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok -'
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn('tasha.reed@example.com', 'DemoPass!2026');
   await page.goto(BASE + '/onboarding#library'); await page.waitForTimeout(3000);
-  await page.click('[data-sops-tab]'); await page.waitForSelector('[data-sop-group]', { timeout: 15000 });
+  await page.waitForSelector('[data-staff-library] [data-sop-group]', { timeout: 15000 });
   const cgGroups = await page.$$eval('[data-sop-group]', els => els.map(e => e.getAttribute('data-sop-group')));
   ok(!cgGroups.includes('ORD') && cgGroups.includes('PAY'), `caregiver page shows ${cgGroups.join(',')}`);
   await page.screenshot({ path: path.join(OUT, '1_caregiver_sops.png'), fullPage: true });
@@ -59,8 +59,8 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok -'
   await page.evaluate(() => localStorage.clear());
   await signIn('riley.brooks@example.com', 'DemoPass!2026');
   await page.goto(BASE + '/onboarding#library'); await page.waitForTimeout(3000);
-  await page.click('[data-sops-tab]'); await page.waitForSelector('[data-sop-group]', { timeout: 15000 });
-  await page.fill('[data-sops-by-code] input', 'ORD-03'); await page.waitForTimeout(400);
+  await page.waitForSelector('[data-staff-library] [data-sop-group]', { timeout: 15000 });
+  await page.fill('[data-staff-library] input', 'ORD-03'); await page.waitForTimeout(400);
   const hits = await page.$$eval('[data-sop-group]', els => els.map(e => e.getAttribute('data-sop-group')));
   ok(hits.length === 1 && hits[0] === 'ORD', 'search ORD-03 narrows to ORD');
   await page.screenshot({ path: path.join(OUT, '2_coordinator_search.png'), fullPage: true });

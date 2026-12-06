@@ -211,7 +211,9 @@ test('the staff "every role" view and the admin view are built from one register
   const staff = src.slice(src.indexOf("router.get('/api/onboarding/sops'"), src.indexOf('const sopAdminPayload'));
   const admin = src.slice(src.indexOf('const sopAdminPayload'), src.indexOf("router.get('/api/onboarding/admin/sops'"));
   assert.ok(/await sopRegister\(\)/.test(staff), 'staff view reads the shared register');
-  assert.ok(/SR\.view\(reg, \{ type, everyone \}\)/.test(staff));
+  // Every role the person holds, not only the first (owner, 2026-12-06).
+  assert.ok(/SR\.view\(reg, \{ types, everyone \}\)/.test(staff));
+  assert.ok(/await rolesOfViewer\(req\)/.test(staff), 'roles read from the stored account');
   assert.ok(/SR\.view\(reg, \{ everyone: true \}\)/.test(admin), 'admin view is every role, same builder');
   const SR = require('../onboarding/sopRegister');
   const reg = SR.build({});

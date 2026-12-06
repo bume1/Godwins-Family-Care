@@ -257,6 +257,12 @@ module.exports = function createOnboardingRoutes(deps) {
   let libCache = [];
   const libraryRows = async () => { libCache = (await db.get(LT.COLLECTION)) || []; return libCache; };
   const findModule = (id) => LT.findAny(id, libCache);
+  // Every role the signed-in person holds, read from their stored account
+  // (the session copy carries only the primary role). Primary first.
+  const rolesOfViewer = async (req) => {
+    const u = ((await getUsers()) || []).find(x => String(x.id) === String(req.user.id));
+    return accountTypes.rolesOf(u || req.user);
+  };
   const typeOfRec = async (rec) => {
     const u = ((await getUsers()) || []).find(x => String(x.id) === String(rec.userId));
     return u ? accountTypes.accountTypeOf(u) : null;
@@ -370,11 +376,15 @@ module.exports = function createOnboardingRoutes(deps) {
       const mod = findModule(x.id);
       x.policy = TM.policyOverride(mats[x.id]) || (x.policyOverride !== undefined ? x.policyOverride : ((mod && mod.policy) || LC.policyFor(x.id)));
       delete x.policyOverride;
+      // The SOP code it sits under, the same answer the office Library gives
+      // (owner, 2026-12-06: staff training follows the SOP-code structure).
+      x.sopCode = SR.codeForModule(mod || x, x.policy);
       x.waitingOnSop = !x.complete && waitingOnSop(x.id, mats, mat);
       if (x.waitingOnSop) x.available = false;
       if (ins[x.id] && ins[x.id].text) x.description = ins[x.id].text;
       if (audience === 'office') x.instructionsEditedBy = (ins[x.id] || {}).byName || null;
     });
+    track.sopCodes = (await sopRegister()).reg.codes.slice().sort((a, b) => a.order - b.order).map(c => ({ code: c.code, name: c.name, covers: c.covers }));
     track.person = { userId: rec.userId, name: rec.userName, startDate: rec.inputs && rec.inputs.startDate || null };
     track.manual = { ok: !!m.ok, version: m.ok ? m.currentVersion : null, reason: m.ok ? null : (m.reason || null) };
     return track;
@@ -904,18 +914,29 @@ module.exports = function createOnboardingRoutes(deps) {
     const rec = find(await all(), req.user.id);
     let mine = new Set();
     if (rec) { try { mine = new Set((await buildFor(rec, 'new_hire')).modules.map(x => x.id)); } catch (e) { mine = new Set(); } }
+    // Grouped by SOP code, like the office Library, and narrowed to the roles
+    // this person holds (owner, 2026-12-06). Who gets a training comes from
+    // the same rule the checklist uses.
+    const roles = await rolesOfViewer(req);
+    const who = LT.whoGets(LT.live(await libraryRows()), T.chapterBaseIds);
+    const { reg } = await sopRegister();
     return res.json({
       groups: LC.GROUPS.concat(['Added by GFC']),
       onboardingStarted: !!rec,
+      roles, roleLabel: roles.map(t => SR.TYPE_LABELS[t] || LT.TYPE_LABELS[t]).filter(Boolean).join(' and ') || null,
+      sopCodes: reg.codes.slice().sort((a, b) => a.order - b.order).map(c => ({ code: c.code, name: c.name, covers: c.covers })),
       modules: pool.map(x => {
         const mat = mm.byModule[x.id];
         const ready = !!(mat && mat.ready);
+        const policy = effectivePolicy(x.id, x, mats[x.id]) || null;
         return {
+          sopCode: SR.codeForModule(x, policy),
+          forMyRoles: mine.has(x.id) || (who[x.id] || []).some(t => roles.includes(t)),
           id: x.id, title: x.title, group: (LC.entryFor(x.id) || {}).group || 'Added by GFC',
           audience: LT.audienceLabel(x), format: x.format, shownFormat: TM.shownFormat(x.format, mat).format, formatPlanned: TM.shownFormat(x.format, mat).planned,
           minutes: x.minutes || null, host: x.host, signoff: x.signoff,
           description: (ins[x.id] && ins[x.id].text) || x.description || null,
-          policy: effectivePolicy(x.id, x, mats[x.id]) || null,
+          policy,
           ready, comingSoon: !ready && waitingOnSop(x.id, mats, mat),
           assigned: mine.has(x.id)
         };
@@ -1573,8 +1594,10 @@ module.exports = function createOnboardingRoutes(deps) {
     const canSeeAll = isOffice(req.user);
     const everyone = canSeeAll && String(req.query.all || '') === '1';
     const type = accountTypes.accountTypeOf(req.user);
-    return res.json({ type, typeLabel: SR.TYPE_LABELS[type] || null, canSeeAll, everyone,
-      groups: SR.view(reg, { type, everyone }) });
+    // Every role they hold, not only the first (owner, 2026-12-04).
+    const types = await rolesOfViewer(req);
+    return res.json({ type, types, typeLabel: types.map(t => SR.TYPE_LABELS[t]).filter(Boolean).join(' and ') || null, canSeeAll, everyone,
+      groups: SR.view(reg, { types, everyone }) });
   });
   const sopAdminPayload = (reg, user) => ({
     canEdit: isSuperAdmin(user), roles: SR.STAFF_TYPES.map(t => ({ value: t, label: SR.TYPE_LABELS[t] })),
