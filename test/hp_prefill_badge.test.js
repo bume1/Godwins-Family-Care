@@ -51,3 +51,26 @@ test('standing-order form can name patients, and its guidance sits behind Hint',
   assert.ok(!form.includes("permission flag wearing a document's clothes"), 'expiry guidance is plain and behind Hint');
   assert.ok(!src.includes('Nothing outside this list can be ordered under the protocol — a test typed in'), 'tests guidance behind Hint');
 });
+
+test('a standing order with a bare expiry date lasts through that whole day in Georgia', () => {
+  const so = require('../standingOrders');
+  const author = { id: 'p1', name: 'Test Provider', role: 'user', clinicalRole: 'provider', npi: '1234567893' };
+  const input = {
+    title: 'TEST panel', permittedOrderTypes: ['lab'], permittedTests: ['HbA1c'],
+    permittedExecutorRoles: ['rn'], indications: ['E11.9'],
+    effectiveAt: '2026-12-01', expiresAt: '2026-12-31', status: 'draft'
+  };
+  const built = so.buildStandingOrder({ id: 'x', input, author, at: '2026-12-06T15:00:00.000Z' });
+  assert.ok(built.standingOrder, built.error);
+  const o = built.standingOrder;
+  // Midnight Eastern on Dec 1 (EST, UTC-5), and the last instant of Dec 31.
+  assert.equal(o.effectiveAt, '2026-12-01T05:00:00.000Z');
+  assert.equal(o.expiresAt, '2027-01-01T04:59:59.999Z');
+  // Still good at 9 PM Eastern on Dec 31; lapsed one minute after midnight.
+  const live = { ...o, status: 'active', signedAt: o.createdAt || '2026-12-06T15:00:00.000Z' };
+  assert.equal(so.effectiveStatus(live, '2027-01-01T02:00:00.000Z'), 'active');
+  assert.equal(so.effectiveStatus(live, '2027-01-01T05:01:00.000Z'), 'expired');
+  // The refusal names the day the provider typed, not the UTC day.
+  const r = so.authorizeExecution({ standingOrder: live, actor: { clinicalRole: 'rn' }, orderType: 'lab', tests: ['HbA1c'], diagnosisCodes: ['E11.9'], clientId: 'c', at: '2027-01-02T12:00:00.000Z' });
+  assert.match(r.error, /expired 2026-12-31\./);
+});

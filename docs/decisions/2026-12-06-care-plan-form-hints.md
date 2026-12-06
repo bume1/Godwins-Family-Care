@@ -30,3 +30,9 @@ The imaging-centre box on New Order and the referral "Agency not confirmed yet" 
 ## Also (walkthrough video 6, referrals)
 - Order detail no longer lists internal record ids (any `*Id` key, e.g. Referral Provider Id) and shows Destination as "Outside provider" / "Our care team" instead of `external` / `internal`.
 - The saved-fax line on the referral form keeps the fax number on screen; "a change typed below applies to this referral only" moved behind a Hint.
+
+## Walkthrough video 7, standing orders
+
+- **Named patients can be chosen.** "Named patients only" could never be saved: the server needs `namedClientIds` and the form had no picker. It has one now.
+- **Form guidance sits behind Hint**, the executor wording kept for the existing authoring test.
+- **A bare expiry date is an Eastern calendar day.** `12/31/2026` was stored as UTC midnight, so the protocol lapsed at 7 PM on Dec 30 and displayed as Dec 30. A bare `expiresAt` is now the last instant of that day in Georgia and a bare `effectiveAt` the first. The expired refusal and the order form's "Expires" line show the Georgia date. Protocols already saved keep their stored instant; revise to correct one.

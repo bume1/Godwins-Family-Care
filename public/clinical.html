@@ -9411,7 +9411,7 @@
               </select>
               {requireStandingOrder && protocols.length === 0 && !canRefer &&
                 <p className="text-[11px] text-amber-700 mt-1">No active standing order authorises your credential for this work. A provider authors and signs one.</p>}
-              {picked && <p className="text-[11px] text-stone-500 mt-1">Ordering clinician of record: {picked.authorizingProvider && picked.authorizingProvider.name}. Expires {String(picked.expiresAt || '').slice(0, 10)}.</p>}
+              {picked && <p className="text-[11px] text-stone-500 mt-1">Ordering clinician of record: {picked.authorizingProvider && picked.authorizingProvider.name}. Expires {fmtDate(picked.expiresAt)}.</p>}
             </Field>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
