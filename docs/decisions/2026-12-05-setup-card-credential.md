@@ -39,3 +39,4 @@ Recording a TEST Rx as the TEST Provider made Bethel Godwins (the practice iPres
 ## Signing step text (Dec 6 2026)
 
 Found signing the TEST Vinings note. The signed banner, billing status, addendum label, portal card and sign response no longer explain themselves to clinicians. The AI-drafted banner on Visit Facts shows only until the facts are confirmed, and its instruction line is admin-only. The minutes confirmed in Visit Facts now fill the Sign card's total-time box. A message from one step clears when the clinician moves to another, so a refused fax no longer sits under the Sign card. Lab and imaging rows on the encounter read "Lab · Routine". The prior-authorization tick box lost its commentary.
+The RingRx send panel now shows only where the fax goes; Visit Documents reads "None." when nothing is asked; visit and prescription dates read as "Dec 7, 2026".
