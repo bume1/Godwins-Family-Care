@@ -6879,7 +6879,7 @@
               <span className="chip bg-amber-50 text-amber-800">DRAFT · v{sn.meta.version}</span>
               {sn.meta.narrativeSyncError
                 ? <span className="text-red-700">Saved in the app, but OpenEMR did not take the latest version ({sn.meta.narrativeSyncError}). Save draft again to retry.</span>
-                : 'Saved to the app and OpenEMR. Anyone writing on this chart can keep editing it until it is signed.'}
+                : 'Saved.'}
             </div>
           )}
           {sn.conflict && (
@@ -8473,8 +8473,12 @@
                   {s.label}
                   {/* Counted from the SERVER's blocker list. A tick the server
                       would refuse is worse than no tick at all. */}
+                  {/* Orders & Rx is optional, so it never reads "done"; Sign
+                      reads "signed" only once the note IS signed. */}
                   {!closed && n > 0 && <span className={`block text-[10px] ${on ? 'text-white' : 'text-amber-700'}`}>{n} to do</span>}
-                  {!closed && n === 0 && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>done</span>}
+                  {!closed && n === 0 && s.key === 'sign' && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>ready</span>}
+                  {!closed && n === 0 && s.key !== 'sign' && s.key !== 'actions' && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>done</span>}
+                  {closed && s.key === 'sign' && <span className={`block text-[10px] ${on ? 'text-white/70' : 'text-emerald-700'}`}>signed</span>}
                 </button>
               );
             })}
@@ -8504,7 +8508,9 @@
       const canWriteBhDx = useCan('behavioralDiagnosis');
       const canWriteProblemFor = (code) => canWriteAllProblems || (canWriteBhDx && /^F\d{2}/.test(String(code || '').toUpperCase()));
       const has = (code) => diagnoses.some(d => d.code === code);
-      const add = (r) => { if (!has(r.code)) setDiagnoses([...diagnoses, { code: r.code, description: r.description || '', source: r.source === 'typed' ? 'manual' : r.source, problemUuid: r.problemUuid || null, primary: diagnoses.length === 0 }]); };
+      // OpenEMR's search returns a 3-character code as "I10. " (dangling
+      // period, padding); the server drops both on save, so the box does too.
+      const add = (r0) => { const r = { ...r0, code: String(r0.code || '').trim().replace(/\.$/, '') }; if (!has(r.code)) setDiagnoses([...diagnoses, { code: r.code, description: r.description || '', source: r.source === 'typed' ? 'manual' : r.source, problemUuid: r.problemUuid || null, primary: diagnoses.length === 0 }]); };
       const remove = (code) => setDiagnoses(diagnoses.filter(d => d.code !== code).map((d, i, a) => ({ ...d, primary: a.some(x => x.primary) ? d.primary : i === 0 })));
       const setPrimary = (code) => setDiagnoses(diagnoses.map(d => ({ ...d, primary: d.code === code })));
       const pending = (candidates || []).filter(c => c.code && !has(c.code));
@@ -9108,7 +9114,7 @@
       const o = options || {};
       return (
         <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-          <p className="text-[11px] text-stone-600">Quest labs are entered in Quest Quanum, which prints the requisition. Record the requisition number on the order afterwards; it is how the result finds this order.</p>
+          <AdminOnly><p className="text-[11px] text-stone-600">Quest labs are entered in Quest Quanum, which prints the requisition. Record the requisition number on the order afterwards; it is how the result finds this order.</p></AdminOnly>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Field label="Lab">
               <select className="inp" value={f.performingLab || 'quest'} onChange={e => setF({ ...f, performingLab: e.target.value })}>
@@ -9350,6 +9356,7 @@
             <LabOrderFields f={f} setF={setF} options={labMeta.options} />
           )}
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">Linked dx:
+            {diagnoses.length > 0 && f.diagnosisCodes.length === 0 && <span className="text-amber-700">pick one or more</span>}
             {diagnoses.length === 0 && <span className="text-amber-700">{diagnosesLocked ? 'this visit was signed with no diagnoses, so no order can be added to it' : canAddDx ? 'add a diagnosis for this order' : 'add a diagnosis to the visit and save the coding first'}</span>}
             {diagnoses.map(d => (
               <button key={d.code} type="button" className={`chip border ${f.diagnosisCodes.includes(d.code) ? 'bg-primary text-white border-primary' : 'bg-white text-primary border-stone-200'}`} onClick={() => toggleDx(d.code)}>{d.code}{isNewDx(d.code) ? ' · New' : ''}</button>
@@ -11106,7 +11113,7 @@
               <p className="text-xs text-stone-500">
                 {d.riskRequired
                   ? 'This visit type cannot be signed until a risk assessment is recorded. Documenting the visit is not blocked.'
-                  : 'Not required for this visit type. Record one anyway if the visit warrants it.'}
+                  : 'None recorded.'}
               </p>
             )}
             {/* Appended, never rewritten: risk changes inside one visit and
@@ -11216,7 +11223,7 @@
             {seeded ? 'This note was written before notes could be edited. It is loaded from OpenEMR — saving makes it a shared draft.'
               : sn.meta.narrativeSyncError
                 ? <span className="text-red-700">Saved in the app, but OpenEMR did not take the latest version ({sn.meta.narrativeSyncError}). Save draft again to retry.</span>
-                : 'Saved to the app and OpenEMR. Anyone writing on this chart can keep editing it until it is signed.'}
+                : 'Saved.'}
           </div>
           {sn.conflict && (
             <NoteConflict conflict={sn.conflict}
@@ -11343,9 +11350,9 @@
                     </ul>
                   </div>
                 )}
-                <p className="text-[10.5px] text-stone-400 mt-2">
+                <AdminOnly><p className="text-[10.5px] text-stone-400 mt-2">
                   Documents are filed from the chart's Documents area or by the office. This card says what this visit asks for.
-                </p>
+                </p></AdminOnly>
               </>
             )}
           </div>
@@ -11675,11 +11682,11 @@
             <div className="p-4 text-sm grid gap-1">
               <div className="flex flex-wrap gap-4 text-xs text-stone-500">
                 <span>Date <b>{d.encounter.date || '—'}</b></span>
-                <span>OpenEMR encounter <b>#{d.encounter.eid || '—'}</b></span>
+                <AdminOnly><span>OpenEMR encounter <b>#{d.encounter.eid || '—'}</b></span></AdminOnly>
                 <span>Rendering clinician <b>{npiLabel(d.record.renderingProvider)}</b></span>
                 {ba.canBill && <span>Billing provider NPI <b>{d.billingNpiUsed || <span className="text-red-600">not configured (Settings)</span>}</b></span>}
               </div>
-              {d.encounter.billingNote && <div className="text-xs text-stone-500">OpenEMR billing note: {d.encounter.billingNote}</div>}
+              {d.encounter.billingNote && <AdminOnly><div className="text-xs text-stone-500">OpenEMR billing note: {d.encounter.billingNote}</div></AdminOnly>}
               <div className="flex flex-wrap items-center gap-2 text-xs mt-1">
                 {d.linkedAppointmentEid
                   ? <span className="chip bg-primary-50 text-primary"><i className="ti ti-calendar-check mr-1" />Attached to appointment #{d.linkedAppointmentEid}</span>

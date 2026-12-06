@@ -15123,7 +15123,9 @@ app.get('/api/clinical/codes/search', authenticateToken, requireClinicalRead, as
       // The notice describes THIS search, never the state of a code set. See
       // searchEmrCodes above for why the app no longer infers the second from
       // the first.
-      notice: (set === 'SERVICE' && catalogState && !catalogState.loaded)
+      // How the code search works is setup detail for an administrator; a
+      // clinician sees results, never an explanation of where they came from.
+      notice: req.user.role !== 'admin' ? undefined : (set === 'SERVICE' && catalogState && !catalogState.loaded)
         ? 'The app has no cached copy of OpenEMR\'s code catalog yet, so only codes OpenEMR\'s own search returns as active are offered. An administrator can refresh the catalog from the admin hub.'
         : (set === 'SERVICE')
           ? 'Service codes come from OpenEMR\'s code catalog only. A code is offered while OpenEMR holds it active; the app keeps no code list of its own.'
@@ -17583,12 +17585,12 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
     });
     res.json({
       message: orderAddendum
-        ? `Order recorded and added to the signed note as an addendum (${built.order.orderReference || 'transmission is manual'}).`
+        ? `Order recorded and added to the signed note as an addendum${built.order.orderReference ? ` (${built.order.orderReference})` : ''}.`
         : internalReferral
         ? `Referred to ${referralAssignee.name}. It is waiting in their inbox${referralFollowUp && referralFollowUp.careTeamAdded ? ", and they have been added to this patient's care team" : ''}.`
         : execution
-          ? `Order recorded under standing order "${execution.standingOrderRef.title}" v${execution.standingOrderRef.version} (transmission is manual)`
-          : 'Order recorded (transmission is manual)',
+          ? `Order recorded under standing order "${execution.standingOrderRef.title}" v${execution.standingOrderRef.version}.`
+          : 'Order recorded.',
       order: orderForViewer(built.order, req.user), warnings,
       careTeamAdded: referralFollowUp ? referralFollowUp.careTeamAdded : false,
       referralProvider: referralFollowUp ? referralFollowUp.provider : null

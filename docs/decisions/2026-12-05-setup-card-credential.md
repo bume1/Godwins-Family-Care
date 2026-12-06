@@ -22,3 +22,12 @@ stored user before building the checks. Found while setting up the TEST Provider
 - OpenEMR's FHIR encounter date is clinic wall time labelled "+00:00". The app read it as UTC, so a Dec 7 visit showed as Dec 6. `summarizeEncounter` now drops that label so the date reads as written (every chart, timeline and pre-visit read goes through it).
 - A future visit stays under Upcoming once its note is started; before, it moved to Past and Upcoming said "Nothing scheduled".
 - Removed the build text "Book the next visit — it goes straight onto the OpenEMR calendar."
+
+## Walkthrough text and stepper fixes (Dec 6 2026)
+
+Found while recording the Vinings H&P as the TEST Provider:
+- The step rail said "Orders & Rx: done" and "Sign: done" on an unsigned note. Orders & Rx is optional and shows no status; Sign reads "ready" when nothing blocks it and "signed" once signed.
+- Build and setup text is admin-only now: the OpenEMR encounter number and billing note in the encounter header, the Quest Quanum instruction on the lab form, the Visit Documents footnote, and the code-search source notice (the server sends it only to an admin). The draft banner reads "Saved."; the risk card reads "None recorded."; the order message drops "(transmission is manual)".
+- Record Order was greyed with no reason when no diagnosis chip was picked; it now says "pick one or more".
+- A code picked as "I10." shows as I10 straight away (the server already stored it that way).
+- "Quest patient service centre" reads "center".

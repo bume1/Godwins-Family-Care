@@ -160,3 +160,19 @@ test('a future visit stays Upcoming after its note is started; no build text und
   assert.match(page, /const isUpcoming = \(a\) => a\.date >= today && \(a\.state === 'scheduled' \|\| a\.state === 'documented'\);/);
   assert.ok(!/Book the next visit/.test(page));
 });
+
+test('walkthrough text fixes: build text admin-only, honest stepper, dx hint, code-search notice admin-only', () => {
+  const fs = require('fs');
+  const page = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  const server = fs.readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(!page.includes('Anyone writing on this chart can keep editing'), 'draft banner carries no build text');
+  assert.ok(!page.includes('Record one anyway if the visit warrants it'), 'risk card carries no instruction');
+  assert.match(page, /<AdminOnly><span>OpenEMR encounter/, 'EMR encounter number is admin-only');
+  assert.match(page, /<AdminOnly><div className="text-xs text-stone-500">OpenEMR billing note/, 'billing note is admin-only');
+  assert.match(page, /<AdminOnly><p className="text-\[11px\] text-stone-600">Quest labs are entered/, 'Quest instruction is admin-only');
+  assert.match(page, /s\.key === 'sign' && <span[^>]*>ready<\/span>/, 'unsigned Sign step reads ready, never done');
+  assert.match(page, /s\.key !== 'actions'/, 'optional Orders & Rx never reads done');
+  assert.match(page, /pick one or more/, 'disabled Record Order says why');
+  assert.match(server, /notice: req\.user\.role !== 'admin' \? undefined/, 'code-search notice is admin-only');
+  assert.ok(!server.includes('(transmission is manual)'), 'order message carries no build text');
+});
