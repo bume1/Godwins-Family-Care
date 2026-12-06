@@ -5381,7 +5381,7 @@
                   {count('result') > 0 && <KeyLine icon="ti-alert-circle" tone="red" onClick={goTab('results')}>Unacknowledged Results ({count('result')})</KeyLine>}
                   {count('goal') > 0 && <KeyLine icon="ti-heart-handshake" onClick={goTab('careplan')}>Care Plan Goals ({count('goal')})</KeyLine>}
                 </div>
-                <AllergyStrip allergies={b.allergies} />
+                {b.allergies && b.allergies.state !== 'none_known' && <AllergyStrip allergies={b.allergies} />}
                 {p.emrNotice && <p className="text-[12px] text-amber-700 mt-2">{p.emrNotice}</p>}
               </div>
             )}
@@ -13423,9 +13423,11 @@
                 </div>
               </div>
             )}
-            <footer className="px-4 lg:px-8 py-4 text-[11px] text-stone-400">
-              Authorized users only. This system contains protected health information; all access is logged.
-            </footer>
+            {access.role === 'admin' && (
+              <footer className="px-4 lg:px-8 py-4 text-[11px] text-stone-400">
+                Authorized users only. This system contains protected health information; all access is logged.
+              </footer>
+            )}
           </main>
 
           {/* Phone bottom bar: the four most used views and More. */}
