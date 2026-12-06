@@ -696,7 +696,7 @@
       const padRef = useRef(null);
       const blank = {
         title: '', permittedOrderTypes: [], permittedTests: '', permittedExecutorRoles: [],
-        indications: '', patientScope: 'panel', effectiveAt: '', expiresAt: '',
+        indications: '', patientScope: 'panel', namedClientIds: [], effectiveAt: '', expiresAt: '',
         requiresCoSign: false, coSignWithinDays: '', notes: ''
       };
       // A revision starts from the version it supersedes — retyping a protocol
@@ -708,12 +708,22 @@
         permittedExecutorRoles: [...(o.permittedExecutorRoles || [])],
         indications: (o.indications || []).join(', '),
         patientScope: o.patientScope || 'panel',
+        namedClientIds: [...(o.namedClientIds || [])],
         effectiveAt: '', expiresAt: '',
         requiresCoSign: !!o.requiresCoSign,
         coSignWithinDays: o.coSignWithinDays == null ? '' : String(o.coSignWithinDays),
         notes: o.notes || ''
       });
       const [f, setF] = useState(() => (existing ? fromExisting(existing) : blank));
+      // "Named patients only" was unsaveable: the server requires the names
+      // and the form had no way to give them.
+      const [patients, setPatients] = useState(null);
+      useEffect(() => {
+        if (f.patientScope !== 'named' || patients) return;
+        let live = true;
+        api.patients('').then(r => { if (live) setPatients(r.patients || []); }).catch(() => { if (live) setPatients([]); });
+        return () => { live = false; };
+      }, [f.patientScope, patients]);
       const [busy, setBusy] = useState(false);
       const [err, setErr] = useState('');
       const toggle = (key, val) => setF(x => ({
@@ -733,6 +743,7 @@
           permittedExecutorRoles: f.permittedExecutorRoles,
           indications: protoList(f.indications),
           patientScope: f.patientScope,
+          ...(f.patientScope === 'named' ? { namedClientIds: f.namedClientIds } : {}),
           ...(f.effectiveAt ? { effectiveAt: f.effectiveAt } : {}),
           expiresAt: f.expiresAt,
           requiresCoSign: f.requiresCoSign,
@@ -786,26 +797,20 @@
                 </button>
               ))}
             </div>
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              A provider needs no protocol, so a provider is not an option. Each role is additionally held to its own
-              licence ceiling at execution, so naming a role here cannot widen what their licence allows.
-            </p>
+            <Hint>A provider needs no protocol, so a provider is not an option. Each role is still held to its own licence ceiling at execution, so naming a role here cannot widen what their licence allows.</Hint>
           </Field>
 
           <Field label="Tests this protocol permits">
             <textarea className="inp" rows={4} value={f.permittedTests}
               onChange={e => setF({ ...f, permittedTests: e.target.value })}
               placeholder={'One per line, e.g.\nHbA1c\nLipid panel\nUrine microalbumin'} />
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              Nothing outside this list can be ordered under the protocol — a test typed in at execution is refused.
-              A protocol with no list authorises nothing.
-            </p>
+            <Hint>Only tests on this list can be ordered under the protocol.</Hint>
           </Field>
 
           <Field label="ICD-10 indications">
             <input className="inp" value={f.indications} onChange={e => setF({ ...f, indications: e.target.value })}
               placeholder="e.g. E11.9, I10" />
-            <p className="text-[11.5px] text-stone-500 mt-1">An order executed under this protocol must link to one of these.</p>
+            <Hint>An order placed under this protocol must link to one of these.</Hint>
           </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -821,10 +826,19 @@
             <Field label="Expires"><input className="inp" type="date" value={f.expiresAt}
               onChange={e => setF({ ...f, expiresAt: e.target.value })} /></Field>
           </div>
-          <p className="text-[11.5px] text-stone-500 -mt-1">
-            An expiry is required. A protocol with no end date is a permission flag wearing a document's clothes;
-            annual review is the norm. Leave "effective from" blank to start today.
-          </p>
+          {f.patientScope === 'named' && (
+            <Field label="Named patients">
+              {!patients ? <div className="text-[12.5px] text-stone-500">Loading patients…</div> : (
+                <div className="flex flex-wrap gap-2">
+                  {patients.map(p => (
+                    <button key={p.id} type="button" onClick={() => toggle('namedClientIds', p.id)}
+                      className={`chip ${f.namedClientIds.includes(p.id) ? 'bg-primary text-white' : 'bg-stone-100 text-stone-700'}`}>{p.name}</button>
+                  ))}
+                </div>
+              )}
+            </Field>
+          )}
+          <div className="-mt-1"><Hint>An expiry is required; annual review is usual. Leave "effective from" blank to start today.</Hint></div>
 
           <Field label="Co-signature">
             <label className="flex items-center gap-2 text-[13px]">
@@ -842,9 +856,7 @@
 
           <Field label="Your signature">
             <SignaturePad padRef={padRef} />
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              Signing is what makes this a signed clinical document. Unsigned it stays a draft and nobody can act on it.
-            </p>
+            <Hint>Unsigned, the protocol stays a draft and nobody can act on it.</Hint>
           </Field>
 
           {err && <div className="card border-red-200 bg-red-50 text-red-700 text-sm px-4 py-3">{err}</div>}
@@ -977,10 +989,7 @@
             <h1 className="cw-title">Standing orders</h1>
             {canAuthor && <button className="btn gold" onClick={() => { setFlash(''); setMode({ kind: 'new' }); }}><i className="ti ti-plus" />New Protocol</button>}
           </div>
-          <p className="text-[13px] text-stone-600 mb-3">
-            A signed protocol lets an RN, LCSW or LMSW place an order under a provider's authority, within the tests and
-            diagnoses it names.
-          </p>
+          <div className="mb-3"><Hint>A signed protocol lets an RN, LCSW or LMSW place an order under a provider's authority, within the tests and diagnoses it names.</Hint></div>
           {/* Not a hidden button: a reader is told who may write one, in the
               server's own words, rather than wondering where the control is. */}
           {!canAuthor && <div className="card px-4 py-3 text-[13px] text-stone-600 mb-3">{data.authorRefusal}</div>}

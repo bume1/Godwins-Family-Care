@@ -41,3 +41,13 @@ test('order detail hides internal record ids and names the referral destination 
   assert.ok(src.includes("external: 'Outside provider', internal: 'Our care team'"), 'destination is shown in words');
   assert.ok(!src.includes('Saved fax {chosenSaved.faxFormatted}. A change typed below applies to this referral only.'), 'saved-fax guidance sits behind Hint');
 });
+
+test('standing-order form can name patients, and its guidance sits behind Hint', () => {
+  const fs = require('fs');
+  const src = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  const form = src.slice(src.indexOf('const ProtocolForm'), src.indexOf('const ProtocolDetail'));
+  assert.ok(form.includes("toggle('namedClientIds', p.id)"), 'named scope needs a patient picker');
+  assert.ok(form.includes("namedClientIds: f.namedClientIds"), 'named patients are sent to the server');
+  assert.ok(!form.includes("permission flag wearing a document's clothes"), 'expiry guidance is plain and behind Hint');
+  assert.ok(!src.includes('Nothing outside this list can be ordered under the protocol — a test typed in'), 'tests guidance behind Hint');
+});
