@@ -112,9 +112,7 @@
     .teamitem.confirmed,.teamitem.in_progress{background:#eef3f0;color:var(--green)}
     .teamitem.assigned,.teamitem.claimed{background:#fdf3dd;color:#8a6a1e}
     .teamitem.completed{background:#e7edf0;color:var(--navy)}
-    .teamitem.visit{background:#efe9f6;color:#4b3a6b}
     .teamitem.open{background:#eee8db;color:#6d675d}
-    .callegend .dot.visit{background:#efe9f6;border:1px solid #8f7cb3}
     .row.flash{animation:gfcflash 1.6s ease-out}
     @keyframes gfcflash{0%{background:#fdf3dd}100%{background:transparent}}
     /* A phone shows the month as a readable strip rather than seven columns of
@@ -739,12 +737,10 @@ const ShiftCalendar = ({ shifts, onOpen, selected }) => {
 // Team calendar (owner, 2026-12-02)
 // ============================================================================
 // "Admins, coordinators and managers can see who is on the schedule." One
-// week, one row per person: caregiver shifts, staff shifts, and each
-// clinician's OpenEMR visits, side by side. It reads the SAME shifts the
-// master calendar reads (no second shift fetch) plus the clinical calendar,
-// which is OpenEMR's and is read live with this viewer's own OpenEMR sign-in.
-// A visit read that fails is SAID, never shown as an empty week: "no visits"
-// and "could not read visits" are opposite facts.
+// week, one row per person: caregiver and staff shifts, side by side. It reads
+// the SAME shifts the master calendar reads (no second shift fetch). Clinical
+// visits are not shown here: providers see them on the clinical calendar
+// (owner, 2026-12-05).
 const TEAM_ON = ['assigned', 'claimed', 'confirmed', 'in_progress', 'completed'];
 const TeamCalendar = ({ shifts }) => {
   const T = window.GFC_TIME;
@@ -756,33 +752,9 @@ const TeamCalendar = ({ shifts }) => {
   };
   const addDays = (key, n) => { const d = new Date(`${key}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const [weekStart, setWeekStart] = useState(() => sundayOf(todayKey));
-  const [visits, setVisits] = useState({ rows: [], note: '', loading: true });
   const days = [0, 1, 2, 3, 4, 5, 6].map(n => addDays(weekStart, n));
-  const weekEnd = days[6];
-
-  useEffect(() => {
-    let live = true;
-    setVisits(v => ({ ...v, loading: true }));
-    Promise.all([
-      api(`/api/clinical/appointments?from=${weekStart}&to=${weekEnd}`),
-      api('/api/clinical/providers').catch(() => ({ providers: [] }))
-    ]).then(([a, p]) => {
-      if (!live) return;
-      const names = new Map((p.providers || []).map(x => [String(x.id), x.name]));
-      const rows = (a.appointments || []).filter(v => v && v.status !== 'x' && v.date && v.startTime).map(v => ({
-        id: `v${v.eid}`, kind: 'visit', who: names.get(String(v.providerId)) || `Provider ${v.providerId}`,
-        day: v.date, start: v.startTime, end: v.endTime, label: [v.title, v.patientName].filter(Boolean).join(' · ')
-      }));
-      setVisits({ rows, note: '', loading: false });
-    }).catch(e => {
-      if (!live) return;
-      setVisits({ rows: [], loading: false, note: e && e.code === 'EMR_NOT_CONNECTED'
-        ? 'Clinical visits show here once you are signed in to OpenEMR. Open the Clinical Workspace and sign in, then come back.'
-        : e && e.status === 403 ? 'Clinical visits are not shown: your account does not read the clinical calendar.'
-        : `Clinical visits could not be loaded just now${e && e.message ? `: ${e.message}` : '.'}` });
-    });
-    return () => { live = false; };
-  }, [weekStart]);
+  // Clinical visits are not shown here: providers see them on the clinical
+  // calendar (owner, 2026-12-05).
 
   const hm = (iso) => { const p = T ? T.zonedParts(iso) : null; return p ? `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}` : ''; };
   const dayOf = (iso) => (T ? T.zonedParts(iso).isoDate : String(iso).slice(0, 10));
@@ -794,7 +766,7 @@ const TeamCalendar = ({ shifts }) => {
     id: s.id, kind: 'open', who: 'Open, nobody yet', day: dayOf(s.start), start: hm(s.start), end: hm(s.end),
     label: s.staffRole ? s.staffRoleLabel : (s.clientName || '')
   }));
-  const items = [...shiftItems, ...visits.rows, ...open];
+  const items = [...shiftItems, ...open];
   const people = [...new Set(items.filter(i => i.kind !== 'open').map(i => i.who))].sort((a, b) => a.localeCompare(b));
   if (open.length) people.push('Open, nobody yet');
   const fmt = (hhmm) => (T && hhmm ? T.fmtClock(hhmm) : hhmm || '');
@@ -808,9 +780,7 @@ const TeamCalendar = ({ shifts }) => {
         <button className="btn ghost" onClick={() => setWeekStart(addDays(weekStart, 7))}>Next ›</button>
         <button className="btn ghost" onClick={() => setWeekStart(sundayOf(todayKey))}>This week</button>
       </div>
-      <p className="sub">Who is on the schedule this week: caregiver and staff shifts, and each clinician's visits. Every time is Eastern.</p>
-      {visits.note && <div className="warn" style={{ marginBottom: 10 }}>{visits.note}</div>}
-      {visits.loading && <p className="sub">Loading clinical visits…</p>}
+      <p className="sub">Who is on the schedule this week: caregiver and staff shifts. Every time is Eastern.</p>
       {people.length === 0
         ? <Empty icon="calendar-off">Nobody is scheduled this week.</Empty>
         : (
@@ -844,7 +814,6 @@ const TeamCalendar = ({ shifts }) => {
         <span><i className="dot confirmed" /> Confirmed or working</span>
         <span><i className="dot assigned" /> Offered or claimed</span>
         <span><i className="dot completed" /> Completed</span>
-        <span><i className="dot visit" /> Clinical visit</span>
         <span><i className="dot open" /> Open</span>
       </div>
     </div>

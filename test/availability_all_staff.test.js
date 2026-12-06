@@ -182,12 +182,10 @@ test('the profile names whose OpenEMR calendar My Schedule reads', () => {
   assert.match(read('routes/staffPortal.js'), /visitProviderId: req\.user\.openEmrProviderId \?/);
 });
 
-test('the office has a team calendar: shifts and each clinician\'s visits, one row per person', () => {
+test('the office has a team calendar: shifts only, one row per person', () => {
   const page = read('public/scheduling.html');
   assert.match(page, /\{ id: 'team', label: 'Team calendar' \}/);
-  assert.match(page, /shownTab === 'team' && <TeamCalendar shifts=\{shifts\} \/>/);
-  assert.match(page, /api\(`\/api\/clinical\/appointments\?from=\$\{weekStart\}&to=\$\{weekEnd\}`\)/);
-  assert.match(page, /EMR_NOT_CONNECTED/, 'a failed visit read is said, never an empty week');
+  assert.match(page, /shownTab === 'team' && <TeamCalendar shifts=\{shifts\} \/>/, 'no clinical visits on the team calendar (owner, 2026-12-05)');
   assert.ok(!/TEAM_ON = \[[^\]]*'cancelled'/.test(page), 'a cancelled shift is not "on"');
 });
 
