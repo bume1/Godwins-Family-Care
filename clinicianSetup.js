@@ -31,6 +31,11 @@ function setupChecks(user, { emr = {}, patientCount = null } = {}) {
     const cred = String(user.prescriberCredential || '').toUpperCase();
     add('credential', !!cred, 'Credential (NP, MD, DO or PA)', 'The office sets your credential on your user record. Without it no prescription can be recorded.');
     if (cred === 'NP' || cred === 'PA') add('protocol', controlled.protocolOnFile(user), 'Protocol (NPA) number on file', 'The office enters your protocol number on your user record. Prescribing is refused until it is there.');
+    if (cred === 'NP' || cred === 'PA') {
+      const dp = user.delegatingPhysician || {};
+      add('delegatingPhysician', !!(String(dp.name || '').trim() && String(dp.address || '').trim() && String(dp.phone || '').trim()),
+        'Delegating physician on file', 'The office enters your delegating physician\'s name, address and phone on your user record. Order requisitions are refused until they are there.');
+    }
   }
   if (OWN_CALENDAR.includes(role)) add('emrProvider', !!String(user.openEmrProviderId || '').trim(), 'Linked to your OpenEMR provider', 'The office links your OpenEMR provider on your user record. Until then your calendar cannot be read.');
   add('emrLogin', !!emr.connected, 'Your own OpenEMR sign-in connected', 'Open My Profile, Connect OpenEMR, and sign in with the OpenEMR login the office gave you.');

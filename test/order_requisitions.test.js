@@ -952,3 +952,36 @@ test('build: the requisition route is a clinical READ, and the send is a WRITE',
   assert.match(SERVER_CODE, /orders\/:orderId\/sent', authenticateToken, requireClinicalDocumenter/);
   assert.match(SERVER_CODE, /orders\/overdue', authenticateToken, requireClinicalRead/);
 });
+
+// Clinical P&P manual 11.4 / 12.2 and Georgia Rule 360-32-.02: an NP or PA order
+// carries the delegating physician's name, address and phone.
+test('A6: an NP order prints the delegating physician, and is refused without one', async () => {
+  const dp = { name: 'Dinesh Gandhi, MD', address: '100 Test Way, Atlanta GA 30339', phone: '770-555-0100' };
+  assert.equal(orderReq.needsDelegatingPhysician('np'), true);
+  assert.equal(orderReq.needsDelegatingPhysician('PA'), true);
+  assert.equal(orderReq.needsDelegatingPhysician('MD'), false);
+  assert.equal(orderReq.normalizeDelegatingPhysician({ name: ' ', address: '', phone: '' }), null);
+  assert.deepEqual(orderReq.delegatingPhysicianGaps({ name: 'X' }), ['address', 'phone']);
+  const base = LAB_ORDER();
+  const np = { ...base.orderingClinician, requiresDelegatingPhysician: true };
+  await assert.rejects(
+    () => pdfGenerator.generateRequisitionPDF({ order: { ...base, orderingClinician: np }, client: MEDICARE_CLIENT, orderingClinician: np, requisitionSettings: SETTINGS, diagnoses: DX }),
+    (e) => e.code === 'REQUISITION_NO_DELEGATING_PHYSICIAN' && /address, phone/.test(e.message));
+  const withDp = { ...np, delegatingPhysician: dp };
+  const { text, doc } = await renderRequisition({ ...base, orderingClinician: withDp });
+  assert.match(text, /DELEGATING PHYSICIAN/);
+  assert.match(text, /Dinesh Gandhi, MD/);
+  assert.match(text, /770-555-0100/);
+  assert.match(text, /100 Test Way, Atlanta GA 30339/);
+  assert.equal(doc.getPageCount(), 1, 'the block must not push a lab requisition onto a second page');
+  // An MD order prints no block and needs none.
+  const md = await renderRequisition(base);
+  assert.ok(!/DELEGATING PHYSICIAN/.test(md.text));
+});
+
+test('A6: the requisition route reads the delegating physician off the stored user', () => {
+  assert.match(SERVER_CODE, /requiresDelegatingPhysician: orderReq\.needsDelegatingPhysician\(/);
+  assert.match(SERVER_CODE, /delegatingPhysician: orderReq\.normalizeDelegatingPhysician\(ocUser/);
+  assert.match(SERVER_CODE, /REQUISITION_NO_DELEGATING_PHYSICIAN/);
+  assert.match(SERVER_CODE, /delegatingPhysician: u\.delegatingPhysician \|\| null/, 'GET /api/users must return it or the form wipes it on save');
+});
