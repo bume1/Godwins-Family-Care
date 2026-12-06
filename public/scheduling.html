@@ -746,7 +746,7 @@ const ShiftCalendar = ({ shifts, onOpen, selected }) => {
 // A visit read that fails is SAID, never shown as an empty week: "no visits"
 // and "could not read visits" are opposite facts.
 const TEAM_ON = ['assigned', 'claimed', 'confirmed', 'in_progress', 'completed'];
-const TeamCalendar = ({ shifts }) => {
+const TeamCalendar = ({ shifts, showClinical }) => {
   const T = window.GFC_TIME;
   const todayKey = T ? T.zonedParts(new Date().toISOString()).isoDate : new Date().toISOString().slice(0, 10);
   const sundayOf = (key) => {
@@ -762,6 +762,8 @@ const TeamCalendar = ({ shifts }) => {
 
   useEffect(() => {
     let live = true;
+    // Clinical visits are shown to providers and the Super Admin only.
+    if (!showClinical) { setVisits({ rows: [], note: '', loading: false }); return () => { live = false; }; }
     setVisits(v => ({ ...v, loading: true }));
     Promise.all([
       api(`/api/clinical/appointments?from=${weekStart}&to=${weekEnd}`),
@@ -782,7 +784,7 @@ const TeamCalendar = ({ shifts }) => {
         : `Clinical visits could not be loaded just now${e && e.message ? `: ${e.message}` : '.'}` });
     });
     return () => { live = false; };
-  }, [weekStart]);
+  }, [weekStart, showClinical]);
 
   const hm = (iso) => { const p = T ? T.zonedParts(iso) : null; return p ? `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}` : ''; };
   const dayOf = (iso) => (T ? T.zonedParts(iso).isoDate : String(iso).slice(0, 10));
@@ -844,7 +846,7 @@ const TeamCalendar = ({ shifts }) => {
         <span><i className="dot confirmed" /> Confirmed or working</span>
         <span><i className="dot assigned" /> Offered or claimed</span>
         <span><i className="dot completed" /> Completed</span>
-        <span><i className="dot visit" /> Clinical visit</span>
+        {showClinical && <span><i className="dot visit" /> Clinical visit</span>}
         <span><i className="dot open" /> Open</span>
       </div>
     </div>
@@ -1755,7 +1757,7 @@ const App = () => {
           ))}
         </div>
 
-        {shownTab === 'team' && <TeamCalendar shifts={shifts} />}
+        {shownTab === 'team' && <TeamCalendar shifts={shifts} showClinical={!!access.seeClinicalVisits} />}
 
         {shownTab === 'post' && (
           <div>

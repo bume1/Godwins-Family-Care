@@ -30,6 +30,7 @@ const onboardingGate = require('../caregiverOnboardingGate');
 const cg = require('../caregiverRepository');
 const gate = require('../enrollmentGate');
 const accountTypes = require('../accountTypes');
+const clinicalRoles = require('../clinicalRoles');   // who may see clinical visits on the team calendar
 const invoiceRuns = require('../invoiceRuns');   // which hours are approved for billing (owner, 2026-11-15)
 const phcInvoices = require('../phcInvoices');
 const ptax = require('../payrollTax');
@@ -4131,7 +4132,10 @@ module.exports = function createSchedulingRoutes(deps) {
           viewPay: isScheduleManager(req.user),
           exportPay: isAdmin(req.user),
           decideAdjustments: isAdmin(req.user),
-          canOverrideGates: isAdmin(req.user)
+          canOverrideGates: isAdmin(req.user),
+          // Clinical visits on the team calendar are for providers (and the
+          // Super Admin) only. No other group sees them here (owner, 2026-12-05).
+          seeClinicalVisits: isAdmin(req.user) || clinicalRoles.clinicalRolesOf(req.user).includes(clinicalRoles.CLINICAL_ROLES.PROVIDER)
         }
       });
     } catch (error) {
