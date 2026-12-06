@@ -15,8 +15,12 @@
 #   - git runs as the owner of the checkout, never root, so a later manual
 #     `git pull` by that user still works.
 #
+# The app port is not published on the host (Caddy reaches it over the
+# compose network), so health is read from INSIDE the app container unless
+# HEALTH_URL is given.
+#
 # Settings can be overridden for testing: APP_DIR, BRANCH, HEALTH_URL,
-# DOCKER, LOCK_FILE, HEALTH_TRIES, HEALTH_WAIT.
+# APP_SERVICE, DOCKER, LOCK_FILE, HEALTH_TRIES, HEALTH_WAIT.
 set -uo pipefail
 
 # The whole body is one function, read in full before it runs, so a pull that
@@ -25,12 +29,18 @@ main() {
 
 APP_DIR="${APP_DIR:-/opt/gfc/app}"
 BRANCH="${BRANCH:-main}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3000/healthz}"
+HEALTH_URL="${HEALTH_URL:-}"
+APP_SERVICE="${APP_SERVICE:-app}"
 DOCKER="${DOCKER:-docker}"
 LOCK_FILE="${LOCK_FILE:-/run/lock/gfc-autodeploy.lock}"
 HEALTH_TRIES="${HEALTH_TRIES:-30}"
 HEALTH_WAIT="${HEALTH_WAIT:-5}"
 
+read_health() {
+  if [ -n "$HEALTH_URL" ]; then curl -fsS --max-time 5 "$HEALTH_URL"
+  else "$DOCKER" compose exec -T "$APP_SERVICE" wget -qO- -T 5 http://127.0.0.1:3000/healthz
+  fi
+}
 log() { echo "[gfc-autodeploy] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 
 exec 9>"$LOCK_FILE" || { log "cannot open lock file $LOCK_FILE"; exit 1; }
@@ -75,13 +85,14 @@ if ! "$DOCKER" compose up -d --build; then
 fi
 
 for _ in $(seq 1 "$HEALTH_TRIES"); do
-  if curl -fsS --max-time 5 "$HEALTH_URL" 2>/dev/null | grep -q "${REMOTE:0:12}"; then
+  if read_health 2>/dev/null | grep -q "${REMOTE:0:12}"; then
     log "LIVE ${REMOTE:0:7} (healthz confirms)"
     exit 0
   fi
   sleep "$HEALTH_WAIT"
 done
 log "WARNING: ${REMOTE:0:7} built, but $HEALTH_URL did not report it in time"
+  log "(the build itself succeeded; check: docker compose ps, docker compose logs $APP_SERVICE)"
 exit 1
 }
 main "$@"; exit $?
