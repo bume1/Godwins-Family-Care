@@ -81,6 +81,29 @@ function moduleTrain(byProc, over) {
   return out;
 }
 
+/**
+ * The table applied to EVERYONE, retroactively (owner, 2026-12-06: "it needs
+ * to be retroactive, so change all employees currently to be in alignment").
+ * Every training tied to a procedure goes to exactly the roles the table
+ * gives it, whatever chapter a person was set up in years ago. Unedited
+ * procedures keep each training's own default roles (so the caregiver's
+ * shift training does not go to the office just because SOP-SCH-01 also
+ * covers availability); an edited procedure sends all its trainings to the
+ * roles on its row. A credential-gated training (prescribing, PMHNP) stays
+ * with its credential rule. → { moduleId: [type…] }
+ */
+function alignedTrain(byProc, who, over, pool) {
+  const gated = new Set((pool || []).filter(m => (m.credentials || []).length).map(m => m.id));
+  const out = {};
+  // Every training some role gets by default, tied to a procedure or not
+  // (a training with no SOP still follows the role, never the chapter).
+  for (const id of Object.keys(who || {})) {
+    if (gated.has(id) || !(who[id] || []).length) continue;
+    out[id] = SR.STAFF_TYPES.filter(t => who[id].includes(t));
+  }
+  return Object.assign(out, moduleTrain(byProc, over));
+}
+
 /** Must-train roles for a procedure, after the office's edit. */
 function effectiveTrain(procId, defaults, over) {
   return (over && over[procId]) || (defaults && defaults[procId]) || [];
@@ -114,4 +137,4 @@ function validateTrain(body) {
 
 const intersects = (a, b) => (a || []).some(x => (b || []).includes(x));
 
-module.exports = { primaryProc, trainingsByProc, defaultTrain, overrides, moduleTrain, effectiveTrain, viewFor, validateTrain, intersects };
+module.exports = { primaryProc, trainingsByProc, defaultTrain, overrides, moduleTrain, alignedTrain, effectiveTrain, viewFor, validateTrain, intersects };

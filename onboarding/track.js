@@ -41,6 +41,8 @@ const DESC = require('./descriptions');
 
 const { ACTORS, ACTIONS, FILED_BY } = V;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Chapters where the training table follows the person's roles (2026-12-06).
+const ROLE_TABLE_CHAPTERS = Object.freeze(['A', 'B', 'C', 'E', 'F', 'G']);
 const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const ymd = (v) => (isYmd(v) ? v : String(v || '').slice(0, 10));
 const daysBetween = (a, b) => Math.floor((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DAY_MS);
@@ -675,7 +677,7 @@ function applyItemOverrides(list, overrides, phases) {
     });
 }
 
-function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersion, moduleReviews, legacy, packetRows, customTasks, libraryTrainings, accountType, materialReady, itemOverrides, moduleTrain } = {}) {
+function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersion, moduleReviews, legacy, packetRows, customTasks, libraryTrainings, accountType, materialReady, itemOverrides, moduleTrain, editedTrain } = {}) {
   const i = normalizeInputs(Object.assign({}, inputs || {}, accountType ? { accountType } : {}));
   const ch = chapterOf(i);
   const rec = record || {};
@@ -774,13 +776,20 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
   // The procedure table (owner, 2026-12-06): a training whose procedure the
   // office edited goes only to the roles listed there, whichever rule gave it.
   const myTypes = accountType ? [accountType].concat(alsoTypes) : [];
-  const mt = moduleTrain || {};
+  // Retroactive (owner, 2026-12-06): in the employed chapters a person gets
+  // what the table gives their roles, whatever chapter they were set up in.
+  // A contracted clinician, a student or the supervising physician keeps
+  // that relationship's own curriculum, with only the office's edits applied.
+  const mt = (ROLE_TABLE_CHAPTERS.includes(ch.CHAPTER.id) ? moduleTrain : (editedTrain || moduleTrain)) || {};
   const base = MODULES.filter(m => !m.audience && (own ? own.has(m.id) : (ch === C || ch.CHAPTER.usesTrainingLibrary === true)) && moduleApplies(m, i)
     && !(myTypes.length && Array.isArray(mt[m.id]) && !mt[m.id].some(t => myTypes.includes(t))));
   const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id), moduleTrain: mt,
     // A manager who is also a care coordinator gets the coordinator trainings (owner, 2026-12-04).
     // Every other role they hold adds that role's trainings too.
-    alsoTypes });
+    alsoTypes })
+    // A training the table adds keeps its lane and credential rule: an
+    // examinations-only clinician is not given clinical-visit trainings.
+    .filter(x => !x.byTable || moduleApplies(x.module, i));
   const extraPhase = new Map(extras.map(x => [x.module.id, x.phase]));
   const extraOf = new Map(extras.map(x => [x.module.id, x]));
   const modules = base.concat(extras.map(x => x.module)).map(m => {

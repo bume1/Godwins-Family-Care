@@ -170,7 +170,7 @@ function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes, module
       const m = findAny(id, rows);
       if (!m || (m.credentials || []).length) continue;
       if (chapterId === 'D' && m.addedByOffice && m.signoff === 'OBSERVED') continue;
-      out.push({ module: m, phase, shared: false });
+      out.push({ module: m, phase, shared: false, byTable: true });
       have.add(id);
     }
   }
