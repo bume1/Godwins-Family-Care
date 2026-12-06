@@ -127,3 +127,11 @@ test('CCM minutes count for US-based clinical staff and coordinators, never for 
   assert.match(server, /record\.ccmMinutes = \{[\s\S]{0,200}counts: clinicalRoles\.ccmMinutesCount\(req\.user\)/);
   assert.match(server, /worksOutsideUs: freshUser\.worksOutsideUs === true/);
 });
+
+test('digest visit line opens the schedule on its date; no provider-directory notice on the clinician calendar', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  assert.ok(html.includes("onGo(o.view, o.date ? { date: o.date } : undefined)"), 'digest passes the date');
+  assert.ok(html.includes('initialDate={scheduleDate}'), 'schedule receives the date');
+  assert.ok(!html.includes('{providersData.notice}'), 'build text about the EMR ACL is not shown to clinicians');
+});

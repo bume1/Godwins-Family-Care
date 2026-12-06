@@ -13264,7 +13264,7 @@ app.get('/api/clinical/providers', authenticateToken, requireClinicalRead, async
       }));
     } catch (e) {
       degraded = true;
-      notice = 'OpenEMR provider directory unavailable (EMR ACL — §15 open item); showing providers known to the app.';
+      notice = 'Provider list built from app users and the calendar (OpenEMR provider directory not readable).';
       const byId = new Map();
       const users = await getUsers();
       for (const u of users) {

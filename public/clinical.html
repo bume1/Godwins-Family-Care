@@ -4288,7 +4288,7 @@
         if (o.view === 'careplan') { window.location.href = `/clinical?carePlan=${encodeURIComponent(o.clientId || line.clientId)}`; return; }
         if (o.view === 'chart') return onOpenChart(line.clientId, { tab: o.tab });
         if (line.kind === 'inbox' && line.encounterUuid) return onOpenChart(line.clientId, { tab: 'encounters', encounterUuid: line.encounterUuid });
-        return onGo(o.view);
+        return onGo(o.view, o.date ? { date: o.date } : undefined);
       };
       const Col = ({ title, lines, empty, tone }) => (
         <div className="min-w-0">
@@ -8147,14 +8147,14 @@
       );
     };
 
-    const ScheduleView = ({ user, patients, onOpenChart, onDocument }) => {
+    const ScheduleView = ({ user, patients, onOpenChart, onDocument, initialDate }) => {
       const canWrite = useCanDocument();
       const [providersData, setProvidersData] = useState(null);
       // A week of seven columns does not fit a phone; a phone opens on the day.
       const [mode, setMode] = useState(() => {
         try { return window.matchMedia('(min-width: 768px)').matches ? 'week' : 'day'; } catch { return 'week'; }
       });
-      const [anchor, setAnchor] = useState(todayYmd());
+      const [anchor, setAnchor] = useState(() => (/^\d{4}-\d{2}-\d{2}$/.test(initialDate || '') ? initialDate : todayYmd()));
       const [providerFilter, setProviderFilter] = useState('');
       const [data, setData] = useState(null);
       const [err, setErr] = useState(null);
@@ -8222,9 +8222,6 @@
             </div>
           </div>
 
-          {providersData && providersData.degraded && (
-            <p className="text-[12px] text-amber-700 mb-2"><i className="ti ti-alert-triangle mr-1" />{providersData.notice}</p>
-          )}
           {err && <p className="text-red-600 text-sm mb-3">{err.message}</p>}
           {/* ⚠️ An unreachable Google calendar and a clear one look identical
               on screen and are opposite facts, so the failure is said. */}
@@ -12945,8 +12942,11 @@
         if (legacy && legacy.href) { window.location.assign(legacy.href); return; }
         if (legacy) { setInboxTab(legacy.inboxTab); setViewRaw(legacy.view); return; }
         if (v === 'inbox') setInboxTab('work');
+        setScheduleDate(null);
         setViewRaw(v);
       }, []);
+      // A visit opened from the digest lands the calendar on that visit's day.
+      const [scheduleDate, setScheduleDate] = useState(null);
       const [hpApptEid, setHpApptEid] = useState(null); // H&P opened from an appointment
       const [encTarget, setEncTarget] = useState(null); // encounter to open on the Encounters tab (4.4)
 
@@ -13204,7 +13204,7 @@
             {view === 'myday' && <SetupCard setup={emrStatus && emrStatus.mySetup} />}
             {view === 'myday' && (
               <MyDayView user={user} onOpenChart={(clientId, opts) => openChartById(clientId, opts)}
-                onAddVisit={() => setView('schedule')} onGo={(v) => setView(v)} />
+                onAddVisit={() => setView('schedule')} onGo={(v, opts) => { setView(v); setScheduleDate((opts && opts.date) || null); }} />
             )}
             {view === 'queues' && (
               <TasksShell onOpenChart={(clientId, opts) => openChartById(clientId, opts)}>
@@ -13243,7 +13243,7 @@
             )}
             {view === 'more' && <MoreView badges={badges} onPick={goView} access={access} />}
             {view === 'schedule' && (
-              <ScheduleView user={user} patients={patients || []}
+              <ScheduleView user={user} patients={patients || []} initialDate={scheduleDate}
                 onOpenChart={(clientId) => openChartById(clientId)}
                 onDocument={documentFromSchedule} />
             )}

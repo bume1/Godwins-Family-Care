@@ -165,6 +165,8 @@ test('the digest splits pending now from coming up, and only ever shows the view
   assert.deepStrictEqual(d.pending.filter(p => p.kind === 'result').map(p => p.id), ['result:r1']);
   assert.deepStrictEqual(d.pending.filter(p => p.kind === 'order').map(p => p.id), ['order:o1']);
   assert.deepStrictEqual(d.upcoming.filter(p => p.kind === 'visit').map(p => p.id), ['visit:1']);
+  // A visit line opens the calendar on that visit's own day, not this week.
+  assert.deepStrictEqual(d.upcoming.find(p => p.kind === 'visit').open, { view: 'schedule', date: '2026-10-15' });
   assert.deepStrictEqual(d.upcoming.filter(p => p.kind === 'referral').map(p => p.id), ['referral:f1']);
   assert.strictEqual(d.counts.pending, d.pending.length);
   assert.strictEqual(d.counts.upcoming, d.upcoming.length);
