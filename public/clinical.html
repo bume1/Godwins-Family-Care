@@ -3732,7 +3732,7 @@
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="font-semibold text-[14px] text-primary">Lab Trends</div>
-              <div className="text-[11.5px] text-stone-500">Values entered from lab reports. Shaded band is the reference range; the dashed line is the treatment goal. Staff only, never shown on the patient portal.</div>
+              <AdminOnly><div className="text-[11.5px] text-stone-500">Values entered from lab reports. Shaded band is the reference range; the dashed line is the treatment goal.</div></AdminOnly>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {present.length > 1 && (
@@ -3883,7 +3883,7 @@
             {shown.length > 0 && (
               <>
                 <table className="cw-table w-full hidden md:table">
-                  <thead><tr><th>Date</th><th>Test</th><th>Abnormal Values</th><th>Flag</th><th>Status</th><th>Reviewed by</th><th>Shared with Patient</th><th aria-label="Open" /></tr></thead>
+                  <thead><tr><th>Date</th><th>Test</th><th>Abnormal Values</th><th>Flag</th><th>Status</th><th>Reviewed by</th><th>Discussed with Patient</th><th aria-label="Open" /></tr></thead>
                   <tbody>
                     {shown.map(r => (
                       <React.Fragment key={r.id}>
@@ -3931,7 +3931,6 @@
               </>
             )}
           </div>
-          <p className="text-[11.5px] text-stone-400 mt-2">The attached report is the record. Open a row to see every value with its reference range, open the report, and acknowledge it.</p>
         </div>
       );
     };
@@ -9592,7 +9591,7 @@
       return (
         <div className="grid gap-1.5" data-testid="lab-value-rows">
           <div className="text-[11.5px] font-semibold text-stone-700">Key values (optional)</div>
-          <p className="text-[11px] text-stone-500">Type each number exactly as the report shows it. The flag is worked out from the reference range. Leave the range blank to use the usual adult range shown in grey, or type the range printed on the report. The report stays the record. Patients do not see these values.</p>
+          <AdminOnly><p className="text-[11px] text-stone-500">Type each number exactly as the report shows it. The flag is worked out from the reference range. Leave the range blank to use the usual adult range shown in grey, or type the range printed on the report.</p></AdminOnly>
           {list.length > 0 && (
             <div className="hidden sm:grid grid-cols-[minmax(11rem,1.5fr)_8rem_10rem_7rem_3.5rem] gap-1.5 text-[10.5px] uppercase tracking-wide text-stone-500 font-semibold">
               <span>Test</span><span>Result</span><span>Reference range</span><span>Flag</span><span />
@@ -9927,7 +9926,7 @@
 
           {mode === 'req' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <p className="text-[11px] text-stone-600">Type the requisition number Quest Quanum printed for this order. It is printed on the report that comes back, and it is how the result finds this order.</p>
+              
               {lab.requisitionNumber && <p className="text-[11px] text-stone-600">Now on the order: {lab.requisitionNumber}. Saving a new number keeps the old one in the history.</p>}
               <Field label="Quest requisition number"><input className="inp" value={reqNo} onChange={e => setReqNo(e.target.value)} /></Field>
               <div className="flex justify-end"><button className="btn !py-1.5" disabled={busy || reqNo.replace(/\s/g, '').length < 4}
@@ -9938,7 +9937,7 @@
           {mode === 'coll' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
               {lab.abn === 'needed' && <p className="text-[11px] text-amber-800">The ABN is not signed yet. Record whether the patient signed or declined it (Edit Lab Details) before the draw.</p>}
-              {lab.fasting && <p className="text-[11px] text-stone-600">This test needs fasting. Confirm the patient fasted before you record the draw.</p>}
+              {lab.fasting && <p className="text-[11px] text-stone-600">Fasting test.</p>}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <Field label="Drawn at">
                   <select className="inp" value={coll.collection} onChange={e => setColl({ ...coll, collection: e.target.value })}>
@@ -9980,10 +9979,6 @@
 
           {mode === 'result' && (
             <div className="grid gap-2 mt-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <p className="text-[11px] text-stone-600">
-                The PDF is the record; the interpretation is what decides who this reaches and how fast. It files into the
-                patient's chart, never into Drive.
-              </p>
               <Field label="Document (PDF, JPEG or PNG)">
                 <input className="inp" type="file" accept="application/pdf,image/jpeg,image/png" onChange={e => setRes({ ...res, file: e.target.files[0] || null })} />
               </Field>
@@ -11670,7 +11665,7 @@
       const facingDirty = (facing.patientSummary || '') !== (d.record.patientSummary || '') || (facing.followUpInstructions || '') !== (d.record.followUpInstructions || '');
       // Ticking "add to problem list" is a change too: without it, Save stayed disabled.
       const dirty = JSON.stringify(diagnoses) !== JSON.stringify(d.record.diagnoses || []) || JSON.stringify(services) !== JSON.stringify(d.record.services || []) || facingDirty || (addToProblemList || []).length > 0;
-      const ORDER_LABEL = { ordered: 'Ordered', sent: 'Sent', scheduled: 'Scheduled', accepted: 'Accepted', resulted: 'Resulted', completed: 'Completed', cancelled: 'Cancelled' };
+      const ORDER_LABEL = { ordered: 'Ordered', submitted: 'Submitted', collected: 'Collected', sent: 'Sent', scheduled: 'Scheduled', accepted: 'Accepted', resulted: 'Resulted', completed: 'Completed', cancelled: 'Cancelled' };
       // Every step stays MOUNTED and only the current one shows, so a note
       // half typed on Visit survives a look at Coding.
       return (

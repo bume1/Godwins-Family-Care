@@ -206,3 +206,13 @@ test('signing walkthrough: no instructional text after signing, facts minutes ca
   assert.match(html, /setTotalMins\(m => m \|\| String\(factsMinutes\)\)/);
   assert.match(html, /useEffect\(\(\) => \{ setMsg\(null\); \}, \[step\]\)/);
 });
+
+test('results walkthrough: no instructional text on the results screens, lab statuses read as words', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(require('path').join(__dirname, '..', 'public', 'clinical.html'), 'utf8');
+  for (const gone of ['The PDF is the record', 'Patients do not see these values', 'never shown on the patient portal', 'The attached report is the record. Open a row']) {
+    assert.ok(!html.includes(gone), `still shows: ${gone}`);
+  }
+  assert.match(html, /submitted: 'Submitted', collected: 'Collected'/);
+  assert.match(html, /<th[^>]*>Discussed with Patient<\/th>/);
+});
