@@ -120,3 +120,67 @@ test('every checklist build and both Library views read the same table', () => {
   assert.ok(/if \(!isSuperAdmin\(req\.user\)\) return res\.status\(403\)/.test(put.slice(0, 300)), 'Super Admin only');
   assert.ok(/logActivity\(/.test(put.slice(0, 1500)), 'audited');
 });
+
+// ---- Retroactive (owner, 2026-12-06: "change all employees currently to be in alignment")
+const aligned = PA.alignedTrain(byProc, who0, {}, MODULES);
+const USUAL = { caregiver: 'A', rn: 'B', provider: 'C', lcsw: 'C', lmsw: 'C', admin: 'F', manager: 'F', coordinator: 'F', billing: 'F', liaison: 'G' };
+const laneOk = (id, inputs) => { const m = MODULES.find(x => x.id === id); return !m || !m.lanes.length || (inputs.serviceLines || []).length; };
+
+test('every role, in every chapter it could have been set up in, gets exactly its table rows', () => {
+  for (const t of Object.keys(USUAL)) {
+    for (const ch of ['A', 'B', 'C', 'E', 'F', 'G']) {
+      const inputs = { chapter: ch, serviceLines: ['INSURED'] };
+      const got = mods(inputs, t, aligned);
+      for (const id of Object.keys(aligned)) {
+        const m = MODULES.find(x => x.id === id);
+        if (m && m.lanes.includes('EXAMS')) continue; // examinations lane only
+        assert.strictEqual(got.includes(id), aligned[id].includes(t), `${t} set up in chapter ${ch}: ${id}`);
+      }
+    }
+  }
+});
+
+test('nothing changes for a person set up in their role\'s usual chapter', () => {
+  for (const [inputs, type] of PEOPLE) assert.deepStrictEqual(mods(inputs, type, aligned).sort(), mods(inputs, type, {}).sort(), type);
+});
+
+test('an RN set up as a clinician loses the prescriber-only trainings; a provider set up in the office gets the clinical set', () => {
+  const rnInC = mods({ chapter: 'C', serviceLines: ['INSURED'] }, 'rn', aligned);
+  for (const id of ['TRN-207', 'TRN-208', 'TRN-215', 'TRN-003']) assert.ok(!rnInC.includes(id), id);
+  const provInF = mods({ chapter: 'F', serviceLines: ['INSURED'] }, 'provider', aligned);
+  for (const id of ['TRN-201', 'TRN-202', 'TRN-221', 'TRN-003']) assert.ok(provInF.includes(id), id);
+});
+
+test('a training the table adds keeps its lane: no clinical-visit trainings without a clinical service line', () => {
+  const provNoLane = mods({ chapter: 'F' }, 'provider', aligned);
+  assert.ok(!provNoLane.includes('TRN-201'));
+});
+
+test('credential-gated trainings stay with their credential rule', () => {
+  for (const m of MODULES.filter(x => (x.credentials || []).length)) assert.ok(!(m.id in aligned), m.id);
+});
+
+test('an office edit still wins, for every current employee', () => {
+  const over = { 'SOP-ORD-03': ['rn'] };
+  const mt = PA.alignedTrain(byProc, who0, over, MODULES);
+  assert.deepStrictEqual(mt['TRN-701'], ['rn']);
+  assert.ok(mods({ chapter: 'B', serviceLines: ['INSURED'] }, 'rn', mt).includes('TRN-701'));
+  assert.ok(!mods({ chapter: 'F', careCoordinator: true }, 'coordinator', mt).includes('TRN-701'));
+});
+
+test('the routes read the aligned table, so every checklist build is retroactive', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'onboarding.js'), 'utf8');
+  assert.match(src, /const mt = PA\.alignedTrain\(byProc, who0, over, pool\);/);
+});
+
+test('a contracted clinician, a student and the supervising physician keep their own curriculum', () => {
+  const editedOnly = (ch, type) => T.buildTrack({ inputs: { chapter: ch, serviceLines: ['INSURED'] }, record: { userId: 'x' }, accountType: type, moduleTrain: aligned, editedTrain: {} }).modules.map(m => m.id).sort();
+  for (const [ch, type] of [['D', 'provider'], ['H', 'rn'], ['R1', 'provider']]) {
+    assert.deepStrictEqual(editedOnly(ch, type), mods({ chapter: ch, serviceLines: ['INSURED'] }, type, {}).sort(), `${type} in ${ch}`);
+  }
+});
+
+test('a training with no SOP also follows the role, not the chapter', () => {
+  assert.deepStrictEqual(aligned['TRN-301'], who0['TRN-301']);
+  assert.ok(!mods({ chapter: 'C', serviceLines: ['INSURED'] }, 'rn', aligned).includes('TRN-301'));
+});

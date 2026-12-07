@@ -12,7 +12,7 @@ const ok = (c, m) => { if (!c) { console.log('FAIL -', m); process.exitCode = 1;
   const { call, login, STORE } = await env.boot();
   const a = await login('admin@godwinsfamilycarellc.com', 'gfcforever2026');
   const people = [
-    ['Morgan Hale', 'morgan.hale@example.com', 'manager', { clinicalRole: 'coordinator' }],
+    ['Morgan Hale', 'morgan.hale@example.com', 'manager', { accountTypes: ['manager', 'coordinator'] }],
     ['Casey Moore', 'casey.moore@example.com', 'manager', {}],
     ['Riley Brooks', 'riley.brooks@example.com', 'coordinator', {}],
     ['Avery Lane', 'avery.lane@example.com', 'rn', {}],

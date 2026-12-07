@@ -6442,7 +6442,7 @@
               <h3 style={{ margin: 0, flex: 1 }}>Who Trains and Who Reads</h3>
               <input placeholder="Find a procedure, e.g. ORD-03" value={procQ} onChange={e => setProcQ(e.target.value)} className="border rounded px-2 py-1 text-sm" data-proc-search />
             </div>
-            <p className="mg-note" style={{ margin: '0 0 6px' }}>One row per procedure. Must train decides who gets every training tied to it, on their onboarding checklist and in their Training Library. Can read is the document's list plus everyone who must train. A row nobody has edited follows each role's usual trainings.</p>
+            <p className="mg-note" style={{ margin: '0 0 6px' }}>One row per procedure. Must train decides who gets every training tied to it, on their onboarding checklist and in their Training Library. Can read is the document's list plus everyone who must train. A row nobody has edited follows each role's usual trainings. Every current employee follows this table, whichever onboarding chapter they were set up in, and a change here reaches their checklist the next time it opens. Contracted clinicians, students and the supervising physician keep their own curriculum plus any edit made here.</p>
             <div style={{ overflowX: 'auto' }}>
               <table className="w-full text-sm" data-proc-table>
                 <thead><tr className="text-left text-gray-600"><th className="py-2 pr-3">Procedure</th><th className="py-2 pr-3">Must train</th><th className="py-2 pr-3">Can read</th><th className="py-2 pr-3">Trainings</th><th className="py-2"></th></tr></thead>

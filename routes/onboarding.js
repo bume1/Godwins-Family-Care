@@ -288,10 +288,12 @@ module.exports = function createOnboardingRoutes(deps) {
     const pool = MODULES.concat(rows.map(LT.toModule));
     const byProc = PA.trainingsByProc(pool, (x) => effectivePolicy(x.id, x, mats[x.id]));
     const over = PA.overrides(stored);
-    const mt = PA.moduleTrain(byProc, over);
     const who0 = LT.whoGets(rows, T.chapterBaseIds);
+    // Retroactive (owner, 2026-12-06): every current employee's checklist
+    // follows the table, whatever chapter they were first set up in.
+    const mt = PA.alignedTrain(byProc, who0, over, pool);
     const defaults = PA.defaultTrain(byProc, who0);
-    return { stored, rows, pool, byProc, over, mt, defaults, who: LT.whoGets(rows, T.chapterBaseIds, mt),
+    return { stored, rows, pool, byProc, over, mt, mtEdits: PA.moduleTrain(byProc, over), defaults, who: LT.whoGets(rows, T.chapterBaseIds, mt),
       trainOf: (p) => PA.effectiveTrain(p, defaults, over) };
   }
   async function sopState() {
@@ -348,7 +350,7 @@ module.exports = function createOnboardingRoutes(deps) {
       accountType: await typeOfRec(rec),
       materialReady: await readyCheck(),
       itemOverrides: await itemOverrides(),
-      moduleTrain: (await procTable()).mt
+      ...(await procTable().then(p => ({ moduleTrain: p.mt, editedTrain: p.mtEdits })))
     });
     // Acknowledged documents link their canonical Drive copy.
     track.items.forEach(it => {
@@ -1021,7 +1023,7 @@ module.exports = function createOnboardingRoutes(deps) {
       if (u.accountStatus === 'inactive') continue;
       const pk = await packetFor(rec);
       const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, pk), record: rec, today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: pk.rows, customTasks: custom,
-        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt });
+        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt, editedTrain: pt.mtEdits });
       for (const mod of t.modules || []) (out[mod.id] = out[mod.id] || []).push({ userId: String(rec.userId), name: rec.userName || u.name || 'Staff member', complete: !!mod.complete });
     }
     return out;
@@ -1044,7 +1046,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const people = rows.filter(rec => !deactivated.isDeactivated(users.find(x => String(x.id) === String(rec.userId)))).map(rec => {
       const u = users.find(x => String(x.id) === String(rec.userId)) || {};
       const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, packets[rec.userId]), record: rec, today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: packets[rec.userId].rows, customTasks: custom,
-        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt });
+        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt, editedTrain: pt.mtEdits });
       const current = t.phases.find(p => !p.complete) || null;
       const next = t.items.find(i => i.status !== T.STATUS.COMPLETE && i.status !== T.STATUS.NOT_APPLICABLE && i.next) || null;
       return {
