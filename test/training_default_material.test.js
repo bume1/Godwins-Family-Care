@@ -11,7 +11,7 @@ const { findModule } = require('../onboarding/modules');
 
 const ACTOR = { id: 'a', name: 'Admin' };
 
-const SET1 = 'https://drive.google.com/file/d/1PhsJgs_IPvIgMEtmenN_sr6QggcWhRi3/view';
+const SET1 = 'https://drive.google.com/file/d/1E3MZ8CTwJSL_woaV_nWhGEKk6R86EIW5/view';
 const SET2 = 'https://drive.google.com/file/d/1Um5Lyf6TERpJemr5A5xqMvQLmqI69YO6/view';
 const SET4 = 'https://drive.google.com/file/d/1u1hh4tDt7tWTkclS-cqS227uOTJiGQlU/view';
 const PAY = 'https://drive.google.com/file/d/1pdgksZaDfczISVC6uTV20bMT0MKaHWVv/view';
@@ -68,7 +68,7 @@ test('the seed never overrides the office: not twice, not after removal, not ove
   assert.ok(!TM.seedDefaults(Object.assign({}, first, { 'TRN-010': removed }), 'T4').seeded.includes('TRN-010'), 'a removal stays removed');
   const own = TM.addLink(null, { label: 'Our copy of Set 1', url: SET1, kind: 'document' }, ACTOR, 'T0', 'x1');
   const kept = TM.seedDefaults({ 'TRN-010': own }, 'T5').all['TRN-010'];
-  assert.strictEqual(kept.links.filter(l => /1PhsJgs_IPvIgM/.test(l.url)).length, 1, 'the same document is never added twice');
+  assert.strictEqual(kept.links.filter(l => /1E3MZ8CTwJSL_woaV/.test(l.url)).length, 1, 'the same document is never added twice');
   assert.strictEqual(kept.links[0].label, 'Our copy of Set 1', 'the office label stays');
 });
 

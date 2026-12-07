@@ -122,10 +122,10 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_SOPS_SET1',
     title: 'SOP-ACC-01, SOP-ONB-01 to 04 · Signing In, Onboarding and Training',
     docNumber: 'GFC-ADMIN-SOP-S1',
-    driveFileId: '1PhsJgs_IPvIgMEtmenN_sr6QggcWhRi3',
+    driveFileId: '1E3MZ8CTwJSL_woaV_nWhGEKk6R86EIW5',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.5'
+    transcribedFromVersion: '2.6'
   }),
   ADMIN_SOPS_SET2: Object.freeze({
     key: 'ADMIN_SOPS_SET2',
