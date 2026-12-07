@@ -224,10 +224,10 @@ test('a reset text that Quo refuses is reported, not assumed', async () => {
   } finally { h.close(); }
 });
 
-test('a Care Team message reaches a patient who signs in by phone (it used to skip anyone without an inbox)', async () => {
+test('a Care Update reaches a patient who signs in by phone (it used to skip anyone without an inbox)', async () => {
   const h = await boot();
   try {
-    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_team', clientId: 'c-dot', body: 'See you Tuesday.' });
+    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_update', clientId: 'c-dot', body: 'See you Tuesday.' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     await new Promise(res => setTimeout(res, 50));
     // Handed to the queue, which turns it into a text (server.js textInPlaceOfEmail).

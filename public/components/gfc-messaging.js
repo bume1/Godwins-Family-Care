@@ -491,8 +491,8 @@
   function inAudience(state, x) {
     if (!state.audience) return true;
     // A THREAD files by whether the patient is actually on it (owner,
-    // 2026-10-16): a Care Team note with the patient left off is a team note.
-    // A CHANNEL where the sender chooses (Care Team) is offered on both tabs.
+    // 2026-10-16). Care Team is staff only and Care Update always carries the
+    // patient (owner, 2026-12-07), so each files on one tab.
     var withPatient = typeof x.patientFacing === 'boolean' ? x.patientFacing : !!x.withPatient;
     if (x.patientSees === 'choose') return true;
     if (x.patientSees === 'no') withPatient = false;
@@ -561,7 +561,7 @@
     return '<div class="mcard">' +
       '<h3>' + esc(c.label || 'New Message') + '</h3>' +
       '<p class="mmu">' + esc(c.blurb || '') + '</p>' +
-      (state.staffView && c.patientSees === 'yes' ? '<div class="mptbar"><b>The patient sees what you write here.</b> For a note to the team only, use Care Team without the patient, or Clinical Oversight.</div>' : '') +
+      (state.staffView && c.patientSees === 'yes' ? '<div class="mptbar"><b>Patient sees this</b></div>' : '') +
       (c.code ? '<div class="mnote"><b>Before you send</b>' + esc(c.reason || '') + '</div>' : '') +
       renderComposeClient(state, c) +
       renderRecipients(state, c) +
@@ -588,6 +588,12 @@
       '<select id="gfcm-compose-client" data-compose-client="1" style="margin-bottom:12px">' + opts + '</select>';
   }
   function recipientsOf(c) { return Array.isArray(c && c.recipients) ? c.recipients : null; }
+  // Who starts ticked: everyone, except a person the server marks off by
+  // default (other family on a Care Update, owner 2026-12-07). Someone the
+  // server marks `locked` (the patient and POA on a Care Update) is always on.
+  function defaultRecipients(list) {
+    return list.filter(function (m) { return m.locked || m.defaultOn !== false; }).map(function (m) { return m.id; });
+  }
   function renderRecipients(state, c) {
     var list = recipientsOf(c);
     if (!list) return '';
@@ -595,13 +601,13 @@
     // Support from the office is one-to-one: one person, so a radio list with
     // nobody picked yet (owner, 2026-10-15).
     var one = !!c.singleRecipient;
+    var picked = state.recipients || (one ? [] : defaultRecipients(list));
     return '<label>Send to</label>' +
-      '<div class="mmu" style="margin-bottom:6px">' + (one ? 'Choose the one person this goes to. Only they and the office see it.' : 'Everyone ticked gets it. Untick anyone who should not.') + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">' +
       list.map(function (m) {
-        var on = one ? !!(state.recipients && state.recipients[0] === m.id) : (!state.recipients || state.recipients.indexOf(m.id) !== -1);
+        var on = m.locked || picked.indexOf(m.id) !== -1;
         return '<label style="display:flex;align-items:center;gap:8px;font-size:14px;text-transform:none;letter-spacing:0;font-weight:500;color:inherit">' +
-          '<input type="' + (one ? 'radio' : 'checkbox') + '" name="gfcm-recipient" data-recipient="' + esc(m.id) + '"' + (on ? ' checked' : '') + ' style="width:auto"> ' +
+          '<input type="' + (one ? 'radio' : 'checkbox') + '" name="gfcm-recipient" data-recipient="' + esc(m.id) + '"' + (on ? ' checked' : '') + (m.locked ? ' disabled' : '') + ' style="width:auto"> ' +
           esc(m.name) + ' <span class="mmu">\u00b7 ' + esc(m.what) + '</span></label>';
       }).join('') + '</div>';
   }
@@ -633,8 +639,8 @@
         }).join(', ') + '</div>';
     }
     if (state.staffView && state.patientFacing) {
-      html += '<div class="mptbar"><b>The patient sees this conversation.</b>' +
-        (state.staffResponderName ? ' ' + esc(state.staffResponderName) + ' answers the patient here.' : '') + '</div>';
+      html += '<div class="mptbar"><b>Patient sees this</b>' +
+        (state.staffResponderName ? ' \u00b7 ' + esc(state.staffResponderName) + ' answers the patient here.' : '') + '</div>';
     }
     html += '<div class="mlog">' + state.messages.map(function (m) {
       var side = m.mine ? 'me' : 'them';
@@ -824,7 +830,7 @@
       if (d.blank && !state.draft.files.length) { state.error = 'Write a message first.'; render(state); return; }
       var ch = state.channels.filter(function (x) { return x.id === state.composeChannel; })[0] || {};
       var list = recipientsOf(ch);
-      var picked = list ? (state.recipients || (ch.singleRecipient ? [] : list.map(function (m) { return m.id; }))) : null;
+      var picked = list ? (state.recipients || (ch.singleRecipient ? [] : defaultRecipients(list))) : null;
       if (list && list.length && !picked.length) { captureDraft(state, root); state.error = 'Choose at least one person to send this to.'; render(state); return; }
       send.disabled = true;
       go(postMessage(state, '/api/messaging/threads',
@@ -892,6 +898,13 @@
       state.staffView = !!r[0].staffView;
       state.channels = r[1].channels || [];
       state.pickerClients = r[2].clients || [];
+      // A staff member who covers exactly one client is never shown a picker,
+      // so that client is the one: without this every client channel read
+      // "none is selected" with no way to choose.
+      if (state.staffView && !state.fixedScope && !state.scopeClientId && state.pickerClients.length === 1) {
+        state.scopeClientId = state.pickerClients[0].id;
+        return refresh(state);
+      }
       state.loading = false;
       render(state);
       reportUnread(state);

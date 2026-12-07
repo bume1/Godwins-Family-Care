@@ -129,33 +129,43 @@ const rows = (h, k) => h.store.get(k) || [];
 // ============================================================
 // The channel and who sits on it
 // ============================================================
-test('the Care Team channel is in the matrix both ways, and only a client-side or clinical viewer reaches it', () => {
+test('Care Update is the patient\'s conversation with the care team; Care Team is staff only (owner, 2026-12-07)', () => {
+  const u = msg.channelById('care_update');
+  assert.ok(u && u.includesPoa && u.requiresAssignedClinician && u.choosesPatientSide);
+  assert.deepEqual([...u.initiators].sort(), ['caseManager', 'client', 'clinical'], 'the care team starts one, and the patient (or POA) to reach them');
   const c = msg.channelById('care_team');
-  assert.ok(c && c.includesPoa && c.requiresAssignedClinician);
-  // Owner, 2026-10-15: anyone on the client's care team starts one.
-  assert.deepEqual([...c.initiators].sort(), ['caseManager', 'client', 'clinical', 'vendor'], 'caregivers too (owner, 2026-10-15)');
-  assert.ok(msg.MATRIX_ROWS.some(r => r.channel === 'care_team' && r.from === 'clinical' && r.to === 'client'));
-  assert.ok(msg.MATRIX_ROWS.some(r => r.channel === 'care_team' && r.from === 'client' && r.to === 'clinical'));
+  assert.ok(c.staffOnly && !c.includesPoa, 'Care Team is staff only');
+  assert.ok(!c.participants.includes('client') && !c.participants.includes('family'));
+  assert.deepEqual([...c.initiators].sort(), ['caseManager', 'clinical', 'vendor']);
+  assert.ok(msg.MATRIX_ROWS.some(r => r.channel === 'care_update' && r.from === 'clinical' && r.to === 'client'));
+  assert.ok(msg.MATRIX_ROWS.some(r => r.channel === 'care_update' && r.from === 'client' && r.to === 'clinical'));
+  assert.ok(!msg.MATRIX_ROWS.some(r => r.channel === 'care_team' && (['client', 'family'].includes(r.from) || ['client', 'family'].includes(r.to))));
   const client = USERS().find(u => u.id === 'client-1');
-  const thread = { id: 't', channel: 'care_team', client_id: 'client-1', participant_ids: ['client-1', 'fnp-1', 'poa-1'] };
   const user = (id) => USERS().find(u => u.id === id);
-  const sees = (id, isPoa = false) => msg.threadVisibility(user(id), thread, { client, isPoa }).visible;
-  assert.equal(sees('client-1'), true);
-  assert.equal(sees('poa-1', true), true, 'a designated POA reads it');
-  assert.equal(sees('fnp-1'), true, 'the assigned clinician');
-  assert.equal(sees('cm-1'), true, "the patient's case manager is on the care team too");
-  assert.equal(sees('admin-1'), true);
-  assert.equal(sees('fam-1', false), false, 'non-POA family never reads a clinical conversation');
-  assert.equal(sees('cg-1'), false, 'and neither does a caregiver who is not on this thread');
-  assert.equal(sees('fnp-2'), false, 'a clinician not on this patient\'s care team');
-  assert.equal(sees('client-2'), false, 'another client');
+  const update = { id: 't', channel: 'care_update', client_id: 'client-1', participant_ids: ['client-1', 'fnp-1', 'poa-1', 'cm-1'], patient_side_chosen: true };
+  const sees = (t, id, isPoa = false) => msg.threadVisibility(user(id), t, { client, isPoa }).visible;
+  assert.equal(sees(update, 'client-1'), true);
+  assert.equal(sees(update, 'poa-1', true), true, 'a designated POA reads it');
+  assert.equal(sees(update, 'fnp-1'), true, 'the assigned clinician');
+  assert.equal(sees(update, 'cm-1'), true, "the patient's case manager");
+  assert.equal(sees(update, 'admin-1'), true);
+  assert.equal(sees(update, 'fam-1', false), false, 'family the sender did not tick');
+  assert.equal(sees(update, 'cg-1'), false, 'a caregiver never reads a Care Update');
+  assert.equal(sees(update, 'fnp-2'), false, 'a clinician not on this patient\'s care team');
+  assert.equal(sees(update, 'client-2'), false, 'another client');
+  // A Care Team row naming the patient (an old one, or a bad write) is still
+  // never shown to the patient's side.
+  const team = { id: 't2', channel: 'care_team', client_id: 'client-1', participant_ids: ['client-1', 'fnp-1', 'poa-1', 'fam-1'] };
+  for (const [id, isPoa] of [['client-1', false], ['poa-1', true], ['fam-1', false]]) assert.equal(sees(team, id, isPoa), false, `${id} never reads Care Team`);
+  assert.equal(sees(team, 'fnp-1'), true);
+  assert.equal(msg.isPatientFacing(team), false);
 });
 
 test('REGRESSION: a POA is client-equivalent — they can start and reply on the client channels (they could only READ them)', () => {
   const client = USERS().find(u => u.id === 'client-1');
   const poa = USERS().find(u => u.id === 'poa-1');
   const users = USERS();
-  for (const ch of ['clinical_escalation', 'direct_care', 'care_team']) {
+  for (const ch of ['clinical_escalation', 'direct_care', 'care_update']) {
     const thread = { id: 't', channel: ch, client_id: 'client-1', participant_ids: ['client-1', 'fnp-1', 'poa-1'] };
     assert.equal(msg.canPostToThread(poa, thread, { client, isPoa: true }).allowed, true, `${ch}: a POA can reply`);
     assert.equal(msg.channelAvailability(ch, { user: poa, client, users, isPoa: true }).available, true, `${ch}: a POA can start`);
@@ -166,22 +176,25 @@ test('REGRESSION: a POA is client-equivalent — they can start and reply on the
   const fam = USERS().find(u => u.id === 'fam-1');
   const thread = { id: 't', channel: 'clinical_escalation', client_id: 'client-1', participant_ids: ['client-1'] };
   assert.equal(msg.canPostToThread(fam, thread, { client, isPoa: false }).allowed, false);
-  assert.equal(msg.channelAvailability('care_team', { user: fam, client, users, isPoa: false }).available, false);
-  assert.match(msg.channelAvailability('care_team', { user: fam, client, users, isPoa: false }).reason, /do not start/);
+  assert.equal(msg.channelAvailability('care_update', { user: fam, client, users, isPoa: false }).available, false);
+  assert.match(msg.channelAvailability('care_update', { user: fam, client, users, isPoa: false }).reason, /do not start/);
+  // Nobody on the patient's side starts Care Team (owner, 2026-12-07).
+  assert.equal(msg.channelAvailability('care_team', { user: poa, client, users, isPoa: true }).available, false);
+  assert.equal(msg.channelAvailability('care_team', { user: client, client, users }).available, false);
 });
 
-test('a patient cannot start Care Team with nobody assigned — shown disabled with the reason; a clinician can', () => {
+test('a patient cannot start a Care Update with nobody assigned — shown disabled with the reason; a clinician can', () => {
   const users = USERS();
   const c2 = users.find(u => u.id === 'client-2');
-  const a = msg.channelAvailability('care_team', { user: c2, client: c2, users });
+  const a = msg.channelAvailability('care_update', { user: c2, client: c2, users });
   assert.equal(a.available, false);
   assert.equal(a.code, 'NO_CLINICIAN_ASSIGNED_YET');
   assert.match(a.reason, /nobody on the other end/);
-  const ch = msg.channelsFor({ user: c2, client: c2, users }).find(x => x.id === 'care_team');
+  const ch = msg.channelsFor({ user: c2, client: c2, users }).find(x => x.id === 'care_update');
   assert.equal(ch.available, false, 'listed, not hidden');
-  assert.equal(msg.channelAvailability('care_team', { user: users.find(u => u.id === 'fnp-1'), client: users.find(u => u.id === 'client-1'), users }).available, true);
+  assert.equal(msg.channelAvailability('care_update', { user: users.find(u => u.id === 'fnp-1'), client: users.find(u => u.id === 'client-1'), users }).available, true);
   const c1 = users.find(u => u.id === 'client-1');
-  assert.equal(msg.channelAvailability('care_team', { user: c1, client: c1, users }).available, true);
+  assert.equal(msg.channelAvailability('care_update', { user: c1, client: c1, users }).available, true);
 });
 
 // ============================================================
@@ -217,13 +230,14 @@ test('a clinician sends a formatted message with two attachments; it lands store
   try {
     const body = '**Your results are back.**\n- A1c improved\n- No changes to your medicine\n<script>alert(1)</script>';
     const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { form: h.form(
-      { channel: 'care_team', clientId: 'client-1', body, format: 'markup' },
+      { channel: 'care_update', clientId: 'client-1', body, format: 'markup' },
       [{ name: 'A1c report.pdf', type: 'application/pdf', buf: PDF() }, { name: 'photo.png', type: 'image/png', buf: PNG() }]) });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const thread = rows(h, 'message_threads')[0];
     const m = rows(h, 'messages')[0];
-    assert.equal(thread.channel, 'care_team');
-    assert.deepEqual([...thread.participant_ids].sort(), ['cg-1', 'client-1', 'cm-1', 'fnp-1', 'poa-1'], 'the patient, their POA and the whole care team (case manager and caregiver included, owner 2026-10-15), not other family');
+    assert.equal(thread.channel, 'care_update');
+    assert.deepEqual([...thread.participant_ids].sort(), ['client-1', 'cm-1', 'fnp-1', 'poa-1'], 'the patient, their POA and the clinical care team; no family nobody ticked, no caregiver');
+    assert.equal(thread.patient_side_chosen, true);
     assert.equal(m.body_format, 'markup');
     assert.equal(m.body, body, 'stored as sent: markup, never HTML — the script tag is inert text');
     assert.equal(m.attachments.length, 2);
@@ -241,11 +255,10 @@ test('a clinician sends a formatted message with two attachments; it lands store
     assert.equal(pub.format, 'markup');
     assert.deepEqual(pub.attachments.map(a => Object.keys(a).sort()), [['id', 'mime', 'name', 'size'], ['id', 'mime', 'name', 'size']]);
     assert.ok(!JSON.stringify(listed.data).includes('drv-'), 'no storage id ever leaves the server');
-    // The patient's POA reads it; non-POA family cannot. The caregiver is on the
-    // care team now (owner, 2026-10-15), so a whole-team message reaches them.
+    // The patient's POA reads it; family nobody ticked cannot, nor a caregiver.
     assert.equal((await h.call('poa-1', 'GET', `/api/messaging/threads/${thread.id}`)).status, 200);
     assert.equal((await h.call('fam-1', 'GET', `/api/messaging/threads/${thread.id}`)).status, 403);
-    assert.equal((await h.call('cg-1', 'GET', `/api/messaging/threads/${thread.id}`)).status, 200);
+    assert.equal((await h.call('cg-1', 'GET', `/api/messaging/threads/${thread.id}`)).status, 403);
     assert.deepEqual((await h.call('fam-1', 'GET', '/api/messaging/threads')).data.threads.map(t => t.channel), [], 'and it is not in their list');
   } finally { h.close(); }
 });
@@ -253,11 +266,11 @@ test('a clinician sends a formatted message with two attachments; it lands store
 test('the email prompt: the patient and their POA get a PHI-free notice that opens the portal\'s Messages tab; the sender and other family get none', async () => {
   const h = await boot();
   try {
-    await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'Please call me about your **labs**.', format: 'markup' } });
+    await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Please call me about your **labs**.', format: 'markup' } });
     const to = h.notices.filter(n => n.type === 'message_received');
     // The case manager is on the care team (owner, 2026-10-15), so they hear
     // about it too, with the staff notice.
-    assert.deepEqual(to.map(n => n.email).sort(), ['c1@test.local', 'cg@test.local', 'cm@test.local', 'poa@test.local']);
+    assert.deepEqual(to.map(n => n.email).sort(), ['c1@test.local', 'cm@test.local', 'poa@test.local']);
     for (const n of to.filter(x => x.email === 'c1@test.local' || x.email === 'poa@test.local')) {
       const text = `${n.data.subject} ${n.data.body}`;
       assert.ok(!/Juanita|Guess|Bethel|Godwins|labs|call me/i.test(text), `no name and none of the message in the email: ${text}`);
@@ -275,7 +288,7 @@ test('the email prompt: the patient and their POA get a PHI-free notice that ope
     const tid = rows(h, 'message_threads')[0].id;
     await h.call('client-1', 'POST', `/api/messaging/threads/${tid}/messages`, { json: { body: 'Thank you', format: 'markup' } });
     const back = h.notices.filter(n => n.type === 'message_received');
-    assert.deepEqual(back.map(n => n.email).sort(), ['cg@test.local', 'cm@test.local', 'fnp@test.local', 'poa@test.local'], 'the care team and the POA on the thread, not the sender');
+    assert.deepEqual(back.map(n => n.email).sort(), ['cm@test.local', 'fnp@test.local', 'poa@test.local'], 'the care team and the POA on the thread, not the sender');
     const toClin = back.find(n => n.email === 'fnp@test.local');
     assert.equal(toClin.data.ctaUrl, links.messagesFor(USERS().find(u => u.id === 'fnp-1')));
     assert.equal(back.find(n => n.email === 'poa@test.local').data.ctaUrl, '/portal?for=client-1#messages');
@@ -291,7 +304,7 @@ test('the patient and the POA can start and reply, with attachments, and a POA r
   const h = await boot();
   try {
     const started = await h.call('client-1', 'POST', '/api/messaging/threads', { form: h.form(
-      { channel: 'care_team', body: 'Here is my **insurance card**.', format: 'markup' }, [{ name: 'card.png', type: 'image/png', buf: PNG() }]) });
+      { channel: 'care_update', body: 'Here is my **insurance card**.', format: 'markup' }, [{ name: 'card.png', type: 'image/png', buf: PNG() }]) });
     assert.equal(started.status, 200, JSON.stringify(started.data));
     const tid = rows(h, 'message_threads')[0].id;
     assert.ok(rows(h, 'message_threads')[0].participant_ids.includes('fnp-1'), 'it reaches the assigned clinician');
@@ -304,10 +317,10 @@ test('the patient and the POA can start and reply, with attachments, and a POA r
     assert.equal(all.length, 3);
     assert.equal(all[1].attachments.length, 1);
     // A POA can start one too.
-    const poaStart = await h.call('poa-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', body: 'A question', format: 'markup' } });
+    const poaStart = await h.call('poa-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', body: 'A question', format: 'markup' } });
     assert.equal(poaStart.status, 200, JSON.stringify(poaStart.data));
     // A patient with nobody assigned is refused with the reason.
-    const none = await h.call('client-2', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', body: 'hello', format: 'markup' } });
+    const none = await h.call('client-2', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', body: 'hello', format: 'markup' } });
     assert.equal(none.status, 403);
     assert.equal(none.data.code, 'NO_CLINICIAN_ASSIGNED_YET');
   } finally { h.close(); }
@@ -403,7 +416,7 @@ test('an attachment-only message is allowed; an empty one is not', async () => {
 test('an attachment is served only to someone who may read the thread, with its sniffed type, and every read is audited', async () => {
   const h = await boot();
   try {
-    await h.call('fnp-1', 'POST', '/api/messaging/threads', { form: h.form({ channel: 'care_team', clientId: 'client-1', body: 'results attached', format: 'markup' },
+    await h.call('fnp-1', 'POST', '/api/messaging/threads', { form: h.form({ channel: 'care_update', clientId: 'client-1', body: 'results attached', format: 'markup' },
       [{ name: 'Résumé & results.pdf', type: 'application/pdf', buf: PDF() }]) });
     const m = rows(h, 'messages')[0]; const a = m.attachments[0];
     const url = `/api/messaging/messages/${m.id}/attachments/${a.id}`;
@@ -514,7 +527,8 @@ test('a POA keeps the Family Portal channel AND gains the client ones', () => {
   const poa = { id: 'p', role: 'family', familyIsPoa: true, familyOfClientId: 'client-1' };
   const ids = msg.channelsFor({ user: poa, client: { id: 'client-1', careTeam: {} }, users: [], isPoa: true }).map(c => c.id);
   assert.ok(ids.includes('family_portal'), 'still a family channel');
-  assert.ok(ids.includes('care_team'), 'and now the client one');
+  assert.ok(ids.includes('care_update'), 'and now the client one');
+  assert.ok(!ids.includes('care_team'), 'never the staff-only Care Team');
   const thread = { id: 't', channel: 'family_portal', client_id: 'client-1', participant_ids: ['p'], status: 'open' };
   const r = msg.canPostToThread(poa, thread, { client: { id: 'client-1' }, isPoa: true });
   assert.equal(r.allowed, true, JSON.stringify(r));
@@ -543,7 +557,7 @@ test('attachment names: UTF-8 restored, bidi stripped, extension follows the byt
 test('a revoked POA is not emailed; the notice does not claim the care team wrote when the patient did', async () => {
   const h = await boot();
   try {
-    await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'Hello', format: 'plain' } });
+    await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Hello', format: 'plain' } });
     const tid = rows(h, 'message_threads')[0].id;
     const users = h.store.get('users'); users.find(u => u.id === 'poa-1').familyIsPoa = false; h.store.set('users', users);
     h.notices.length = 0;
@@ -581,7 +595,7 @@ test('a Care Update a clinician sends is answered by the patient, the POA and fa
   // the staff member who sent it answers the patient side there.
   const h = await boot();
   try {
-    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Labs look good' } });
+    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Labs look good', recipientIds: ['fam-1'] } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const id = r.data.thread.id;
     assert.equal(rows(h, 'message_threads')[0].staff_responder_id, 'fnp-1', 'the sender answers here');
@@ -597,7 +611,7 @@ test('a Care Update a clinician sends is answered by the patient, the POA and fa
     assert.equal(cmOpen.status, 200, 'the case manager still reads it');
     assert.equal(cmOpen.data.canPost, false);
     assert.equal(cmOpen.data.cannotPostCode, 'PATIENT_THREAD_ONE_RESPONDER');
-    assert.match(cmOpen.data.cannotPostReason, /Care Team message without the patient/);
+    assert.match(cmOpen.data.cannotPostReason, /Bethel Godwins answers the patient on this Care Update/);
     assert.equal(cmOpen.data.patientFacing, true, 'the page shows the yellow patient badge');
     const cmPost = await h.call('cm-1', 'POST', `/api/messaging/threads/${id}/messages`, { json: { body: 'internal note' } });
     assert.equal(cmPost.status, 403, 'and the server refuses the reply, not only the page');
@@ -609,7 +623,7 @@ test('a Care Update a clinician sends is answered by the patient, the POA and fa
 test('only the super admin can delete a thread; it leaves every screen and is kept with who, when and why', async () => {
   const h = await boot();
   try {
-    const r = await h.call('client-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', body: 'Question about my meds' } });
+    const r = await h.call('client-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', body: 'Question about my meds' } });
     const id = r.data.thread.id;
     await h.call('fnp-1', 'POST', `/api/messaging/threads/${id}/messages`, { json: { body: 'Happy to help' } });
     // The page is told who may delete; it decides nothing itself.
@@ -657,7 +671,7 @@ test('the component draws Delete Thread only from the server answer', () => {
 test('only the super admin can edit a sent message; the old words are kept with who, when and why', async () => {
   const h = await boot();
   try {
-    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'Your visit is on Tusday at 10.' } });
+    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Your visit is on Tusday at 10.' } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const id = r.data.thread.id;
     const sent = rows(h, 'messages').find(m => m.thread_id === id);
@@ -725,7 +739,7 @@ test('2026-10-15: the matrix as stated — who is on each conversation and who s
   assert.deepEqual([...ch('support').participants].sort(), ['admin', 'client', 'family', 'manager']);
   assert.deepEqual([...ch('support').initiators].sort(), ['admin', 'caseManager', 'client', 'clinical', 'family', 'manager', 'vendor'], 'any team member starts Support, and the office back');
   assert.ok(ch('clinical_escalation').participants.includes('caseManager'), 'the whole clinical team is on a clinical escalation');
-  assert.deepEqual([...ch('care_update').initiators].sort(), ['caseManager', 'clinical'], 'case managers (and coordinators on the care team) make care updates');
+  assert.deepEqual([...ch('care_update').initiators].sort(), ['caseManager', 'client', 'clinical'], 'case managers (and coordinators on the care team) make care updates; the patient writes to their care team in one');
   assert.ok(ch('care_team').participants.includes('vendor') && ch('care_team').initiators.includes('vendor'), 'caregivers are on the care team');
   assert.deepEqual(ch('clinical_oversight').initiators, ['clinical'], 'clinical oversight is clinician-only');
   assert.equal(ch('operations').retired, true);
@@ -870,27 +884,40 @@ test('2026-10-15: a clinical escalation reaches the whole clinical team, coordin
 test('2026-10-15: a case manager makes a Care Update', async () => {
   const h = await boot();
   try {
-    const r = await h.call('cm-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Home health starts Monday' } });
+    const r = await h.call('cm-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Home health starts Monday', recipientIds: ['fam-1'] } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const ids = rows(h, 'message_threads')[0].participant_ids;
     for (const id of ['cm-1', 'fnp-1', 'fam-1', 'poa-1', 'client-1']) assert.ok(ids.includes(id), id);
   } finally { h.close(); }
 });
 
-test('2026-10-15: Care Team offers the patient, their POA and the care team to choose from, never the sender', () => {
+test('2026-12-07: Care Team offers only the care team to choose from; Care Update offers the patient side, never the sender', () => {
   const users = USERS();
   const client = users.find(u => u.id === 'client-1');
   const fnp = users.find(u => u.id === 'fnp-1');
   const ct = msg.channelsFor({ user: fnp, client, users }).find(c => c.id === 'care_team');
-  assert.deepEqual(ct.recipients.map(m => [m.id, m.what]), [['client-1', 'Patient'], ['poa-1', 'POA'], ['cm-1', 'Case manager'], ['cg-1', 'Caregiver']]);
-  assert.ok(!ct.recipients.some(m => m.id === 'fam-1'), 'non-POA family is never on a Care Team message');
+  assert.deepEqual(ct.recipients.map(m => [m.id, m.what]), [['cm-1', 'Case manager'], ['cg-1', 'Caregiver']]);
+  assert.equal(ct.patientSees, 'no');
+  assert.equal(ct.withPatient, false);
   const cg = users.find(u => u.id === 'cg-1');
   const forCg = msg.channelsFor({ user: cg, client, users }).find(c => c.id === 'care_team');
   assert.ok(forCg && forCg.available, 'a caregiver starts a Care Team message');
-  assert.deepEqual(forCg.recipients.map(m => m.id), ['client-1', 'poa-1', 'fnp-1', 'cm-1']);
+  assert.deepEqual(forCg.recipients.map(m => m.id), ['fnp-1', 'cm-1']);
+  // Care Update: the patient and POA always on it, other family off until ticked.
+  const cu = msg.channelsFor({ user: fnp, client, users }).find(c => c.id === 'care_update');
+  const byId = Object.fromEntries(cu.recipients.map(m => [m.id, m]));
+  assert.deepEqual(Object.keys(byId).sort(), ['client-1', 'fam-1', 'poa-1'], 'the care team is not chosen on a Care Update');
+  assert.equal(cu.recipients[0].id, 'client-1', 'the patient is listed first');
+  assert.deepEqual([byId['client-1'].locked, byId['client-1'].defaultOn], [true, true]);
+  assert.deepEqual([byId['poa-1'].what, byId['poa-1'].locked, byId['poa-1'].defaultOn], ['POA', true, true]);
+  assert.deepEqual([byId['fam-1'].what, byId['fam-1'].locked, byId['fam-1'].defaultOn], ['Family', false, false]);
+  // The patient starting one chooses nobody.
+  const forPt = msg.channelsFor({ user: client, client, users }).find(c => c.id === 'care_update');
+  assert.equal(forPt.recipients, undefined);
+  assert.ok(!msg.channelsFor({ user: client, client, users }).some(c => c.id === 'care_team'), 'the patient is never offered Care Team');
 });
 
-test('2026-10-15: the sender chooses who gets a Care Team message, the patient included; anyone left off cannot read it', async () => {
+test('2026-10-15: the sender chooses who on the care team gets a Care Team message; anyone left off cannot read it, and the patient side never can', async () => {
   const h = await boot();
   try {
     const bad = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'x', recipientIds: ['fnp-2'] } });
@@ -907,16 +934,25 @@ test('2026-10-15: the sender chooses who gets a Care Team message, the patient i
     assert.deepEqual([...t.participant_ids].sort(), ['cg-1', 'fnp-1'], 'the patient left off, as the sender chose');
     assert.equal(t.audience_chosen, true);
     assert.equal((await h.call('cg-1', 'GET', `/api/messaging/threads/${t.id}`)).status, 200, 'the chosen caregiver reads it');
-    for (const who of ['cm-1', 'client-1', 'poa-1']) {
+    for (const who of ['cm-1', 'client-1', 'poa-1', 'fam-1']) {
       const x = await h.call(who, 'GET', `/api/messaging/threads/${t.id}`);
       assert.equal(x.status, 403, `${who}, left off, does not`);
     }
     assert.equal((await h.call('admin-1', 'GET', `/api/messaging/threads/${t.id}`)).status, 200, 'admin sees every conversation');
     for (const e of ['cm@test.local', 'c1@test.local', 'poa@test.local']) assert.ok(!h.notices.some(n => n.email === e), `${e} is not emailed`);
 
+    // The patient's side can never be put on a Care Team message.
+    for (const id of ['client-1', 'poa-1', 'fam-1']) {
+      const x = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'x', recipientIds: ['cm-1', id] } });
+      assert.equal(x.status, 400, id);
+      assert.equal(x.data.code, 'RECIPIENT_NOT_ON_CARE_TEAM', id);
+    }
     // Choosing everybody is the same as the whole list: no restriction.
-    await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'All hands', recipientIds: ['client-1', 'poa-1', 'cg-1', 'cm-1'] } });
-    assert.equal(rows(h, 'message_threads')[1].audience_chosen, false);
+    await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'All hands', recipientIds: ['cg-1', 'cm-1'] } });
+    const all = rows(h, 'message_threads')[1];
+    assert.equal(all.audience_chosen, false);
+    assert.deepEqual([...all.participant_ids].sort(), ['cg-1', 'cm-1', 'fnp-1']);
+    for (const who of ['client-1', 'poa-1', 'fam-1']) assert.equal((await h.call(who, 'GET', `/api/messaging/threads/${all.id}`)).status, 403, `${who} never reads Care Team`);
   } finally { h.close(); }
 });
 
@@ -1063,7 +1099,7 @@ test('2026-10-16: every channel says who it is for and whether the patient sees 
   }
   assert.equal(msg.CHANNEL_AUDIENCE.care_update.patientSees, 'yes');
   assert.equal(msg.CHANNEL_AUDIENCE.clinical_oversight.patientSees, 'no');
-  assert.equal(msg.CHANNEL_AUDIENCE.care_team.patientSees, 'choose');
+  assert.equal(msg.CHANNEL_AUDIENCE.care_team.patientSees, 'no');
   const h = await boot();
   try {
     const staff = await h.call('fnp-1', 'GET', '/api/messaging/threads?clientId=client-1');
@@ -1073,16 +1109,18 @@ test('2026-10-16: every channel says who it is for and whether the patient sees 
   } finally { h.close(); }
 });
 
-test('2026-10-16: a Care Team note with the patient left off is NOT patient-facing; with the patient on, it is', async () => {
+test('2026-12-07: a Care Team note is never patient-facing; a Care Update always is', async () => {
   const h = await boot();
   try {
     const team = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'Team only', recipientIds: ['cm-1'] } });
     assert.equal(team.status, 200, JSON.stringify(team.data));
     assert.equal(team.data.thread.patientFacing, false);
-    const withPt = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_team', clientId: 'client-1', body: 'With you', recipientIds: ['cm-1', 'client-1'] } });
-    assert.equal(withPt.data.thread.patientFacing, true);
-    // An older thread with no stored flag: a patient-started one is patient-facing.
-    assert.equal(msg.isPatientFacing({ channel: 'care_team', started_by_role: 'client', participant_ids: [] }), true);
+    const upd = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'With you', recipientIds: [] } });
+    assert.equal(upd.status, 200, JSON.stringify(upd.data));
+    assert.equal(upd.data.thread.patientFacing, true);
+    assert.ok(rows(h, 'message_threads')[1].participant_ids.includes('client-1'), 'the patient is on it even when nobody else is ticked');
+    // An older Care Team row naming the patient is not patient-facing either.
+    assert.equal(msg.isPatientFacing({ channel: 'care_team', started_by_role: 'client', participant_ids: ['client-1'] }), false);
     assert.equal(msg.isPatientFacing({ channel: 'clinical_oversight', participant_ids: ['fnp-1', 'cg-1'] }), false);
   } finally { h.close(); }
 });
@@ -1166,4 +1204,94 @@ test('2026-10-16: the composer keeps pasted formatting, Shift+Enter lines and st
   for (const t of ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList', 'heading', 'clear']) {
     assert.ok(code.includes(`['${t}'`), `toolbar has ${t}`);
   }
+});
+
+// ============================================================
+// Owner, 2026-12-07: "care team = private and internal, no patients. care
+// update = patient included, with option to choose who gets it."
+// ============================================================
+test('2026-12-07: a Care Update reaches only the family the sender ticks; the patient and POA are always on it', async () => {
+  const h = await boot();
+  try {
+    // Nobody ticked: the page sent an empty choice. The patient and POA are on it anyway.
+    const quiet = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Your refill was sent.', recipientIds: [] } });
+    assert.equal(quiet.status, 200, JSON.stringify(quiet.data));
+    const t1 = rows(h, 'message_threads')[0];
+    assert.ok(['client-1', 'poa-1'].every(id => t1.participant_ids.includes(id)));
+    assert.ok(!t1.participant_ids.includes('fam-1'));
+    assert.deepEqual(t1.family_chosen_ids, []);
+    assert.equal((await h.call('fam-1', 'GET', `/api/messaging/threads/${t1.id}`)).status, 403, 'family nobody ticked');
+    assert.ok(!h.notices.some(n => n.email === 'fam@test.local'), 'and is not emailed');
+    // An older page that sends no choice gets the defaults: family off.
+    const older = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Older page' } });
+    assert.equal(older.status, 200);
+    assert.ok(!rows(h, 'message_threads')[1].participant_ids.includes('fam-1'));
+    // Ticked: the family member reads it, is emailed, and can reply.
+    h.notices.length = 0;
+    const told = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'Mom did well today.', recipientIds: ['fam-1'] } });
+    const t3 = rows(h, 'message_threads')[2];
+    assert.equal(told.status, 200);
+    assert.deepEqual(t3.family_chosen_ids, ['fam-1']);
+    assert.equal((await h.call('fam-1', 'GET', `/api/messaging/threads/${t3.id}`)).status, 200);
+    assert.ok(h.notices.some(n => n.email === 'fam@test.local'), 'the ticked family member is told');
+    // Someone outside the patient side cannot be chosen on a Care Update.
+    const bad = await h.call('fnp-1', 'POST', '/api/messaging/threads', { json: { channel: 'care_update', clientId: 'client-1', body: 'x', recipientIds: ['cg-1'] } });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.data.code, 'RECIPIENT_NOT_ON_CARE_TEAM');
+    // A POA whose designation is revoked stops reading every Care Update.
+    const users = h.store.get('users'); users.find(u => u.id === 'poa-1').familyIsPoa = false; h.store.set('users', users);
+    assert.equal((await h.call('poa-1', 'GET', `/api/messaging/threads/${t1.id}`)).status, 403);
+  } finally { h.close(); }
+});
+
+test('2026-12-07: a patient Care Team thread from before the change moves to Care Update, once; staff-only ones stay', async () => {
+  const store = new Map([['users', USERS()], ['message_threads', [
+    { id: 'old-pt', channel: 'care_team', client_id: 'client-1', subject: 'Care Team', participant_ids: ['fnp-1', 'client-1', 'poa-1', 'cg-1'], audience_chosen: false, started_by_role: 'clinical' },
+    { id: 'old-poa', channel: 'care_team', client_id: 'client-1', subject: 'Care Team', participant_ids: ['fnp-1', 'poa-1'], audience_chosen: true, started_by_role: 'clinical' },
+    { id: 'old-staff', channel: 'care_team', client_id: 'client-1', subject: 'Care Team', participant_ids: ['fnp-1', 'cm-1'], audience_chosen: true, started_by_role: 'clinical' }
+  ]], ['messages', [
+    { id: 'm1', thread_id: 'old-pt', channel: 'care_team', body: 'hello' },
+    { id: 'm2', thread_id: 'old-staff', channel: 'care_team', body: 'team only' }
+  ]]]);
+  const db = { get: async (k) => (store.has(k) ? JSON.parse(JSON.stringify(store.get(k))) : null), set: async (k, v) => { store.set(k, JSON.parse(JSON.stringify(v))); } };
+  const router = messagingRoutes({ db, config, logActivity: async () => {}, queueNotification: async () => ({}), getUsers: async () => await db.get('users'),
+    authenticateToken: (q, r, n) => n(), uuidv4, googledrive: {}, detectFileType: () => null, contentDisposition });
+  const r = await router.splitPatientCareTeamThreads();
+  assert.equal(r.moved, 2);
+  const t = Object.fromEntries(store.get('message_threads').map(x => [x.id, x]));
+  assert.equal(t['old-pt'].channel, 'care_update');
+  assert.equal(t['old-pt'].subject, 'Care Update');
+  assert.equal(t['old-pt'].patient_side_chosen, true);
+  assert.deepEqual(t['old-pt'].participant_ids, ['fnp-1', 'client-1', 'poa-1', 'cg-1'], 'nobody added or removed');
+  assert.equal(t['old-poa'].channel, 'care_update');
+  assert.equal(t['old-poa'].audience_chosen, true, 'who the sender chose is kept');
+  assert.equal(t['old-staff'].channel, 'care_team', 'a staff-only thread stays Care Team');
+  assert.equal(store.get('messages').find(m => m.id === 'm1').channel, 'care_update');
+  assert.equal(store.get('messages').find(m => m.id === 'm2').channel, 'care_team');
+  // The patient still reads what they could before; family still does not.
+  const client = USERS().find(u => u.id === 'client-1');
+  assert.equal(msg.threadVisibility(client, t['old-pt'], { client }).visible, true);
+  assert.equal(msg.threadVisibility(USERS().find(u => u.id === 'fam-1'), t['old-pt'], { client }).visible, false);
+  assert.equal((await router.splitPatientCareTeamThreads()).moved, 0, 'a second run moves nothing');
+  // Booted from server.js.
+  assert.match(stripComments(serverSrc), /messagingRouter\.splitPatientCareTeamThreads\(\)/);
+});
+
+test('2026-12-07: the composer locks the patient and POA on a Care Update and leaves other family unticked', () => {
+  assert.match(componentSrc, /m\.locked \? ' disabled' : ''/, 'a locked person is shown ticked and cannot be unticked');
+  assert.match(componentSrc, /m\.locked \|\| m\.defaultOn !== false/, 'who starts ticked is the server\'s answer');
+  assert.ok(!/Untick anyone who should not|Care Team without the patient/.test(componentSrc), 'no instruction text left behind');
+});
+
+test('2026-12-07: a reply on an old Care Team row that still names the patient tells nobody on the patient side', async () => {
+  const h = await boot();
+  try {
+    h.store.set('message_threads', [{ id: 'legacy', channel: 'care_team', client_id: 'client-1', client_name: 'Juanita Guess', subject: 'Care Team',
+      participant_ids: ['fnp-1', 'client-1', 'poa-1', 'cm-1'], audience_chosen: false, status: 'open', started_by: 'fnp-1', started_by_role: 'clinical' }]);
+    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads/legacy/messages', { json: { body: 'Internal: watch her sodium.' } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.ok(!h.notices.some(n => ['c1@test.local', 'poa@test.local'].includes(n.email)), 'the patient and POA are not told');
+    assert.ok(h.notices.some(n => n.email === 'cm@test.local'), 'the team still is');
+    assert.equal((await h.call('client-1', 'GET', '/api/messaging/threads/legacy')).status, 403);
+  } finally { h.close(); }
 });

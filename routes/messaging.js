@@ -138,13 +138,15 @@ module.exports = function createMessagingRoutes(deps) {
   // Who should be on a new thread. Resolved from the client's care team at
   // creation and stored on the row, so a later care-team change does not
   // retroactively remove someone from a conversation they took part in.
-  const participantsFor = async (channelId, { user, client }) => {
+  // `staffOnly` leaves out the patient's side (the client, family and POAs).
+  const participantsFor = async (channelId, { user, client, staffOnly = false }) => {
     const users = await getUsers();
-    const ids = new Set([user.id]);
+    const ids = new Set(user ? [user.id] : []);
     const add = (id) => { if (id) ids.add(id); };
 
     const channel = msg.channelById(channelId);
-    const wants = channel ? channel.participants : [];
+    const wants = (channel ? channel.participants : [])
+      .filter(r => !(staffOnly || (channel && channel.staffOnly)) || (r !== msg.ROLE.CLIENT && r !== msg.ROLE.FAMILY));
 
     if (wants.includes(msg.ROLE.CLIENT) && client) add(client.id);
     if (wants.includes(msg.ROLE.CAREGIVER)) msg.assignedCaregiverIds(client).forEach(add);
@@ -164,7 +166,7 @@ module.exports = function createMessagingRoutes(deps) {
     }
     // A POA is client-equivalent, so on a channel that names the client they are
     // on it too — otherwise they could read it and never be told it existed.
-    if (channel && channel.includesPoa && client) poaIdsFor(users, client).forEach(add);
+    if (!staffOnly && channel && channel.includesPoa && client) poaIdsFor(users, client).forEach(add);
     return [...ids];
   };
 
@@ -625,11 +627,14 @@ module.exports = function createMessagingRoutes(deps) {
         // No choice sent (an older page): everyone on the list, except Support
         // from the office, which is one-to-one and so goes to the patient it is
         // about, or must be chosen.
-        if (ids === undefined || ids === '') ids = channelId === 'support' ? (client ? [client.id] : []) : audience.map(m => m.id);
+        if (ids === undefined || ids === '') ids = channelId === 'support' ? (client ? [client.id] : []) : audience.filter(m => m.defaultOn !== false).map(m => m.id);
         if (typeof ids === 'string') { try { ids = JSON.parse(ids); } catch (e) { ids = null; } }
         if (!Array.isArray(ids)) return res.status(400).json({ error: 'recipientIds must be a list.', code: 'RECIPIENTS_INVALID' });
         const allowed = new Set(audience.map(m => String(m.id)));
-        const wanted = [...new Set(ids.map(String))];
+        // On a Care Update the patient and their POAs are always on it
+        // (owner, 2026-12-07), whatever the page sent.
+        const locked = audience.filter(m => m.locked).map(m => String(m.id));
+        const wanted = [...new Set(locked.concat(ids.map(String)))];
         if (wanted.some(id => !allowed.has(id))) {
           return res.status(400).json({ error: 'Only people on this patient\'s care team, the patient and their family can be chosen.', code: 'RECIPIENT_NOT_ON_CARE_TEAM' });
         }
@@ -639,6 +644,17 @@ module.exports = function createMessagingRoutes(deps) {
           return res.status(400).json({ error: 'A Support message goes to one person. Choose one.', code: 'SUPPORT_ONE_RECIPIENT' });
         }
         chosen = { ids: wanted, partial: channelId === 'support' || wanted.length < audience.length };
+        // A Care Update's choice is the PATIENT SIDE only: the care team is on
+        // it whoever is ticked, so it never narrows what the team may read.
+        if (channel.choosesPatientSide) chosen.partial = false;
+      }
+      // CARE TEAM NEVER CARRIES THE PATIENT'S SIDE (owner, 2026-12-07). The
+      // audience list already leaves them out; this holds even if it ever did not.
+      if (channel.staffOnly && client && chosen) {
+        const familyIds = familyLinks.familyFor(users, client.id, { activeOnly: false }).map(f => String(f.user.id));
+        if (chosen.ids.some(id => id === String(client.id) || familyIds.includes(id))) {
+          return res.status(400).json({ error: 'Care Team messages are for staff only.', code: 'CARE_TEAM_STAFF_ONLY' });
+        }
       }
       // SUPPORT IS ONE-TO-ONE WITH THE OFFICE (owner, 2026-10-15): anyone who
       // is not the office — a patient, a family member or POA, any team member —
@@ -668,14 +684,30 @@ module.exports = function createMessagingRoutes(deps) {
         client_name: client ? client.name : null,
         subject: String(body.subject || channel.label).trim().slice(0, 140),
         participant_ids: chosen
-          ? [...new Set([req.user.id, ...chosen.ids, ...(channelId === 'support' ? officeIds : [])])]
+          ? [...new Set([req.user.id, ...chosen.ids, ...(channelId === 'support' ? officeIds : []),
+            ...(channel.choosesPatientSide ? await participantsFor(channelId, { user: req.user, client, staffOnly: true }) : [])])]
           : staffToOffice
             ? [...new Set([req.user.id, ...officeIds])]
-            : await participantsFor(channelId, { user: req.user, client }),
+            // The patient or POA starting a Care Update: the patient, their
+            // POAs and the care team. Other family are not added to what the
+            // patient writes to their clinicians.
+            : channel.choosesPatientSide && client
+              ? [...new Set([req.user.id, client.id, ...poaIdsFor(users, client),
+                ...await participantsFor(channelId, { user: req.user, client, staffOnly: true })])]
+              : await participantsFor(channelId, { user: req.user, client }),
         // True when the sender's choice decides who reads it: then only the
         // people on it do, whatever their scope (threadVisibility). Admin still
         // sees everything.
         audience_chosen: !!((chosen && chosen.partial) || staffToOffice),
+        // A Care Update whose patient side the sender chose: only the family
+        // members ticked read it (owner, 2026-12-07).
+        // `family_chosen_ids` is the family the sender ticked who are NOT POAs;
+        // a POA reads as the patient and is never listed here, so a POA whose
+        // designation is later revoked stops reading it.
+        ...(channel.choosesPatientSide ? {
+          patient_side_chosen: true,
+          family_chosen_ids: chosen ? chosen.ids.filter(id => (audience || []).some(m => String(m.id) === id && m.what === 'Family')) : []
+        } : {}),
         started_by: req.user.id,
         started_by_name: sender.displayName,
         started_by_role: sender.fromRole,
@@ -1141,10 +1173,12 @@ module.exports = function createMessagingRoutes(deps) {
     return due.length;
   }
 
-  // The patient's most recent Care Team thread this person can read and answer.
+  // The patient's most recent Care Update this person can read and answer:
+  // their conversation with the care team. Care Team itself is staff only
+  // (owner, 2026-12-07), so a text never lands there.
   async function careTeamThreadFor(user, client, isPoa) {
     const threads = (await readRows('message_threads'))
-      .filter(t => t && t.channel === 'care_team' && t.client_id === client.id)
+      .filter(t => t && t.channel === 'care_update' && t.client_id === client.id)
       .filter(t => user
         ? (msg.threadVisibility(user, t, { client, isPoa }).visible && msg.canPostToThread(user, t, { client, isPoa }).allowed)
         : true)
@@ -1152,20 +1186,22 @@ module.exports = function createMessagingRoutes(deps) {
     return threads[0] || null;
   }
 
-  // A new Care Team thread when the patient has none: the patient, their POA
-  // and the whole care team, as the composer does when nobody is unticked.
+  // A new Care Update when the patient has none: the patient, their POAs and
+  // the care team, as when the patient starts one in the portal.
   async function newCareTeamThread({ user, client, isPoa, sender, startedByName, at }) {
     const users = await getUsers();
     if (user) {
-      const availability = msg.channelAvailability('care_team', { user, client, users, isPoa });
+      const availability = msg.channelAvailability('care_update', { user, client, users, isPoa });
       if (!availability.available) return { refused: availability.code };
     }
-    const audience = msg.audienceFor('care_team', { user, client, users, isPoa }) || [];
+    const staff = await participantsFor('care_update', { user: null, client, staffOnly: true });
     const thread = {
-      id: uuidv4(), channel: 'care_team', client_id: client.id, client_name: client.name,
-      subject: 'Care Team',
-      participant_ids: [...new Set([...(user ? [user.id] : []), client.id, ...audience.map(m => m.id)])],
+      id: uuidv4(), channel: 'care_update', client_id: client.id, client_name: client.name,
+      subject: 'Care Update',
+      participant_ids: [...new Set([...(user ? [user.id] : []), client.id, ...poaIdsFor(users, client), ...staff])],
       audience_chosen: false,
+      patient_side_chosen: true,
+      patient_facing: true,
       started_by: user ? user.id : null,
       started_by_name: startedByName || (sender && sender.displayName) || 'GFC office',
       started_by_role: sender ? sender.fromRole : msg.ROLE.ADMIN,
@@ -1424,7 +1460,7 @@ module.exports = function createMessagingRoutes(deps) {
         thread = made.thread;
       }
       const message = {
-        id: uuidv4(), thread_id: thread.id, client_id: client.id, channel: 'care_team',
+        id: uuidv4(), thread_id: thread.id, client_id: client.id, channel: 'care_update',
         from_user_id: sender.fromUserId, from_role: sender.fromRole, from_name: sender.fromName,
         display_name: sender.displayName, acting_for: sender.actingFor,
         body: textBody(ev), body_format: 'plain', attachments: [],
@@ -1432,7 +1468,7 @@ module.exports = function createMessagingRoutes(deps) {
       };
       const saved = await appendTextMessage(thread, message);
       await logActivity(user.id, sender.fromName, 'message_sent', 'message', message.id,
-        { threadId: thread.id, channel: 'care_team', clientId: client.id, role: sender.fromRole, actingFor: sender.actingFor, via: 'sms', filedLate: !!opts.backfill });
+        { threadId: thread.id, channel: 'care_update', clientId: client.id, role: sender.fromRole, actingFor: sender.actingFor, via: 'sms', filedLate: !!opts.backfill });
       if (opts.backfill) return record('recorded', { clientId: client.id, threadId: thread.id, messageId: message.id, filedLate: true });
       await notifyThread(saved, message, user.id);
       const handoff = await handOffPatientText(ev, users, who.hit);
@@ -1460,7 +1496,7 @@ module.exports = function createMessagingRoutes(deps) {
       thread = made.thread;
     }
     const message = {
-      id: uuidv4(), thread_id: thread.id, client_id: client.id, channel: 'care_team',
+      id: uuidv4(), thread_id: thread.id, client_id: client.id, channel: 'care_update',
       from_user_id: null, from_role: msg.ROLE.ADMIN, from_name: 'GFC office',
       display_name: `GFC office (by text to ${user.name || 'the patient'})`, acting_for: null,
       body: textBody(ev), body_format: 'plain', attachments: [],
@@ -1468,7 +1504,7 @@ module.exports = function createMessagingRoutes(deps) {
     };
     const saved = await appendTextMessage(thread, message);
     await logActivity(null, 'GFC office (Quo)', 'message_sent', 'message', message.id,
-      { threadId: thread.id, channel: 'care_team', clientId: client.id, via: 'sms', quoUserId: ev.quoUserId, filedLate: !!opts.backfill });
+      { threadId: thread.id, channel: 'care_update', clientId: client.id, via: 'sms', quoUserId: ev.quoUserId, filedLate: !!opts.backfill });
     if (!opts.backfill) await notifyThread(saved, message, null, { skipClientSide: true });
     return record('recorded_office_text', { clientId: client.id, threadId: thread.id, messageId: message.id });
   }
@@ -1949,9 +1985,17 @@ module.exports = function createMessagingRoutes(deps) {
       // A family member who is no longer the client's designated POA was on the
       // row when it began; the gate that hides the thread from them must also
       // stop the email.
-      if (thread.channel === 'care_team' && u.role === ROLES.FAMILY) {
+      // Care Team is staff only (owner, 2026-12-07): nobody on the patient's
+      // side is told about one, whatever an old row lists.
+      if (channel && channel.staffOnly && (u.role === ROLES.CLIENT || u.role === ROLES.FAMILY)) continue;
+      // On a Care Update a family member is told only while they are still
+      // linked to this patient: a POA, or a family member the sender ticked.
+      if (thread.channel === 'care_update' && u.role === ROLES.FAMILY) {
         const owner = users.find(x => x && x.id === thread.client_id && x.role === ROLES.CLIENT);
-        if (!owner || !poaIdsFor(users, owner).includes(u.id)) continue;
+        const linked = owner ? familyLinks.familyFor(users, owner.id).map(f => f.user.id) : [];
+        if (!owner || !linked.includes(u.id)) continue;
+        const poa = poaIdsFor(users, owner).includes(u.id);
+        if (thread.patient_side_chosen && !poa && !(thread.family_chosen_ids || []).includes(u.id)) continue;
       }
       // A PATIENT OR THEIR FAMILY IS TOLD IN A PHI-FREE SENTENCE, ON EVERY
       // CHANNEL. This used to be wired to `care_team` alone, so on the other
@@ -1973,10 +2017,12 @@ module.exports = function createMessagingRoutes(deps) {
       // being recorded, so the patient side is not told again.
       if (clientSide && opts.skipClientSide) continue;
       if (clientSide) {
-        // Care Team only: the message itself, by text, to a patient or POA who
-        // turned texts on (owner, 2026-10-15). Best-effort: a texting failure
-        // never fails the send, and the email below still goes.
-        if (thread.channel === 'care_team') {
+        // The patient's conversation with the care team only (Care Update since
+        // 2026-12-07; Care Team before): the message itself, by text, to a
+        // patient or POA who turned texts on (owner, 2026-10-15). Best-effort:
+        // a texting failure never fails the send, and the email below still goes.
+        const isPatientOrPoa = u.role === ROLES.CLIENT || (threadClient && poaIdsFor(users, threadClient).includes(u.id));
+        if (thread.channel === 'care_update' && isPatientOrPoa) {
           let textedMessage = null;
           try { textedMessage = await textMessageTo(u, thread, message); }
           catch (e) { console.error('[SMS] could not queue a text:', e.message); }
@@ -2094,6 +2140,48 @@ module.exports = function createMessagingRoutes(deps) {
   // Exposed so the probe and a boot hook can drive it; nothing calls it
   // implicitly on require, because a migration that runs itself on import runs
   // in every test too.
+  // ==========================================================================
+  // Care Team becomes staff only (owner, 2026-12-07)
+  // Until then a Care Team thread could carry the patient and their POA. Each
+  // one that does is MOVED to Care Update, the patient's conversation with the
+  // care team, so the patient keeps every word they could already read and
+  // Care Team holds staff only. Nothing is deleted and nobody is added: the
+  // participant list and who-chose-whom stay exactly as they were, and the row
+  // records what it was. Staff-only Care Team threads are left alone.
+  // Idempotent: a moved thread is no longer Care Team, so a second run moves
+  // nothing.
+  // ==========================================================================
+  async function splitPatientCareTeamThreads() {
+    const users = await getUsers();
+    const threads = await readRows('message_threads');
+    const moved = [];
+    for (const t of threads) {
+      if (!t || t.channel !== 'care_team' || !t.client_id) continue;
+      const familyIds = familyLinks.familyFor(users, t.client_id, { activeOnly: false }).map(f => f.user.id);
+      const patientSide = (t.participant_ids || []).some(id => id === t.client_id || familyIds.includes(id));
+      const startedByPatientSide = msg.CLIENT_SIDE_ROLES.includes(t.started_by_role);
+      if (!patientSide && !startedByPatientSide) continue;
+      t.channel = 'care_update';
+      t.patient_facing = true;
+      t.patient_side_chosen = true;
+      t.moved_from_care_team = { at: nowIso(), reason: 'care_team_staff_only' };
+      if (t.subject === 'Care Team') t.subject = 'Care Update';
+      moved.push(t.id);
+    }
+    if (!moved.length) return { moved: 0 };
+    await db.set('message_threads', threads);
+    const ids = new Set(moved);
+    const all = await readRows('messages');
+    let msgs = 0;
+    for (const m of all) {
+      if (m && ids.has(m.thread_id) && m.channel === 'care_team') { m.channel = 'care_update'; msgs++; }
+    }
+    if (msgs) await db.set('messages', all);
+    await logActivity(null, 'system', 'care_team_threads_moved_to_care_update', 'message_thread', null, { threads: moved.length, messages: msgs });
+    return { moved: moved.length, messages: msgs, threadIds: moved };
+  }
+  router.splitPatientCareTeamThreads = splitPatientCareTeamThreads;
+
   router.migrateInterimMessages = migrateInterimMessages;
 
   router.post('/api/messaging/admin/migrate-interim', authenticateToken, async (req, res) => {

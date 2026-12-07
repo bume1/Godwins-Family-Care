@@ -129,7 +129,7 @@ test('S5. the CTA is resolved per recipient, never a single /portal', async (t) 
 
 test('S6. the patient half is untouched by this change', async (t) => {
   const h = await mount(t, { baaCovered: true });
-  assert.strictEqual((await h.open('u1', 'care_team')).status, 200);
+  assert.strictEqual((await h.open('u1', 'care_update')).status, 200);
   const toPatient = h.notices.filter(n => n.email === CLIENT.email);
   assert.strictEqual(toPatient.length, 1);
   assert.ok(!/Ada Bell|Care Team/.test(toPatient[0].data.subject + toPatient[0].data.body),

@@ -172,36 +172,45 @@ const CHANNELS = Object.freeze({
     initiators: [ROLE.CLINICAL],
     blurb: 'Direction from the clinician to the caregiver on this client.'
   },
-  // A clinician, a case manager or a care coordinator starts one (owner,
-  // 2026-10-15); everyone who can read it can answer it (2026-10-14).
-  // Visibility is unchanged, so a caregiver never reads one.
+  // CARE UPDATE IS THE PATIENT-FACING CARE TEAM CONVERSATION (owner,
+  // 2026-12-07: "care update = patient included, with option to choose who
+  // gets it"). The patient is always on it, and so are their designated POAs,
+  // who are client-equivalent and read whatever the patient reads. A staff
+  // starter CHOOSES which other family members get it (none by default). The
+  // patient's care team (clinicians, case managers, care coordinators) is on
+  // it too. The patient or POA may start one to reach their care team, and a
+  // patient's text on the office line lands here. A caregiver never reads one.
   care_update: {
     id: 'care_update', label: 'Care Update',
     participants: [ROLE.CLINICAL, ROLE.CASE_MANAGER, ROLE.FAMILY, ROLE.CLIENT],
-    initiators: [ROLE.CLINICAL, ROLE.CASE_MANAGER],
-    blurb: 'An update from the care team for the family. You can reply here.'
+    initiators: [ROLE.CLINICAL, ROLE.CASE_MANAGER, ROLE.CLIENT],
+    includesPoa: true,
+    choosesPatientSide: true,
+    requiresAssignedClinician: true,
+    blurb: 'You and your care team.',
+    blurbByRole: {
+      [ROLE.FAMILY]: 'An update from the care team.',
+      [ROLE.CLINICAL]: 'The patient, their POA and any family you choose, with the care team.',
+      [ROLE.CASE_MANAGER]: 'The patient, their POA and any family you choose, with the care team.',
+      [ROLE.ADMIN]: 'The patient, their POA and any family you choose, with the care team.'
+    }
   },
-  // The client and their whole clinical care team (owner, 2026-10-15: "anyone
-  // on that client's care team can start a message and be on that message"):
-  // the assigned clinicians, case managers / social workers and care
-  // coordinators, plus the client's designated POA. Not Clinical Escalation:
-  // that is a CONCERN and tracks whether anyone has responded.
-  // Caregivers are on it too, and whoever starts one CHOOSES who it goes to
-  // (owner, 2026-10-15), the patient and their POA included: "care team should
-  // be able to leave the patient off if needed".
+  // CARE TEAM IS STAFF ONLY (owner, 2026-12-07: "care team = private and
+  // internal, no patients"). The patient's care team: assigned clinicians,
+  // case managers / social workers, care coordinators and caregivers. Never
+  // the patient, a POA or family, whatever is sent or stored. Whoever starts
+  // one chooses which team members get it. Until 2026-12-07 this channel also
+  // carried the patient and POA; those threads were moved to Care Update so
+  // nobody lost a conversation (splitPatientCareTeamThreads, routes/messaging.js).
   care_team: {
     id: 'care_team', label: 'Care Team',
-    participants: [ROLE.CLIENT, ROLE.CLINICAL, ROLE.CASE_MANAGER, ROLE.CAREGIVER],
-    initiators: [ROLE.CLIENT, ROLE.CLINICAL, ROLE.CASE_MANAGER, ROLE.CAREGIVER],
-    includesPoa: true,
+    participants: [ROLE.CLINICAL, ROLE.CASE_MANAGER, ROLE.CAREGIVER],
+    initiators: [ROLE.CLINICAL, ROLE.CASE_MANAGER, ROLE.CAREGIVER],
     choosesRecipients: true,
-    requiresAssignedClinician: true,
-    blurb: 'You and your care team. Send questions and documents here. To raise a concern, use Clinical Escalation. Not for emergencies: call 911.',
+    staffOnly: true,
+    blurb: "The patient's care team only.",
     blurbByRole: {
-      [ROLE.CLINICAL]: "Whoever you choose: the patient, their POA, and the patient's care team. Secure messages with attachments.",
-      [ROLE.CASE_MANAGER]: "Whoever you choose: the patient, their POA, and the patient's whole care team. Secure messages with attachments.",
-      [ROLE.CAREGIVER]: "Whoever you choose: the patient, their POA, and the patient's care team.",
-      [ROLE.ADMIN]: 'The patient and their care team.'
+      [ROLE.ADMIN]: "The patient's care team only."
     }
   },
   admin_direct: {
@@ -246,8 +255,8 @@ const CHANNEL_AUDIENCE = Object.freeze({
   clinical_escalation: { patientSees: 'yes', note: 'A concern with the patient\'s clinical team. The patient sees this.' },
   behavioral_escalation: { patientSees: 'no', note: 'Caregiver and case manager. Staff only.' },
   clinical_oversight: { patientSees: 'no', note: 'Clinician direction to the caregiver. Staff only.' },
-  care_update: { patientSees: 'yes', note: 'An update for the family. The patient and family see this.' },
-  care_team: { patientSees: 'choose', note: 'You choose who gets it. The patient sees it only if you tick them. For team-only notes, untick the patient.' },
+  care_update: { patientSees: 'yes', note: 'The patient, their POA and the family you choose.' },
+  care_team: { patientSees: 'no', note: 'Staff on the care team only.' },
   admin_direct: { patientSees: 'choose', note: 'From the office to whoever it picks.' },
   family_portal: { patientSees: 'yes', note: 'Family and the caregiver. The patient and family see this.' },
   operations: { patientSees: 'no', note: 'Retired.' },
@@ -293,9 +302,11 @@ const MATRIX_ROWS = Object.freeze([
   { from: ROLE.CLINICAL, to: ROLE.CAREGIVER, label: 'Clinical Oversight', channel: 'clinical_oversight' },
   { from: ROLE.CLINICAL, to: ROLE.FAMILY, label: 'Care Update', channel: 'care_update' },
   { from: ROLE.CASE_MANAGER, to: ROLE.FAMILY, label: 'Care Update', channel: 'care_update' },
-  { from: ROLE.CLIENT, to: ROLE.CLINICAL, label: 'Care Team', channel: 'care_team' },
-  { from: ROLE.CLINICAL, to: ROLE.CLIENT, label: 'Care Team', channel: 'care_team' },
-  { from: ROLE.CASE_MANAGER, to: ROLE.CLIENT, label: 'Care Team', channel: 'care_team' },
+  { from: ROLE.CLINICAL, to: ROLE.CLIENT, label: 'Care Update', channel: 'care_update' },
+  { from: ROLE.CASE_MANAGER, to: ROLE.CLIENT, label: 'Care Update', channel: 'care_update' },
+  { from: ROLE.CLIENT, to: ROLE.CLINICAL, label: 'Care Update', channel: 'care_update' },
+  { from: ROLE.CLINICAL, to: ROLE.CASE_MANAGER, label: 'Care Team', channel: 'care_team' },
+  { from: ROLE.CASE_MANAGER, to: ROLE.CLINICAL, label: 'Care Team', channel: 'care_team' },
   { from: ROLE.CAREGIVER, to: ROLE.CLINICAL, label: 'Care Team', channel: 'care_team' },
   { from: ROLE.ADMIN, to: '*', label: 'Admin Broadcast or Direct', channel: 'admin_direct' },
   { from: ROLE.FAMILY, to: ROLE.CAREGIVER, label: 'Family Portal', channel: 'family_portal' }
@@ -399,20 +410,36 @@ function careTeamMembers(client, users) {
   return out;
 }
 
-// WHO A SENDER MAY CHOOSE, for a conversation whose sender chooses (owner,
-// 2026-10-15). `null` means this sender does not choose here: the channel's
-// own people are used.
-//   Care Team — anyone on it: the patient, their POA, and the care team.
-//   Support   — only when the OFFICE starts it: the patient, their family,
-//               and the care team.
+// WHO A SENDER MAY CHOOSE, for a conversation whose sender chooses. `null`
+// means this sender does not choose here: the channel's own people are used.
+//   Care Team   — the patient's care team, and nobody on the patient's side
+//                 (owner, 2026-12-07: "care team = private and internal").
+//   Care Update — a staff starter: the patient and their POAs, who are always
+//                 on it (`locked`), and any other family member, off until
+//                 ticked (`defaultOn: false`). The care team is on it too and
+//                 is not chosen. A patient or POA starting one does not choose.
+//   Support     — only when the OFFICE starts it: the patient, their family,
+//                 and the care team.
 // Never the sender. The composer shows this list and the route checks the
 // choice against it, so the two cannot disagree.
 function audienceFor(channelId, { user, client, users, isPoa = false } = {}) {
   const ch = CHANNELS[channelId];
   if (!ch) return null;
   const office = isOffice(user);
-  if (!ch.choosesRecipients && !(ch.officeChoosesRecipients && office)) return null;
   const list = Array.isArray(users) ? users : [];
+  const notSender = (m) => !user || m.id !== user.id;
+  if (ch.choosesPatientSide) {
+    if (!client || !user) return null;
+    const role = effectiveRole(user, isPoa);
+    if (!isStaffRole(role)) return null;
+    const family = familyLinks.familyFor(list, client.id);
+    return [{ id: client.id, name: client.name || 'Patient', what: 'Patient', locked: true, defaultOn: true }]
+      .concat(family.map(f => f.link.isPoa
+        ? { id: f.user.id, name: f.user.name || f.user.email || 'POA', what: 'POA', locked: true, defaultOn: true }
+        : { id: f.user.id, name: f.user.name || f.user.email || 'Family', what: 'Family', locked: false, defaultOn: false }))
+      .filter(notSender);
+  }
+  if (!ch.choosesRecipients && !(ch.officeChoosesRecipients && office)) return null;
   const active = (u) => u && (u.accountStatus || 'active') !== 'inactive';
   // The office writing to someone with no client chosen: any team member who
   // is not the office (clinicians, case managers, caregivers).
@@ -424,11 +451,12 @@ function audienceFor(channelId, { user, client, users, isPoa = false } = {}) {
       .map(u => ({ id: u.id, name: u.name || u.email || 'Team member', what: what(u) }))
       .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
+  // Staff only: the care team, never the patient's side.
+  if (ch.staffOnly) return careTeamMembers(client, users).filter(notSender);
   const family = familyLinks.familyFor(list, client.id);
   const side = [{ id: client.id, name: client.name || 'Patient', what: 'Patient' }]
-    .concat(family.filter(f => ch.choosesRecipients ? f.link.isPoa : true)
-      .map(f => ({ id: f.user.id, name: f.user.name || f.user.email || 'Family', what: f.link.isPoa ? 'POA' : 'Family' })));
-  return side.concat(careTeamMembers(client, users)).filter(m => !user || m.id !== user.id);
+    .concat(family.map(f => ({ id: f.user.id, name: f.user.name || f.user.email || 'Family', what: f.link.isPoa ? 'POA' : 'Family' })));
+  return side.concat(careTeamMembers(client, users)).filter(notSender);
 }
 
 // Is a caregiver actively assigned to this client? The client↔caregiver channel
@@ -683,8 +711,10 @@ function threadVisibility(user, thread, { client, isPoa = false } = {}) {
     if (!mine || thread.client_id !== mine) {
       return deny('THREAD_NOT_YOURS', 'That conversation belongs to another client.');
     }
-    const clientChannels = ['direct_care', 'support', 'clinical_escalation', 'care_team', 'care_coordination', 'admin_direct', 'care_update', 'family_portal'];
-    if (!clientChannels.includes(thread.channel)) {
+    // Care Team is staff only (owner, 2026-12-07), so it is not here whatever
+    // the participant list on an old row says.
+    const clientChannels = ['direct_care', 'support', 'clinical_escalation', 'care_coordination', 'admin_direct', 'care_update', 'family_portal'];
+    if (channel.staffOnly || !clientChannels.includes(thread.channel)) {
       return deny('THREAD_NOT_YOURS', 'That conversation is between staff.');
     }
     // A message its sender sent to chosen people (a team member's Support
@@ -704,10 +734,17 @@ function threadVisibility(user, thread, { client, isPoa = false } = {}) {
     }
     // Family gets caregiver and admin threads, plus a Care Update a clinician
     // pushed to them. `care_update` is the ONLY clinical channel here, and it
-    // reaches family only because a clinician deliberately sent it.
+    // reaches family only because a clinician deliberately sent it. Since
+    // 2026-12-07 the sender ticks which family members get it
+    // (`patient_side_chosen`), so only the ones ticked read it. An older Care
+    // Update, sent before the choice existed, reads as it always did.
     const familyChannels = ['family_portal', 'support', 'admin_direct', 'care_update'];
-    if (!familyChannels.includes(thread.channel)) {
+    if (channel.staffOnly || !familyChannels.includes(thread.channel)) {
       return deny('FAMILY_SCOPE', 'Family messaging covers the caregiver and the office.');
+    }
+    if (thread.channel === 'care_update' && thread.patient_side_chosen) {
+      if (!(thread.family_chosen_ids || []).includes(user.id)) return deny('THREAD_NOT_YOURS', 'That conversation is not one of yours.');
+      return { visible: true, code: null, reason: null };
     }
     if (!isParty(thread, user.id) && (thread.channel !== 'care_update' || thread.audience_chosen)) {
       return deny('THREAD_NOT_YOURS', 'That conversation is not one of yours.');
@@ -757,7 +794,7 @@ function canPostToThread(user, thread, { client, isPoa = false, responder = null
       responder && responder.id && String(responder.id) !== String(user.id)) {
     return {
       allowed: false, code: 'PATIENT_THREAD_ONE_RESPONDER',
-      reason: `The patient and family see this Care Update, and ${responder.name || 'the staff member who sent it'} is the one who answers them here. You can read it. For a note to the team, start a Care Team message without the patient, or use Clinical Oversight.`
+      reason: `${responder.name || 'The staff member who sent it'} answers the patient on this Care Update.`
     };
   }
   return { allowed: true, code: null, reason: null };
@@ -778,6 +815,8 @@ const CLIENT_SIDE_ROLES = Object.freeze([ROLE.CLIENT, ROLE.FAMILY, 'POA']);
 // whether its channel carries the patient side.
 function isPatientFacing(thread) {
   if (!thread) return false;
+  // Staff-only channels never are, whatever an old row says (owner, 2026-12-07).
+  if (CHANNELS[thread.channel] && CHANNELS[thread.channel].staffOnly) return false;
   if (typeof thread.patient_facing === 'boolean') return thread.patient_facing;
   if (CLIENT_SIDE_ROLES.includes(thread.started_by_role)) return true;
   if (thread.audience_chosen) return false;
