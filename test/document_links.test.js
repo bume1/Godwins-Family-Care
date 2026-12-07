@@ -53,9 +53,9 @@ test('one change moves every place the document opens: the source, the training 
     assert.strictEqual(S.SOURCES.ADMIN_SOPS_SET1.driveFileId, NEW);
     assert.strictEqual(S.driveViewUrl('ADMIN_SOPS_SET1'), `https://drive.google.com/file/d/${NEW}/view`);
     // A training link seeded before the change follows it.
-    const seeded = TM.seedDefaults({}, 'T1').all['TRN-010'];
-    const mat = TM.materialFor(findModule('TRN-010'), seeded, null);
-    assert.ok(mat.links.some(l => l.url.includes(NEW)), 'the seeded Set 1 link opens the new file');
+    const seeded = TM.seedDefaults({}, 'T1').all['TRN-011'];
+    const mat = TM.materialFor(findModule('TRN-011'), seeded, null);
+    assert.ok(mat.links.some(l => l.url.includes(NEW)), 'the seeded onboarding SOP link opens the new file');
     // A policy with its own file, and a policy whose file is a source document.
     assert.deepStrictEqual(T.ALL_ACKS.find(a => a.id === 'CODE_OF_CONDUCT').driveFileIds, [NEW]);
     assert.deepStrictEqual(T.ALL_ACKS.find(a => a.id === 'ADMIN_MANUAL').driveFileIds, [NEW]);

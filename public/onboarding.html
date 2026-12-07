@@ -2091,7 +2091,7 @@ const Library = () => {
           onChange={async (e) => { try { await call('/api/onboarding/admin/settings', { method: 'PUT', body: { checkQuestionsForStaff: e.target.checked } }); await load(); } catch (x) { setErr(x.message); } }} />
         Show training check questions to staff {d.settings && d.settings.checkQuestionsForStaff ? '(on)' : '(off until the SOPs are written)'}
       </label>
-      <div className="note">SOP document: <a href={d.sopDocument.url} target="_blank" rel="noopener">Clinical SOPs (SOP-SYS to SOP-EXM)</a>{d.sopDocument.version ? ` v${d.sopDocument.version}` : ''}.
+      <div className="note">Clinical SOPs are one file per code group (SOP-SYS to SOP-EXM), listed under Policy &amp; SOP Files.
         {!d.sopDocument.ok && <span className="err" style={{ display: 'block' }}>The SOP document could not be read from Drive ({d.sopDocument.reason}). Trainings that teach an SOP stay open to staff meanwhile.</span>}</div>
     </div>
   );

@@ -233,8 +233,11 @@ const HAND_MATERIAL = Object.freeze({
   // TRN-004 "Application tour" was split into one module per SOP (owner,
   // 2026-12-04). Each takes the document that teaches it; completions of
   // TRN-004 carry over (modules.progressFor).
-  'TRN-010': Object.freeze([fromSource('sop-set1', 'ADMIN_SOPS_SET1', 'SOP-ACC-01'), fromSource('app-updates', 'STAFF_APP_UPDATES_GUIDE')]),
-  'TRN-011': Object.freeze([fromSource('sop-set1', 'ADMIN_SOPS_SET1', 'SOP-ONB-01')]),
+  // SOP-ACC-01 has its own file since 2026-12-07 (one code group per
+  // document). The key stays 'sop-set1' so the link already seeded on TRN-010
+  // follows the new file instead of a second link being added.
+  'TRN-010': Object.freeze([fromSource('sop-set1', 'SOP_ACC_01'), fromSource('app-updates', 'STAFF_APP_UPDATES_GUIDE')]),
+  'TRN-011': Object.freeze([fromSource('sop-set1', 'ADMIN_SOPS_SET1')]),
   'TRN-012': Object.freeze([fromSource('sop-set2', 'ADMIN_SOPS_SET2', 'SOP-SIG-02')]),
   'TRN-014': Object.freeze([fromSource('sop-set4', 'ADMIN_SOPS_SET4', 'SOP-PAY-03'), fromSource('pay-guide', 'STAFF_PAY_GUIDE')]),
   // Material that already exists in Drive (owner's Training Material Tracker).
@@ -277,9 +280,14 @@ const DEFAULT_MATERIAL = Object.freeze(Object.assign({}, HAND_MATERIAL, sopMater
 
 // A seeded default link keeps following its source document: its stored url is
 // what was current when it was seeded, so it is resolved again on every read.
-const DEFAULT_SOURCE_BY_LINK = Object.freeze(Object.fromEntries([].concat(...Object.entries(DEFAULT_MATERIAL)
-  .map(([moduleId, list]) => list.filter(d => d.sourceKey).map(d => [`default-${moduleId}-${d.key}`, d.sourceKey])))));
-const currentLink = (l) => (DEFAULT_SOURCE_BY_LINK[l.id] ? Object.assign({}, l, { url: driveViewUrl(DEFAULT_SOURCE_BY_LINK[l.id]) }) : l);
+// Its label is resolved again too, so a renamed or split document never keeps
+// the old title it was seeded with (2026-12-07: "Administrative SOPs Set 1").
+const DEFAULT_BY_LINK = Object.freeze(Object.fromEntries([].concat(...Object.entries(DEFAULT_MATERIAL)
+  .map(([moduleId, list]) => list.filter(d => d.sourceKey).map(d => [`default-${moduleId}-${d.key}`, d])))));
+const DEFAULT_SOURCE_BY_LINK = Object.freeze(Object.fromEntries(Object.entries(DEFAULT_BY_LINK).map(([id, d]) => [id, d.sourceKey])));
+const currentLink = (l) => (DEFAULT_BY_LINK[l.id]
+  ? Object.assign({}, l, { url: driveViewUrl(DEFAULT_BY_LINK[l.id].sourceKey), label: DEFAULT_BY_LINK[l.id].label })
+  : l);
 
 // Material the app once seeded and has since replaced. Taken off a module once,
 // keeping the row with who and when, so a training does not keep pointing at a
