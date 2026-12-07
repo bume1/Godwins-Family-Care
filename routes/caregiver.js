@@ -40,6 +40,8 @@ const { contentDisposition } = require('../contentDisposition');
 // ONE declaration of what a valid staff document upload is, shared with the
 // clinician onboarding proof route.
 const staffDocs = require('../staffDocuments');
+const visitLogExport = require('../caregiverVisitLogExport');
+const gfcTime = require('../public/gfc-time');
 
 const accountTypes = require('../accountTypes');
 const announcements = require('../staffAnnouncements');
@@ -589,8 +591,18 @@ module.exports = function createCaregiverRoutes(deps) {
       let rows = staff ? logs : logs.filter(r => r && r.caregiver_id === u.id);
       if (staff && req.query.status) rows = rows.filter(r => r.status === String(req.query.status));
       if (req.query.clientId) rows = rows.filter(r => r.client_id === String(req.query.clientId));
+      // A date range (owner, 2026-12-07): the office reads a whole pay period
+      // at once instead of the newest 200. Staff only; a caregiver's own list
+      // is unchanged.
+      const ranged = staff && (req.query.from || req.query.to);
+      if (ranged) {
+        const bad = visitLogExport.rangeError(String(req.query.from || ''), String(req.query.to || ''));
+        if (bad) return res.status(bad.status).json({ error: bad.error, code: bad.code });
+        rows = visitLogExport.inPeriod(rows, { from: String(req.query.from), to: String(req.query.to), caregiverId: req.query.caregiverId ? String(req.query.caregiverId) : '' });
+      }
       rows = rows.slice().sort((a, b) => String(b.submitted_at || '').localeCompare(String(a.submitted_at || '')));
-      const page = rows.slice(0, 200);
+      const limit = ranged ? 2000 : 200;
+      const page = rows.slice(0, limit);
 
       // The row stores `client_id` and no name, so the review screen was
       // printing a raw uuid where the client belongs. Resolved here, for the
@@ -609,7 +621,9 @@ module.exports = function createCaregiverRoutes(deps) {
           clientName: names.get(String(r.client_id)) || '',
           reviews: reviews.filter(v => v && v.visit_log_id === r.id)
             .map(v => ({ id: v.id, note: v.note, byName: v.by_name, at: v.at }))
-        }))
+        })),
+        total: rows.length,
+        truncated: rows.length > page.length
       });
     } catch (error) {
       console.error('Caregiver visit-log list error:', error);
@@ -710,6 +724,90 @@ module.exports = function createCaregiverRoutes(deps) {
       res.send(buffer);
     } catch (error) {
       console.error('Caregiver visit-log PDF error:', error);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  // GET /api/caregiver/visit-logs/export.pdf and export.xlsx — every visit
+  // log in a date range, as one PDF and as one spreadsheet (owner,
+  // 2026-12-07). The office only: review staff, never a caregiver. Optional
+  // status and caregiverId narrow it to what the screen is showing. Each log
+  // carries the clock times of the shift it was filed against, so the period's
+  // documentation reads beside its hours. Audited like the single-log PDF.
+  const periodExport = async (req) => {
+    const from = String(req.query.from || '');
+    const to = String(req.query.to || '');
+    const bad = visitLogExport.rangeError(from, to);
+    if (bad) return { bad };
+    const status = req.query.status ? String(req.query.status) : '';
+    const caregiverId = req.query.caregiverId ? String(req.query.caregiverId) : '';
+    const rows = visitLogExport.inPeriod(await readRows('caregiver_visit_logs'), { from, to, status, caregiverId });
+    const reviews = await readRows('caregiver_visit_log_reviews');
+    const timeLogs = await readRows('time_logs');
+    const clockByShift = new Map();
+    for (const l of timeLogs) {
+      if (!l || !l.shift_id) continue;
+      const prev = clockByShift.get(String(l.shift_id));
+      // A shift clocked twice keeps the completed row.
+      if (!prev || (!prev.clock_out_at && l.clock_out_at)) clockByShift.set(String(l.shift_id), l);
+    }
+    const users = await getUsers();
+    const nameOf = new Map(users.filter(Boolean).map(u => [String(u.id), u.name || '']));
+    const entries = rows.map(r => {
+      const entry = {
+        ...publicVisitLog(r),
+        clientName: nameOf.get(String(r.client_id)) || '',
+        reviews: reviews.filter(v => v && v.visit_log_id === r.id).map(v => ({ note: v.note, byName: v.by_name, at: v.at }))
+      };
+      const clock = r.shift_id ? clockByShift.get(String(r.shift_id)) || null : null;
+      const flat = visitLogExport.exportRow(entry, clock, { dateTime: v => gfcTime.fmtDateTime(v) });
+      return { ...entry, clockIn: flat.clockIn, clockOut: flat.clockOut, hours: flat.hours, flat };
+    });
+    const scopeParts = [];
+    if (caregiverId) scopeParts.push(nameOf.get(caregiverId) || 'one caregiver');
+    if (status) scopeParts.push(({ pending_review: 'Pending review', submitted: 'Submitted', reviewed: 'Reviewed' })[status] || status);
+    return { from, to, status, caregiverId, entries, scope: scopeParts.join(' · ') };
+  };
+  const periodFileName = (p, ext) => {
+    const who = p.caregiverId ? '_' + String(p.scope.split(' · ')[0] || 'caregiver').replace(/[^A-Za-z0-9]+/g, '_') : '';
+    return `GFC_visit_logs_${p.from}_to_${p.to}${who}.${ext}`;
+  };
+  const auditPeriod = (req, p, format) => logActivity(req.user.id, req.user.name || req.user.email,
+    'caregiver_visit_logs_exported', 'visit_log', null,
+    { role: req.user.role, format, from: p.from, to: p.to, status: p.status || null, caregiverId: p.caregiverId || null, count: p.entries.length });
+
+  router.get('/api/caregiver/visit-logs/export.pdf', authenticateToken, requireReviewStaff, async (req, res) => {
+    try {
+      const p = await periodExport(req);
+      if (p.bad) return res.status(p.bad.status).json({ error: p.bad.error, code: p.bad.code });
+      const buffer = await pdfGenerator.generateVisitLogsPeriodPDF(p);
+      await auditPeriod(req, p, 'pdf');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', contentDisposition('attachment', periodFileName(p, 'pdf')));
+      res.send(buffer);
+    } catch (error) {
+      console.error('Visit-log period PDF error:', error);
+      res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  router.get('/api/caregiver/visit-logs/export.xlsx', authenticateToken, requireReviewStaff, async (req, res) => {
+    try {
+      const p = await periodExport(req);
+      if (p.bad) return res.status(p.bad.status).json({ error: p.bad.error, code: p.bad.code });
+      const day = (ymd) => gfcTime.fmtDate(`${ymd}T12:00:00Z`);
+      const buffer = visitLogExport.toXlsx(visitLogExport.EXPORT_COLUMNS, p.entries.map(e => e.flat), {
+        sheetName: 'Visit Logs', sumKeys: ['hours'],
+        title: `Godwins Family Care · Caregiver Visit Logs · ${day(p.from)} to ${day(p.to)}${p.scope ? ' · ' + p.scope : ''}`
+      });
+      await auditPeriod(req, p, 'xlsx');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', contentDisposition('attachment', periodFileName(p, 'xlsx')));
+      res.send(buffer);
+    } catch (error) {
+      console.error('Visit-log period spreadsheet error:', error);
       res.status(500).json({ error: 'Server error' });
     }
   });

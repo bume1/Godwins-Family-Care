@@ -1208,10 +1208,32 @@ async function generateVisitLogPDF(d) {
   doc.on('data', c => chunks.push(c));
   const done = new Promise(resolve => doc.on('end', () => resolve(Buffer.concat(chunks))));
 
+  const y = faceSheetHeader(doc, 'Caregiver Visit Log',
+    `${d.clientName || ''}${d.visitDate ? '  ·  ' + gfcTime.fmtDate(`${d.visitDate}T12:00:00Z`) : ''}`);
+  drawVisitLogBody(doc, d, y);
+  visitLogClosingLine(doc);
+
+  faceSheetFooters(doc);
+  doc.end();
+  return done;
+}
+
+const VISIT_LOG_IMMUTABLE_LINE = 'A submitted visit log is never edited. Corrections are appended above, each with its own author and timestamp.';
+function visitLogClosingLine(doc) {
+  let y = doc.y + 10;
+  if (y > doc.page.height - 120) { doc.addPage(); y = 50; }
+  doc.font('Helvetica-Oblique').fontSize(7.5).fillColor(GFC_COLORS.muted)
+    .text(VISIT_LOG_IMMUTABLE_LINE, 50, y, { width: 512 });
+}
+
+// One log's body, drawn from `startY` on the current page. Shared by the
+// single-log PDF and the period PDF so the two can never say different things
+// about the same visit. `extra` adds lines to "The visit" (the clock times in
+// the period file). Returns the y it finished at.
+function drawVisitLogBody(doc, d, startY, extra) {
   const detail = (d && d.detail) || {};
   const W = 512;
-  let y = faceSheetHeader(doc, 'Caregiver Visit Log',
-    `${d.clientName || ''}${d.visitDate ? '  ·  ' + gfcTime.fmtDate(`${d.visitDate}T12:00:00Z`) : ''}`);
+  let y = startY;
 
   const heading = (text) => {
     if (y > doc.page.height - 130) { doc.addPage(); y = 50; }
@@ -1240,8 +1262,9 @@ async function generateVisitLogPDF(d) {
   line('Visit type', d.visitType);
   line('Visit date', d.visitDate ? gfcTime.fmtDate(`${d.visitDate}T12:00:00Z`) : '');
   line('Filed', gfcTime.fmtDateTime(d.submittedAt));
-  line('Status', String(d.status || '').replace(/_/g, ' '));
+  line('Status', String(d.status || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()));
   if (d.submittedOffline) line('Filed offline', 'Yes — queued on the device and sent later');
+  (extra || []).forEach(([label, value]) => line(label, value));
 
   if ((detail.tasks || []).length > 0) {
     heading('Care provided');
@@ -1257,9 +1280,17 @@ async function generateVisitLogPDF(d) {
       }
       // A task recorded as NOT done, with a reason, is the row a reviewer most
       // needs to see — it is marked rather than dropped.
-      const mark = t.done ? '✓' : '✗';
+      // Helvetica has no check mark (it printed as a stray quote), and a
+      // symbol font depends on the reader having it, so the mark is DRAWN.
+      if (y > doc.page.height - 110) { doc.addPage(); y = 50; }
+      doc.save().lineWidth(1.2).lineCap('round').lineJoin('round');
+      if (t.done) doc.moveTo(59, y + 4.5).lineTo(62, y + 7.5).lineTo(67, y + 1).strokeColor(GFC_COLORS.navy).stroke();
+      else doc.moveTo(59.5, y + 1.5).lineTo(65.5, y + 7.5).moveTo(65.5, y + 1.5).lineTo(59.5, y + 7.5).strokeColor('#A32D2D').stroke();
+      doc.restore();
       const suffix = t.done ? '' : '  (not done)';
-      para(`   ${mark}  ${t.label}${suffix}${t.note ? ' — ' + t.note : ''}`);
+      doc.font('Helvetica').fontSize(9).fillColor(GFC_COLORS.ink)
+        .text(`${t.label}${suffix}${t.note ? ' — ' + t.note : ''}`, 72, y, { width: W - 22 });
+      y = doc.y + 6;
     }
   }
 
@@ -1304,10 +1335,83 @@ async function generateVisitLogPDF(d) {
     });
   }
 
-  if (y > doc.page.height - 120) { doc.addPage(); y = 50; }
-  doc.font('Helvetica-Oblique').fontSize(7.5).fillColor(GFC_COLORS.muted)
-    .text('A submitted visit log is never edited. Corrections are appended above, each with its own author and timestamp.',
-      50, y + 6, { width: W });
+  return y;
+}
+
+// Every caregiver visit log in a date range, as ONE document (owner,
+// 2026-12-07). A summary page lists each visit; each log then starts on its
+// own page with the same body the single-log PDF prints, so a period file and
+// a one-off download of the same visit read identically.
+//
+// `p` = { from, to, scope, entries: [{ ...publicVisitLog, clientName,
+// reviews, clockIn, clockOut, hours }] }, already filtered and ordered.
+async function generateVisitLogsPeriodPDF(p) {
+  const doc = new PDFDocument({ size: 'LETTER', margin: 50, bufferPages: true });
+  const chunks = [];
+  doc.on('data', c => chunks.push(c));
+  const done = new Promise(resolve => doc.on('end', () => resolve(Buffer.concat(chunks))));
+
+  const entries = (p && p.entries) || [];
+  const day = (ymd) => (ymd ? gfcTime.fmtDate(`${ymd}T12:00:00Z`) : '');
+  const range = `${day(p.from)} to ${day(p.to)}`;
+  let y = faceSheetHeader(doc, 'Caregiver Visit Logs', `${range}${p.scope ? '  ·  ' + p.scope : ''}`);
+
+  const hours = entries.reduce((t, e) => t + (typeof e.hours === 'number' ? e.hours : 0), 0);
+  const caregivers = new Set(entries.map(e => e.caregiverName || e.caregiverId)).size;
+  const clients = new Set(entries.map(e => e.clientName || e.clientId)).size;
+  doc.font('Helvetica-Bold').fontSize(10).fillColor(GFC_COLORS.navy)
+    .text(`${entries.length} visit log${entries.length === 1 ? '' : 's'}  ·  ${clients} client${clients === 1 ? '' : 's'}  ·  ${caregivers} caregiver${caregivers === 1 ? '' : 's'}  ·  ${Math.round(hours * 100) / 100} clocked hours`, 50, y, { width: 512 });
+  y = doc.y + 10;
+
+  // The summary table: one line per visit.
+  const cols = [
+    { h: 'Date', w: 62, v: e => day(e.visitDate) },
+    { h: 'Client', w: 118, v: e => e.clientName || '' },
+    { h: 'Caregiver', w: 108, v: e => e.caregiverName || '' },
+    { h: 'Visit type', w: 76, v: e => e.visitType || '' },
+    { h: 'Clock in–out', w: 82, v: e => (e.clockIn || e.clockOut ? `${e.clockIn || '?'}–${e.clockOut || '?'}` : '') },
+    { h: 'Hours', w: 30, v: e => (typeof e.hours === 'number' ? e.hours.toFixed(2) : '') },
+    { h: 'Status', w: 36, v: e => (e.status === 'pending_review' ? 'Pending' : e.status === 'reviewed' ? 'Reviewed' : 'Filed') }
+  ];
+  const tableHeader = () => {
+    let x = 50;
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor(GFC_COLORS.muted);
+    cols.forEach(c => { doc.text(c.h, x, y, { width: c.w - 4, lineBreak: false }); x += c.w; });
+    y += 11;
+    doc.moveTo(50, y).lineTo(562, y).lineWidth(0.5).strokeColor(GFC_COLORS.gold).stroke();
+    y += 5;
+  };
+  if (entries.length === 0) {
+    doc.font('Helvetica').fontSize(9).fillColor(GFC_COLORS.ink).text('No visit logs were filed in this range.', 50, y, { width: 512 });
+  } else {
+    tableHeader();
+    entries.forEach(e => {
+      if (y > doc.page.height - 80) { doc.addPage(); y = 50; tableHeader(); }
+      let x = 50; let rowH = 0;
+      doc.font('Helvetica').fontSize(7.5).fillColor(GFC_COLORS.ink);
+      cols.forEach(c => {
+        const t = String(c.v(e) || '');
+        rowH = Math.max(rowH, doc.heightOfString(t, { width: c.w - 4 }));
+        doc.text(t, x, y, { width: c.w - 4 });
+        x += c.w;
+      });
+      y += Math.max(rowH, 9) + 4;
+    });
+  }
+
+  // Each log on its own page.
+  entries.forEach((e, i) => {
+    doc.addPage();
+    doc.font('Helvetica-Bold').fontSize(12).fillColor(GFC_COLORS.navy)
+      .text(`${e.clientName || 'Client'}  ·  ${day(e.visitDate)}`, 50, 50, { width: 512 });
+    doc.font('Helvetica').fontSize(8).fillColor(GFC_COLORS.muted)
+      .text(`Visit log ${i + 1} of ${entries.length}`, 50, doc.y + 2, { width: 512 });
+    const clock = [];
+    if (e.clockIn || e.clockOut) clock.push(['Clock in / out', `${e.clockIn || 'not recorded'} – ${e.clockOut || 'not recorded'}`]);
+    if (typeof e.hours === 'number') clock.push(['Clocked hours', e.hours.toFixed(2)]);
+    drawVisitLogBody(doc, e, doc.y + 14, clock);
+  });
+  if (entries.length) visitLogClosingLine(doc);
 
   faceSheetFooters(doc);
   doc.end();
@@ -3171,6 +3275,7 @@ module.exports = {
   roiText,
   roiDate,
   generateVisitLogPDF,
+  generateVisitLogsPeriodPDF,
   generateCarePlanPDF,
   generateRequisitionPDF,
   ROI_CATEGORY_LABELS
