@@ -589,7 +589,7 @@
         [d.uncited ? d.uncited + ' had no valid citation' : null, d.opinion ? d.opinion + ' used opinion language the record did not' : null,
           d.restricted7332 ? d.restricted7332 + ' touched 38 U.S.C. 7332 records' : null].filter(Boolean).join(', ') + '.'));
     }
-    if (!a.cleared7332) body.appendChild(h('p', { className: 'mute' }, 'Records of drug or alcohol abuse treatment, HIV and sickle cell anemia (38 U.S.C. 7332) were excluded from this reading until counsel confirms they may be used.'));
+    if (!a.cleared7332) body.appendChild(h('p', { className: 'mute' }, 'Records of drug or alcohol abuse treatment, HIV and sickle cell anemia (38 U.S.C. 7332) are excluded from this reading.'));
 
     var panes = {};
     var tabs = h('div', { className: 'tabs' });

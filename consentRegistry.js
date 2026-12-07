@@ -129,7 +129,7 @@ const CONSENT_STATUSES = ['signed', 'signed_offline', 'optin_recorded', 'pending
 // none of their business and undermines the document they are holding. The
 // banner renders in the admin view only.
 const CONSENT_REVIEW_BANNER =
-  'Internal: consent bodies ported from the approved 09/2026 paper packets. Counsel and Georgia licensure review is still open. Test data until HIPAA-live.';
+  'Internal: consent bodies ported from the approved 09/2026 paper packets. Georgia licensure review is still open. Test data until HIPAA-live.';
 
 // ---- Consent provenance (Intake Spec §4.3, Scope E1/E3) -------------------
 // X-Forwarded-For is a CHAIN: "<client>, <proxy>, <loopback>". Storing the whole

@@ -46,7 +46,7 @@ const LEGACY_MAP = Object.freeze({
   'CLIN-19': item('C.7.01'), 'CLIN-20': none('Time recording is a Chapter F phase, not a Chapter C item.'),
   'NP-01': item('C.6.01'), 'NP-02': item('C.6.01'), 'NP-03': item('C.6.01'), 'NP-04': item('C.6.03'),
   'NP-05': item('C.6.03'), 'NP-06': item('C.6.03'),
-  'NP-07': none('Open item: the non-prescribing protocol under O.C.G.A. 43-34-23 requires counsel (Playbook R3.7).'),
+  'NP-07': none('Every clinician practices under a filed nurse protocol agreement (Clinical Manual 4.1).'),
   'NP-08': item('C.6.03'),
   'FNP-01': item('C.6.01'), 'PMH-01': item('C.6.01'), 'PMH-02': item('C.6.02'), 'PMH-03': item('C.6.03'),
   'PMH-04': item('C.7.04'),

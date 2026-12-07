@@ -47,10 +47,10 @@ const RAW_SOURCES = Object.freeze({
     key: 'CLINICAL_MANUAL',
     title: 'Clinical Policies and Procedures Manual',
     docNumber: 'GFC-CLIN',
-    driveFileId: '1kJSUsvkN-eNdJEn-8qvjZ-bQErZD6tis',
+    driveFileId: '1GPVkIDGXp12qfbSXFkjkABdi4fCNoQIF',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.3'
+    transcribedFromVersion: '2.5'
   }),
   // One SOP code group per document (owner, 2026-12-07): the combined clinical
   // set GFC-CLIN-SOP-S1 (v1.5, now in Superseded) was split into one file per
@@ -167,10 +167,10 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_MANUAL',
     title: 'Administrative and Business Operations Policies and Procedures',
     docNumber: 'GFC-ADMIN',
-    driveFileId: '1Is3mkhE753PmTS10j6CfLT5YRFwpytQP',
+    driveFileId: '1xGFz0xxYI0U9g8GemrsCqD_eJeWb3udI',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.4'
+    transcribedFromVersion: '2.5'
   }),
   // The app SOP sets and the staff pay guide (owner, 2026-11-11). One .docx
   // per set, each with its own document number; the bundled admin SOP v1 they

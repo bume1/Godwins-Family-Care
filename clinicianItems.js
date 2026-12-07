@@ -321,7 +321,7 @@ const RELATIONSHIP = [
   { id: 'HYB-03', block: 'HYB', title: 'Every encounter tagged to a lane at the point of service',
     when: { relationship: ['HYBRID'] }, owner: OW.SYSTEM, action: A.CONFIGURE,
     proof: 'Lane field required on the encounter', gates: ['G1', 'G2'], repeats: 'continuous' },
-  { id: 'HYB-04', block: 'HYB', title: 'Agreements reviewed together by counsel',
+  { id: 'HYB-04', block: 'HYB', title: 'Agreements reviewed together before signing',
     when: { relationship: ['HYBRID'] }, owner: OW.GFC, ownerRole: OR.EXECUTIVE_DIRECTOR,
     action: A.RECORD, proof: 'Review note', gates: ['G1'], repeats: 'on_change' }
 ];

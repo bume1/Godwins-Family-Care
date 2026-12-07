@@ -286,7 +286,7 @@ const missingRequirements = (plan, serviceLine) => {
 // none assigned, it says what whoever is assigned will need.
 const CAREGIVER_SCOPE_RULES = [
   { re: /\b(fill(ing)? (the )?(pill|med)|pill organi[sz]er|set ?up (the )?(pills|meds))\b/i, competency: null,
-    why: 'Filling a pill organizer is not a caregiver task in the app at any level, and whether an aide may do it is a Georgia scope question for counsel. Below LPN a caregiver gives medication reminders.' },
+    why: 'Filling a pill organizer is not a caregiver task at any level. Below LPN a caregiver gives medication reminders.' },
   { re: /\b(administer|give (the )?(med|dose|pill)|insulin|injection|inject|draw up)\b/i, competency: 'med_administration', label: 'medication administration' },
   { re: /\b(blood pressure|bp|vitals?|weigh(t|ing)?|pulse|oxygen sat|o2 sat|temperature)\b/i, competency: 'vital_signs', label: 'vital signs', lpnByLicence: true },
   { re: /\b(glucose|blood sugar|finger ?stick)\b/i, competency: 'blood_glucose', label: 'blood glucose' },

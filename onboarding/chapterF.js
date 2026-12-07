@@ -186,7 +186,7 @@ const ITEMS = Object.freeze([
     steps: [step(A.SUPERVISOR, X.OBSERVE, STATED)],
     classifications: [], classificationNote: OWNER_ITEM },
   // F.8, where applicable: counsel review before the first commission is paid.
-  { id: 'F.8.01', phase: 'F.7', title: 'Variable compensation plan reviewed by counsel', ref: P('F.8'), when: { variableComp: true },
+  { id: 'F.8.01', phase: 'F.7', title: 'Variable compensation plan reviewed in writing', ref: P('F.8'), when: { variableComp: true },
     steps: [step(A.EXECUTIVE_DIRECTOR, X.RECORD, INFERRED)],
     classifications: [], classificationNote: 'Playbook F.8 sets this out as a practice, with no F.2 row.' },
 

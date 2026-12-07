@@ -826,7 +826,7 @@ const Readiness = ({ track, base, office, onChanged }) => {
             {d.perPayer && d.openedPayers.map(o => <div key={o.payer} className="meta" style={{ fontSize: 13, color: 'var(--mut)' }}>{o.payer}: opened by {o.reviewedBy.name} on {fmtDate(o.at)} · {o.approvedScope}</div>)}
             {!d.perPayer && d.opened && <div style={{ fontSize: 13, color: 'var(--mut)' }}>Opened by {d.opened.reviewedBy.name} on {fmtDate(d.opened.at)} · Scope: {d.opened.approvedScope}</div>}
             {!isOpen && d.outstandingModules.length > 0 && <div style={{ fontSize: 13, color: 'var(--mut)' }}>Training to finish first: {d.outstandingModules.map(id => ((track.modules || []).find(x => x.id === id) || {}).title || id).join(', ')}</div>}
-            {d.openItem === 'NON_PRESCRIBING_PROTOCOL' && office && <div className="note">Waiting on counsel: whether exams can run under a non-prescribing protocol. Until then she works under a filed protocol agreement.</div>}
+            {d.openItem === 'NON_PRESCRIBING_PROTOCOL' && office && <div className="note">Examinations run under her filed protocol agreement.</div>}
             {office && (!isOpen || d.perPayer) && open !== d.id && <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { setOpen(d.id); setForm({ conditionsConfirmed: [], approvedScope: '', payer: '' }); }}>{d.perPayer && isOpen ? 'Open Another Payer' : 'Record Determination'}</button>}
             {office && open === d.id && (
               <div style={{ marginTop: 8 }}>
