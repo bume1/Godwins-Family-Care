@@ -1243,15 +1243,64 @@ module.exports = function createMessagingRoutes(deps) {
   // fills in whichever half arrived first. Nothing reaches OpenEMR from here:
   // a clinician writes and signs the note (chartCommunications.js).
   // ==========================================================================
-  async function handleQuoCall(evt) {
+  // A webhook seen before is normally a retry and is dropped. A REPLAY (the
+  // office just put the number on a patient's file, or a backfill from Quo's
+  // history) may run it again when it was dropped only because the number was
+  // not on file then.
+  const REDO_OUTCOMES = new Set(['unknown_number', 'ambiguous_number', 'not_answered', 'summary_waiting', 'transcript_waiting']);
+  const seenBefore = (events, key, opts) => events.some(e => e && e.key === key && !(opts && opts.replay && REDO_OUTCOMES.has(e.outcome)));
+
+  // Who a call is with: the patient, a POA, or (calls only) someone else on
+  // the patient's file (quoSms.matchCallPhone). One patient or nothing.
+  function resolveCaller(phone, users) {
+    const hits = quoSms.matchCallPhone(phone, users);
+    if (!hits.length) return { outcome: 'unknown_number' };
+    if (new Set(hits.map(h => h.client.id)).size > 1) return { outcome: 'ambiguous_number' };
+    return { hit: hits.find(h => !h.isPoa && !h.isContact) || hits.find(h => h.isPoa) || hits[0] };
+  }
+
+  // Calls and texts on a GFC line from a number on nobody's file (owner,
+  // 2026-12-07: they were dropped without a trace). Kept so the office can
+  // say whose number it is, and then the call or text files to that chart.
+  // Numbers that belong to staff or a veteran on the IME roster are not kept.
+  const UNMATCHED = 'quo_unmatched';
+  const UNMATCHED_IGNORED = 'quo_unmatched_ignored';
+  async function keepUnmatched({ phone, line, kind, direction, at, answered, outcome, evt }) {
+    try {
+      if (!phone) return;
+      if (await isKnownNonPatient(phone, await getUsers())) return;
+      const ignored = (await db.get(UNMATCHED_IGNORED)) || [];
+      if (ignored.includes(phone)) return;
+      const list = await readRows(UNMATCHED);
+      const quoId = evt && evt.data && evt.data.object && evt.data.object.id;
+      if (quoId && list.some(r => r && r.quo_id === quoId && r.kind === kind)) return;
+      list.push({ id: uuidv4(), phone, line, kind, direction, at: at || nowIso(), answered: answered === undefined ? null : !!answered,
+        outcome, quo_id: quoId || null, event: evt, status: 'open', created_at: nowIso() });
+      await db.set(UNMATCHED, list);
+    } catch (e) { console.error('[QUO] could not keep an unmatched event:', e.message); }
+  }
+  const lineName = (officePhone) => (officePhone === quoSms.careTeamNumber() ? 'care_team' : 'main');
+
+  // ==========================================================================
+  // Calls on a GFC line (Main or 346) go on the patient's chart (owner,
+  // 2026-10-19; widened 2026-12-07). An ANSWERED call with the patient, a POA
+  // or someone else on the patient's file is a call waiting to be documented;
+  // a call nobody answered is on the chart as a MISSED call, nothing to write.
+  // A number nobody has, or two patients share, is never guessed: it is kept
+  // for the office to assign. Quo sends the summary and transcript as their
+  // own events; they fill in whichever half arrived first. Nothing reaches
+  // OpenEMR from here: a clinician writes and signs the note
+  // (chartCommunications.js).
+  // ==========================================================================
+  async function handleQuoCall(evt, opts = {}) {
     const ev = chartComms.readCallEvent(evt);
     if (!ev) return { outcome: 'ignored' };
     const key = `call:${ev.type}:${ev.callId}`;
     const events = await readRows('sms_events');
-    if (events.some(e => e && e.key === key)) return { outcome: 'duplicate' };
+    if (seenBefore(events, key, opts)) return { outcome: 'duplicate' };
     const record = async (outcome, extra = {}) => {
       const list = await readRows('sms_events');
-      list.push({ id: uuidv4(), key, quo_call_id: ev.callId, kind: 'call', outcome, at: nowIso(), ...extra });
+      list.push({ id: uuidv4(), key, quo_call_id: ev.callId, kind: 'call', outcome, at: nowIso(), ...(opts.replay ? { replay: true } : {}), ...extra });
       await db.set('sms_events', list);
       return { outcome, ...extra };
     };
@@ -1274,29 +1323,32 @@ module.exports = function createMessagingRoutes(deps) {
     }
     // A call on either GFC line is a GFC call with the patient.
     if (!quoSms.gfcLines().includes(ev.officePhone)) return record('other_line');
-    if (!ev.answered) return record('not_answered');
-    const who = resolveTexter(ev.patientPhone, await getUsers());
+    if (i !== -1 && !calls[i].pending_summary) return record('duplicate_call');
+    const who = resolveCaller(ev.patientPhone, await getUsers());
     if (!who.hit) {
       if (i !== -1 && calls[i].pending_summary) { calls.splice(i, 1); await db.set('phone_calls', calls); }
+      await keepUnmatched({ phone: ev.patientPhone, line: lineName(ev.officePhone), kind: 'call', direction: ev.direction,
+        at: ev.startedAt || ev.completedAt, answered: ev.answered, outcome: who.outcome, evt });
       return record(who.outcome);
     }
     const row = chartComms.buildCallRow({ id: i !== -1 ? calls[i].id : uuidv4(), ev, hit: who.hit, at: nowIso() });
-    if (i !== -1 && calls[i].pending_summary) {
+    if (i !== -1) {
       row.summary = calls[i].summary || []; row.next_steps = calls[i].next_steps || []; row.transcript = calls[i].transcript || [];
       calls[i] = row;
-    } else if (i !== -1) {
-      return record('duplicate_call');
     } else {
       calls.push(row);
     }
     await db.set('phone_calls', calls);
-    await logActivity('quo-webhook', 'Quo', 'phone_call_recorded', 'client', row.client_id,
-      { callRowId: row.id, direction: row.direction, withPoa: row.with_poa, durationSec: row.duration_sec });
-    return record('call_waiting', { clientId: row.client_id, callRowId: row.id });
+    await logActivity('quo-webhook', 'Quo', ev.answered ? 'phone_call_recorded' : 'phone_call_missed_recorded', 'client', row.client_id,
+      { callRowId: row.id, direction: row.direction, withPoa: row.with_poa, withContact: row.with_contact, durationSec: row.duration_sec, replay: !!opts.replay });
+    return record(ev.answered ? 'call_waiting' : 'call_missed', { clientId: row.client_id, callRowId: row.id });
   }
 
-  async function handleQuoEvent(evt) {
-    if (evt && /^call\./.test(String(evt.type || ''))) return handleQuoCall(evt);
+  // opts.replay: run again after the number was put on file (see seenBefore).
+  // opts.backfill: an old text being filed late, so nobody is notified, no
+  // coordinator is handed it, and nobody's text setting changes.
+  async function handleQuoEvent(evt, opts = {}) {
+    if (evt && /^call\./.test(String(evt.type || ''))) return handleQuoCall(evt, opts);
     const ev = quoSms.readEvent(evt);
     if (!ev || !ev.id) return { outcome: 'ignored' };
     // Both GFC lines (owner, 2026-12-03): a patient who texts the Main line is
@@ -1306,17 +1358,19 @@ module.exports = function createMessagingRoutes(deps) {
 
     const events = await readRows('sms_events');
     const key = `${ev.direction}:${ev.id}`;
-    if (events.some(e => e && e.key === key)) return { outcome: 'duplicate' };
+    if (seenBefore(events, key, opts)) return { outcome: 'duplicate' };
     const record = async (outcome, extra = {}) => {
       const list = await readRows('sms_events');
-      list.push({ id: uuidv4(), key, quo_message_id: ev.id, direction: ev.direction, outcome, at: nowIso(), ...extra });
+      list.push({ id: uuidv4(), key, quo_message_id: ev.id, direction: ev.direction, outcome, at: nowIso(), ...(opts.replay ? { replay: true } : {}), ...extra });
       await db.set('sms_events', list);
       return { outcome, ...extra };
     };
 
+    // Filed already (a replay of a text that reached the thread another way).
+    if ((await readRows('messages')).some(m => m && m.quo_message_id && m.quo_message_id === ev.id)) return record('duplicate_message');
     const users = await getUsers();
     if (ev.direction === 'incoming') {
-      const kw = quoSms.keyword(ev.body);
+      const kw = opts.backfill ? null : quoSms.keyword(ev.body);
       if (kw === 'stop' || kw === 'start') {
         // A POA for two patients matches twice; their opt-out is one setting.
         const hits = quoSms.matchPhone(ev.patientPhone, users).filter((h, i, all) => all.findIndex(x => x.user.id === h.user.id) === i);
@@ -1340,13 +1394,15 @@ module.exports = function createMessagingRoutes(deps) {
       }
       const who = await resolveTextReply(ev.patientPhone, users);
       if (!who.hit) {
+        await keepUnmatched({ phone: ev.patientPhone, line: lineName(ev.officePhone), kind: 'text', direction: 'incoming', at: ev.at, outcome: who.outcome, evt });
+        if (opts.backfill) return record(who.outcome);
         const handoff = await handOffPatientText(ev, users, null);
         return record(who.outcome, { handoff: handoff.outcome });
       }
       const { user, client, isPoa } = who.hit;
       // They texted us, so the care team's replies go back by text too, unless
       // they ever turned texts off (quoSms.optInFromIncomingText).
-      {
+      if (!opts.backfill) {
         const u = users.find(x => x && x.id === user.id);
         const next = u && quoSms.optInFromIncomingText(u.smsOptIn, nowIso());
         if (next) {
@@ -1361,6 +1417,7 @@ module.exports = function createMessagingRoutes(deps) {
       if (!thread) {
         const made = await newCareTeamThread({ user, client, isPoa, sender, at: ev.at });
         if (made.refused) {
+          if (opts.backfill) return record('no_care_team', { clientId: client.id });
           const handoff = await handOffPatientText(ev, users, who.hit);
           return record('no_care_team', { clientId: client.id, handoff: handoff.outcome });
         }
@@ -1371,11 +1428,12 @@ module.exports = function createMessagingRoutes(deps) {
         from_user_id: sender.fromUserId, from_role: sender.fromRole, from_name: sender.fromName,
         display_name: sender.displayName, acting_for: sender.actingFor,
         body: textBody(ev), body_format: 'plain', attachments: [],
-        sent_at: ev.at, read_by: [user.id], via: 'sms', quo_message_id: ev.id
+        sent_at: ev.at, read_by: [user.id], via: 'sms', quo_message_id: ev.id, ...(opts.backfill ? { filed_late: true } : {})
       };
       const saved = await appendTextMessage(thread, message);
       await logActivity(user.id, sender.fromName, 'message_sent', 'message', message.id,
-        { threadId: thread.id, channel: 'care_team', clientId: client.id, role: sender.fromRole, actingFor: sender.actingFor, via: 'sms' });
+        { threadId: thread.id, channel: 'care_team', clientId: client.id, role: sender.fromRole, actingFor: sender.actingFor, via: 'sms', filedLate: !!opts.backfill });
+      if (opts.backfill) return record('recorded', { clientId: client.id, threadId: thread.id, messageId: message.id, filedLate: true });
       await notifyThread(saved, message, user.id);
       const handoff = await handOffPatientText(ev, users, who.hit);
       return record('recorded', { clientId: client.id, threadId: thread.id, messageId: message.id, handoff: handoff.outcome });
@@ -1383,13 +1441,18 @@ module.exports = function createMessagingRoutes(deps) {
 
     // Outgoing: one of our own sends, or a reply typed in the Quo app.
     const box = await readRows('sms_outbox');
-    const tenMin = Date.now() - 10 * 60 * 1000;
+    // Within ten minutes of when the text went (not of now), so a backfilled
+    // copy of our own send is recognised too.
+    const sentAt = Date.parse(ev.at) || Date.now();
     const ours = box.some(r => r && ((r.quo_message_id && r.quo_message_id === ev.id) ||
-      (r.to === ev.patientPhone && Date.parse(r.sent_at || r.created_at) >= tenMin &&
+      (r.to === ev.patientPhone && Math.abs(Date.parse(r.sent_at || r.created_at) - sentAt) <= 10 * 60 * 1000 &&
         (r.content_sha ? r.content_sha === sha(ev.body) : String(r.content || '').trim() === ev.body.trim()))));
     if (ours) return record('own_send');
     const who = resolveTexter(ev.patientPhone, users);
-    if (!who.hit) return record(who.outcome);
+    if (!who.hit) {
+      await keepUnmatched({ phone: ev.patientPhone, line: lineName(ev.officePhone), kind: 'text', direction: 'outgoing', at: ev.at, outcome: who.outcome, evt });
+      return record(who.outcome);
+    }
     const { user, client, isPoa } = who.hit;
     let thread = await careTeamThreadFor(user, client, isPoa);
     if (!thread) {
@@ -1401,12 +1464,12 @@ module.exports = function createMessagingRoutes(deps) {
       from_user_id: null, from_role: msg.ROLE.ADMIN, from_name: 'GFC office',
       display_name: `GFC office (by text to ${user.name || 'the patient'})`, acting_for: null,
       body: textBody(ev), body_format: 'plain', attachments: [],
-      sent_at: ev.at, read_by: [], via: 'sms', quo_message_id: ev.id, quo_user_id: ev.quoUserId
+      sent_at: ev.at, read_by: [], via: 'sms', quo_message_id: ev.id, quo_user_id: ev.quoUserId, ...(opts.backfill ? { filed_late: true } : {})
     };
     const saved = await appendTextMessage(thread, message);
     await logActivity(null, 'GFC office (Quo)', 'message_sent', 'message', message.id,
-      { threadId: thread.id, channel: 'care_team', clientId: client.id, via: 'sms', quoUserId: ev.quoUserId });
-    await notifyThread(saved, message, null, { skipClientSide: true });
+      { threadId: thread.id, channel: 'care_team', clientId: client.id, via: 'sms', quoUserId: ev.quoUserId, filedLate: !!opts.backfill });
+    if (!opts.backfill) await notifyThread(saved, message, null, { skipClientSide: true });
     return record('recorded_office_text', { clientId: client.id, threadId: thread.id, messageId: message.id });
   }
 
@@ -1553,6 +1616,254 @@ module.exports = function createMessagingRoutes(deps) {
       await logActivity(req.user.id, req.user.name || req.user.email, 'text_handoff_settings_changed', 'settings', HANDOFF_SETTINGS, next);
       res.json(await handoffView());
     } catch (e) { console.error('[HANDOFF] save error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+
+  // ==========================================================================
+  // Calls and texts not matched to a patient (owner, 2026-12-07: "calls and
+  // texts from patients to the main line or coordinator line are supposed to
+  // save to the chart, why isn't this happening for all patients"). Most were
+  // from a number not on the patient's file. Admin only: the list names phone
+  // numbers, never what was said.
+  //
+  //  - Putting a number on a patient's file files every call and text kept for
+  //    it to that chart at once, then reads Quo's history for it.
+  //  - A backfill reads Quo's history (calls, texts, call summaries and
+  //    transcripts) for every number on every active patient's file and runs
+  //    each one through the same code a live webhook does. A backfilled text
+  //    notifies nobody and is handed to nobody: it is filed late, not news.
+  //  - "Not a patient" hides the number and stops keeping its calls.
+  // ==========================================================================
+  const BACKFILL_LAST = 'quo_backfill_last';
+  const BACKFILL_DAYS_DEFAULT = 90;
+  const BACKFILL_DAYS_MAX = 365;
+  const activeClients = (users) => users.filter(u => u && u.role === ROLES.CLIENT && (u.accountStatus || 'active') !== 'inactive' &&
+    !require('../testRecords').isTestRecord(u));
+  // Every number that reaches a patient's chart: theirs, their POAs', and for
+  // calls, family and contacts on their file.
+  function numbersForClient(client, users) {
+    const nums = new Set(quoSms.phonesForClient(client));
+    for (const u of users) {
+      if (!u || u.role !== ROLES.FAMILY || (u.accountStatus || 'active') === 'inactive') continue;
+      if (!familyLinks.linksOf(u).some(l => String(l.clientId) === String(client.id))) continue;
+      [u.phone, u.loginPhone].map(quoSms.toE164).filter(Boolean).forEach(n => nums.add(n));
+    }
+    const intake = client.intake || {};
+    [intake.primaryContact, ...(Array.isArray(intake.emergencyContacts) ? intake.emergencyContacts : [])]
+      .map(p => p && quoSms.toE164(p.phone)).filter(Boolean).forEach(n => nums.add(n));
+    return [...nums];
+  }
+
+  async function unmatchedView() {
+    const users = await getUsers();
+    const rows = await readRows(UNMATCHED);
+    const ignored = (await db.get(UNMATCHED_IGNORED)) || [];
+    const byPhone = new Map();
+    for (const r of rows) {
+      if (!r || r.status !== 'open' || ignored.includes(r.phone)) continue;
+      const g = byPhone.get(r.phone) || { phone: r.phone, display: quoSms.prettyPhone(r.phone), calls: 0, missedCalls: 0, texts: 0, lines: new Set(), first: r.at, last: r.at };
+      if (r.kind === 'call') { g.calls++; if (r.answered === false) g.missedCalls++; } else g.texts++;
+      g.lines.add(r.line === 'care_team' ? '346 line' : 'Main line');
+      if (String(r.at) < String(g.first)) g.first = r.at;
+      if (String(r.at) > String(g.last)) g.last = r.at;
+      byPhone.set(r.phone, g);
+    }
+    const numbers = [...byPhone.values()].map(g => ({ ...g, lines: [...g.lines] })).sort((a, b) => String(b.last).localeCompare(String(a.last)));
+    const clients = activeClients(users);
+    const alternates = [];
+    for (const c of clients) {
+      for (const a of (Array.isArray(c.alternatePhones) ? c.alternatePhones : [])) {
+        const phone = quoSms.toE164(a && typeof a === 'object' ? a.phone : a);
+        if (phone) alternates.push({ clientId: String(c.id), clientName: c.name || 'Patient', phone, display: quoSms.prettyPhone(phone),
+          label: (a && a.label) || null, addedByName: (a && a.addedByName) || null, addedAt: (a && a.addedAt) || null });
+      }
+    }
+    // Is the webhook reaching us at all? The last event, and the last 30 days by outcome.
+    const events = await readRows('sms_events');
+    const since = Date.now() - 30 * 24 * 3600 * 1000;
+    const recent = events.filter(e => e && Date.parse(e.at) >= since && !e.replay);
+    const count = (pred) => recent.filter(pred).length;
+    const quoReady = quoSms.status();
+    return {
+      numbers,
+      clients: clients.map(c => ({ id: String(c.id), name: c.name || 'Patient' })).sort((a, b) => a.name.localeCompare(b.name)),
+      alternates: alternates.sort((a, b) => a.clientName.localeCompare(b.clientName)),
+      webhook: {
+        receiving: quoReady.receiving,
+        lastEventAt: events.length ? events.filter(e => e && !e.replay).map(e => e.at).sort().slice(-1)[0] || null : null,
+        last30: {
+          callsCharted: count(e => e.kind === 'call' && (e.outcome === 'call_waiting' || e.outcome === 'call_missed')),
+          textsCharted: count(e => e.kind !== 'call' && /^recorded/.test(String(e.outcome))),
+          notOnFile: count(e => e.outcome === 'unknown_number' || e.outcome === 'ambiguous_number'),
+          otherLine: count(e => e.outcome === 'other_line')
+        }
+      },
+      backfill: { available: !!process.env.QUO_API_KEY && typeof smsClient.listCalls === 'function', last: (await db.get(BACKFILL_LAST)) || null }
+    };
+  }
+
+  // Run Quo's history for some numbers through the live handlers.
+  async function backfillNumbers(numbers, { days = BACKFILL_DAYS_DEFAULT } = {}) {
+    const out = { calls: 0, callsCharted: 0, texts: 0, textsCharted: 0, summaries: 0, transcripts: 0, numbers: numbers.length, errors: [] };
+    if (!numbers.length) return out;
+    if (!process.env.QUO_API_KEY || typeof smsClient.listCalls !== 'function') { out.errors.push('Quo is not set up for reading history (QUO_API_KEY).'); return out; }
+    const createdAfter = new Date(Date.now() - Math.min(Math.max(Number(days) || BACKFILL_DAYS_DEFAULT, 1), BACKFILL_DAYS_MAX) * 24 * 3600 * 1000).toISOString();
+    let lines;
+    try {
+      const all = await smsClient.listPhoneNumbers();
+      lines = quoSms.gfcLines().map(n => ({ number: n, id: (all.find(p => p.number === n) || {}).id })).filter(l => l.id);
+    } catch (e) { out.errors.push(`Could not list the Quo lines: ${e.message}`); return out; }
+    if (!lines.length) { out.errors.push('Neither GFC line was found in Quo.'); return out; }
+    for (const participant of numbers) {
+      for (const line of lines) {
+        try {
+          const calls = await smsClient.listCalls({ phoneNumberId: line.id, participant, createdAfter });
+          for (const c of calls.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+            out.calls++;
+            const evt = quoSms.callEventFromApi(c, { line: line.number, participant });
+            const r = await handleQuoCall(evt, { replay: true, backfill: true });
+            if (r.outcome === 'call_waiting' || r.outcome === 'call_missed') out.callsCharted++;
+            const row = (await readRows('phone_calls')).find(x => x && x.quo_call_id === String(c.id) && !x.pending_summary);
+            if (!row) continue;
+            if (!(row.summary || []).length) {
+              const sum = await smsClient.getCallSummary(c.id).catch(() => null);
+              if (sum && (sum.summary || []).length) {
+                await handleQuoCall({ type: 'call.summary.completed', data: { object: { ...sum, callId: c.id } } }, { replay: true, backfill: true });
+                out.summaries++;
+              }
+            }
+            if (!(row.transcript || []).length) {
+              const tr = await smsClient.getCallTranscript(c.id).catch(() => null);
+              if (tr && (tr.dialogue || []).length) {
+                await handleQuoCall({ type: 'call.transcript.completed', data: { object: { ...tr, callId: c.id } } }, { replay: true, backfill: true });
+                out.transcripts++;
+              }
+            }
+          }
+          const texts = await smsClient.listMessages({ phoneNumberId: line.id, participant, createdAfter });
+          for (const m of texts.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+            out.texts++;
+            const r = await handleQuoEvent(quoSms.messageEventFromApi(m, { line: line.number, participant }), { replay: true, backfill: true });
+            if (/^recorded/.test(String(r.outcome))) out.textsCharted++;
+          }
+        } catch (e) {
+          out.errors.push(`${quoSms.prettyPhone(participant)} on the ${line.number === quoSms.careTeamNumber() ? '346' : 'Main'} line: ${e.message}`);
+        }
+      }
+    }
+    return out;
+  }
+
+  // File every kept event for one number again, now that it is on a file.
+  async function refileKept(phone) {
+    const rows = await readRows(UNMATCHED);
+    const mine = rows.filter(r => r && r.status === 'open' && r.phone === phone).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    let filed = 0;
+    for (const r of mine) {
+      const res = await handleQuoEvent(r.event, { replay: true, backfill: true });
+      if (['call_waiting', 'call_missed'].includes(res.outcome) || /^recorded/.test(String(res.outcome))) filed++;
+    }
+    const fresh = await readRows(UNMATCHED);
+    const ids = new Set(mine.map(r => r.id));
+    fresh.forEach(r => { if (r && ids.has(r.id)) { r.status = 'filed'; r.filed_at = nowIso(); } });
+    await db.set(UNMATCHED, fresh);
+    return { kept: mine.length, filed };
+  }
+
+  router.get('/api/admin/quo-unmatched', authenticateToken, requireAdminOnly, async (req, res) => {
+    try { res.json(await unmatchedView()); }
+    catch (e) { console.error('[QUO] unmatched view error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+
+  // "This is <patient>'s number." Adds it to the patient's other numbers,
+  // files what was kept, then reads Quo's history for it.
+  router.post('/api/admin/quo-unmatched/assign', authenticateToken, requireAdminOnly, async (req, res) => {
+    try {
+      const phone = quoSms.toE164(req.body && req.body.phone);
+      if (!phone) return res.status(400).json({ error: 'That is not a US phone number.', code: 'PHONE_INVALID' });
+      if (quoSms.gfcLines().includes(phone)) return res.status(400).json({ error: 'That is a GFC line, not a patient number.', code: 'PHONE_IS_GFC_LINE' });
+      const label = String((req.body && req.body.label) || '').trim().slice(0, 60) || null;
+      const users = await getUsers();
+      const client = activeClients(users).find(u => String(u.id) === String(req.body && req.body.clientId));
+      if (!client) return res.status(404).json({ error: 'Choose an active patient.', code: 'CLIENT_NOT_FOUND' });
+      const owners = quoSms.matchPhone(phone, users).map(h => h.client).filter(c => String(c.id) !== String(client.id));
+      if (owners.length) {
+        return res.status(409).json({ error: `That number is already on ${owners[0].name || 'another patient'}'s file. A number on two files is never guessed between.`, code: 'PHONE_ON_OTHER_FILE' });
+      }
+      if (await isKnownNonPatient(phone, users)) return res.status(409).json({ error: 'That number belongs to a staff member or a veteran on the IME roster.', code: 'PHONE_NOT_PATIENT' });
+      const u = users.find(x => x && String(x.id) === String(client.id));
+      if (!quoSms.phonesForClient(u).includes(phone)) {
+        u.alternatePhones = [...(Array.isArray(u.alternatePhones) ? u.alternatePhones : []),
+          { phone, label, addedAt: nowIso(), addedById: req.user.id, addedByName: req.user.name || req.user.email || null }];
+        await db.set('users', users);
+        if (typeof deps.invalidateUsersCache === 'function') deps.invalidateUsersCache();
+      }
+      const ignored = (await db.get(UNMATCHED_IGNORED)) || [];
+      if (ignored.includes(phone)) await db.set(UNMATCHED_IGNORED, ignored.filter(p => p !== phone));
+      await logActivity(req.user.id, req.user.name || req.user.email, 'patient_phone_added', 'client', client.id, { source: 'quo_unmatched', label });
+      const refiled = await refileKept(phone);
+      const history = await backfillNumbers([phone], { days: req.body && req.body.days });
+      await logActivity(req.user.id, req.user.name || req.user.email, 'quo_history_filed', 'client', client.id,
+        { callsCharted: history.callsCharted, textsCharted: history.textsCharted, refiled: refiled.filed });
+      res.json({ ...(await unmatchedView()), result: { clientName: client.name || 'Patient', refiled, history } });
+    } catch (e) { console.error('[QUO] assign error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+
+  router.post('/api/admin/quo-unmatched/ignore', authenticateToken, requireAdminOnly, async (req, res) => {
+    try {
+      const phone = quoSms.toE164(req.body && req.body.phone);
+      if (!phone) return res.status(400).json({ error: 'That is not a US phone number.', code: 'PHONE_INVALID' });
+      const ignored = (await db.get(UNMATCHED_IGNORED)) || [];
+      if (!ignored.includes(phone)) await db.set(UNMATCHED_IGNORED, ignored.concat([phone]));
+      // What was kept for a number that is not a patient is not kept longer.
+      const rows = await readRows(UNMATCHED);
+      await db.set(UNMATCHED, rows.filter(r => !(r && r.phone === phone && r.status === 'open')));
+      await logActivity(req.user.id, req.user.name || req.user.email, 'quo_number_marked_not_patient', 'settings', UNMATCHED, {});
+      res.json(await unmatchedView());
+    } catch (e) { console.error('[QUO] ignore error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+
+  // Take an added number off a patient's file. Calls already charted stay.
+  router.post('/api/admin/quo-unmatched/remove-number', authenticateToken, requireAdminOnly, async (req, res) => {
+    try {
+      const phone = quoSms.toE164(req.body && req.body.phone);
+      const users = await getUsers();
+      const u = users.find(x => x && x.role === ROLES.CLIENT && String(x.id) === String(req.body && req.body.clientId));
+      if (!u || !phone) return res.status(404).json({ error: 'That number is not on that patient\'s file.', code: 'PHONE_NOT_FOUND' });
+      const before = Array.isArray(u.alternatePhones) ? u.alternatePhones : [];
+      u.alternatePhones = before.filter(a => quoSms.toE164(a && typeof a === 'object' ? a.phone : a) !== phone);
+      if (u.alternatePhones.length === before.length) return res.status(404).json({ error: 'That number is not on that patient\'s file.', code: 'PHONE_NOT_FOUND' });
+      await db.set('users', users);
+      if (typeof deps.invalidateUsersCache === 'function') deps.invalidateUsersCache();
+      await logActivity(req.user.id, req.user.name || req.user.email, 'patient_phone_removed', 'client', u.id, { source: 'quo_unmatched' });
+      res.json(await unmatchedView());
+    } catch (e) { console.error('[QUO] remove number error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+
+  // Read Quo's history for every active patient's numbers. It runs in the
+  // background; the card shows the last run's result.
+  let backfillRunning = false;
+  router.post('/api/admin/quo-backfill', authenticateToken, requireAdminOnly, async (req, res) => {
+    try {
+      if (backfillRunning) return res.status(409).json({ error: 'A backfill is already running.', code: 'BACKFILL_RUNNING' });
+      if (!process.env.QUO_API_KEY || typeof smsClient.listCalls !== 'function') return res.status(503).json({ error: 'Quo is not set up for reading history (QUO_API_KEY).', code: 'SMS_NOT_CONFIGURED' });
+      const days = Math.min(Math.max(Number(req.body && req.body.days) || BACKFILL_DAYS_DEFAULT, 1), BACKFILL_DAYS_MAX);
+      const users = await getUsers();
+      const numbers = [...new Set(activeClients(users).flatMap(c => numbersForClient(c, users)))];
+      backfillRunning = true;
+      const startedAt = nowIso();
+      await db.set(BACKFILL_LAST, { status: 'running', startedAt, days, byName: req.user.name || req.user.email || null });
+      (async () => {
+        try {
+          const result = await backfillNumbers(numbers, { days });
+          await db.set(BACKFILL_LAST, { status: 'done', startedAt, finishedAt: nowIso(), days, byName: req.user.name || req.user.email || null, ...result });
+          await logActivity(req.user.id, req.user.name || req.user.email, 'quo_history_backfilled', 'settings', BACKFILL_LAST,
+            { days, numbers: result.numbers, callsCharted: result.callsCharted, textsCharted: result.textsCharted, errors: result.errors.length });
+        } catch (e) {
+          await db.set(BACKFILL_LAST, { status: 'failed', startedAt, finishedAt: nowIso(), days, error: e.message });
+        } finally { backfillRunning = false; }
+      })();
+      res.json({ started: true, numbers: numbers.length, days });
+    } catch (e) { backfillRunning = false; console.error('[QUO] backfill error:', e); res.status(500).json({ error: 'Server error' }); }
   });
 
   // Quo's webhook. The raw body is kept by express.raw() in server.js, because

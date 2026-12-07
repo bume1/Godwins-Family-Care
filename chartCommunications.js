@@ -50,7 +50,8 @@ const CALL_STATUS = Object.freeze({
   WAITING: 'waiting',        // answered, not yet written up
   STARTED: 'started',        // a clinician opened it as a note, not yet saved
   DOCUMENTED: 'documented',  // the note was saved (its encounter is named)
-  DISMISSED: 'dismissed'     // not about care; a reason is kept
+  DISMISSED: 'dismissed',    // not about care; a reason is kept
+  MISSED: 'missed'           // not answered (a missed call or a voicemail): on the chart, nothing to document
 });
 const PHONE_NOTE_TYPE = 'pc_phone_ccm';
 const MAX_SUMMARY_ITEMS = 20;
@@ -132,14 +133,20 @@ const callMinutes = (sec) => (Number.isFinite(sec) && sec > 0 ? Math.ceil(sec / 
 
 // A new call row from a matched call.completed. `hit` is matchPhone's answer:
 // the patient or POA whose number it was, and the patient it belongs to.
+// A call nobody answered is still a contact with the patient (owner,
+// 2026-12-07), so it is on the chart as MISSED: a record, never a note to write.
+// `hit.isContact` is someone else on the patient's file (quoSms.matchCallPhone).
 function buildCallRow({ id, ev, hit, at }) {
   return {
     id,
     quo_call_id: ev.callId,
     client_id: hit.client.id,
-    with_user_id: hit.user.id,
+    with_user_id: hit.user.id || null,
     with_name: hit.user.name || null,
     with_poa: !!hit.isPoa,
+    with_contact: !!hit.isContact,
+    with_relationship: hit.isContact ? (hit.user.relationship || null) : null,
+    answered: ev.answered !== false,
     direction: ev.direction,
     patient_phone: ev.patientPhone,
     started_at: ev.startedAt,
@@ -148,7 +155,7 @@ function buildCallRow({ id, ev, hit, at }) {
     quo_user_id: ev.quoUserId,
     summary: [],
     next_steps: [],
-    status: CALL_STATUS.WAITING,
+    status: ev.answered === false ? CALL_STATUS.MISSED : CALL_STATUS.WAITING,
     created_at: at,
     updated_at: at
   };
@@ -166,9 +173,11 @@ function mergeTranscript(row, ev) {
 
 // Who the call was with, in words: "Juanita Guess" or "Luka Agent (POA for
 // Juanita Guess)".
-const withWhom = (row, clientName) => (row.with_poa
-  ? `${row.with_name || 'the POA'} (POA for ${clientName || 'the patient'})`
-  : (row.with_name || clientName || 'the patient'));
+const withWhom = (row, clientName) => {
+  if (row.with_poa) return `${row.with_name || 'the POA'} (POA for ${clientName || 'the patient'})`;
+  if (row.with_contact) return `${row.with_name || 'a contact on file'} (${row.with_relationship ? row.with_relationship + ', ' : ''}contact for ${clientName || 'the patient'})`;
+  return row.with_name || clientName || 'the patient';
+};
 
 // The Phone Call note, filled in. It is the CLINICIAN's note: everything here
 // is a starting point they read and change before signing, and the summary is
@@ -211,6 +220,7 @@ const escapeMarkup = (s) => nf.serializeRuns([{ text: String(s) }]);
 // text here: the inbox is a list of things to do, not a second copy of the call.
 function callDetail(row, clientName) {
   const mins = callMinutes(row.duration_sec);
+  if (row.status === CALL_STATUS.MISSED) return `${row.direction === 'incoming' ? 'Missed call from' : 'Call not answered by'} ${withWhom(row, clientName)}.`;
   return `${row.direction === 'incoming' ? 'Incoming' : 'Outgoing'} call with ${withWhom(row, clientName)}` +
     (mins ? `, ${mins} min` : '') + ((row.summary || []).length ? '. Phone system summary attached.' : '.');
 }
@@ -245,10 +255,13 @@ const mmss = (sec) => (Number.isFinite(sec) ? `${Math.floor(sec / 60)}:${String(
 
 function callNoteText(row, { clientName, updated = false } = {}) {
   const mins = callMinutes(row.duration_sec);
+  const missed = row.status === CALL_STATUS.MISSED;
   const lines = [
     `CALL NOTE${updated ? ' (UPDATED COPY)' : ''}`,
     `Patient: ${clientName || ''}`,
-    `${row.direction === 'incoming' ? 'Incoming call from' : 'Outgoing call to'} ${withWhom(row, clientName)}`,
+    missed
+      ? `${row.direction === 'incoming' ? 'Missed incoming call from' : 'Outgoing call, not answered, to'} ${withWhom(row, clientName)}`
+      : `${row.direction === 'incoming' ? 'Incoming call from' : 'Outgoing call to'} ${withWhom(row, clientName)}`,
     `When: ${row.started_at ? gfcTime.fmtDateTime(row.started_at) : 'not recorded'}`,
     `Length: ${mins ? `${mins} minute${mins === 1 ? '' : 's'}` : 'not recorded'}`,
     ''

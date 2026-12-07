@@ -2880,7 +2880,7 @@ const buildTimeline = ({
   const FILING_WORDS = { open: 'Still open (new today); files to OpenEMR after today', waiting: 'Files to OpenEMR next time the chart is opened', filed: 'Filed to OpenEMR', changed: 'Grew or changed since filing; files again as an updated copy' };
   (messageNotes || []).forEach(n => push('message_note', n.date,
     `${n.channelLabel} message note`, [`${n.count} message${n.count === 1 ? '' : 's'}`, FILING_WORDS[n.filing]].filter(Boolean).join(' · '), n.key));
-  const CALL_WORDS = { waiting: 'Waiting to be documented', started: 'Being written up', documented: 'Documented', dismissed: 'Dismissed: no note needed' };
+  const CALL_WORDS = { waiting: 'Waiting to be documented', started: 'Being written up', documented: 'Documented', dismissed: 'Dismissed: no note needed', missed: 'Missed call: no conversation to document' };
   // Every answered call with a patient or POA is a call note (summary and
   // transcript), whatever happens to the billable Phone Call note.
   const CALL_FILING = { open: 'Waiting for the transcript', waiting: 'Files to OpenEMR next time the chart is opened', filed: 'Filed to OpenEMR', changed: 'Changed since filing; files again as an updated copy' };

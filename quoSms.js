@@ -84,7 +84,12 @@ function status() {
 // and POA phone numbers are recognized as being connected to the patient").
 // Plain family are not: they are not on Care Team messages.
 // A client who signs in by phone (phoneLogin.js) is recognised on that number too.
-const phonesForClient = (client) => [client && client.loginPhone, client && client.intake && client.intake.phone, client && client.phone]
+// `alternatePhones` (owner, 2026-12-07): the patient's other numbers, such as
+// a cell phone when intake took the home phone. Added by the office from
+// Notifications → Settings → Calls and Texts Not Matched to a Patient.
+const altPhones = (client) => (client && Array.isArray(client.alternatePhones) ? client.alternatePhones : [])
+  .map(a => (a && typeof a === 'object' ? a.phone : a));
+const phonesForClient = (client) => [client && client.loginPhone, client && client.intake && client.intake.phone, client && client.phone, ...altPhones(client)]
   .map(toE164).filter((p, i, a) => p && a.indexOf(p) === i);
 const phoneForUser = (user, client) => {
   if (!user) return null;
@@ -112,6 +117,46 @@ function matchPhone(e164, users) {
     for (const l of familyLinks.linksOf(u)) {
       const c = l.isPoa ? clients.get(l.clientId) : null;
       if (c) out.push({ user: u, client: c, isPoa: true });
+    }
+  }
+  return out;
+}
+
+// A CALL from someone else on the patient's file (owner, 2026-12-07: "calls
+// and texts from patients ... are supposed to save to the chart"): a family
+// member linked to the patient who is not their POA, the intake's primary
+// contact, or an emergency contact. A call about the patient is a call about
+// their care, so it charts, naming who was on the line. Texts do NOT use this:
+// a text lands in the Care Team conversation as the patient or POA, and plain
+// family are not on that conversation.
+// Returns matchPhone's answers first; these only when it has none.
+function matchCallPhone(e164, users) {
+  const direct = matchPhone(e164, users);
+  if (direct.length) return direct;
+  const want = toE164(e164);
+  if (!want) return [];
+  const list = (Array.isArray(users) ? users : []).filter(u => u && (u.accountStatus || 'active') !== 'inactive');
+  const clients = new Map(list.filter(u => u.role === 'client').map(u => [u.id, u]));
+  const out = [];
+  const seen = new Set();
+  const add = (client, user) => {
+    const k = `${client.id}|${user.id || user.name}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ user, client, isPoa: false, isContact: true });
+  };
+  for (const u of list) {
+    if (u.role !== 'family' || (toE164(u.phone) !== want && toE164(u.loginPhone) !== want)) continue;
+    for (const l of familyLinks.linksOf(u)) {
+      const c = clients.get(l.clientId);
+      if (c) add(c, { id: u.id, name: u.name || null, relationship: l.relationship || 'family' });
+    }
+  }
+  for (const c of clients.values()) {
+    const intake = c.intake || {};
+    const contacts = [intake.primaryContact, ...(Array.isArray(intake.emergencyContacts) ? intake.emergencyContacts : [])];
+    for (const p of contacts) {
+      if (p && toE164(p.phone) === want) add(c, { id: null, name: p.name || null, relationship: p.relationship || 'contact' });
     }
   }
   return out;
@@ -235,7 +280,68 @@ function createClient({ fetchImpl } = {}) {
     }
     return { id: (data && data.data && data.data.id) || (data && data.id) || null };
   }
-  return { sendText };
+  // Reading history, for backfilling calls and texts that arrived before a
+  // number was on file (owner, 2026-12-07). Quo lists calls and messages per
+  // line AND per participant: there is no "everything on the line" read.
+  async function get(path, params = {}) {
+    const key = process.env.QUO_API_KEY;
+    if (!key) { const e = new Error('Quo is not set up (QUO_API_KEY).'); e.code = 'SMS_NOT_CONFIGURED'; throw e; }
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === null || v === '') continue;
+      (Array.isArray(v) ? v : [v]).forEach(x => qs.append(k, x));
+    }
+    const res = await doFetch(`${base()}${path}${qs.toString() ? '?' + qs.toString() : ''}`, { headers: { Authorization: key } });
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const e = new Error(`Quo refused the read (${res.status})${data && data.message ? ': ' + data.message : ''}`);
+      e.status = res.status;
+      throw e;
+    }
+    return data;
+  }
+  async function pages(path, params, maxPages = 10) {
+    const out = [];
+    let pageToken = null;
+    for (let n = 0; n < maxPages; n++) {
+      const data = await get(path, { ...params, maxResults: 100, pageToken });
+      const rows = (data && Array.isArray(data.data)) ? data.data : [];
+      out.push(...rows);
+      pageToken = data && data.nextPageToken;
+      if (!pageToken || !rows.length) break;
+    }
+    return out;
+  }
+  async function listPhoneNumbers() {
+    const data = await get('/phone-numbers');
+    return ((data && data.data) || []).map(p => ({ id: p.id, number: toE164(p.number || p.phoneNumber), name: p.name || null }));
+  }
+  const listCalls = ({ phoneNumberId, participant, createdAfter }) =>
+    pages('/calls', { phoneNumberId, participants: participant, createdAfter });
+  const listMessages = ({ phoneNumberId, participant, createdAfter }) =>
+    pages('/messages', { phoneNumberId, participants: participant, createdAfter });
+  const getCallSummary = async (callId) => { const d = await get(`/call-summaries/${encodeURIComponent(callId)}`); return d && d.data ? d.data : null; };
+  const getCallTranscript = async (callId) => { const d = await get(`/call-transcripts/${encodeURIComponent(callId)}`); return d && d.data ? d.data : null; };
+  return { sendText, listPhoneNumbers, listCalls, listMessages, getCallSummary, getCallTranscript };
+}
+
+// Quo's API rows as the webhook events they would have been, so a backfill
+// runs through exactly the code a live event does. `line` and `participant`
+// are the two numbers the read was made for (an API call row names neither
+// side by direction).
+function callEventFromApi(c, { line, participant }) {
+  if (!c || !c.id) return null;
+  const incoming = c.direction === 'incoming';
+  return { type: 'call.completed', createdAt: c.completedAt || c.updatedAt || c.createdAt,
+    data: { object: { ...c, from: incoming ? participant : line, to: incoming ? line : participant } } };
+}
+function messageEventFromApi(m, { line, participant }) {
+  if (!m || !m.id) return null;
+  const incoming = m.direction === 'incoming';
+  return { type: incoming ? 'message.received' : 'message.delivered', createdAt: m.createdAt,
+    data: { object: { ...m, from: incoming ? participant : line, to: [incoming ? line : participant] } } };
 }
 
 // ---- Reading a webhook ---------------------------------------------------------------
@@ -262,6 +368,7 @@ function readEvent(evt) {
 module.exports = {
   QUIET_START, QUIET_END, MAX_TEXT_BODY,
   toE164, prettyPhone, fromNumber, careTeamNumber, officeNumber, gfcLines, CARE_TEAM_LINE_DEFAULT, status,
-  phonesForClient, phoneForUser, matchPhone, textsOn, optInFromIncomingText,
-  outgoingText, quietUntil, keyword, verifySignature, webhookSecrets, verifyAnySignature, createClient, readEvent
+  phonesForClient, phoneForUser, matchPhone, matchCallPhone, textsOn, optInFromIncomingText,
+  outgoingText, quietUntil, keyword, verifySignature, webhookSecrets, verifyAnySignature, createClient, readEvent,
+  callEventFromApi, messageEventFromApi
 };
