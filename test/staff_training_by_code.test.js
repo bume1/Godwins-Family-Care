@@ -15,12 +15,13 @@ const express = require('express');
 const SR = require('../onboarding/sopRegister');
 const VF = require('../onboarding/versionFlags');
 
-const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
+// The staff Library lives in staff-library.js (2026-12-07), shared with My GFC.
+const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'public', 'staff-library.js'), 'utf8');
 
 // The page's pure helpers, lifted out and run.
 function helpers() {
   const a = page.indexOf('const groupByCode = ');
-  const b = page.indexOf('const CodePill = ', a);
+  const b = page.indexOf('const { CodePill } = ', a);
   assert.ok(a > 0 && b > a, 'helpers sit together before CodePill');
   const ctx = {};
   vm.runInNewContext(page.slice(a, b).replace('const groupByCode =', 'this.groupByCode =').replace('const upNext =', 'this.upNext =').replace('const phaseTag =', 'this.phaseTag ='), ctx);

@@ -34,6 +34,8 @@
 <script type="text/babel" src="/account-cards.js"></script>
 <script type="text/babel" src="/my-pay.js"></script>
 <script type="text/babel" src="/document-sign-ui.js"></script>
+<script src="/sop-format.js"></script>
+<script type="text/babel" src="/staff-library.js"></script>
 <script type="text/babel" src="/my-gfc.js"></script>
 <script type="text/babel">
 const { Shell, Section, StaffTiles, StaffView, useStaffData, staffSectionsFor, OnboardingSummary, LiaisonClients, Tile } = window.MyGFC;
@@ -57,6 +59,12 @@ function App() {
     return () => clearInterval(t);
   }, [view, profile]);
   const go = (id) => { setView(id); window.history.replaceState(null, '', `#${id}`); window.scrollTo(0, 0); };
+  // A link inside a section (the Training Library button) asks to switch here.
+  React.useEffect(() => {
+    const on = (e) => go(e.detail);
+    window.addEventListener('mygfc:go', on);
+    return () => window.removeEventListener('mygfc:go', on);
+  }, []);
 
   if (fatal) return <div className="mygfc" style={{ padding: 24 }}><div className="mg-err">{fatal}</div><a className="mg-btn" href="/login">Back to sign in</a></div>;
   if (!profile) return <div className="mygfc" style={{ padding: 24 }}><p className="mg-note">Loading…</p></div>;
