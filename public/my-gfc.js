@@ -1183,7 +1183,7 @@ const STAFF_SECTIONS = [
   // The Training Library in the menu (owner, 2026-12-07): the same library as
   // /onboarding#library, from one shared file (staff-library.js). Caregivers
   // keep theirs in the caregiver app.
-  { id: 'library', label: 'Training Library', icon: 'ti-books', short: 'Library', notCaregiver: true, subtitle: 'Every training and SOP open to your role, grouped by SOP code.' },
+  { id: 'library', label: 'Training Library', icon: 'ti-books', short: 'Library', notCaregiver: true },
   { id: 'documents', label: 'My Documents', icon: 'ti-file-text', short: 'Documents', subtitle: 'What you signed, and every file on record for you.' },
   { id: 'policies', label: 'Policies', icon: 'ti-book', subtitle: 'The latest version of every policy you work under.' },
   { id: 'folders', label: 'Shared Folders', icon: 'ti-folders', short: 'Folders', subtitle: 'The Drive folders set up for your role.' },
@@ -1274,7 +1274,7 @@ function StaffView({ view, data }) {
   if (view === 'onboarding') return <Section><OnboardingSummary onboarding={onboarding} /></Section>;
   if (view === 'library' && !profile.isCaregiver) {
     const L = window.GFCStaffLibrary;
-    return <Section>{L ? <L.StaffLibrary onGoTraining={() => { window.location.href = '/onboarding#training'; }} /> : <p className="mg-note">Loading…</p>}</Section>;
+    return <Section>{L ? <L.StaffLibrary embedded onGoTraining={() => { window.location.href = '/onboarding#training'; }} /> : <p className="mg-note">Loading…</p>}</Section>;
   }
   if (view === 'desk' && !profile.isCaregiver) return <MiaDesk profile={profile} />;
   if (view === 'welcome' && !profile.isCaregiver) {

@@ -13,3 +13,9 @@ A SOP document never mixes code groups. Related procedures in one group may shar
 
 ## Must not undo
 - Keep the TRN-010 link key `sop-set1`: the link already seeded in live data follows the new file through it.
+
+## Training Library cleanup (same branch, Bianca: "remove stale functions and redundancies")
+
+- Staff view: a training card under an SOP group says "Teaches SOP-XXX-NN, listed above" instead of repeating the SOP title; the per-card "Go to My Training" button is gone (one at the top); a one-procedure SOP row is one line; the SOP code dropdown is gone (search and My Roles / All of GFC remain).
+- In My GFC the library renders `embedded`, so the page title is the only "Training Library" heading.
+- Office view: the "How a training module is built" explainer and the bottom note are gone; the five count tiles are the filters; only All and Caregivers stay as buttons.

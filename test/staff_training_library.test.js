@@ -115,7 +115,8 @@ test('the pages: staff reach the library, and Document Links lives in the Admin 
   assert.ok(ob.includes('src="/staff-library.js"') && read('public/my.html').includes('src="/staff-library.js"'));
   const my = read('public/my-gfc.js');
   assert.ok(my.includes("{ id: 'library', label: 'Training Library'"), 'a Training Library section in the My GFC menu');
-  assert.ok(my.includes('<L.StaffLibrary onGoTraining='), 'rendered in place');
+  assert.ok(my.includes('<L.StaffLibrary embedded onGoTraining='), 'rendered in place, under the page title only');
+  assert.ok(lib.includes('{!embedded && <h2'), 'no second "Training Library" heading inside My GFC');
   assert.ok(ob.includes("['library', 'Library', 'ti-books']"), 'a Library tab on her onboarding');
   assert.ok(ob.includes("window.location.hash === '#library'"), '#library opens it');
   assert.ok(/!d\.started\) return [^\n]*<StaffLibrary \/>/.test(ob), 'open before her onboarding starts');

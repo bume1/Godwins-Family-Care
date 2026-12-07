@@ -1991,36 +1991,29 @@ const Library = () => {
   const firstSection = {}; sections.forEach(sec => sec.rows.forEach(m => { if (!(m.id in firstSection)) firstSection[m.id] = sec.key; }));
   const isOpen = (sec, m) => open === `${sec.key}|${m.id}` || (open === m.id && firstSection[m.id] === sec.key);
   const count = (fn) => d.modules.filter(fn).length;
+  // The tiles are the filters (2026-12-07): one row, not a tile row and a
+  // button row saying the same thing. Click a tile again to show all.
   const tiles = [
-    [count(m => libStatus(m) === 'ready'), 'Ready now: a written SOP or material is behind it.'],
-    [count(m => libStatus(m) === 'needs'), 'Blocked: greyed out for staff until material is added.'],
-    [count(m => libStatus(m) === 'office'), 'Office records it: observed, certificate or review.'],
-    [count(m => m.nextStep === 'attach' && libStatus(m) !== 'ready'), 'Attach a document you already have.'],
-    [count(m => ['write', 'gap'].includes(m.nextStep)), 'Need material made: a video, an SOP, or both.']
+    ['ready', count(m => libStatus(m) === 'ready'), 'Ready now: a written SOP or material is behind it.'],
+    ['needs', count(m => libStatus(m) === 'needs'), 'Blocked: greyed out for staff until material is added.'],
+    ['office', count(m => libStatus(m) === 'office'), 'Office records it: observed, certificate or review.'],
+    ['attach', count(m => m.nextStep === 'attach' && libStatus(m) !== 'ready'), 'Attach a document you already have.'],
+    ['write', count(m => ['write', 'gap'].includes(m.nextStep)), 'Need material made: a video, an SOP, or both.']
   ];
   return (
     <div className="card">
       <div className="card-h"><h2>Training Library</h2><span>{d.modules.length} trainings · Clinical manual {d.manual.version ? `v${d.manual.version}` : '(could not be read)'}</span></div>
       {err && <div className="err">{err}</div>}{ok && <div className="ok">{ok}</div>}
-      <div className="lib-tiles">{tiles.map(([n, l]) => <div key={l} className="lib-tile"><b>{n}</b><span>{l}</span></div>)}</div>
+      <div className="lib-tiles" data-lib-tiles>{tiles.map(([k, n, l]) => <button key={k} type="button" className="lib-tile" data-lib-filter={k} aria-pressed={filter === k}
+        onClick={() => setFilter(filter === k ? 'all' : k)} style={{ cursor: 'pointer', textAlign: 'left', font: 'inherit', outline: filter === k ? '2px solid var(--navy)' : undefined }}><b>{n}</b><span>{l}</span></button>)}</div>
       <InventorySheetCard state={d.inventorySheet} onChanged={load} />
-      <details className="note" style={{ margin: '4px 0 10px' }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>How a training module is built</summary>
-        <ol style={{ margin: '8px 0 4px 18px' }}>
-          <li>The manual section gives the requirement.</li>
-          <li>The SOP-writing skill turns it into an SOP with a completion standard, escalation, frequent errors and check questions.</li>
-          <li>The deck slides become the visuals you narrate over.</li>
-          <li>The SOP's procedure is the script. Its check questions show with the module when check questions are turned on below. They are not graded. At days 3, 10, 30 and 90 after completion, staff are asked to review the module again.</li>
-        </ol>
-        <div>The deck and the SOP both trace to one manual section, so nothing is restated. Staff see a training greyed out until it has an SOP or material.</div>
-      </details>
       <div data-lib-groupby style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '6px 0 4px', fontSize: 14 }}>
         <b>Group by:</b>
         <button className={`btn sm ${groupBy === 'code' ? '' : 'ghost'}`} onClick={() => setGroupBy('code')}>SOP Code</button>
         <button className={`btn sm ${groupBy === 'role' ? '' : 'ghost'}`} onClick={() => setGroupBy('role')}>Role (Staff View)</button>
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', margin: '6px 0 10px' }}>
-        {LIB_FILTERS.map(([k, l]) => <button key={k} className={`btn sm ${filter === k ? '' : 'ghost'}`} onClick={() => setFilter(k)}>{l}</button>)}
+        {LIB_FILTERS.filter(([k]) => k === 'all' || k === 'caregiver').map(([k, l]) => <button key={k} className={`btn sm ${filter === k ? '' : 'ghost'}`} onClick={() => setFilter(k)}>{l}</button>)}
         <select value={forRole} onChange={e => setForRole(e.target.value)} style={{ maxWidth: 230 }}>
           <option value="">Every role</option>
           {(d.roles || []).map(r => <option key={r.value} value={r.value}>Show what {r.label} gets</option>)}
@@ -2089,10 +2082,9 @@ const Library = () => {
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '16px 0 4px', fontSize: 14 }}>
         <input type="checkbox" checked={!!(d.settings && d.settings.checkQuestionsForStaff)}
           onChange={async (e) => { try { await call('/api/onboarding/admin/settings', { method: 'PUT', body: { checkQuestionsForStaff: e.target.checked } }); await load(); } catch (x) { setErr(x.message); } }} />
-        Show training check questions to staff {d.settings && d.settings.checkQuestionsForStaff ? '(on)' : '(off until the SOPs are written)'}
+        Show training check questions to staff {d.settings && d.settings.checkQuestionsForStaff ? '(on)' : '(off)'}
       </label>
-      <div className="note">Clinical SOPs are one file per code group (SOP-SYS to SOP-EXM), listed under Policy &amp; SOP Files.
-        {!d.sopDocument.ok && <span className="err" style={{ display: 'block' }}>The SOP document could not be read from Drive ({d.sopDocument.reason}). Trainings that teach an SOP stay open to staff meanwhile.</span>}</div>
+      {!d.sopDocument.ok && <div className="err">A clinical SOP file could not be read from Drive ({d.sopDocument.reason}). Trainings that teach an SOP stay open to staff meanwhile.</div>}
     </div>
   );
 };
