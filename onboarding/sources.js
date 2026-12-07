@@ -54,9 +54,9 @@ const RAW_SOURCES = Object.freeze({
   }),
   CLINICAL_SOPS_SET1: Object.freeze({
     key: 'CLINICAL_SOPS_SET1',
-    title: 'Clinical Standard Operating Procedures, Set 1',
+    title: 'SOP-SYS, ESC, VIS, DOC, ORD, RX and EXM · Before the First Exam and the First Patient',
     docNumber: 'GFC-CLIN-SOP-S1',
-    driveFileId: '1revc2syOQx_I92Vvj68Sm4AToRWEzj3d',
+    driveFileId: '1s1gHQ2HSo7oyhwZ9UkTIA3O2hiV9PNQD',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
     transcribedFromVersion: '1.4'
@@ -120,7 +120,7 @@ const RAW_SOURCES = Object.freeze({
   // replace is retired.
   ADMIN_SOPS_SET1: Object.freeze({
     key: 'ADMIN_SOPS_SET1',
-    title: 'Administrative SOPs Set 1: Signing In, Onboarding and Training',
+    title: 'SOP-ACC-01, SOP-ONB-01 to 04 · Signing In, Onboarding and Training',
     docNumber: 'GFC-ADMIN-SOP-S1',
     driveFileId: '1PhsJgs_IPvIgMEtmenN_sr6QggcWhRi3',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -129,7 +129,7 @@ const RAW_SOURCES = Object.freeze({
   }),
   ADMIN_SOPS_SET2: Object.freeze({
     key: 'ADMIN_SOPS_SET2',
-    title: 'Administrative SOPs Set 2: Documents to Sign',
+    title: 'SOP-SIG-01 and 02 · Documents to Sign',
     docNumber: 'GFC-ADMIN-SOP-S2',
     driveFileId: '1Um5Lyf6TERpJemr5A5xqMvQLmqI69YO6',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -138,7 +138,7 @@ const RAW_SOURCES = Object.freeze({
   }),
   ADMIN_SOPS_SET4: Object.freeze({
     key: 'ADMIN_SOPS_SET4',
-    title: 'Administrative SOPs Set 4: Your Pay Stub',
+    title: 'SOP-PAY-03 · Your Pay Stub',
     docNumber: 'GFC-ADMIN-SOP-S4',
     driveFileId: '1u1hh4tDt7tWTkclS-cqS227uOTJiGQlU',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -147,7 +147,7 @@ const RAW_SOURCES = Object.freeze({
   }),
   ADMIN_SOPS_SET5: Object.freeze({
     key: 'ADMIN_SOPS_SET5',
-    title: 'Administrative SOPs Set 5: Issuing Pay Stubs',
+    title: 'SOP-PAY-04 · Issuing Pay Stubs',
     docNumber: 'GFC-ADMIN-SOP-S5',
     driveFileId: '1FJ5ZU_jKkawLO2FCpJVa8b5QjdPvzoNY',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -156,7 +156,7 @@ const RAW_SOURCES = Object.freeze({
   }),
   ADMIN_SOPS_SET6: Object.freeze({
     key: 'ADMIN_SOPS_SET6',
-    title: 'Administrative SOPs Set 6: Running Payroll',
+    title: 'SOP-PAY-05 and 06 · Running Payroll',
     docNumber: 'GFC-ADMIN-SOP-S6',
     driveFileId: '1hjG75eJsU4YYah6pwmqh4yWv8TR5Ig1o',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -166,7 +166,7 @@ const RAW_SOURCES = Object.freeze({
   // Running staff onboarding, for the office (owner, 2026-11-19).
   ADMIN_SOPS_SET7: Object.freeze({
     key: 'ADMIN_SOPS_SET7',
-    title: 'Administrative SOPs Set 7: Running Staff Onboarding',
+    title: 'SOP-ONB-05 to 07 · Running Staff Onboarding',
     docNumber: 'GFC-ADMIN-SOP-S7',
     driveFileId: '1PsDinT_RPSJrkFYAID9zG7TCXdaBQfQY',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

@@ -161,7 +161,7 @@ test('the app training and the office payroll SOP link the right Drive files (ow
   const SET1 = 'https://drive.google.com/file/d/1PhsJgs_IPvIgMEtmenN_sr6QggcWhRi3/view';
   for (const [id, sop] of [['TRN-010', 'SOP-ACC-01'], ['TRN-011', 'SOP-ONB-01']]) {
     const p = LC.policyFor(id);
-    assert.match(p.document, /Administrative SOPs Set 1/, id);
+    assert.match(p.document, /^SOP-ACC-01, SOP-ONB-01 to 04 · Signing In, Onboarding and Training v/, id);
     assert.strictEqual(p.url, SET1, id);
     assert.match(p.sections, new RegExp(sop), id);
   }
@@ -198,4 +198,13 @@ test('the pay guide button goes away once pay setup is done; the library keeps t
   assert.strictEqual(closed.guide, null, 'gone once complete');
   const na = T.buildTrack({ inputs, record: { items: { 'B.5.02': { notApplicable: true } } } }).items.find(i => i.id === 'B.5.02');
   assert.strictEqual(na.guide, null, 'gone when it does not apply');
+});
+
+// No set labels in any SOP title (owner, 2026-12-07): a title is the SOP code
+// and the subject; "Admin Set" / "Clinical Set" live only in version history.
+test('no SOP title, in the register or the file list, carries a set label', () => {
+  const SR = require('../onboarding/sopRegister');
+  const S = require('../onboarding/sources');
+  const titles = SR.build({}).docs.map(d => d.title).concat(Object.values(S.SOURCES).map(s => s.title));
+  for (const t of titles) assert.doesNotMatch(t, /\b(Admin(istrative)?|Clinical|PHC)( SOPs?)?,? Set\b|\bSet \d/, t);
 });
