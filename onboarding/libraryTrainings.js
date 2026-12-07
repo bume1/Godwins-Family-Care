@@ -33,7 +33,8 @@ const COLLECTION = 'onboarding_library_trainings';
 const SHARED_MODULE_IDS = Object.freeze(['TRN-001', 'TRN-002', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-013', 'TRN-014', 'TRN-005', 'TRN-216', 'TRN-217']);
 
 // Where training sits on each chapter's checklist. R1 (a supervising
-// physician under agreement, not on staff) takes no library training.
+// physician under agreement, not on staff) takes only its own app-usage list
+// (chapterR1.TRAINING), never the shared or role-table extras.
 const TRAINING_PHASE = Object.freeze({
   A: 'A.7', B: 'B.7', C: 'C.7', D: 'D.6', E: 'C.7', F: 'F.7', G: 'G.2', H: 'H.5'
 });

@@ -68,8 +68,9 @@ test('both tracks build with no Training Library modules, a Drive folder, and th
     const t = T.buildTrack({ inputs: { chapter: c }, record: {}, audience: 'office' });
     assert.strictEqual(t.chapter.id, c);
     // A student gets only the general modules (owner, 2026-11-10); a
-    // supervising physician under agreement gets none.
-    assert.deepStrictEqual(t.modules.map(m => m.id).sort(), c === 'H' ? [...require('../onboarding/libraryTrainings').SHARED_MODULE_IDS].sort() : []);
+    // supervising physician gets only the app-usage list (owner, 2026-12-07).
+    assert.deepStrictEqual(t.modules.map(m => m.id).sort(), c === 'H' ? [...require('../onboarding/libraryTrainings').SHARED_MODULE_IDS].sort()
+      : ['TRN-003', 'TRN-005', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-014']);
     assert.ok(staffFolders.folderForChapter(c));
   }
   const routes = fs.readFileSync(path.join(__dirname, '..', 'routes', 'onboarding.js'), 'utf8');
@@ -79,4 +80,21 @@ test('both tracks build with no Training Library modules, a Drive folder, and th
   const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
   assert.match(page, /\['H', 'Student or extern/);
   assert.match(page, /\['R1', 'Supervising \(delegating\) physician, Georgia'\]/);
+});
+
+test('R1 app training: six self-attested app modules in their own phase, none clinical, none signed off by the office', () => {
+  const { MODULES } = require('../onboarding/modules');
+  assert.ok(R1.PHASES.some(p => p.id === 'R1.T'));
+  R1.TRAINING.forEach(t => {
+    const m = MODULES.find(x => x.id === t.id);
+    assert.ok(m, t.id);
+    assert.strictEqual(t.phase, 'R1.T');
+    assert.strictEqual(m.signoff, 'ATTEST', t.id);
+    assert.deepStrictEqual(m.lanes, [], `${t.id} is a clinical-lane module`);
+  });
+  // Even as a provider account, the role table's provider trainings do not reach him.
+  const t = T.buildTrack({ inputs: { chapter: 'R1' }, record: {}, audience: 'staff', accountType: 'provider' });
+  assert.deepStrictEqual(t.modules.map(m => m.id).sort(), ['TRN-003', 'TRN-005', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-014']);
+  const ph = t.phases.find(p => p.id === 'R1.T');
+  assert.ok(ph, 'the App Training phase is on his checklist');
 });

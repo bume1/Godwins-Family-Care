@@ -45,7 +45,12 @@ const PHASES = Object.freeze([
   { id: 'R1.2a', label: 'Verify & Engage', plainWhen: 'Before any agreement is signed',
     title: 'Engagement Sequence, steps 1 to 3', when: 'Before execution', ref: P('R1.2') },
   { id: 'R1.2b', label: 'Agreements & Filing', plainWhen: 'One agreement per clinician',
-    title: 'Engagement Sequence, steps 4 to 6', when: 'At execution', ref: P('R1.2') }
+    title: 'Engagement Sequence, steps 4 to 6', when: 'At execution', ref: P('R1.2') },
+  // App training (owner, 2026-12-07): the physician signs in to the app for
+  // pay setup, documents and chart review, so he learns the app like everyone
+  // else does. Internal policy, not a Playbook R1 requirement.
+  { id: 'R1.T', label: 'App Training', plainWhen: 'Before your first chart review in the app',
+    title: 'Using the GFC App', when: 'Once the app account is open', ref: P('R1.2') }
 ].map((p, n) => Object.freeze(Object.assign({}, p, { number: n + 1 }))));
 
 const ACKNOWLEDGMENTS = require('./sources').linkAll([]);
@@ -117,4 +122,17 @@ const RECURRING = Object.freeze([
     classification: null, classificationNote: NO_CLASS }
 ].map(Object.freeze));
 
-module.exports = { CHAPTER, PHASES, ACKNOWLEDGMENTS, ITEMS, SERVICE_LINES: [], DETERMINATIONS: [], RECURRING, GA_DELEGATION_LIMIT };
+// App-usage modules (owner, 2026-12-07: "assign to him trainings on app
+// usage"). Chosen from the Training Library by id, never copied, all in R1.T,
+// all self-attested. No clinical-visit training: he supervises, he does not
+// see patients for GFC. Nothing here is a Georgia supervision requirement.
+const TRAINING = Object.freeze([
+  { id: 'TRN-010', why: 'Signing in to the GFC app' },
+  { id: 'TRN-011', why: 'The onboarding checklist and the Training Library' },
+  { id: 'TRN-012', why: 'Signing documents in the app' },
+  { id: 'TRN-014', why: 'Pay Setup and contractor invoices' },
+  { id: 'TRN-003', why: 'GFC systems' },
+  { id: 'TRN-005', why: 'Privacy and security in GFC systems' }
+].map(t => Object.freeze(Object.assign({ phase: 'R1.T' }, t))));
+
+module.exports = { CHAPTER, PHASES, ACKNOWLEDGMENTS, ITEMS, TRAINING, SERVICE_LINES: [], DETERMINATIONS: [], RECURRING, GA_DELEGATION_LIMIT };
