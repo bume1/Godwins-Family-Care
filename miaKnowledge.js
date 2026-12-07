@@ -151,12 +151,12 @@ function answerFor(index, query) {
 // here is only a fallback.
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const EXTRA_SOURCES = Object.freeze([
-  { key: 'ADMIN_SOPS_SET8', title: 'SOP-PAY-08 and 09 · Contractor Time and Payment, Office', driveFileId: '1F8m5KzjIhcmLc4LEJtzij91Fd2k_eHwf', mimeType: DOCX },
-  { key: 'ADMIN_SOPS_SET10', title: 'SOP-PAY-11 and 10 · Sending Pay Through PNC PINACLE', driveFileId: '1y5Yj0febw2SURNLs2B1QFvlWm8UAF82I', mimeType: DOCX },
-  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '14QQcmFNEg-sLZ-l05IrUcOjqqJyjl1mH', mimeType: DOCX },
-  { key: 'SOP_SCH_01', title: 'SOP-SCH-01 Staff Schedule and Availability', driveFileId: '1hnJL5p3zb4_6E4sxP1Rqm2msQUDDVVjk', mimeType: DOCX },
-  { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1Tplg1XgIznKZA3GA9L0dwVV4N64dye3G', mimeType: DOCX },
-  { key: 'SOP_RPT_01', title: 'SOP-RPT-01 Mandatory Reporting', driveFileId: '1aICjB6DsC8-b85h48eBOncDWnHS6sjow', mimeType: DOCX },
+  { key: 'ADMIN_SOPS_SET8', title: 'SOP-PAY-08 and 09 · Contractor Time and Payment, Office', driveFileId: '1yvd39OopjfrRTYmX8fzsPsfCInuvz_KI', mimeType: DOCX },
+  { key: 'ADMIN_SOPS_SET10', title: 'SOP-PAY-11 and 10 · Sending Pay Through PNC PINACLE', driveFileId: '1vc56o6YyfHNKgO4-qWxc0t6ETRzzjdy_', mimeType: DOCX },
+  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1TC8g79Flx9ICaldtSE0ISH9cH2E9KoZW', mimeType: DOCX },
+  { key: 'SOP_SCH_01', title: 'SOP-SCH-01 Staff Schedule and Availability', driveFileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', mimeType: DOCX },
+  { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1lHasMLmH323bbmHZagSGCpIGKjzHY--6', mimeType: DOCX },
+  { key: 'SOP_RPT_01', title: 'SOP-RPT-01 Mandatory Reporting', driveFileId: '1HN3l8a_ISz0RoSt2YhA2zKp7tXhpwzNk', mimeType: DOCX },
   { key: 'EMPLOYEE_HANDBOOK', title: 'Employee Handbook', driveFileId: '1ElUSh7DrndmdPPOnrThCJlPolyDK-LRu', mimeType: DOCX },
   { key: 'CODE_OF_CONDUCT', title: 'Staff Code of Conduct', driveFileId: '1WnFWH0xpec_wO3SpE_75OCnf2JnB3IsB', mimeType: DOCX },
   { key: 'CODE_OF_CONDUCT_FIELD', title: 'Code of Conduct Field Addendum', driveFileId: '1ouYGN0jUEZ3NfvfCALumIUeDXhN1gKBG', mimeType: DOCX },

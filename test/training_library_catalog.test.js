@@ -78,7 +78,7 @@ test('staff see why a training matters; only the office sees the next step and t
   assert.strictEqual(t216.group, 'Every role');
   assert.strictEqual(t216.nextStep, 'done');
   assert.match(t216.policy.document, /SOP-RPT-01 Mandatory Reporting/);
-  assert.match(t216.policy.url, /^https:\/\/drive\.google\.com\/file\/d\/1aICjB6DsC8-b85h48eBOncDWnHS6sjow\//);
+  assert.match(t216.policy.url, /^https:\/\/drive\.google\.com\/file\/d\/1HN3l8a_ISz0RoSt2YhA2zKp7tXhpwzNk\//);
   // A training still waiting on its written procedure says so to the office.
   const t009 = lib.modules.find(m => m.id === 'TRN-009');
   assert.strictEqual(t009.nextStep, 'write');

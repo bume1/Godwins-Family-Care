@@ -112,12 +112,12 @@ const DEFAULT_DOCS = Object.freeze([
   doc({ key: 'ADMIN_SOPS_SET6', source: 'ADMIN_SOPS_SET6', title: 'Running Payroll', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-05', 'Setting up the payroll system'),
     P('SOP-PAY-06', 'Running each pay period')] }),
-  doc({ key: 'SOP_PAY_07', fileId: '14QQcmFNEg-sLZ-l05IrUcOjqqJyjl1mH', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_PAY_07', fileId: '1TC8g79Flx9ICaldtSE0ISH9cH2E9KoZW', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-PAY-07', 'Contractor time and pay')] }),
-  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1F8m5KzjIhcmLc4LEJtzij91Fd2k_eHwf', title: 'Contractor Time and Payment, Office', roles: PAYROLL_OFFICE, procedures: [
+  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1yvd39OopjfrRTYmX8fzsPsfCInuvz_KI', title: 'Contractor Time and Payment, Office', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-08', 'Running the Apploye account and checking contractor time'),
     P('SOP-PAY-09', 'Paying contractors')] }),
-  doc({ key: 'ADMIN_SOPS_SET10', fileId: '1y5Yj0febw2SURNLs2B1QFvlWm8UAF82I', title: 'Sending Pay Through PNC PINACLE', roles: PAYROLL_OFFICE, procedures: [
+  doc({ key: 'ADMIN_SOPS_SET10', fileId: '1vc56o6YyfHNKgO4-qWxc0t6ETRzzjdy_', title: 'Sending Pay Through PNC PINACLE', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-11', 'Getting into PINACLE: login, PINACLE Pass token and payment permissions'),
     P('SOP-PAY-10', 'Sending pay through PINACLE and recording it in the GFC app')] }),
   doc({ key: 'SOP_SCH_01', fileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', title: 'Staff Schedule and Availability', roles: ALL, procedures: [
@@ -134,9 +134,9 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-DSC-01', 'Discharging and readmitting a client')] }),
   doc({ key: 'SOP_REC_01', fileId: '1js-qGA6MSBLnf1I7VEviye4WsdAGcGWu', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
     P('SOP-REC-01', 'Reviewing job applications, screening calls and handoff to onboarding')] }),
-  doc({ key: 'SOP_RPT_01', fileId: '1aICjB6DsC8-b85h48eBOncDWnHS6sjow', title: 'Mandatory Reporting', roles: ALL, procedures: [
+  doc({ key: 'SOP_RPT_01', fileId: '1HN3l8a_ISz0RoSt2YhA2zKp7tXhpwzNk', title: 'Mandatory Reporting', roles: ALL, procedures: [
     P('SOP-RPT-01', 'Recognize, report and document suspected abuse, neglect or exploitation; route other required reports')] }),
-  doc({ key: 'SOP_INC_01', fileId: '1Tplg1XgIznKZA3GA9L0dwVV4N64dye3G', title: 'Incidents and Near Misses', roles: ALL, procedures: [
+  doc({ key: 'SOP_INC_01', fileId: '1lHasMLmH323bbmHZagSGCpIGKjzHY--6', title: 'Incidents and Near Misses', roles: ALL, procedures: [
     P('SOP-INC-01', 'Recognize, report, document and review incidents and near misses')] }),
   // Clinical Set 1 split into one file per code group (owner, 2026-12-07).
   doc({ key: 'SOP_SYS_01', source: 'SOP_SYS_01', title: 'Clinical Systems of Record', roles: CLINICAL, procedures: [
@@ -154,46 +154,50 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-RX-01', 'Prescribing')] }),
   doc({ key: 'SOP_EXM_01', source: 'SOP_EXM_01', title: 'Independent Medical Examinations', roles: CLINICAL, procedures: [
     P('SOP-EXM-01', 'Independent medical examinations')] }),
-  doc({ key: 'SOP_ORD_03', fileId: '19H-EsfbuE2JZDuuTNnwVSUjly_Aq2Dkr', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
+  doc({ key: 'SOP_ORD_03', fileId: '1i-VDaJ6F8IxXZcdWx9TeHpFGZCiyxkt0', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
-  doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1RC5R2EVJFtsNQacj5ISQnnNY0k03LDsz', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
+  doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1eBSIcFBZ-4NL2_oqw_IABH6Dc5q0R3NQ', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
-  doc({ key: 'SOP_ACC_02', fileId: '1UPQJ4e-NfvvR6Zs1iJAF61WWhgQF6CIb', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_ACC_02', fileId: '1LhvWU3DCB6ofuAoBL6R4NrtxOYOVAdrT', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
+  doc({ key: 'SOP_ACC_03', fileId: '19DFUhVY3lWuS6wzc82WRHPGUd1mOIfAI', title: 'GFC Email for Clinicians', roles: ['coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-ACC-03', 'GFC email for clinicians')] }),
+  doc({ key: 'SOP_ACC_04', fileId: '1mLY0mYvcHwzpWlYGTTV1MxtWVDFXV8HE', title: 'RingRx for Clinicians', roles: ['coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-ACC-04', 'RingRx for clinicians')] }),
   doc({ key: 'SOP_CPL_01', fileId: '1gjtW9qN90JW3QT1EcohJB3BGDdvrX1Gc', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-01', 'Care plan review')] }),
   // The standalone SOPs written 2026-12-04 to back the onboarding training map.
-  doc({ key: 'SOP_PAT_01', fileId: '1pa2vchgKp4NKgNeyVXm6CJUc9ESrZXnt', title: 'Referral to First Visit', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_PAT_01', fileId: '1_qwh-a62Hc0i3kX5BTkSSS3lu306vEgX', title: 'Referral to First Visit', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-PAT-01', 'Referral to first visit: acceptance, intake, consents and the first-visit standard')] }),
-  doc({ key: 'SOP_EMR_01', fileId: '13DEBoVUoSHNb2maLO4qmR4wl5A86ox5_', title: 'Medical Emergencies and Change in Condition', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_EMR_01', fileId: '1bv0nDyqEMuzwqtZZyKwJzVXe2yVkkH8g', title: 'Medical Emergencies and Change in Condition', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-EMR-01', 'Medical emergencies and change in condition')] }),
-  doc({ key: 'SOP_TH_01', fileId: '1sYxTRaw495-asvDmqAvnPVf2rDt0xe5N', title: 'Telehealth: Video and Audio-Only Visits', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_TH_01', fileId: '1RbdIu1OoWUfhV3JurX8PDgo7umaTgrcS', title: 'Telehealth: Video and Audio-Only Visits', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-TH-01', 'Telehealth: video and audio-only visits')] }),
-  doc({ key: 'SOP_TOC_01', fileId: '1jLT_4wWNaoLp7sNnmmal8D2cqk5TqVTq', title: 'Transitions of Care After Discharge', roles: ['provider', 'rn', 'lcsw', 'lmsw', 'coordinator'], procedures: [
+  doc({ key: 'SOP_TOC_01', fileId: '1Ni_U1TOKwGhef8Kd1cka1moBMwRurTeg', title: 'Transitions of Care After Discharge', roles: ['provider', 'rn', 'lcsw', 'lmsw', 'coordinator'], procedures: [
     P('SOP-TOC-01', 'Transitions of care after discharge')] }),
-  doc({ key: 'SOP_BH_01', fileId: '1FQogQbvJk-Og9C6ebNYaRuoC81O98Rj9', title: 'Suicide and Violence Risk, Safety Planning and Crisis Response', roles: ['provider', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_BH_01', fileId: '1rvxQTWIH6edysTFMlXkFBmpg1ouHXxfI', title: 'Suicide and Violence Risk, Safety Planning and Crisis Response', roles: ['provider', 'lcsw', 'lmsw'], procedures: [
     P('SOP-BH-01', 'Suicide and violence risk, safety planning and crisis response')] }),
-  doc({ key: 'SOP_BH_02', fileId: '176HufO4eEq3au2ZDIe7jsP9Te0mAxkeF', title: 'Psychiatric Visits and Medication Management', roles: ['provider'], procedures: [
+  doc({ key: 'SOP_BH_02', fileId: '1Vn8wId-pWhV5DqHtF_0CMZcoihrudi_q', title: 'Psychiatric Visits and Medication Management', roles: ['provider'], procedures: [
     P('SOP-BH-02', 'Psychiatric visits and medication management')] }),
-  doc({ key: 'SOP_CM_01', fileId: '1DDNwDEfoZfnldLorq70RXFEpBuNeR2So', title: 'Care Management Programs', roles: ['manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_CM_01', fileId: '11Cjm3oMAvX5mrl-jqFdNOZoxgwhks-Tz', title: 'Care Management Programs', roles: ['manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-CM-01', 'Care management programs')] }),
-  doc({ key: 'SOP_BIL_01', fileId: '1Zxd6yTR1v52ETBG38M5CSbQmNg5MWIHs', title: 'Clinician Coding and Billing Integrity', roles: ['admin', 'manager', 'provider', 'lcsw'], procedures: [
+  doc({ key: 'SOP_BIL_01', fileId: '1GSgkUJE5WcxSutdZUekh3N0Pd0K7P8Uz', title: 'Clinician Coding and Billing Integrity', roles: ['admin', 'manager', 'provider', 'lcsw'], procedures: [
     P('SOP-BIL-01', 'Clinician coding and billing integrity')] }),
-  doc({ key: 'SOP_DOC_02', fileId: '1d2k_KLdYOR2Ilt7g3Ph8nnaA6E1WJ9wk', title: 'Social Work Notes', roles: ['provider', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_DOC_02', fileId: '1GxEvj2fRE1HcR6WC1GzVuewSfMKICWVK', title: 'Social Work Notes', roles: ['provider', 'lcsw', 'lmsw'], procedures: [
     P('SOP-DOC-02', 'Social work notes and referrals')] }),
-  doc({ key: 'SOP_HCS_01', fileId: '1FcV15HToF5xfVnn3ClgZoN9gWcPCGVNW', title: 'Caregiver Visit from Clock-In to Clock-Out', roles: ['admin', 'manager', 'coordinator', 'rn', 'caregiver'], procedures: [
+  doc({ key: 'SOP_HCS_01', fileId: '1wCImjJM75TIx1USLGmqr7Z5pqMyCuLGE', title: 'Caregiver Visit from Clock-In to Clock-Out', roles: ['admin', 'manager', 'coordinator', 'rn', 'caregiver'], procedures: [
     P('SOP-HCS-01', 'Caregiver visit from clock-in to clock-out')] }),
-  doc({ key: 'SOP_HCS_02', fileId: '11cxBObekQ82WWzY5KtUwpJNHY-ejHJ4E', title: 'RN Supervisory Visit and Annual Competency Observation', roles: ['admin', 'manager', 'rn'], procedures: [
+  doc({ key: 'SOP_HCS_02', fileId: '1Xt5ufWCIptg4Q8BMuYeSBvQh_EVfHjx9', title: 'RN Supervisory Visit and Annual Competency Observation', roles: ['admin', 'manager', 'rn'], procedures: [
     P('SOP-HCS-02', 'RN supervisory visit and annual competency observation')] }),
-  doc({ key: 'SOP_PRV_01', fileId: '1LfMj0eya3pLd32utlUpvrpP_VUZI5eQn', title: 'Office Privacy and Security in GFC Systems', roles: ['admin', 'manager', 'coordinator', 'liaison'], procedures: [
+  doc({ key: 'SOP_PRV_01', fileId: '13DfLs0LWq0l44cjGG8ABPhpr7DC-dMaV', title: 'Office Privacy and Security in GFC Systems', roles: ['admin', 'manager', 'coordinator', 'liaison'], procedures: [
     P('SOP-PRV-01', 'Office privacy and security in GFC systems')] }),
-  doc({ key: 'SOP_OPS_01', fileId: '1RM4PzQ88_MWJttPGZTH7GKXHB1cXovfR', title: 'Mia Desk Requests', roles: OFFICE, procedures: [
+  doc({ key: 'SOP_OPS_01', fileId: '1u-3fir6PoED3F_ZGDZLMXdE2CUwmwqmR', title: 'Mia Desk Requests', roles: OFFICE, procedures: [
     P('SOP-OPS-01', 'Working Mia Desk requests')] }),
-  doc({ key: 'SOP_SAL_01', fileId: '1nOzivJawia09IlLJQ4PyPLmlPVB9bYhV', title: 'Sales Portal and Partner Outreach', roles: ['admin', 'manager', 'liaison'], procedures: [
+  doc({ key: 'SOP_SAL_01', fileId: '16-Qz0kvSgBWqMThVui4dRBoL1WeJNEFU', title: 'Sales Portal and Partner Outreach', roles: ['admin', 'manager', 'liaison'], procedures: [
     P('SOP-SAL-01', 'The Sales Portal and partner outreach')] }),
   doc({ key: 'SOP_CPL_02', fileId: '10uR-uYdrNPExWIciziZBlKHjgLwRDgg2', title: 'Writing and Signing a Care Plan', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-02', 'Writing and signing a care plan, and writing a new version')] }),
-  doc({ key: 'SOP_RCM_01', fileId: '1-Yohunw0aeHUVkqlXEhO5Fznc_Ptiu8e', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
+  doc({ key: 'SOP_RCM_01', fileId: '1OpPXUb6WowmaNgQz2bCCr7Lk0A3KYYKn', title: 'Claims and Revenue Cycle', roles: OFFICE, procedures: [
     P('SOP-RCM-01', 'Claims and revenue cycle')] })
 ]);
 
