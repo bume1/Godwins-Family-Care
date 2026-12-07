@@ -136,14 +136,14 @@ test('module ids are the Library\'s and are never renumbered', () => {
   assert.strictEqual(new Set(ids).size, ids.length);
   // TRN-101 was retired and TRN-009, TRN-501–503 added (owner's Training
   // Material Tracker, 2026-11-10). TRN-004 was split into TRN-010–014 and
-  // TRN-007 retired (owner, 2026-12-04). A retired id is never reused.
+  // TRN-007 retired (owner, 2026-12-04). A retired id is never reused. TRN-621 (SOP-OPS-02) added 2026-12-07.
   const expected = ['TRN-102', 'TRN-103', 'TRN-104', 'TRN-105', 'TRN-106',
     'TRN-001', 'TRN-002', 'TRN-003', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-013', 'TRN-014',
     'TRN-005', 'TRN-006', 'TRN-008',
     'TRN-009', 'TRN-501', 'TRN-502', 'TRN-503',
     ...Array.from({ length: 23 }, (_, i) => `TRN-2${String(i + 1).padStart(2, '0')}`),
     'TRN-701', 'TRN-702',
-    ...Array.from({ length: 20 }, (_, i) => `TRN-6${String(i + 1).padStart(2, '0')}`),
+    ...Array.from({ length: 21 }, (_, i) => `TRN-6${String(i + 1).padStart(2, '0')}`),
     'TRN-801',
     'TRN-301', 'TRN-302', 'TRN-303', 'TRN-304', 'TRN-401', 'TRN-402', 'TRN-403', 'TRN-404', 'TRN-405'];
   for (const r of ['TRN-004', 'TRN-007', 'TRN-101']) assert.ok(!ids.includes(r), `${r} is retired`);

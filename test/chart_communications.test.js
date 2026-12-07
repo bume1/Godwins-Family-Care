@@ -174,14 +174,17 @@ test('the inbox lists a call for whoever may document it, by name otherwise, and
 });
 
 test('build: calls arrive through the signed Quo webhook and nothing on that path writes to OpenEMR', () => {
-  assert.match(routeSrc, /if \(evt && \/\^call\\\.\/\.test\(String\(evt\.type \|\| ''\)\)\) return handleQuoCall\(evt\);/);
+  assert.match(routeSrc, /if \(evt && \/\^call\\\.\/\.test\(String\(evt\.type \|\| ''\)\)\) return handleQuoCall\(evt, opts\);/);
   const fn = routeSrc.slice(routeSrc.indexOf('async function handleQuoCall('), routeSrc.indexOf('async function handleQuoEvent('));
   assert.ok(fn.length > 200);
   assert.ok(!/openemr|forActor/i.test(fn), 'a call never reaches OpenEMR without a clinician');
-  assert.match(fn, /if \(!ev\.answered\) return record\('not_answered'\)/);
+  // A call nobody answered is on the chart as a missed call (owner, 2026-12-07), never dropped.
+  assert.ok(!/record\('not_answered'\)/.test(fn), 'an unanswered call is no longer dropped');
+  assert.match(fn, /'call_missed'/);
   // Either GFC line (Care Team 346 or the office main line 404) is a GFC call.
   assert.match(fn, /if \(!quoSms\.gfcLines\(\)\.includes\(ev\.officePhone\)\) return record\('other_line'\)/);
-  assert.match(fn, /resolveTexter\(ev\.patientPhone/, 'the same number matching the texts use: an ambiguous number is never guessed');
+  assert.match(fn, /resolveCaller\(ev\.patientPhone/, 'one patient or nothing: an ambiguous number is never guessed');
+  assert.match(fn, /keepUnmatched\(/, 'a number on nobody\'s file is kept for the office, not dropped');
 });
 
 test('build: who may document a call is the same answer the note routes give', () => {

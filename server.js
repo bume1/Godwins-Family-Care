@@ -24582,8 +24582,8 @@ app.post('/api/clinical/calls/:callId/document', authenticateToken, requireClini
     const { calls, i, call } = await findCall(req.params.callId);
     if (!call) return res.status(404).json({ error: 'That call was not found.', code: 'CALL_NOT_FOUND' });
     if (await refuseOutsideCareTeam(req, res, call.client_id)) return;
-    if (call.status === chartComms.CALL_STATUS.DOCUMENTED || call.status === chartComms.CALL_STATUS.DISMISSED) {
-      return res.status(409).json({ error: call.status === 'documented' ? 'This call has already been documented.' : 'This call was dismissed.', code: 'CALL_ALREADY_HANDLED' });
+    if (call.status === chartComms.CALL_STATUS.DOCUMENTED || call.status === chartComms.CALL_STATUS.DISMISSED || call.status === chartComms.CALL_STATUS.MISSED) {
+      return res.status(409).json({ error: call.status === 'documented' ? 'This call has already been documented.' : (call.status === 'missed' ? 'Nobody answered this call, so there is no conversation to document.' : 'This call was dismissed.'), code: 'CALL_ALREADY_HANDLED' });
     }
     if (call.status === chartComms.CALL_STATUS.STARTED && String(call.started_by_id) !== String(req.user.id)) {
       return res.status(409).json({ error: `${call.started_by_name || 'Another clinician'} is already writing this call up.`, code: 'CALL_STARTED_BY_OTHER' });
@@ -24628,7 +24628,7 @@ app.post('/api/clinical/calls/:callId/dismiss', authenticateToken, requireClinic
     const { calls, i, call } = await findCall(req.params.callId);
     if (!call) return res.status(404).json({ error: 'That call was not found.', code: 'CALL_NOT_FOUND' });
     if (await refuseOutsideCareTeam(req, res, call.client_id)) return;
-    if (call.status === chartComms.CALL_STATUS.DOCUMENTED) return res.status(409).json({ error: 'This call has already been documented.', code: 'CALL_ALREADY_HANDLED' });
+    if (call.status === chartComms.CALL_STATUS.DOCUMENTED || call.status === chartComms.CALL_STATUS.MISSED) return res.status(409).json({ error: call.status === 'missed' ? 'A missed call has nothing to dismiss.' : 'This call has already been documented.', code: 'CALL_ALREADY_HANDLED' });
     calls[i] = { ...call, status: chartComms.CALL_STATUS.DISMISSED, dismissed_by_id: req.user.id, dismissed_by_name: req.user.name || req.user.email, dismissed_at: new Date().toISOString(), dismissed_reason: reason, updated_at: new Date().toISOString() };
     await db.set('phone_calls', calls);
     // The audit row names the call, never the reason's words.
