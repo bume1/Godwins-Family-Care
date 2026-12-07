@@ -158,7 +158,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
   doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1RC5R2EVJFtsNQacj5ISQnnNY0k03LDsz', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
-  doc({ key: 'SOP_ACC_02', fileId: '1BVuQ3dpyHd6I5kU4pt7i537koIwt4llU', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_ACC_02', fileId: '1UPQJ4e-NfvvR6Zs1iJAF61WWhgQF6CIb', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
   doc({ key: 'SOP_CPL_01', fileId: '1gjtW9qN90JW3QT1EcohJB3BGDdvrX1Gc', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-01', 'Care plan review')] }),
