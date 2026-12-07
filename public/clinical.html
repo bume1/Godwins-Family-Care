@@ -503,6 +503,7 @@
       updateOrderTemplate: (id, body) => authedFetch(`/api/clinical/order-templates/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       retireOrderTemplate: (id) => authedFetch(`/api/clinical/order-templates/${id}/retire`, { method: 'POST' }),
       orderAsTemplate: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/as-template`),
+      orderAsReorder: (orderId) => authedFetch(`/api/clinical/orders/${encodeURIComponent(orderId)}/as-reorder`),
       addReferralProvider: (body) => authedFetch('/api/clinical/referral-providers', { method: 'POST', body: JSON.stringify(body) }),
       updateReferralProvider: (id, body) => authedFetch(`/api/clinical/referral-providers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       acceptReferral: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/accept`, { method: 'POST', body: '{}' }),
@@ -2757,8 +2758,19 @@
     // One order, opened. The working record while an order is being finalized:
     // the details, where it goes, who sent what, and notes and files that only
     // ever get added to.
-    const OrderDetail = ({ order, data, onBack, onChanged }) => {
+    const OrderDetail = ({ order, data, onBack, onChanged, onReorder }) => {
       const canAnnotate = useCanEditOrderDestination();
+      // Reorder (owner, 2026-12-07): the server says whether this viewer places
+      // the copy (a provider) or drafts it for a clinician to sign (a care
+      // coordinator). Anyone else gets no button.
+      const reorderMode = (data && data.placement && data.placement.reorderMode) || null;
+      const canReorder = !!reorderMode && !!onReorder && ['lab', 'imaging', 'procedure', 'referral', 'dme'].includes(order.orderType);
+      const startReorder = async () => {
+        setBusy('reorder'); setErr(''); setMsg('');
+        try { const r = await api.orderAsReorder(order.id); onReorder(r); }
+        catch (e) { setErr(e.message || 'That did not open.'); }
+        finally { setBusy(''); }
+      };
       // What came back for THIS order: the result or consult note filed
       // against it. Read from the same results list the Results tab reads.
       const [results, setResults] = useState(null);
@@ -2833,6 +2845,7 @@
             <div className="text-[11.5px] text-stone-500 mt-0.5">
               {[order.orderReference, order.priority, order.createdAt && `Placed ${fmtDate(order.createdAt)}`, order.orderingClinician && order.orderingClinician.name && `by ${order.orderingClinician.name}`].filter(Boolean).join(' · ')}
             </div>
+            {order.reorderOf && <div className="text-[12px] text-stone-600 mt-1" data-reorder-of={order.reorderOf.orderId}><i className="ti ti-repeat" /> Reorder of {order.reorderOf.orderReference || 'an earlier order'}</div>}
             {dx.length > 0 && <div className="text-[12px] text-stone-600 mt-1">Diagnoses: {dx.join(', ')}</div>}
             {facts.length > 0 && (
               <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[12.5px]">
@@ -2857,11 +2870,18 @@
                 onLabDetails={(body) => run('act', () => api.labDetails(order.id, body))}
                 onResult={(r) => run('act', () => api.attachResult(order.id, resultFormData(r)))} />
             </div>
-            {canSaveAsTemplate && !asTemplate && (
-              <div className="mt-2">
-                <button type="button" className="chip border bg-white text-primary border-stone-200" disabled={busy === 'tpl'} onClick={startTemplate}>
-                  <i className="ti ti-template" /> {busy === 'tpl' ? 'Opening…' : 'Save as Template'}
-                </button>
+            {((canSaveAsTemplate && !asTemplate) || canReorder) && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {canReorder && (
+                  <button type="button" className="chip border bg-white text-primary border-stone-200" data-reorder={order.id} disabled={busy === 'reorder'} onClick={startReorder}>
+                    <i className="ti ti-repeat" /> {busy === 'reorder' ? 'Opening…' : 'Reorder'}
+                  </button>
+                )}
+                {canSaveAsTemplate && !asTemplate && (
+                  <button type="button" className="chip border bg-white text-primary border-stone-200" disabled={busy === 'tpl'} onClick={startTemplate}>
+                    <i className="ti ti-template" /> {busy === 'tpl' ? 'Opening…' : 'Save as Template'}
+                  </button>
+                )}
               </div>
             )}
             {asTemplate && (
@@ -3019,7 +3039,25 @@
     // and says whether this viewer may place anything (placement), so the
     // page never offers a button the route refuses. Module scope
     // (react_input_focus).
-    const NewOrderPanel = ({ patient, placement, orders, presetType, onPlaced }) => {
+    // The line above a copied order's form: which order it came from.
+    const ReorderFrom = ({ reorder }) => {
+      const f = (reorder && reorder.from) || {};
+      return (
+        <div className="rounded border border-stone-200 bg-stone-50 p-2.5 text-[12.5px] text-stone-700" data-reorder-from={f.orderId || ''}>
+          <i className="ti ti-repeat" /> Reorder of {f.orderReference || 'an earlier order'}{f.createdAt ? ` (${fmtDate(f.createdAt)})` : ''}
+        </div>
+      );
+    };
+    // The form body for the visit a copied order goes on. A signed visit takes
+    // no new diagnosis, so the earlier order's diagnoses are only offered as
+    // additions on a visit still open.
+    const reorderInitial = (reorder, lockedDx) => {
+      if (!reorder || !reorder.payload) return undefined;
+      const p = reorder.payload;
+      return lockedDx ? { ...p, addDiagnoses: [] } : p;
+    };
+
+    const NewOrderPanel = ({ patient, placement, orders, presetType, onPlaced, reorder, onReorderDone }) => {
       const canOrderStandingCap = useCan('orderStanding');
       const ceiling = useContext(AccessContext).credentialCeiling || [];
       const canOrderStanding = canOrderStandingCap && ceiling.some(t => t !== 'screening');
@@ -3035,6 +3073,7 @@
         api.myStandingOrders().then(r => setStandingOrders((r && r.standingOrders) || [])).catch(() => setStandingOrders([]));
       }, [open, canOrderStanding]);
       const [opening, setOpening] = useState(false);
+      useEffect(() => { if (reorder) { setOpen(true); setMsg(null); setFormKey(k => k + 1); } }, [reorder && reorder.nonce]);
       if (!placement || !placement.canPlace) return null;
       const targets = placement.targets || [];
       // An orders-only visit for today (2026-11-22) is offered whenever none is
@@ -3069,6 +3108,7 @@
             setEnrollmentWarning(null);
             setMsg({ ok: true, text: r.duplicate ? 'Already recorded. This is the order you placed a moment ago.' : r.message, warnings: r.warnings || [] });
             setOpen(false); setFormKey(k => k + 1);
+            if (reorder && onReorderDone) onReorderDone();
             if (onPlaced) onPlaced();
             return r;
           })
@@ -3083,7 +3123,7 @@
         <div className="card mb-4">
           <div className="card-h">
             <h2>{label}</h2>
-            <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : `+ ${label}`}</button>
+            <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { if (open && reorder && onReorderDone) onReorderDone(); setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : `+ ${label}`}</button>
           </div>
           {(open || msg) && (
             <div className="p-4 text-sm grid gap-2">
@@ -3121,8 +3161,10 @@
                   {chosen && chosen.afterSigning && (
                     <p className="text-[12px] text-amber-800">This visit is signed. The order is added to the note as an addendum and can use only the diagnoses the visit was signed with.</p>
                   )}
+                  {chosen && reorder && <ReorderFrom reorder={reorder} />}
                   {chosen && (
                     <OrderForm key={`${chosen.encounterUuid}|${formKey}`} clientId={patient.id}
+                      initial={reorderInitial(reorder, !!chosen.afterSigning)}
                       diagnoses={chosen.diagnoses || []} diagnosesLocked={!!chosen.afterSigning}
                       canAddDx={!!placement.canAddDiagnoses && !chosen.afterSigning}
                       types={placement.orderTypes} priorities={placement.orderPriorities} docTypes={placement.documentOrderTypes}
@@ -3310,7 +3352,7 @@
         </div>
       );
     };
-    const DraftOrdersPanel = ({ patient, placement, tick, onChanged }) => {
+    const DraftOrdersPanel = ({ patient, placement, tick, onChanged, reorder, onReorderDone }) => {
       const [data, setData] = useState(null);
       const [err, setErr] = useState('');
       const [open, setOpen] = useState(false);
@@ -3319,6 +3361,7 @@
       const [formKey, setFormKey] = useState(0);
       const [setup, setSetup] = useState({ signerId: '', encounterUuid: '', note: '' });
       const [showHistory, setShowHistory] = useState(false);
+      useEffect(() => { if (reorder) { setOpen(true); setMsg(null); setFormKey(k => k + 1); } }, [reorder && reorder.nonce]);
       const load = useCallback(() => {
         if (!patient || !patient.id) return;
         api.draftOrders(patient.id).then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message));
@@ -3342,7 +3385,7 @@
         if (!setup.signerId) { setMsg({ ok: false, text: 'Choose the clinician who will sign this order.' }); return Promise.resolve(null); }
         setBusy(true); setMsg(null);
         return api.addDraftOrder(patient.id, { payload: f, signerId: setup.signerId, encounterUuid: setup.encounterUuid || null, note: setup.note })
-          .then(r => { setMsg({ ok: true, text: r.message }); setOpen(false); setFormKey(k => k + 1); setSetup(s => ({ ...s, note: '' })); changed(); return r; })
+          .then(r => { setMsg({ ok: true, text: r.message }); setOpen(false); setFormKey(k => k + 1); setSetup(s => ({ ...s, note: '' })); if (reorder && onReorderDone) onReorderDone(); changed(); return r; })
           .catch(e => { setMsg({ ok: false, text: (e && e.message) || 'The draft did not save.' }); return null; })
           .finally(() => setBusy(false));
       };
@@ -3350,7 +3393,7 @@
         <div className="card mb-4">
           <div className="card-h">
             <h2>Draft Orders{openDrafts.length ? ` (${openDrafts.length})` : ''}</h2>
-            {data.canDraft && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : '+ New Draft Order'}</button>}
+            {data.canDraft && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { if (open && reorder && onReorderDone) onReorderDone(); setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : '+ New Draft Order'}</button>}
           </div>
           <div className="p-4 text-sm grid gap-2">
             {data.canDraft && <p className="text-[12px] text-stone-600">You prepare the order; the clinician you choose reviews and signs it. Nothing is sent, faxed or filed until they sign.</p>}
@@ -3361,7 +3404,9 @@
               <div className="grid gap-2">
                 {!(data.signers || []).length && <p className="text-[12.5px] text-amber-800">No active clinician can sign orders yet. An admin sets a provider's clinical role.</p>}
                 <DraftOrderSetup signers={data.signers} targets={placement && placement.targets} value={setup} onChange={setSetup} />
+                {reorder && <ReorderFrom reorder={reorder} />}
                 <OrderForm key={`new-draft|${formKey}|${setup.encounterUuid}`} clientId={patient.id} draftMode
+                  initial={reorderInitial(reorder, false)}
                   diagnoses={draftDiagnoses(placement && placement.targets, setup.encounterUuid)} canAddDx
                   types={placement && placement.orderTypes} priorities={placement && placement.orderPriorities} docTypes={placement && placement.documentOrderTypes}
                   standingOrders={[]} requireStandingOrder={false} busy={busy} saveLabel="Save Draft For Signature" onSave={save} />
@@ -3385,13 +3430,21 @@
     const OrderBrowser = ({ patient, keep, empty, presetType }) => {
       const { data, err, reload } = useChartOrders(patient && patient.id);
       const [openId, setOpenId] = useState(null);
+      // A Reorder in progress: the copied order's form body and where it came
+      // from. It opens the New Order form (provider) or the draft form (care
+      // coordinator), filled in, back on the list.
+      const [reorder, setReorder] = useState(null);
       const rows = data ? (data.orders || []).filter(keep) : null;
       const open = data && openId ? (data.orders || []).find(o => o.id === openId) : null;
-      if (open) return <OrderDetail order={open} data={data} onBack={() => setOpenId(null)} onChanged={reload} />;
+      if (open) return <OrderDetail order={open} data={data} onBack={() => setOpenId(null)} onChanged={reload}
+        onReorder={(r) => { setReorder({ ...r, nonce: Date.now() }); setOpenId(null); try { window.scrollTo({ top: 0 }); } catch (_) { /* jsdom */ } }} />;
+      const clearReorder = () => setReorder(null);
       return (
         <div>
-          <DraftOrdersPanel patient={patient} placement={data && data.placement} tick={data} onChanged={reload} />
-          <NewOrderPanel patient={patient} placement={data && data.placement} orders={data && data.orders} presetType={presetType} onPlaced={reload} />
+          <DraftOrdersPanel patient={patient} placement={data && data.placement} tick={data} onChanged={reload}
+            reorder={reorder && reorder.mode === 'draft' ? reorder : null} onReorderDone={clearReorder} />
+          <NewOrderPanel patient={patient} placement={data && data.placement} orders={data && data.orders} presetType={presetType} onPlaced={reload}
+            reorder={reorder && reorder.mode === 'place' ? reorder : null} onReorderDone={clearReorder} />
           <OrderList rows={rows} err={err} empty={empty} onOpen={setOpenId}
             signedVisits={(data && data.placement && data.placement.ordersOnlySigned) || []} />
         </div>
