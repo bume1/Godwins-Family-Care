@@ -75,13 +75,14 @@ const run = async (viewer, { emrConnected, patientCount, width = 1440 }, scenari
     if (url === '/api/clinical/results/inbox') return json({ results: [], escalations: [], thresholds: { criticalHours: 0.25, abnormalBusinessDays: 1 } });
     if (/\/encounters$/.test(url)) return json({ linked: true, encounters: [{ id: 'e-1', start: '2026-12-06', reason: 'TEST follow-up', diagnosisCount: 0, serviceCount: 0, prescriptionCount: 0, orderCount: 0, noteStatus: 'draft' }] });
     if (url.endsWith('/orders')) return json({ orders: [], placement: { canPlace: false } });
+    if (url.endsWith('/appointments')) return json({ appointments: [] });
     return json({});
   });
   await new Promise(r => srv.listen(0, r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const browser = await chromium.launch();
   const page = await (await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 1000 } })).newPage();
-  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const errors = []; page.on('pageerror', e => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1,4).join(' | ')));
   await page.addInitScript((u) => { localStorage.setItem('admin_token', 'probe'); localStorage.setItem('admin_user', JSON.stringify(u)); }, viewer);
   await page.goto(`${base}/clinical${scenario.hash || ''}`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(500);

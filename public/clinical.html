@@ -13184,6 +13184,7 @@
       const openPatient = (p, opts) => {
         selIdRef.current = p.id;
         setSel(p); setChart(null); setTab((opts && opts.tab) || 'summary'); setEncStep((opts && opts.step) || null);
+        if (opts && opts.ordersFilter) setOrdersFilter(opts.ordersFilter);
         // "Recent" on the Patients page: a per-browser convenience, so it is
         // localStorage, read and written defensively.
         try {
@@ -13254,8 +13255,7 @@
         openedInitial.current = true;
         const r = initialRoute.current;
         if (r && r.patientId) {
-          openChartById(r.patientId, { tab: r.tab, encounterUuid: r.encounterUuid });
-          if (r.ordersFilter) setOrdersFilter(r.ordersFilter);
+          openChartById(r.patientId, { tab: r.tab, encounterUuid: r.encounterUuid, ordersFilter: r.ordersFilter });
         }
       }, [user]);
       // Back, Forward, or an address typed in: go where it says.
@@ -13269,8 +13269,7 @@
             return;
           }
           pendingRoute.current = r;
-          openChartById(r.patientId, { tab: r.tab, encounterUuid: r.encounterUuid });
-          if (r.ordersFilter) setOrdersFilter(r.ordersFilter);
+          openChartById(r.patientId, { tab: r.tab, encounterUuid: r.encounterUuid, ordersFilter: r.ordersFilter });
           return;
         }
         pendingRoute.current = null;
