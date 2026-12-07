@@ -89,8 +89,11 @@ const doc = (o) => Object.freeze(Object.assign({}, o, { roles: Object.freeze(o.r
 // The register as issued on 2026-12-04, read from each document's own
 // procedure index in Drive (01 Company / Policies & Procedures / Current).
 const DEFAULT_DOCS = Object.freeze([
-  doc({ key: 'ADMIN_SOPS_SET1', source: 'ADMIN_SOPS_SET1', title: 'Signing In, Onboarding and Training', roles: ALL, procedures: [
-    P('SOP-ACC-01', 'Signing in, two-step sign-in, and account recovery'),
+  // One code group per document (owner, 2026-12-07): SOP-ACC-01 left the
+  // onboarding set for its own file.
+  doc({ key: 'SOP_ACC_01', source: 'SOP_ACC_01', title: 'Signing In, Two-Step Sign-In and Account Recovery', roles: ALL, procedures: [
+    P('SOP-ACC-01', 'Signing in, two-step sign-in, and account recovery')] }),
+  doc({ key: 'ADMIN_SOPS_SET1', source: 'ADMIN_SOPS_SET1', title: 'Onboarding, Training and Enrollment', roles: ALL, procedures: [
     P('SOP-ONB-01', 'Welcome packet, pay setup, and onboarding checklist'),
     P('SOP-ONB-02', 'Client and family enrollment in the application'),
     P('SOP-ONB-03', 'Completing your training and using the Training Library, by role'),
@@ -109,12 +112,12 @@ const DEFAULT_DOCS = Object.freeze([
   doc({ key: 'ADMIN_SOPS_SET6', source: 'ADMIN_SOPS_SET6', title: 'Running Payroll', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-05', 'Setting up the payroll system'),
     P('SOP-PAY-06', 'Running each pay period')] }),
-  doc({ key: 'SOP_PAY_07', fileId: '1NM6EJLHpGZw-ElLbVi7I42JIJ8DUiRMC', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_PAY_07', fileId: '14QQcmFNEg-sLZ-l05IrUcOjqqJyjl1mH', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-PAY-07', 'Contractor time and pay')] }),
-  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1DXjYMhGS1_fA-vqgY0NVo8waZihLF_wW', title: 'Contractor Time and Payment, Office', roles: PAYROLL_OFFICE, procedures: [
+  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1F8m5KzjIhcmLc4LEJtzij91Fd2k_eHwf', title: 'Contractor Time and Payment, Office', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-08', 'Running the Apploye account and checking contractor time'),
     P('SOP-PAY-09', 'Paying contractors')] }),
-  doc({ key: 'ADMIN_SOPS_SET10', fileId: '1IaUpsk0jSZvmfu6HXh4RD5VqgpK1gMev', title: 'Sending Pay Through PNC PINACLE', roles: PAYROLL_OFFICE, procedures: [
+  doc({ key: 'ADMIN_SOPS_SET10', fileId: '1y5Yj0febw2SURNLs2B1QFvlWm8UAF82I', title: 'Sending Pay Through PNC PINACLE', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-11', 'Getting into PINACLE: login, PINACLE Pass token and payment permissions'),
     P('SOP-PAY-10', 'Sending pay through PINACLE and recording it in the GFC app')] }),
   doc({ key: 'SOP_SCH_01', fileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', title: 'Staff Schedule and Availability', roles: ALL, procedures: [
@@ -131,18 +134,25 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-DSC-01', 'Discharging and readmitting a client')] }),
   doc({ key: 'SOP_REC_01', fileId: '1js-qGA6MSBLnf1I7VEviye4WsdAGcGWu', title: 'Reviewing Job Applications and Booking Screening Calls', roles: OFFICE, procedures: [
     P('SOP-REC-01', 'Reviewing job applications, screening calls and handoff to onboarding')] }),
-  doc({ key: 'SOP_RPT_01', fileId: '1PiL66HNb5D4H_JLfoF6d_qivFs6ITl9S', title: 'Mandatory Reporting', roles: ALL, procedures: [
+  doc({ key: 'SOP_RPT_01', fileId: '1aICjB6DsC8-b85h48eBOncDWnHS6sjow', title: 'Mandatory Reporting', roles: ALL, procedures: [
     P('SOP-RPT-01', 'Recognize, report and document suspected abuse, neglect or exploitation; route other required reports')] }),
   doc({ key: 'SOP_INC_01', fileId: '1Tplg1XgIznKZA3GA9L0dwVV4N64dye3G', title: 'Incidents and Near Misses', roles: ALL, procedures: [
     P('SOP-INC-01', 'Recognize, report, document and review incidents and near misses')] }),
-  doc({ key: 'CLINICAL_SOPS_SET1', source: 'CLINICAL_SOPS_SET1', title: 'Before the First Exam and the First Patient', roles: CLINICAL, procedures: [
-    P('SOP-SYS-01', 'Clinical systems of record'),
-    P('SOP-ESC-01', 'Clinical escalation'),
-    P('SOP-VIS-01', 'Visit execution, infection prevention and field safety'),
-    P('SOP-DOC-01', 'Clinical documentation'),
+  // Clinical Set 1 split into one file per code group (owner, 2026-12-07).
+  doc({ key: 'SOP_SYS_01', source: 'SOP_SYS_01', title: 'Clinical Systems of Record', roles: CLINICAL, procedures: [
+    P('SOP-SYS-01', 'Clinical systems of record')] }),
+  doc({ key: 'SOP_ESC_01', source: 'SOP_ESC_01', title: 'Clinical Escalation', roles: CLINICAL, procedures: [
+    P('SOP-ESC-01', 'Clinical escalation')] }),
+  doc({ key: 'SOP_VIS_01', source: 'SOP_VIS_01', title: 'Visit Execution, Infection Prevention and Field Safety', roles: CLINICAL, procedures: [
+    P('SOP-VIS-01', 'Visit execution, infection prevention and field safety')] }),
+  doc({ key: 'SOP_DOC_01', source: 'SOP_DOC_01', title: 'Clinical Documentation', roles: CLINICAL, procedures: [
+    P('SOP-DOC-01', 'Clinical documentation')] }),
+  doc({ key: 'SOP_ORD_01_02', source: 'SOP_ORD_01_02', title: 'Orders and Results', roles: CLINICAL, procedures: [
     P('SOP-ORD-01', 'Orders and results'),
-    P('SOP-ORD-02', 'Orders and results, continued'),
-    P('SOP-RX-01', 'Prescribing'),
+    P('SOP-ORD-02', 'Orders and results, continued')] }),
+  doc({ key: 'SOP_RX_01', source: 'SOP_RX_01', title: 'Prescribing', roles: CLINICAL, procedures: [
+    P('SOP-RX-01', 'Prescribing')] }),
+  doc({ key: 'SOP_EXM_01', source: 'SOP_EXM_01', title: 'Independent Medical Examinations', roles: CLINICAL, procedures: [
     P('SOP-EXM-01', 'Independent medical examinations')] }),
   doc({ key: 'SOP_ORD_03', fileId: '19H-EsfbuE2JZDuuTNnwVSUjly_Aq2Dkr', title: 'Care Coordination of Orders, Imaging and Refill Requests', roles: ['coordinator', 'provider', 'rn'], procedures: [
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
@@ -155,7 +165,7 @@ const DEFAULT_DOCS = Object.freeze([
   // The standalone SOPs written 2026-12-04 to back the onboarding training map.
   doc({ key: 'SOP_PAT_01', fileId: '1pa2vchgKp4NKgNeyVXm6CJUc9ESrZXnt', title: 'Referral to First Visit', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-PAT-01', 'Referral to first visit: acceptance, intake, consents and the first-visit standard')] }),
-  doc({ key: 'SOP_EMR_01', fileId: '1JeveFftQzIjUsXKUdvtf-3zEcayMPqHx', title: 'Medical Emergencies and Change in Condition', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_EMR_01', fileId: '13DEBoVUoSHNb2maLO4qmR4wl5A86ox5_', title: 'Medical Emergencies and Change in Condition', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-EMR-01', 'Medical emergencies and change in condition')] }),
   doc({ key: 'SOP_TH_01', fileId: '1sYxTRaw495-asvDmqAvnPVf2rDt0xe5N', title: 'Telehealth: Video and Audio-Only Visits', roles: ['provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-TH-01', 'Telehealth: video and audio-only visits')] }),

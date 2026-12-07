@@ -20,7 +20,7 @@
 
 'use strict';
 
-const { SOURCES } = require('./sources');
+const { SOURCES, CLINICAL_SOP_KEYS } = require('./sources');
 const D = require('./documentText');
 const P = require('./sourceParsers');
 const VF = require('./versionFlags');
@@ -104,29 +104,44 @@ function createSourceLoader({ drive, db, now = () => new Date().toISOString() })
     return { ok: true, currentVersion: m.version, changeLog, versionDiffers: m.versionDiffers };
   }
 
+  // The clinical SOPs are one file per code group (owner, 2026-12-07). They
+  // are read together; a file that fails is reported, never read as empty.
+  async function clinicalSops() {
+    const all = await Promise.all(CLINICAL_SOP_KEYS.map(k => load(k)));
+    const bad = all.filter(x => !x.ok);
+    const versions = Object.fromEntries(all.map(x => [x.key || '', x.version || null]));
+    return { all, ok: bad.length === 0, bad, versions };
+  }
+
   /** Check questions for every SOP and every Library module, read live. */
   async function checks() {
-    const [sops, lib] = await Promise.all([load('CLINICAL_SOPS_SET1'), load('TRAINING_LIBRARY')]);
+    const [cs, lib] = await Promise.all([clinicalSops(), load('TRAINING_LIBRARY')]);
+    const sops = cs.ok ? Object.assign({}, ...cs.all.map(x => P.sopChecks(x.lines))) : null;
     return {
-      ok: sops.ok && lib.ok,
-      sops: sops.ok ? P.sopChecks(sops.lines) : null,
+      ok: cs.ok && lib.ok,
+      sops,
       library: lib.ok ? P.libraryChecks(lib.lines) : null,
-      errors: [sops, lib].filter(x => !x.ok).map(x => ({ key: x.key, code: x.code, reason: x.reason })),
-      versions: { CLINICAL_SOPS_SET1: sops.version || null, TRAINING_LIBRARY: lib.version || null }
+      errors: cs.bad.concat(lib.ok ? [] : [lib]).map(x => ({ key: x.key, code: x.code, reason: x.reason })),
+      versions: Object.assign({}, cs.versions, { TRAINING_LIBRARY: lib.version || null })
     };
   }
 
   /**
-   * Every written SOP's text, read live from Set 1. `ids` is the set of
-   * procedures the document actually contains, so the Training Library can
-   * tell a written SOP from one the catalog only names. On a failed read,
+   * Every written clinical SOP's text, read live from its own file. `ids` is
+   * the set of procedures the files actually contain, so the Training Library
+   * can tell a written SOP from one the catalog only names. On a failed read,
    * `ids` is null: unknown, never "missing".
    */
   async function sops() {
-    const s = await load('CLINICAL_SOPS_SET1');
-    if (!s.ok) return { ok: false, code: s.code, reason: s.reason, ids: null, sections: {} };
-    const sections = P.sopSections(s.lines);
-    return { ok: true, version: s.version || null, ids: new Set(Object.keys(sections)), sections, fileId: s.fileId };
+    const cs = await clinicalSops();
+    if (!cs.ok) {
+      const b = cs.bad[0];
+      return { ok: false, code: b.code, reason: `${b.key}: ${b.reason}`, ids: null, sections: {} };
+    }
+    const sections = Object.assign({}, ...cs.all.map(x => P.sopSections(x.lines)));
+    const fileBySop = {}; // SOP id -> source key (sources.js)
+    for (const x of cs.all) for (const id of Object.keys(P.sopSections(x.lines))) fileBySop[id] = x.key;
+    return { ok: true, version: '1.0', versions: cs.versions, ids: new Set(Object.keys(sections)), sections, fileBySop };
   }
 
   return { load, manualState, checks, sops, _cache: cache };

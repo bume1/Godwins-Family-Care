@@ -985,6 +985,14 @@ module.exports = function createOnboardingRoutes(deps) {
 
   // The SOP sections a module teaches, in the catalog's order, plus the
   // office's links and files. A section that could not be read says so.
+  // The clinical SOPs are one file per code group (2026-12-07): a module opens
+  // the file holding its first SOP section.
+  function sopFileKey(sops, ids) {
+    const id = (ids || []).find(x => sops.fileBySop && sops.fileBySop[x]);
+    return id ? sops.fileBySop[id] : null;
+  }
+  function sopFileUrl(sops, ids) { return driveViewUrl(sopFileKey(sops, ids) || 'SOP_SYS_01'); }
+  function sopFileVersion(sops, ids) { const k = sopFileKey(sops, ids); return (k && sops.versions && sops.versions[k]) || null; }
   async function materialBody(moduleId, mat) {
     const sops = await sopState();
     return {
@@ -993,7 +1001,7 @@ module.exports = function createOnboardingRoutes(deps) {
         const sec = sops.sections && sops.sections[id];
         return sec ? { id, title: sec.title, lines: sec.lines } : { id, title: null, lines: null, unreadable: true };
       }),
-      sopDocument: { version: sops.version || null, url: driveViewUrl('CLINICAL_SOPS_SET1'), readError: sops.ok ? null : (sops.reason || 'The SOP document could not be read.') },
+      sopDocument: { version: sopFileVersion(sops, mat.sops), url: sopFileUrl(sops, mat.sops), readError: sops.ok ? null : (sops.reason || 'The SOP document could not be read.') },
       links: mat.links || [], files: mat.files || [], note: mat.note || ''
     };
   }
@@ -1447,7 +1455,7 @@ module.exports = function createOnboardingRoutes(deps) {
       groups: LC.GROUPS.concat(['Added by GFC']), nextSteps: LC.NEXT,
       sopCodes: SR.DEFAULT_CODES.map(c => ({ code: c.code, name: c.name, covers: c.covers, area: c.area, order: c.order })),
       referenceRows: LC.referenceRows(),
-      sopDocument: { ok: !!mm.sops.ok, version: mm.sops.version || null, reason: mm.sops.ok ? null : (mm.sops.reason || null), url: driveViewUrl('CLINICAL_SOPS_SET1') }
+      sopDocument: { ok: !!mm.sops.ok, version: mm.sops.version || null, reason: mm.sops.ok ? null : (mm.sops.reason || null), url: driveViewUrl('SOP_SYS_01') }
     };
   }
 

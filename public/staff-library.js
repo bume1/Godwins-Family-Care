@@ -75,7 +75,7 @@ const MaterialView = ({ moduleId, base }) => {
       ))}
       {d.links.map(l => <div key={l.id} style={{ fontSize: 14, marginTop: 4 }}><i className={`ti ${l.kind === 'video' ? 'ti-player-play' : l.kind === 'document' ? 'ti-file-text' : 'ti-link'}`} /> <a href={l.url} target="_blank" rel="noopener">{l.label}</a></div>)}
       {d.files.map(f => <div key={f.id} style={{ fontSize: 14, marginTop: 4 }}><i className="ti ti-paperclip" /> <a href="#" onClick={e => { e.preventDefault(); openFile(MPATH.materialFile(base, moduleId, f.id), f.name).catch(x => setErr(x.message)); }}>{f.name}</a></div>)}
-      {d.sopDocument.version && d.sops.length > 0 && <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 8 }}>Read from the clinical SOPs, v{d.sopDocument.version}.</div>}
+      {d.sopDocument.version && d.sops.length > 0 && <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 8 }}>Read from the SOP file, v{d.sopDocument.version}.</div>}
     </div>
   );
 };
@@ -84,9 +84,14 @@ const MaterialView = ({ moduleId, base }) => {
 // Every GFC training, read only. One with no material yet is greyed out and
 // still links the policy or SOP it ties to, so the SOP can be read in Drive in
 // the meantime. Completing a training stays on her own Training tab.
-const LibraryCard = ({ m, onGoTraining }) => {
+// When the SOP a training teaches is already listed in the same group
+// (`sopShown`), the card names the SOP id instead of repeating its title and
+// link (owner, 2026-12-07: "remove ... redundancies").
+const LibraryCard = ({ m, sopShown }) => {
   const [open, setOpen] = useState(false);
-  const tie = m.policy && <div style={{ fontSize: 13, marginTop: 4, color: m.comingSoon ? 'var(--mut)' : undefined }}>Ties to: {m.policy.url ? <a href={m.policy.url} target="_blank" rel="noopener">{m.policy.document}</a> : m.policy.document}{m.policy.sections ? `, ${m.policy.sections}` : ''}</div>;
+  const sopIds = m.policy && String(m.policy.sections || '').match(/SOP-[A-Z]+-\d+/g);
+  const tie = m.policy && sopShown && sopIds ? <div style={{ fontSize: 13, marginTop: 4, color: 'var(--mut)' }} data-library-teaches>Teaches {Array.from(new Set(sopIds)).join(', ')}, listed above.</div>
+    : m.policy && <div style={{ fontSize: 13, marginTop: 4, color: m.comingSoon ? 'var(--mut)' : undefined }}>Ties to: {m.policy.url ? <a href={m.policy.url} target="_blank" rel="noopener">{m.policy.document}</a> : m.policy.document}{m.policy.sections ? `, ${m.policy.sections}` : ''}</div>;
   return (
     <div className="line-card" data-library-module={m.id} aria-disabled={m.comingSoon ? 'true' : undefined} style={m.comingSoon ? { opacity: 0.6, background: '#F3F1EC' } : undefined}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -99,7 +104,6 @@ const LibraryCard = ({ m, onGoTraining }) => {
       {!m.comingSoon && !m.ready && <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>Done {m.format === 'EXTERNAL' ? 'through an outside course' : 'with the office'}.</div>}
       {m.ready && <button className="btn sm ghost" style={{ marginTop: 6 }} onClick={() => setOpen(!open)}>{open ? 'Hide Training' : 'Open Training'}</button>}
       {open && <MaterialView moduleId={m.id} base={{ library: true, office: false }} />}
-      {m.assigned && onGoTraining && <button className="btn sm gold" style={{ marginTop: 6, marginLeft: 6 }} onClick={onGoTraining}><i className="ti ti-school" />Go to My Training</button>}
     </div>
   );
 };
@@ -113,57 +117,52 @@ const LibrarySopRow = ({ doc }) => (
   <div data-library-sop={doc.key} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap', padding: '8px 0', borderBottom: '1px solid var(--line, #EFE8DA)' }}>
     <i className="ti ti-file-text" style={{ color: 'var(--navy)', marginTop: 2 }} />
     <div style={{ flex: '1 1 200px' }}>
-      <b>{doc.title}</b>
-      <div style={{ fontSize: 13 }}>{doc.procedures.map(p => <div key={p.id}><b>{p.id}</b>{p.title ? ` · ${p.title}` : ''}</div>)}</div>
-      {doc.otherCodes.length > 0 && <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>Also covers {doc.otherCodes.map(c => `SOP-${c}`).join(', ')}</div>}
+      {doc.procedures.length === 1
+        ? <b>{doc.procedures[0].id} · {doc.title}</b>
+        : <><b>{doc.title}</b>
+          <div style={{ fontSize: 13 }}>{doc.procedures.map(p => <div key={p.id}><b>{p.id}</b>{p.title ? ` · ${p.title}` : ''}</div>)}</div></>}
     </div>
     {doc.url ? <a className="btn sm ghost" href={doc.url} target="_blank" rel="noopener noreferrer"><i className="ti ti-external-link" />Open SOP</a> : <span style={{ fontSize: 13, color: 'var(--mut)' }}>No file linked yet</span>}
   </div>
 );
-const StaffLibrary = ({ onGoTraining }) => {
+const StaffLibrary = ({ onGoTraining, embedded }) => {
   const [lib, setLib] = useState(null); const [sops, setSops] = useState(null); const [err, setErr] = useState('');
-  const [scope, setScope] = useState('mine'); const [q, setQ] = useState(''); const [code, setCode] = useState(''); const [openCodes, setOpenCodes] = useState([]);
+  const [scope, setScope] = useState('mine'); const [q, setQ] = useState(''); const [openCodes, setOpenCodes] = useState([]);
   useEffect(() => { call('/api/onboarding/library').then(setLib).catch(e => setErr(e.message)); }, []);
   useEffect(() => { setSops(null); call(`/api/onboarding/sops${scope === 'all' ? '?all=1' : ''}`).then(setSops).catch(e => setErr(e.message)); }, [scope]);
   if (err) return <div className="err">{err}</div>;
   if (!lib || !sops) return <div className="note">Loading the library…</div>;
   const needle = q.trim().toLowerCase();
   const hit = (text) => !needle || String(text || '').toLowerCase().includes(needle);
-  const modules = lib.modules.filter(m => (scope === 'all' || m.forMyRoles || m.assigned) && (!code || (m.sopCode || 'other') === code)
+  const modules = lib.modules.filter(m => (scope === 'all' || m.forMyRoles || m.assigned)
     && hit(`${m.sopCode ? `SOP-${m.sopCode}` : ''} ${m.title} ${(m.policy && m.policy.document) || ''}`));
   const docsFor = (c) => ((sops.groups.find(g => g.code === c) || {}).documents || [])
     .filter(doc => hit(`SOP-${c} ${doc.title} ${doc.procedures.map(p => `${p.id} ${p.title}`).join(' ')}`));
   const codeList = (lib.sopCodes || []).slice();
   sops.groups.forEach(g => { if (!codeList.some(c => c.code === g.code)) codeList.push({ code: g.code, name: g.name, covers: g.covers }); });
-  const sections = codeList.filter(c => !code || c.code === code)
+  const sections = codeList
     .map(c => ({ code: c.code, name: c.name, covers: c.covers, docs: docsFor(c.code), rows: modules.filter(m => m.sopCode === c.code) }))
     .filter(sec => sec.docs.length || sec.rows.length);
   const other = modules.filter(m => !m.sopCode);
-  if (other.length && (!code || code === 'other')) sections.push({ code: null, name: 'Other Trainings', covers: '', docs: [], rows: other });
-  const choices = codeList.filter(c => docsFor(c.code).length || lib.modules.some(m => m.sopCode === c.code && (scope === 'all' || m.forMyRoles || m.assigned)));
+  if (other.length) sections.push({ code: null, name: 'Other Trainings', covers: '', docs: [], rows: other });
   const key = (sec) => String(sec.code || 'other');
-  const isOpen = (sec) => !!needle || !!code || openCodes.includes(key(sec));
+  const isOpen = (sec) => !!needle || openCodes.includes(key(sec));
   const toggle = (sec) => setOpenCodes(openCodes.includes(key(sec)) ? openCodes.filter(c => c !== key(sec)) : openCodes.concat([key(sec)]));
   return (
     <div className="gfc-lib" data-staff-library>
-      <h2 style={{ marginBottom: 4 }}>Training Library</h2>
+      {!embedded && <h2 style={{ marginBottom: 4 }}>Training Library</h2>}
       <div style={{ fontSize: 14, color: 'var(--mut)', marginBottom: 10 }} data-library-scope-label>
         {scope === 'all' ? 'All of GFC, grouped by SOP code' : `${lib.roleLabel || 'Your role'}, grouped by SOP code`}
       </div>
       {lib.onboardingStarted && onGoTraining && <button className="btn sm gold" style={{ marginBottom: 10 }} onClick={onGoTraining}><i className="ti ti-school" />Go to My Training</button>}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search, such as ORD-03 or payroll" style={{ flex: '1 1 180px' }} />
-        <select value={code} onChange={e => setCode(e.target.value)} style={{ maxWidth: 260 }} data-library-code-filter>
-          <option value="">All codes</option>
-          {choices.map(c => <option key={c.code} value={c.code}>SOP-{c.code} · {c.name}</option>)}
-          {lib.modules.some(m => !m.sopCode && (scope === 'all' || m.forMyRoles || m.assigned)) && <option value="other">Other Trainings</option>}
-        </select>
         <div style={{ display: 'flex', gap: 4 }} data-library-scope>
           <button className={`btn sm ${scope === 'mine' ? '' : 'ghost'}`} onClick={() => setScope('mine')}>My Roles</button>
           <button className={`btn sm ${scope === 'all' ? '' : 'ghost'}`} onClick={() => setScope('all')}>All of GFC</button>
         </div>
       </div>
-      {sections.length === 0 && <div className="note">{needle || code ? 'Nothing matches.' : 'Nothing is set for your role yet.'}</div>}
+      {sections.length === 0 && <div className="note">{needle ? 'Nothing matches.' : 'Nothing is set for your role yet.'}</div>}
       {sections.map(sec => (
         <div key={key(sec)} className="acc" data-library-code={key(sec)} data-sop-group={sec.code || undefined}>
           <div className="acc-h" onClick={() => toggle(sec)}>
@@ -177,7 +176,7 @@ const StaffLibrary = ({ onGoTraining }) => {
           </div>
           {isOpen(sec) && <div className="acc-b">
             {sec.docs.length > 0 && <div style={{ marginBottom: 8 }}>{sec.docs.map(doc => <LibrarySopRow key={doc.key} doc={doc} />)}</div>}
-            {sec.rows.map(m => <LibraryCard key={m.id} m={m} onGoTraining={onGoTraining} />)}
+            {sec.rows.map(m => <LibraryCard key={m.id} m={m} sopShown={sec.docs.length > 0} />)}
           </div>}
         </div>
       ))}

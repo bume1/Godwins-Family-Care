@@ -52,14 +52,71 @@ const RAW_SOURCES = Object.freeze({
     folder: '01 Company / Policies & Procedures / Current',
     transcribedFromVersion: '2.3'
   }),
-  CLINICAL_SOPS_SET1: Object.freeze({
-    key: 'CLINICAL_SOPS_SET1',
-    title: 'SOP-SYS, ESC, VIS, DOC, ORD, RX and EXM · Before the First Exam and the First Patient',
-    docNumber: 'GFC-CLIN-SOP-S1',
-    driveFileId: '1s1gHQ2HSo7oyhwZ9UkTIA3O2hiV9PNQD',
+  // One SOP code group per document (owner, 2026-12-07): the combined clinical
+  // set GFC-CLIN-SOP-S1 (v1.5, now in Superseded) was split into one file per
+  // code. CLINICAL_SOP_KEYS lists them for the live readers.
+  SOP_SYS_01: Object.freeze({
+    key: 'SOP_SYS_01',
+    title: 'SOP-SYS-01 · Systems of Record and Permitted Tools',
+    docNumber: 'GFC-CLIN-SOP-SYS-01',
+    driveFileId: '1--_rIzbgH2zI-2y6Hoq4OK_FYdkFOErS',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.4'
+    transcribedFromVersion: '1.0'
+  }),
+  SOP_ESC_01: Object.freeze({
+    key: 'SOP_ESC_01',
+    title: 'SOP-ESC-01 · Escalation and Physician Consultation',
+    docNumber: 'GFC-CLIN-SOP-ESC-01',
+    driveFileId: '18riFVU6ZZ_N2wIQLFxEMz-DhMm0QhZYq',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '1.0'
+  }),
+  SOP_VIS_01: Object.freeze({
+    key: 'SOP_VIS_01',
+    title: 'SOP-VIS-01 · Visit Execution',
+    docNumber: 'GFC-CLIN-SOP-VIS-01',
+    driveFileId: '11Ppr3gexOOMvIO0hDgr-c07u-vUthOLF',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '1.0'
+  }),
+  SOP_DOC_01: Object.freeze({
+    key: 'SOP_DOC_01',
+    title: 'SOP-DOC-01 · Clinical Documentation and Signature',
+    docNumber: 'GFC-CLIN-SOP-DOC-01',
+    driveFileId: '1CpriOveDPqTDxBepuL7feutyPwEOy16H',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '1.0'
+  }),
+  SOP_ORD_01_02: Object.freeze({
+    key: 'SOP_ORD_01_02',
+    title: 'SOP-ORD-01 and 02 · Order Entry, Requisitions and Results Management',
+    docNumber: 'GFC-CLIN-SOP-ORD-01-02',
+    driveFileId: '1Zy9FbG1QBJDjJp3lFQTYVxCv_qKWRUdc',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '1.0'
+  }),
+  SOP_RX_01: Object.freeze({
+    key: 'SOP_RX_01',
+    title: 'SOP-RX-01 · Prescribing, Refills, and Controlled Substances',
+    docNumber: 'GFC-CLIN-SOP-RX-01',
+    driveFileId: '1iqim11f8OGL3yVQFsz-1-z4So3psuhsI',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '1.0'
+  }),
+  SOP_EXM_01: Object.freeze({
+    key: 'SOP_EXM_01',
+    title: 'SOP-EXM-01 · Independent Medical Examination Workflow',
+    docNumber: 'GFC-CLIN-SOP-EXM-01',
+    driveFileId: '1UqkSqTB4pXShHmQ-u-NDXkDnb3g8g4XZ',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '1.0'
   }),
   TRAINING_LIBRARY: Object.freeze({
     key: 'TRAINING_LIBRARY',
@@ -118,60 +175,70 @@ const RAW_SOURCES = Object.freeze({
   // The app SOP sets and the staff pay guide (owner, 2026-11-11). One .docx
   // per set, each with its own document number; the bundled admin SOP v1 they
   // replace is retired.
-  ADMIN_SOPS_SET1: Object.freeze({
-    key: 'ADMIN_SOPS_SET1',
-    title: 'SOP-ACC-01, SOP-ONB-01 to 04 · Signing In, Onboarding and Training',
-    docNumber: 'GFC-ADMIN-SOP-S1',
-    driveFileId: '1E3MZ8CTwJSL_woaV_nWhGEKk6R86EIW5',
+  // SOP-ACC-01 left GFC-ADMIN-SOP-S1 for its own file (owner, 2026-12-07).
+  SOP_ACC_01: Object.freeze({
+    key: 'SOP_ACC_01',
+    title: 'SOP-ACC-01 · Signing In, Two-Step Sign-In, and Account Recovery',
+    docNumber: 'GFC-ADMIN-SOP-ACC-01',
+    driveFileId: '1NAk__EnZtOpAlo0RHqpbHdSQF2LtQxvU',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '2.6'
+    transcribedFromVersion: '1.0'
+  }),
+  ADMIN_SOPS_SET1: Object.freeze({
+    key: 'ADMIN_SOPS_SET1',
+    title: 'SOP-ONB-01 to 04 · Onboarding, Training and Enrollment',
+    docNumber: 'GFC-ADMIN-SOP-S1',
+    driveFileId: '10codQQzh_vcniQlOte2Gxc3kXcJWxEs7',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    folder: '01 Company / Policies & Procedures / Current',
+    transcribedFromVersion: '3.0'
   }),
   ADMIN_SOPS_SET2: Object.freeze({
     key: 'ADMIN_SOPS_SET2',
     title: 'SOP-SIG-01 and 02 · Documents to Sign',
     docNumber: 'GFC-ADMIN-SOP-S2',
-    driveFileId: '1Um5Lyf6TERpJemr5A5xqMvQLmqI69YO6',
+    driveFileId: '1OttpZr4_5bwdxQDUzQ7Kg8RoIE_cznlk',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.3'
+    transcribedFromVersion: '1.4'
   }),
   ADMIN_SOPS_SET4: Object.freeze({
     key: 'ADMIN_SOPS_SET4',
     title: 'SOP-PAY-03 · Your Pay Stub',
     docNumber: 'GFC-ADMIN-SOP-S4',
-    driveFileId: '1u1hh4tDt7tWTkclS-cqS227uOTJiGQlU',
+    driveFileId: '1cXTkjCbs4wNCiLAUVaCI4C3oqJ6R9drV',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.1'
+    transcribedFromVersion: '1.2'
   }),
   ADMIN_SOPS_SET5: Object.freeze({
     key: 'ADMIN_SOPS_SET5',
     title: 'SOP-PAY-04 · Issuing Pay Stubs',
     docNumber: 'GFC-ADMIN-SOP-S5',
-    driveFileId: '1FJ5ZU_jKkawLO2FCpJVa8b5QjdPvzoNY',
+    driveFileId: '14sO5B9pgYJLx-BGAD7DWN8RAy0yoc5Ee',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.1'
+    transcribedFromVersion: '1.2'
   }),
   ADMIN_SOPS_SET6: Object.freeze({
     key: 'ADMIN_SOPS_SET6',
     title: 'SOP-PAY-05 and 06 · Running Payroll',
     docNumber: 'GFC-ADMIN-SOP-S6',
-    driveFileId: '1hjG75eJsU4YYah6pwmqh4yWv8TR5Ig1o',
+    driveFileId: '1nvK8Cg7AwsUMMCsul0b-B3u-znm2ocl3',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.1'
+    transcribedFromVersion: '1.2'
   }),
   // Running staff onboarding, for the office (owner, 2026-11-19).
   ADMIN_SOPS_SET7: Object.freeze({
     key: 'ADMIN_SOPS_SET7',
     title: 'SOP-ONB-05 to 07 · Running Staff Onboarding',
     docNumber: 'GFC-ADMIN-SOP-S7',
-    driveFileId: '1PsDinT_RPSJrkFYAID9zG7TCXdaBQfQY',
+    driveFileId: '1_0TVc5EAjwdtjr2seXcS9tVi4onKvr-i',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.2'
+    transcribedFromVersion: '1.3'
   }),
   // Set 9 (client intake) was split into SOP-INT-01 to 04 (2026-12-04). Those
   // live in the SOP register, so the old combined file is no longer listed here.
@@ -201,6 +268,8 @@ const RAW_SOURCES = Object.freeze({
 
 // Each source exposes `driveFileId` as a getter: the override when one is set,
 // else the default written here (`defaultDriveFileId`).
+const CLINICAL_SOP_KEYS = Object.freeze(['SOP_SYS_01', 'SOP_ESC_01', 'SOP_VIS_01', 'SOP_DOC_01', 'SOP_ORD_01_02', 'SOP_RX_01', 'SOP_EXM_01']);
+
 const SOURCES = Object.freeze(Object.fromEntries(Object.entries(RAW_SOURCES).map(([key, s]) => {
   const o = Object.assign({}, s, { defaultDriveFileId: s.driveFileId });
   delete o.driveFileId;
@@ -262,4 +331,4 @@ function setOverrides(map) {
 const overrideFor = (key) => overrides[key] || null;
 const linkAll = (list) => Object.freeze((list || []).map(linkedAck));
 
-module.exports = { SOURCES, driveViewUrl, ref, PAY_GUIDE, linkedAck, linkAll, setOverrides, overrideFor };
+module.exports = { SOURCES, CLINICAL_SOP_KEYS, driveViewUrl, ref, PAY_GUIDE, linkedAck, linkAll, setOverrides, overrideFor };
