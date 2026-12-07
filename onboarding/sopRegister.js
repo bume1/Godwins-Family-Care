@@ -162,6 +162,8 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
   doc({ key: 'SOP_ACC_03', fileId: '19DFUhVY3lWuS6wzc82WRHPGUd1mOIfAI', title: 'GFC Email for Clinicians', roles: ['coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-03', 'GFC email for clinicians')] }),
+  doc({ key: 'SOP_ACC_04', fileId: '1mLY0mYvcHwzpWlYGTTV1MxtWVDFXV8HE', title: 'RingRx for Clinicians', roles: ['coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+    P('SOP-ACC-04', 'RingRx for clinicians')] }),
   doc({ key: 'SOP_CPL_01', fileId: '1gjtW9qN90JW3QT1EcohJB3BGDdvrX1Gc', title: 'Care Plan Review', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
     P('SOP-CPL-01', 'Care plan review')] }),
   // The standalone SOPs written 2026-12-04 to back the onboarding training map.
