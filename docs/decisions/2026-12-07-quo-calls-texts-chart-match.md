@@ -31,3 +31,4 @@ Owner report, 2026-12-07: "calls and texts from patients to the main line or coo
 - New SOP-OPS-02 "Patient Calls and Texts on the Chart" (TRN-621, office READ for admin and manager), registered in `onboarding/sopRegister.js` and `onboarding/modules.js`.
 - SOP-CM-01 moved to v1.2: section C.4 now covers family and contact calls, missed calls and numbers added through SOP-OPS-02.
 - Verified: `test/quo_chart_match.test.js`, the repointed `chart_communications` tests, and `scripts/verify_quo_unmatched_render.js` (26/26 at 1440px and 390px). Full suite 4785 pass; the 2 remaining failures fail on main too.
+- Quo webhook check: the server reads Quo's own webhook settings (GET /v1/webhooks with its key) and reports, per line, any of the four required events not sent to this app. Shown on the admin card and at public `/healthz/quo-webhook` (names and gaps only, never a URL, key or id; 503 when something is missing; cached 10 minutes).

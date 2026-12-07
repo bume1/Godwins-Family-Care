@@ -324,7 +324,37 @@ function createClient({ fetchImpl } = {}) {
     pages('/messages', { phoneNumberId, participants: participant, createdAfter });
   const getCallSummary = async (callId) => { const d = await get(`/call-summaries/${encodeURIComponent(callId)}`); return d && d.data ? d.data : null; };
   const getCallTranscript = async (callId) => { const d = await get(`/call-transcripts/${encodeURIComponent(callId)}`); return d && d.data ? d.data : null; };
-  return { sendText, listPhoneNumbers, listCalls, listMessages, getCallSummary, getCallTranscript };
+  async function listWebhooks() {
+    const data = await get('/webhooks');
+    return (data && data.data) || [];
+  }
+  return { sendText, listPhoneNumbers, listCalls, listMessages, getCallSummary, getCallTranscript, listWebhooks };
+}
+
+// The events the chart needs from each GFC line, and whether Quo's webhook
+// settings deliver them to this app. `hooks` is Quo's GET /v1/webhooks list,
+// `lines` is [{ name, number, id }]. Answers names and gaps only: never a
+// webhook URL, key or id, so the result is safe to show anywhere.
+const REQUIRED_WEBHOOK_EVENTS = ['message.received', 'call.completed', 'call.summary.completed', 'call.transcript.completed'];
+function webhookCoverage(hooks, lines, { path = '/api/webhooks/quo' } = {}) {
+  const ours = (Array.isArray(hooks) ? hooks : []).filter(h => h && !h.deletedAt && String(h.url || '').includes(path));
+  const live = ours.filter(h => String(h.status || 'enabled').toLowerCase() === 'enabled');
+  const problems = [];
+  if (!ours.length) problems.push('No Quo webhook points at this app.');
+  else if (!live.length) problems.push('The Quo webhook pointing at this app is turned off.');
+  const covers = (h, line) => {
+    const ids = Array.isArray(h.resourceIds) ? h.resourceIds : [];
+    return !ids.length || ids.includes('*') || (line.id && ids.includes(line.id));
+  };
+  const out = lines.map(line => {
+    const got = new Set();
+    for (const h of live) if (covers(h, line)) (Array.isArray(h.events) ? h.events : []).forEach(e => got.add(e));
+    const missing = REQUIRED_WEBHOOK_EVENTS.filter(e => !got.has(e));
+    if (!line.id) problems.push(`The ${line.name} was not found in Quo.`);
+    else if (missing.length) problems.push(`The ${line.name} is missing: ${missing.join(', ')}.`);
+    return { name: line.name, found: !!line.id, missingEvents: line.id ? missing : REQUIRED_WEBHOOK_EVENTS.slice() };
+  });
+  return { ok: problems.length === 0, lines: out, problems };
 }
 
 // Quo's API rows as the webhook events they would have been, so a backfill
@@ -366,6 +396,7 @@ function readEvent(evt) {
 }
 
 module.exports = {
+  REQUIRED_WEBHOOK_EVENTS, webhookCoverage,
   QUIET_START, QUIET_END, MAX_TEXT_BODY,
   toE164, prettyPhone, fromNumber, careTeamNumber, officeNumber, gfcLines, CARE_TEAM_LINE_DEFAULT, status,
   phonesForClient, phoneForUser, matchPhone, matchCallPhone, textsOn, optInFromIncomingText,

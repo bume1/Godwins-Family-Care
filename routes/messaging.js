@@ -1653,6 +1653,34 @@ module.exports = function createMessagingRoutes(deps) {
     return [...nums];
   }
 
+  // Does Quo actually send this app every event, on both lines? Read from
+  // Quo's own webhook settings with the server's key; cached ten minutes.
+  let webhookCheck = { at: 0, value: null };
+  async function quoWebhookCheck({ fresh = false } = {}) {
+    if (!fresh && webhookCheck.value && Date.now() - webhookCheck.at < 10 * 60 * 1000) return webhookCheck.value;
+    let value;
+    if (!process.env.QUO_API_KEY || typeof smsClient.listWebhooks !== 'function') {
+      value = { ok: false, checked: false, lines: [], problems: ['Quo is not set up for reading its settings (QUO_API_KEY).'] };
+    } else {
+      try {
+        const [hooks, all] = await Promise.all([smsClient.listWebhooks(), smsClient.listPhoneNumbers()]);
+        const lines = [{ name: 'Main line', number: quoSms.officeNumber() }, { name: '346 line', number: quoSms.careTeamNumber() }]
+          .filter(l => l.number).map(l => ({ ...l, id: (all.find(p => p.number === l.number) || {}).id || null }));
+        value = { checked: true, ...quoSms.webhookCoverage(hooks, lines) };
+      } catch (e) {
+        value = { ok: false, checked: false, lines: [], problems: [`Could not read Quo's webhook settings: ${String(e.message).slice(0, 120)}`] };
+      }
+    }
+    value.at = nowIso();
+    webhookCheck = { at: Date.now(), value };
+    return value;
+  }
+  // Names and gaps only (no URL, key or id), so it can sit beside /healthz.
+  router.get('/healthz/quo-webhook', async (req, res) => {
+    const v = await quoWebhookCheck();
+    res.status(v.ok ? 200 : 503).json(v);
+  });
+
   async function unmatchedView() {
     const users = await getUsers();
     const rows = await readRows(UNMATCHED);
@@ -1697,6 +1725,7 @@ module.exports = function createMessagingRoutes(deps) {
           otherLine: count(e => e.outcome === 'other_line')
         }
       },
+      quoSettings: await quoWebhookCheck(),
       backfill: { available: !!process.env.QUO_API_KEY && typeof smsClient.listCalls === 'function', last: (await db.get(BACKFILL_LAST)) || null }
     };
   }

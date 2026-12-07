@@ -257,3 +257,27 @@ test('backfill reads Quo history for each patient number on both lines, files ca
     assert.equal(rows(h, 'messages').length, 2);
   } finally { h.close(); }
 });
+
+test('webhook coverage names each line\'s missing events, and never the URL or key', () => {
+  const q = require('../quoSms');
+  const lines = [{ name: 'Main line', number: '+14049136705', id: 'PNmain' }, { name: '346 line', number: '+13462455658', id: 'PN346' }];
+  const url = 'https://app.example.com/api/webhooks/quo';
+  const all = q.REQUIRED_WEBHOOK_EVENTS;
+  const ok = q.webhookCoverage([{ url, status: 'enabled', events: all, resourceIds: ['*'], key: 'SECRETKEY' }], lines);
+  assert.strictEqual(ok.ok, true);
+  assert.ok(!JSON.stringify(ok).includes('SECRETKEY') && !JSON.stringify(ok).includes(url));
+  const gap = q.webhookCoverage([
+    { url, status: 'enabled', events: ['message.received', 'call.completed'], resourceIds: ['PNmain', 'PN346'] },
+    { url, status: 'enabled', events: ['call.summary.completed', 'call.transcript.completed'], resourceIds: ['PNmain'] },
+    { url: 'https://other.example.com/hook', status: 'enabled', events: all, resourceIds: ['*'] }
+  ], lines);
+  assert.strictEqual(gap.ok, false);
+  assert.deepStrictEqual(gap.lines.find(l => l.name === 'Main line').missingEvents, []);
+  assert.deepStrictEqual(gap.lines.find(l => l.name === '346 line').missingEvents, ['call.summary.completed', 'call.transcript.completed']);
+  const off = q.webhookCoverage([{ url, status: 'disabled', events: all, resourceIds: ['*'] }], lines);
+  assert.ok(off.problems.some(p => /turned off/.test(p)));
+  const none = q.webhookCoverage([], lines);
+  assert.ok(none.problems.some(p => /No Quo webhook/.test(p)));
+  const lost = q.webhookCoverage([{ url, status: 'enabled', events: all, resourceIds: ['*'] }], [{ name: '346 line', id: null }]);
+  assert.ok(lost.problems.some(p => /not found in Quo/.test(p)));
+});
