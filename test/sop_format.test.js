@@ -31,11 +31,16 @@ test('a long sentence is never mistaken for a heading or a lead-in', () => {
 });
 
 test('the training view uses it, and a text-only "video" reads as Read', () => {
-  const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
-  assert.match(page, /<script src="\/sop-format\.js"><\/script>/);
+  // The library and its material view live in staff-library.js (2026-12-07),
+  // shared by /onboarding and My GFC, so both files are read as one page.
+  const ob = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
+  const page = ob + fs.readFileSync(path.join(__dirname, '..', 'public', 'staff-library.js'), 'utf8');
+  assert.match(ob, /<script src="\/sop-format\.js"><\/script>/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'my.html'), 'utf8'), /<script src="\/sop-format\.js"><\/script>/, 'My GFC loads it too');
   assert.match(page, /window\.GFCSopFormat\.sopBlocks\(sec\.lines\)/);
   // The label is decided on the server (TM.shownFormat, test/training_format_labels.test.js);
   // the staff card, the office card and the Training Library card all print it (2026-11-16).
   assert.match(page, /const shownFormat = \(m\) => m\.shownFormat \|\| m\.format;/);
+  assert.doesNotMatch(ob, /const shownFormat = \(m\) =>/, 'one copy, in the shared file');
   assert.strictEqual((page.match(/\{formatLabel\(m\)\}/g) || []).length, 3);
 });

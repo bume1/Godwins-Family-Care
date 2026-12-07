@@ -193,7 +193,7 @@ test('the Super Admin retargets, adds, retires and renames; a manager reads but 
 test('the register is a registered collection and the pages read it', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   assert.ok(read('dataMigration.js').includes("key: 'sop_register'"));
-  assert.ok(read('public/onboarding.html').includes("/api/onboarding/sops"));
+  assert.ok(read('public/staff-library.js').includes("/api/onboarding/sops"), 'the staff Library (onboarding and My GFC)');
   assert.ok(read('public/admin-hub.html').includes("/api/onboarding/admin/sops"));
 });
 
