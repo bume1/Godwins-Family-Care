@@ -362,7 +362,7 @@ test('N19 the email points at Tasks, and the page honours that fragment', () => 
   assert.ok(appLinks.ALL_PATHS.includes('/clinical#queues'), 'a destination outside ALL_PATHS is never swept');
   // `queues` is the Tasks view's own key, and the page must resolve it.
   assert.match(PAGE, /\{ key: 'queues', tab: 'Tasks'/);
-  assert.match(PAGE, /NAV_VIEWS\.some\(v => v\.key === h\) \? h : 'myday'/,
+  assert.match(PAGE, /if \(NAV_VIEWS\.some\(v => v\.key === parts\[0\] && !v\.href\)\) return \{ view: parts\[0\] \};/,
     'only #inbox used to work, so #queues would have landed on My Day');
   // An unknown fragment still falls back rather than rendering a dead tab.
   const pick = (h) => (['myday', 'charts', 'inbox', 'queues'].includes(h) ? h : 'myday');
