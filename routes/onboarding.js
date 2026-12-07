@@ -214,7 +214,10 @@ module.exports = function createOnboardingRoutes(deps) {
       // themselves, so a held module or a narrowed grant cannot hide one.
       const careCoordinator = accountTypes.hasType(who, 'coordinator');
       const alsoTypes = accountTypes.rolesOf(who).slice(1);
-      return { careCoordinator, alsoTypes, rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
+      // A 1099 contractor (owner, 2026-12-07): read from the account's W-2 /
+      // 1099 setting, the one the staff clock and payroll also read.
+      const contractor = who.employmentType === '1099';
+      return { careCoordinator, alsoTypes, contractor, rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
         status: signed ? 'complete' : 'missing', signedAt: signed ? (sp.signed_at || null) : null }],
         certified: false, licenseLevel: null };
     }
@@ -249,7 +252,7 @@ module.exports = function createOnboardingRoutes(deps) {
   // Her inputs with what the packet says about her certificates.
   // Her license level is read from her account, like her certificates from
   // her packet: facts about her, never typed into Setup.
-  const withPacketFacts = (inputs, pk) => Object.assign({}, inputs || {}, { holdsCareCertificate: !!(pk && pk.certified), licenseLevel: (pk && pk.licenseLevel) || null, careCoordinator: !!(pk && pk.careCoordinator), alsoTypes: (pk && pk.alsoTypes) || [] });
+  const withPacketFacts = (inputs, pk) => Object.assign({}, inputs || {}, { holdsCareCertificate: !!(pk && pk.certified), licenseLevel: (pk && pk.licenseLevel) || null, careCoordinator: !!(pk && pk.careCoordinator), alsoTypes: (pk && pk.alsoTypes) || [], contractor: !!(pk && pk.contractor) });
 
   // ---- the whole team's library (owner, 2026-11-10) -------------------------
   // Trainings the office added, scoped to account types. Read fresh on every
@@ -1059,7 +1062,7 @@ module.exports = function createOnboardingRoutes(deps) {
       const next = t.items.find(i => i.status !== T.STATUS.COMPLETE && i.status !== T.STATUS.NOT_APPLICABLE && i.next) || null;
       return {
         userId: rec.userId, name: rec.userName || u.name, credential: u.prescriberCredential || u.licenseLevel || null,
-        relationship: rec.inputs.relationship || ((T.CHAPTERS[rec.inputs.chapter] || {}).CHAPTER || {}).relationship || 'W2', chapter: (rec.inputs && rec.inputs.chapter) || 'C', startDate: rec.inputs.startDate || null,
+        relationship: t.chapter.relationship === '1099' ? '1099' : (rec.inputs.relationship || ((T.CHAPTERS[rec.inputs.chapter] || {}).CHAPTER || {}).relationship || 'W2'), chapter: (rec.inputs && rec.inputs.chapter) || 'C', startDate: rec.inputs.startDate || null,
         progress: t.counts.items ? Math.round((t.counts.complete / t.counts.items) * 100) : 0,
         currentPhase: current ? { number: current.number, label: current.label } : null,
         next: next ? { title: next.title, waitingOnHer: next.next.hers, actorLabel: next.next.actorLabel } : null,
@@ -1194,7 +1197,7 @@ module.exports = function createOnboardingRoutes(deps) {
     // else what the person's account type implies.
     const u = (await getUsers()).find(x => String(x.id) === String(rec.userId));
     const chapter = (req.body && req.body.chapter) || (before && before.chapter) || defaultChapterFor(u);
-    rec.inputs = Object.assign(T.normalizeInputs(Object.assign({}, req.body || {}, { chapter, holdsCareCertificate: false, licenseLevel: null, careCoordinator: false, alsoTypes: [] })), { relationship: (T.CHAPTERS[chapter] && T.CHAPTERS[chapter].CHAPTER.relationship) || 'W2' });
+    rec.inputs = Object.assign(T.normalizeInputs(Object.assign({}, req.body || {}, { chapter, holdsCareCertificate: false, licenseLevel: null, careCoordinator: false, alsoTypes: [], contractor: false })), { relationship: (T.CHAPTERS[chapter] && T.CHAPTERS[chapter].CHAPTER.relationship) || 'W2' });
     await save(rec);
     await event({ userId: rec.userId, type: 'inputs', byId: req.user.id, byName: req.user.name, before, after: rec.inputs });
     if (isNew) await notifyStarted(rec);

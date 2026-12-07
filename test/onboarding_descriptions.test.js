@@ -16,6 +16,8 @@ const allItems = () => {
 
 test('every item in every chapter has a description, and no description names an unknown item', () => {
   const ids = new Set(allItems().map(i => i.id).concat('WELCOME'));
+  // A row with a contractor version (2026-12-07) carries its own description.
+  for (const it of allItems()) if (it.forContractor) ids.add(`${it.id}.contractor`);
   for (const id of ids) {
     const d = DESC.descriptionFor(id);
     assert.ok(d && d.text && d.text.length > 20, `no description for ${id}`);
