@@ -156,6 +156,11 @@ const DESCRIPTIONS = Object.freeze({
   'F.5.07': A('Verification against the exclusion lists at hire, and monthly after that, where the role supports a federally reimbursed service line.'),
   'F.6.01': P('Open the state unemployment tax account, record the work state for withholding purposes, and address the workers\' compensation election under that state\'s law. Requirements vary materially by state.'),
   'F.6.02': P('The employee does not record hours until payroll is able to compensate lawfully in the work state. Resolve this before the start date rather than after.'),
+  // Contractor versions (owner, 2026-12-07): a 1099 contractor's row reads these.
+  'F.5.01.contractor': D('The independent contractor services agreement: the services, the fee, the term, and that you work as an independent contractor, not an employee. Signed by both parties.'),
+  'F.5.02.contractor': D('The office records that the role is engaged as an independent contractor (1099), before your first invoice.'),
+  'F.5.03.contractor': D('In Pay Setup: a Form W-9, or a Form W-8BEN if you live outside the U.S., and how you are paid. Contractors give no I-9 or W-4.'),
+  'F.6.03.contractor': D('Your hours are recorded in Apploye. The office invites you, you sign in with the email on your GFC account, and your invoice is built from Apploye in My GFC, Hours & Pay (SOP-PAY-07).'),
   'F.6.03': P('Time recording activated in the Godwins Family Care application and tested with the employee before the first shift.'),
   'F.7.01': P('Google Workspace account with the issued signature block, and an extension on the main line for any role involving telephone contact. System access is provisioned at the minimum level the role requires.'),
   'F.7.02': P('Approved materials for the role from the current library. Materials are not modified or improvised.'),
