@@ -110,17 +110,17 @@ test('a document Drive will not give us is reported with the reason, never as em
 
 test('a reissued manual is fingerprinted and its changed sections are computed, not typed', async () => {
   const id = SOURCES.CLINICAL_MANUAL.driveFileId;
-  const files = { [id]: { md5: 'a', mime: SOURCES.CLINICAL_MANUAL.mimeType, buf: manualDocx('2.4', 'Three months.') } };
+  const files = { [id]: { md5: 'a', mime: SOURCES.CLINICAL_MANUAL.mimeType, buf: manualDocx('2.3', 'Three months.') } };
   const w = fakeWorld(files);
   const L = createSourceLoader({ drive: w.drive, db: w.db });
   const s1 = await L.manualState();
-  assert.strictEqual(s1.currentVersion, '2.4');
+  assert.strictEqual(s1.currentVersion, '2.3');
   assert.strictEqual(s1.changeLog.length, 1, 'only the seeded 2.1 to 2.2 entry');
-  files[id] = { md5: 'b', mime: files[id].mime, buf: manualDocx('2.5', 'Twelve months.') };
+  files[id] = { md5: 'b', mime: files[id].mime, buf: manualDocx('2.4', 'Twelve months.') };
   const s2 = await L.manualState();
-  assert.strictEqual(s2.currentVersion, '2.5');
+  assert.strictEqual(s2.currentVersion, '2.4');
   assert.strictEqual(s2.versionDiffers, true);
-  const hop = s2.changeLog.find(c => c.from === '2.4');
+  const hop = s2.changeLog.find(c => c.from === '2.3');
   assert.deepStrictEqual(hop.changedSections, ['12.4']);
   assert.strictEqual(hop.basis, 'COMPUTED_FROM_FINGERPRINTS');
   const stored = w.store[VERSIONS_COLLECTION];

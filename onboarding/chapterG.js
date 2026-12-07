@@ -84,7 +84,7 @@ const OWN = [
       'Two more approved hours a week for each client placed on service, up to twelve', 'Hours recorded in the app at the time worked'],
     steps: [step(A.NEW_HIRE, X.SUBMIT, INFERRED), step(A.EXECUTIVE_DIRECTOR, X.RECORD, INFERRED)] },
   // G.5: F.8 applies in full, so the counsel review is never optional here.
-  { id: 'G.5.01', phase: 'G.2', title: 'Compensation schedule, with the plan reviewed by counsel before the first commission', ref: P('G.5'),
+  { id: 'G.5.01', phase: 'G.2', title: 'Compensation schedule, with the plan reviewed in writing before the first commission', ref: P('G.5'),
     steps: fItem('F.8.01').steps },
   { id: 'G.6.01', phase: 'G.2', title: 'Escalation pathways', ref: P('G.6'),
     elements: ['On-site activity from a booked meeting: Chief Executive Officer',

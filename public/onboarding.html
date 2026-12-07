@@ -137,6 +137,7 @@
 <script src="/pdf-pages.js"></script>
 <script type="text/babel" src="/welcome-packet-ui.js"></script>
 <script type="text/babel" src="/document-sign-ui.js"></script>
+<script type="text/babel" src="/staff-library.js"></script>
 <script type="text/babel">
 const { useState, useEffect, useCallback } = React;
 
@@ -289,34 +290,8 @@ const materialDetail = (mat) => {
 };
 
 // The material itself: the SOP text read from Drive, then links and files.
-const MaterialView = ({ moduleId, base }) => {
-  const [d, setD] = useState(null); const [err, setErr] = useState('');
-  useEffect(() => { call(PATHS.material(base, moduleId)).then(setD).catch(e => setErr(e.message)); }, [moduleId, base.office]);
-  if (err) return <div className="err">{err}</div>;
-  if (!d) return <div className="note">Loading training…</div>;
-  return (
-    <div style={{ marginTop: 10, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
-      {d.note && <div className="note" style={{ whiteSpace: 'pre-wrap' }}>{d.note}</div>}
-      {d.sopDocument.readError && d.sops.length > 0 && <div className="err">The SOP could not be read from Drive right now ({d.sopDocument.readError}). <a href={d.sopDocument.url} target="_blank" rel="noopener">Open the SOP document</a>.</div>}
-      {d.sops.map(sec => (
-        <div key={sec.id} style={{ marginBottom: 14 }}>
-          <h3 style={{ fontSize: 17 }}>{sec.id}{sec.title ? ` · ${sec.title}` : ''}</h3>
-          {sec.lines ? <div style={{ fontSize: 14.5, lineHeight: 1.6, maxWidth: 760 }}>{window.GFCSopFormat.sopBlocks(sec.lines).map((b, i) =>
-            b.kind === 'gap' ? <div key={i} style={{ height: 6 }} />
-            : b.kind === 'table' ? <div key={i} style={{ fontFamily: 'ui-monospace,monospace', fontSize: 12.5, overflowWrap: 'anywhere' }}>{b.text}</div>
-            : b.kind === 'meta' ? <div key={i} style={{ fontSize: 12.5, color: 'var(--mut)', marginBottom: 8 }}>{b.text}</div>
-            : b.kind === 'heading' ? <div key={i} style={{ fontWeight: 700, color: 'var(--navy)', margin: '14px 0 4px' }}>{b.text}</div>
-            : b.kind === 'bullet' ? <div key={i} style={{ display: 'flex', gap: 8, margin: '3px 0 3px 4px' }}><span style={{ color: 'var(--gold)' }}>•</span><span>{b.lead && <b>{b.lead} </b>}{b.text}</span></div>
-            : <p key={i} style={{ margin: '0 0 8px' }}>{b.lead && <b>{b.lead} </b>}{b.text}</p>)}</div>
-            : <div className="note">This procedure could not be read. <a href={d.sopDocument.url} target="_blank" rel="noopener">Open the SOP document</a>.</div>}
-        </div>
-      ))}
-      {d.links.map(l => <div key={l.id} style={{ fontSize: 14, marginTop: 4 }}><i className={`ti ${l.kind === 'video' ? 'ti-player-play' : l.kind === 'document' ? 'ti-file-text' : 'ti-link'}`} /> <a href={l.url} target="_blank" rel="noopener">{l.label}</a></div>)}
-      {d.files.map(f => <div key={f.id} style={{ fontSize: 14, marginTop: 4 }}><i className="ti ti-paperclip" /> <a href="#" onClick={e => { e.preventDefault(); openFile(PATHS.materialFile(base, moduleId, f.id), f.name).catch(x => setErr(x.message)); }}>{f.name}</a></div>)}
-      {d.sopDocument.version && d.sops.length > 0 && <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 8 }}>Read from Clinical SOPs Set 1, v{d.sopDocument.version}.</div>}
-    </div>
-  );
-};
+// The training material reader is shared with My GFC (/staff-library.js).
+const { MaterialView } = window.GFCStaffLibrary;
 
 // The office adds a module's material: links, files, and a short note.
 const MaterialEditor = ({ m, onChanged }) => {
@@ -851,7 +826,7 @@ const Readiness = ({ track, base, office, onChanged }) => {
             {d.perPayer && d.openedPayers.map(o => <div key={o.payer} className="meta" style={{ fontSize: 13, color: 'var(--mut)' }}>{o.payer}: opened by {o.reviewedBy.name} on {fmtDate(o.at)} · {o.approvedScope}</div>)}
             {!d.perPayer && d.opened && <div style={{ fontSize: 13, color: 'var(--mut)' }}>Opened by {d.opened.reviewedBy.name} on {fmtDate(d.opened.at)} · Scope: {d.opened.approvedScope}</div>}
             {!isOpen && d.outstandingModules.length > 0 && <div style={{ fontSize: 13, color: 'var(--mut)' }}>Training to finish first: {d.outstandingModules.map(id => ((track.modules || []).find(x => x.id === id) || {}).title || id).join(', ')}</div>}
-            {d.openItem === 'NON_PRESCRIBING_PROTOCOL' && office && <div className="note">Waiting on counsel: whether exams can run under a non-prescribing protocol. Until then she works under a filed protocol agreement.</div>}
+            {d.openItem === 'NON_PRESCRIBING_PROTOCOL' && office && <div className="note">Examinations run under her filed protocol agreement.</div>}
             {office && (!isOpen || d.perPayer) && open !== d.id && <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { setOpen(d.id); setForm({ conditionsConfirmed: [], approvedScope: '', payer: '' }); }}>{d.perPayer && isOpen ? 'Open Another Payer' : 'Record Determination'}</button>}
             {office && open === d.id && (
               <div style={{ marginTop: 8 }}>
@@ -879,13 +854,12 @@ const Readiness = ({ track, base, office, onChanged }) => {
 };
 
 // ---- Training (both views) --------------------------------------------------
-const FORMAT = { LIBRARY: 'GFC Training', VIDEO: 'Video', READ: 'Read', LIVE: 'Live Session', EXTERNAL: 'Outside Training', OBSERVED: 'Observed', SHADOW: 'Shadowing', IN_APP: 'In the App', 'VIDEO + OBSERVED': 'Video and Observed', 'READ + OBSERVED': 'Read and Observed', 'VIDEO + READ': 'Video and Reading' };
+const { FORMAT } = window.GFCStaffLibrary;
 const HOST = { EXECUTIVE_DIRECTOR: 'Chief Executive Officer', CLINICAL_DIRECTOR: 'Clinical Director', CLINICAL_OPS_COORDINATOR: 'Clinical Ops Coordinator', SELF_PACED: 'Self-paced', SYSTEM: 'Automatic' };
 
 // The label says what is actually attached (owner, 2026-11-16). The server
 // decides it from the material (TM.shownFormat), so every screen agrees.
-const shownFormat = (m) => m.shownFormat || m.format;
-const formatLabel = (m) => `${FORMAT[shownFormat(m)] || shownFormat(m)}${m.formatPlanned ? ' (planned)' : ''}`;
+const { shownFormat, formatLabel } = window.GFCStaffLibrary;
 
 // The office attaches a PDF to one person's item. It goes to that person
 // only; signing it completes her step and files the signed copy.
@@ -1018,7 +992,7 @@ const TaskEditor = ({ item, track, onSaved }) => {
   );
 };
 
-const ModuleCard = ({ m, checks, base, office, onChanged }) => {
+const ModuleCard = ({ m, checks, base, office, onChanged, tag }) => {
   const [openQs, setOpenQs] = useState(false); const [shown, setShown] = useState({}); const [err, setErr] = useState('');
   const [openMat, setOpenMat] = useState(false);
   const qs = (checks && checks[m.id]) || [];
@@ -1027,13 +1001,13 @@ const ModuleCard = ({ m, checks, base, office, onChanged }) => {
   // Greyed out only while it waits on an SOP to be written (2026-11-10).
   if (!office && m.waitingOnSop) {
     return (
-      <div className="line-card" style={{ opacity: 0.55, background: '#F3F1EC' }} aria-disabled="true">
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+      <div className="line-card" id={`mod-${m.id}`} data-module-card={m.id} style={{ opacity: 0.55, background: '#F3F1EC' }} aria-disabled="true">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <b style={{ flex: 1 }}>{m.title}</b>
+          {tag && <span className="chip" style={{ alignSelf: 'flex-start', whiteSpace: 'nowrap' }}>{tag}</span>}
           <span className="pill p-NOT_STARTED">Coming Soon</span>
         </div>
-        <div style={{ fontSize: 13, color: 'var(--mut)' }}>The training material for this module has not been added yet.</div>
-        {m.policy && <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>Ties to: {m.policy.url ? <a href={m.policy.url} target="_blank" rel="noopener">{m.policy.document}</a> : m.policy.document}{m.policy.sections ? `, ${m.policy.sections}` : ''}. Read it there in the meantime.</div>}
+        {m.policy && <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>Ties to: {m.policy.url ? <a href={m.policy.url} target="_blank" rel="noopener">{m.policy.document}</a> : m.policy.document}{m.policy.sections ? `, ${m.policy.sections}` : ''}</div>}
       </div>
     );
   }
@@ -1043,9 +1017,10 @@ const ModuleCard = ({ m, checks, base, office, onChanged }) => {
     try { await call(PATHS.moduleComplete(base, m.id), { method: 'POST', body: {} }); await onChanged(); } catch (e) { setErr(e.message); }
   };
   return (
-    <div className="line-card">
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+    <div className="line-card" id={`mod-${m.id}`} data-module-card={m.id}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <b style={{ flex: 1 }}>{m.title}</b>
+        {tag && <span className="chip" style={{ alignSelf: 'flex-start', whiteSpace: 'nowrap' }}>{tag}</span>}
         {office && <a href={`/onboarding?module=${encodeURIComponent(m.id)}#office-library`} style={{ fontSize: 13 }}>View in Library</a>}
         {m.complete ? <span className="pill p-COMPLETE">Complete</span> : m.underReview ? <span className="pill p-NOT_APPLICABLE">Being Updated</span> : <span className="pill p-NOT_STARTED">To Do</span>}
       </div>
@@ -1071,6 +1046,78 @@ const ModuleCard = ({ m, checks, base, office, onChanged }) => {
         ? <button className="btn sm" style={{ marginTop: 6 }} onClick={complete}>Sign Off</button>
         : selfAttest ? <button className="btn sm" style={{ marginTop: 6 }} onClick={complete}>I Completed This</button>
           : <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 4 }}>{m.signoff === 'CERTIFICATE' ? 'Submit Your Certificate To Office' : `The ${['SELF_PACED', 'SYSTEM'].includes(m.host) ? 'office' : (HOST[m.host] || 'office')} signs this off.`}</div>)}
+    </div>
+  );
+};
+
+// ---- TRAINING BY SOP CODE (owner, 2026-12-06) --------------------------------
+// "The training via SOP breakdown is clear, but the organization doesn't yet
+// reflect across staff trainings in their unique training area + onboarding
+// checklist." A person's own trainings, the office's view of one person, and
+// the staff Library all group by the same SOP codes, in the register's order,
+// so a new hire meets one structure everywhere. Pure, at module scope.
+const groupByCode = (rows, codes) => {
+  const list = (codes || []).slice();
+  (rows || []).forEach(r => { if (r.sopCode && !list.some(c => c.code === r.sopCode)) list.push({ code: r.sopCode, name: r.sopCode, covers: '' }); });
+  const out = list.map(c => ({ code: c.code, name: c.name, covers: c.covers || '', rows: (rows || []).filter(r => r.sopCode === c.code) })).filter(g => g.rows.length);
+  const other = (rows || []).filter(r => !r.sopCode);
+  if (other.length) out.push({ code: null, name: 'Other Trainings', covers: '', rows: other });
+  return out;
+};
+// What comes first: the trainings still open in the earliest phase that has
+// any, in the order the checklist lists them. Pure.
+const upNext = (t, n) => {
+  const open = (t.modules || []).filter(m => !m.complete && m.available !== false && !m.underReview);
+  for (const ph of (t.phases || [])) { const ms = open.filter(m => m.phase === ph.id); if (ms.length) return ms.slice(0, n); }
+  return open.slice(0, n);
+};
+const phaseTag = (t, m) => { const ph = (t.phases || []).find(p => p.id === m.phase); return ph ? `Phase ${ph.number} · ${ph.label}` : null; };
+const { CodePill } = window.GFCStaffLibrary;
+
+// One person's trainings, grouped by SOP code. Each code opens and closes;
+// "Up Next" jumps to the training and opens its code. `focus` (a module id)
+// opens that one, as when she taps a training on her Milestones.
+const TrainingByCode = ({ t, base, office, onChanged, checks, focus }) => {
+  const groups = groupByCode(t.modules, t.sopCodes);
+  const next = upNext(t, 3);
+  const codeOf = (id) => { const m = (t.modules || []).find(x => x.id === id); return m ? (m.sopCode || null) : undefined; };
+  const firstOpen = focus && codeOf(focus) !== undefined ? codeOf(focus) : next.length ? (next[0].sopCode || null) : undefined;
+  const [openCodes, setOpenCodes] = useState(() => (firstOpen !== undefined ? [String(firstOpen)] : []));
+  const isOpen = (g) => openCodes.includes(String(g.code));
+  const toggle = (g) => setOpenCodes(isOpen(g) ? openCodes.filter(c => c !== String(g.code)) : openCodes.concat([String(g.code)]));
+  const jump = (m) => {
+    const k = String(m.sopCode || null);
+    if (!openCodes.includes(k)) setOpenCodes(openCodes.concat([k]));
+    setTimeout(() => { const el = document.getElementById(`mod-${m.id}`); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+  };
+  useEffect(() => { if (focus) { const m = (t.modules || []).find(x => x.id === focus); if (m) jump(m); } }, [focus]);
+  const doneN = (t.modules || []).filter(m => m.complete).length;
+  return (
+    <div data-training-by-code>
+      {next.length > 0 && <div className="card" data-up-next style={{ marginBottom: 12 }}>
+        <h3 style={{ marginBottom: 6 }}>Up Next</h3>
+        {next.map(m => (
+          <div key={m.id} className="item" data-up-next-row={m.id} onClick={() => jump(m)} style={{ cursor: 'pointer' }}>
+            <CodePill code={m.sopCode} /><div className="t"><b>{m.title}</b><div className="meta" style={{ color: 'var(--mut)' }}>{phaseTag(t, m)}</div></div><i className="ti ti-chevron-right" />
+          </div>
+        ))}
+      </div>}
+      <div style={{ fontSize: 13.5, color: 'var(--mut)', margin: '0 0 8px' }}>{doneN} of {(t.modules || []).length} complete</div>
+      {groups.map(g => {
+        const left = g.rows.filter(m => !m.complete).length;
+        const rows = g.rows.filter(m => !m.complete).concat(g.rows.filter(m => m.complete));
+        return (
+          <div key={String(g.code)} className="acc" data-training-code={g.code || 'other'}>
+            <div className="acc-h" onClick={() => toggle(g)}>
+              <CodePill code={g.code} />
+              <div style={{ flex: 1 }}><b style={{ color: 'var(--navy)' }}>{g.name}</b>{g.covers && <div style={{ fontSize: 13, color: 'var(--mut)' }}>{g.covers}</div>}</div>
+              <span style={{ fontSize: 13, color: left ? 'var(--navy)' : 'var(--green)', whiteSpace: 'nowrap' }}>{left ? `${g.rows.length - left} of ${g.rows.length}` : <><i className="ti ti-check" /> Done</>}</span>
+              <i className={`ti ti-chevron-${isOpen(g) ? 'up' : 'down'}`} />
+            </div>
+            {isOpen(g) && <div className="acc-b">{rows.map(m => <ModuleCard key={m.id} m={m} tag={phaseTag(t, m)} checks={checks} base={base} office={office} onChanged={onChanged} />)}</div>}
+          </div>
+        );
+      })}
     </div>
   );
 };
@@ -1617,11 +1664,8 @@ const Person = ({ userId, onBack }) => {
       {tab === 'readiness' && <div className="card"><div className="card-h"><h2>Ready to See Patients</h2></div><Readiness track={t} base={base} office onChanged={load} /></div>}
       {tab === 'training' && (t.trainingCourses || []).map(col => <CourseCollection key={col.id} col={col} base={base} office onChanged={load} />)}
       {tab === 'training' && t.modules.length > 0 && (
-        <div className="card"><div className="card-h"><h2>Training</h2><span>{t.modules.filter(m => m.complete).length} of {t.modules.length} complete</span></div>
-          {t.phases.filter(p => t.modules.some(m => m.phase === p.id)).map(p => (
-            <div key={p.id}><h3 style={{ margin: '10px 0 6px' }}>Phase {p.number} · {p.label}</h3>
-              {t.modules.filter(m => m.phase === p.id).map(m => <ModuleCard key={m.id} m={m} base={base} office onChanged={load} />)}</div>
-          ))}
+        <div className="card"><div className="card-h"><h2>Training</h2><span>Grouped by SOP code</span></div>
+          <TrainingByCode t={t} base={base} office onChanged={load} />
           <Rechecks track={t} base={base} onChanged={load} />
         </div>
       )}
@@ -1947,36 +1991,29 @@ const Library = () => {
   const firstSection = {}; sections.forEach(sec => sec.rows.forEach(m => { if (!(m.id in firstSection)) firstSection[m.id] = sec.key; }));
   const isOpen = (sec, m) => open === `${sec.key}|${m.id}` || (open === m.id && firstSection[m.id] === sec.key);
   const count = (fn) => d.modules.filter(fn).length;
+  // The tiles are the filters (2026-12-07): one row, not a tile row and a
+  // button row saying the same thing. Click a tile again to show all.
   const tiles = [
-    [count(m => libStatus(m) === 'ready'), 'Ready now: a written SOP or material is behind it.'],
-    [count(m => libStatus(m) === 'needs'), 'Blocked: greyed out for staff until material is added.'],
-    [count(m => libStatus(m) === 'office'), 'Office records it: observed, certificate or review.'],
-    [count(m => m.nextStep === 'attach' && libStatus(m) !== 'ready'), 'Attach a document you already have.'],
-    [count(m => ['write', 'gap'].includes(m.nextStep)), 'Need material made: a video, an SOP, or both.']
+    ['ready', count(m => libStatus(m) === 'ready'), 'Ready now: a written SOP or material is behind it.'],
+    ['needs', count(m => libStatus(m) === 'needs'), 'Blocked: greyed out for staff until material is added.'],
+    ['office', count(m => libStatus(m) === 'office'), 'Office records it: observed, certificate or review.'],
+    ['attach', count(m => m.nextStep === 'attach' && libStatus(m) !== 'ready'), 'Attach a document you already have.'],
+    ['write', count(m => ['write', 'gap'].includes(m.nextStep)), 'Need material made: a video, an SOP, or both.']
   ];
   return (
     <div className="card">
       <div className="card-h"><h2>Training Library</h2><span>{d.modules.length} trainings · Clinical manual {d.manual.version ? `v${d.manual.version}` : '(could not be read)'}</span></div>
       {err && <div className="err">{err}</div>}{ok && <div className="ok">{ok}</div>}
-      <div className="lib-tiles">{tiles.map(([n, l]) => <div key={l} className="lib-tile"><b>{n}</b><span>{l}</span></div>)}</div>
+      <div className="lib-tiles" data-lib-tiles>{tiles.map(([k, n, l]) => <button key={k} type="button" className="lib-tile" data-lib-filter={k} aria-pressed={filter === k}
+        onClick={() => setFilter(filter === k ? 'all' : k)} style={{ cursor: 'pointer', textAlign: 'left', font: 'inherit', outline: filter === k ? '2px solid var(--navy)' : undefined }}><b>{n}</b><span>{l}</span></button>)}</div>
       <InventorySheetCard state={d.inventorySheet} onChanged={load} />
-      <details className="note" style={{ margin: '4px 0 10px' }}>
-        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>How a training module is built</summary>
-        <ol style={{ margin: '8px 0 4px 18px' }}>
-          <li>The manual section gives the requirement.</li>
-          <li>The SOP-writing skill turns it into an SOP with a completion standard, escalation, frequent errors and check questions.</li>
-          <li>The deck slides become the visuals you narrate over.</li>
-          <li>The SOP's procedure is the script. Its check questions show with the module when check questions are turned on below. They are not graded. At days 3, 10, 30 and 90 after completion, staff are asked to review the module again.</li>
-        </ol>
-        <div>The deck and the SOP both trace to one manual section, so nothing is restated. Staff see a training greyed out until it has an SOP or material.</div>
-      </details>
       <div data-lib-groupby style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '6px 0 4px', fontSize: 14 }}>
         <b>Group by:</b>
         <button className={`btn sm ${groupBy === 'code' ? '' : 'ghost'}`} onClick={() => setGroupBy('code')}>SOP Code</button>
         <button className={`btn sm ${groupBy === 'role' ? '' : 'ghost'}`} onClick={() => setGroupBy('role')}>Role (Staff View)</button>
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', margin: '6px 0 10px' }}>
-        {LIB_FILTERS.map(([k, l]) => <button key={k} className={`btn sm ${filter === k ? '' : 'ghost'}`} onClick={() => setFilter(k)}>{l}</button>)}
+        {LIB_FILTERS.filter(([k]) => k === 'all' || k === 'caregiver').map(([k, l]) => <button key={k} className={`btn sm ${filter === k ? '' : 'ghost'}`} onClick={() => setFilter(k)}>{l}</button>)}
         <select value={forRole} onChange={e => setForRole(e.target.value)} style={{ maxWidth: 230 }}>
           <option value="">Every role</option>
           {(d.roles || []).map(r => <option key={r.value} value={r.value}>Show what {r.label} gets</option>)}
@@ -2045,10 +2082,9 @@ const Library = () => {
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '16px 0 4px', fontSize: 14 }}>
         <input type="checkbox" checked={!!(d.settings && d.settings.checkQuestionsForStaff)}
           onChange={async (e) => { try { await call('/api/onboarding/admin/settings', { method: 'PUT', body: { checkQuestionsForStaff: e.target.checked } }); await load(); } catch (x) { setErr(x.message); } }} />
-        Show training check questions to staff {d.settings && d.settings.checkQuestionsForStaff ? '(on)' : '(off until the SOPs are written)'}
+        Show training check questions to staff {d.settings && d.settings.checkQuestionsForStaff ? '(on)' : '(off)'}
       </label>
-      <div className="note">SOP document: <a href={d.sopDocument.url} target="_blank" rel="noopener">Clinical SOPs Set 1</a>{d.sopDocument.version ? ` v${d.sopDocument.version}` : ''}.
-        {!d.sopDocument.ok && <span className="err" style={{ display: 'block' }}>The SOP document could not be read from Drive ({d.sopDocument.reason}). Trainings that teach an SOP stay open to staff meanwhile.</span>}</div>
+      {!d.sopDocument.ok && <div className="err">A clinical SOP file could not be read from Drive ({d.sopDocument.reason}). Trainings that teach an SOP stay open to staff meanwhile.</div>}
     </div>
   );
 };
@@ -2089,116 +2125,8 @@ const Stat = ({ icon, bg, color, n, l, s }) => (
     <div><div className="n">{n}</div><div className="l">{l}</div><div className="s">{s}</div></div></div>
 );
 
-// ---- THE TRAINING LIBRARY, for every staff member (owner, 2026-11-16) --------
-// Every GFC training, read only. One with no material yet is greyed out and
-// still links the policy or SOP it ties to, so the SOP can be read in Drive in
-// the meantime. Completing a training stays on her own Training tab.
-const LibraryCard = ({ m, onGoTraining }) => {
-  const [open, setOpen] = useState(false);
-  const tie = m.policy && <div style={{ fontSize: 13, marginTop: 4, color: m.comingSoon ? 'var(--mut)' : undefined }}>Ties to: {m.policy.url ? <a href={m.policy.url} target="_blank" rel="noopener">{m.policy.document}</a> : m.policy.document}{m.policy.sections ? `, ${m.policy.sections}` : ''}</div>;
-  return (
-    <div className="line-card" data-library-module={m.id} aria-disabled={m.comingSoon ? 'true' : undefined} style={m.comingSoon ? { opacity: 0.6, background: '#F3F1EC' } : undefined}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <b style={{ flex: 1 }}>{m.title}</b>
-        {m.comingSoon && <span className="pill p-NOT_STARTED">Coming Soon</span>}
-      </div>
-      <div style={{ fontSize: 13, color: 'var(--mut)' }}>{m.assigned && <b style={{ color: 'var(--green)' }}>On your onboarding · </b>}{m.audience ? `For ${m.audience} · ` : ''}{formatLabel(m)}{m.minutes ? ` · ${m.minutes} min` : ''}</div>
-      {m.description && <div style={{ fontSize: 14, marginTop: 4, whiteSpace: 'pre-wrap' }}>{m.description}</div>}
-      {tie}
-      {m.comingSoon && <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>The training material has not been added yet.{m.policy && m.policy.url ? ' Read the linked document in the meantime.' : ''}</div>}
-      {!m.comingSoon && !m.ready && <div style={{ fontSize: 13, color: 'var(--mut)', marginTop: 2 }}>Nothing to read here. This one is done {m.format === 'EXTERNAL' ? 'through an outside course' : 'with the office'}.</div>}
-      {m.ready && <button className="btn sm ghost" style={{ marginTop: 6 }} onClick={() => setOpen(!open)}>{open ? 'Hide Training' : 'Open Training'}</button>}
-      {open && <MaterialView moduleId={m.id} base={{ library: true, office: false }} />}
-      {m.assigned && onGoTraining && <button className="btn sm gold" style={{ marginTop: 6, marginLeft: 6 }} onClick={onGoTraining}><i className="ti ti-school" />Go to My Training</button>}
-    </div>
-  );
-};
-// ---- SOPs BY CODE (owner, 2026-12-04) ----------------------------------------
-// Every SOP grouped by the code in its procedure ids (SOP-ORD-03 sits in ORD),
-// showing the SOPs for this person's role. The office can switch to every
-// role's. Who an SOP is for is set in the Admin Hub, never here.
-const SopsByCode = () => {
-  const [d, setD] = useState(null); const [err, setErr] = useState('');
-  const [all, setAll] = useState(false); const [q, setQ] = useState(''); const [code, setCode] = useState('');
-  useEffect(() => { setD(null); call(`/api/onboarding/sops${all ? '?all=1' : ''}`).then(setD).catch(e => setErr(e.message)); }, [all]);
-  if (err) return <div className="err">{err}</div>;
-  if (!d) return <div className="note">Loading the SOPs…</div>;
-  const needle = q.trim().toLowerCase();
-  const match = (g, doc) => !needle || `${g.code} ${g.name} ${doc.title} ${doc.procedures.map(p => `${p.id} ${p.title}`).join(' ')}`.toLowerCase().includes(needle);
-  const groups = d.groups.filter(g => !code || g.code === code).map(g => Object.assign({}, g, { documents: g.documents.filter(doc => match(g, doc)) })).filter(g => g.documents.length);
-  return (
-    <div data-sops-by-code>
-      <div style={{ fontSize: 14.5, color: 'var(--mut)', marginBottom: 10 }}>
-        {d.everyone ? 'Every GFC SOP, for every role, grouped by its code.' : `The SOPs for your role${d.typeLabel ? ` (${d.typeLabel})` : ''}, grouped by code. SOP-ORD-03 is in the ORD group.`} Each one opens in Drive.
-      </div>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search SOPs, such as ORD-03 or payroll" style={{ flex: '1 1 180px' }} />
-        <select value={code} onChange={e => setCode(e.target.value)} style={{ maxWidth: 240 }}>
-          <option value="">All codes</option>
-          {d.groups.map(g => <option key={g.code} value={g.code}>{g.code} · {g.name}</option>)}
-        </select>
-        {d.canSeeAll && <button className={`btn sm ${all ? '' : 'ghost'}`} onClick={() => setAll(!all)}>{all ? 'Showing Every Role' : 'Show Every Role'}</button>}
-      </div>
-      {d.groups.length === 0 && <div className="note">No SOPs are set for your role yet. Ask the office if you think one is missing.</div>}
-      {d.groups.length > 0 && groups.length === 0 && <div className="note">No SOP matches.</div>}
-      {groups.map(g => (
-        <div key={g.code} className="card" data-sop-group={g.code} style={{ marginBottom: 10 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-            <span className="pill p-her">SOP-{g.code}</span>
-            <h3 style={{ margin: 0 }}>{g.name}</h3>
-          </div>
-          {(g.covers || g.owner) && <div style={{ fontSize: 13.5, color: 'var(--mut)', margin: '4px 0 6px' }}>{g.covers}{g.covers && g.owner ? ' · ' : ''}{g.owner ? `Owner: ${g.owner}` : ''}</div>}
-          {g.documents.map(doc => (
-            <div key={doc.key} style={{ borderTop: '1px solid var(--line, #EFE8DA)', paddingTop: 6, marginTop: 6 }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <b style={{ flex: '1 1 200px' }}>{doc.title}</b>
-                {doc.url ? <a className="btn sm ghost" href={doc.url} target="_blank" rel="noopener noreferrer"><i className="ti ti-external-link" />Open in Drive</a> : <span style={{ fontSize: 13, color: 'var(--mut)' }}>No file linked yet</span>}
-              </div>
-              <div style={{ fontSize: 13.5, marginTop: 2 }}>{doc.procedures.map(p => <div key={p.id}><b>{p.id}</b>{p.title ? ` · ${p.title}` : ''}</div>)}</div>
-              {doc.otherCodes.length > 0 && <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>This document also covers {doc.otherCodes.map(c => `SOP-${c}`).join(', ')}.</div>}
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-};
-const StaffLibrary = ({ onGoTraining }) => {
-  const [part, setPart] = useState('trainings');
-  const [d, setD] = useState(null); const [err, setErr] = useState('');
-  const [q, setQ] = useState(''); const [group, setGroup] = useState(''); const [mineOnly, setMineOnly] = useState(false);
-  useEffect(() => { call('/api/onboarding/library').then(setD).catch(e => setErr(e.message)); }, []);
-  if (err) return <div className="err">{err}</div>;
-  if (!d) return <div className="note">Loading the library…</div>;
-  const needle = q.trim().toLowerCase();
-  const shown = d.modules.filter(m => (!group || m.group === group) && (!mineOnly || m.assigned)
-    && (!needle || `${m.title} ${(m.policy && m.policy.document) || ''}`.toLowerCase().includes(needle)));
-  const groups = d.groups.filter(g => shown.some(m => m.group === g));
-  const ready = d.modules.filter(m => m.ready).length;
-  return (
-    <div data-staff-library>
-      <h2 style={{ marginBottom: 4 }}>Training Library</h2>
-      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-        <button className={`btn sm ${part === 'trainings' ? '' : 'ghost'}`} onClick={() => setPart('trainings')}><i className="ti ti-school" />Trainings</button>
-        <button className={`btn sm ${part === 'sops' ? '' : 'ghost'}`} data-sops-tab onClick={() => setPart('sops')}><i className="ti ti-file-text" />SOPs by Code</button>
-      </div>
-      {part === 'sops' ? <SopsByCode /> : <>
-      <div style={{ fontSize: 14.5, color: 'var(--mut)', marginBottom: 10 }}>Every GFC training, {ready} of {d.modules.length} ready to open. Greyed out means the material is still being made; the policy or SOP it ties to opens in Drive now.{d.onboardingStarted ? ' The trainings you need to complete are on your Training tab.' : ''}</div>
-      {d.onboardingStarted && onGoTraining && <button className="btn sm gold" style={{ marginBottom: 10 }} onClick={onGoTraining}><i className="ti ti-school" />Go to My Training</button>}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search trainings or SOPs" style={{ flex: '1 1 180px' }} />
-        <select value={group} onChange={e => setGroup(e.target.value)} style={{ maxWidth: 220 }}>
-          <option value="">All areas</option>
-          {d.groups.filter(g => d.modules.some(m => m.group === g)).map(g => <option key={g} value={g}>{g}</option>)}
-        </select>
-        {d.onboardingStarted && <button className={`btn sm ${mineOnly ? '' : 'ghost'}`} onClick={() => setMineOnly(!mineOnly)}>{mineOnly ? 'Showing Mine' : 'Only Mine'}</button>}
-      </div>
-      {shown.length === 0 && <div className="note">No training matches.</div>}
-      {groups.map(g => <div key={g} style={{ marginBottom: 12 }}><h3 style={{ margin: '10px 0 6px' }}>{g}</h3>{shown.filter(m => m.group === g).map(m => <LibraryCard key={m.id} m={m} onGoTraining={onGoTraining} />)}</div>)}
-      </>}
-    </div>
-  );
-};
+// The Training Library lives in /staff-library.js, shared with My GFC (owner, 2026-12-06).
+const { LibraryCard, LibrarySopRow, StaffLibrary } = window.GFCStaffLibrary;
 
 // ---- HER VIEW (phone first) ----------------------------------------------------
 // Each tab has its own link (#checklist, #training, #library, #documents), so a
@@ -2207,6 +2135,8 @@ const MINE_TABS = ['home', 'checklist', 'training', 'library', 'documents'];
 const Mine = ({ viewer, track, onChanged, useHash = true }) => {
   const [tab, setTabRaw] = useState(() => { const h = useHash ? (window.location.hash || '').slice(1) : ''; return MINE_TABS.includes(h) ? h : 'home'; });
   const setTab = (k) => { setTabRaw(k); if (useHash) { try { window.history.replaceState(null, '', `#${k}`); } catch (e) { /* ignore */ } } }; const [openPhase, setOpenPhase] = useState(null); const [openItem, setOpenItem] = useState(null);
+  const [focusModule, setFocusModule] = useState(null);
+  const openTraining = (id) => { setFocusModule(id); setTab('training'); };
   const base = { office: false, userId: null };
   const t = track;
   const first = String(viewer.name || '').split(' ')[0];
@@ -2273,9 +2203,15 @@ const Mine = ({ viewer, track, onChanged, useHash = true }) => {
                 {its.length === 0 && ph.readiness && <Readiness track={t} base={base} office={false} onChanged={onChanged} />}
                 {its.length === 0 && !ph.readiness && <div className="note">Nothing here for you to do.</div>}
                 {its.map(i => <ItemRow key={i.id} i={i} onOpen={setOpenItem} expanded />)}
-                {ph.requiredModules.length > 0 && <div style={{ fontSize: 13.5, color: 'var(--mut)', marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  {ph.requiredModules.length} training{ph.requiredModules.length === 1 ? '' : 's'} also count toward this phase ({ph.outstandingModules.length} to finish).
-                  <button className="btn sm ghost" onClick={() => setTab('training')}><i className="ti ti-school" />Open Training</button></div>}
+                {/* The trainings this phase counts, each with its SOP code (owner, 2026-12-06). */}
+                {ph.requiredModules.length > 0 && <div data-phase-trainings={ph.id} style={{ marginTop: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--navy)', margin: '4px 0' }}>Trainings</div>
+                  {groupByCode(ph.requiredModules.map(id => t.modules.find(m => m.id === id)).filter(Boolean), t.sopCodes).flatMap(g => g.rows).map(m => (
+                    <div key={m.id} className="item" data-phase-training={m.id} onClick={() => openTraining(m.id)} style={{ cursor: 'pointer' }}>
+                      <Tick on={m.complete} /><CodePill code={m.sopCode} /><div className="t"><b>{m.title}</b></div><i className="ti ti-chevron-right" />
+                    </div>
+                  ))}
+                </div>}
               </div>}
             </div>
           );
@@ -2287,10 +2223,9 @@ const Mine = ({ viewer, track, onChanged, useHash = true }) => {
         <Rechecks track={t} base={base} onChanged={onChanged} />
         {t.checks && !t.checks.ok && <div className="note">Some check questions could not be loaded just now.</div>}
         {t.modules.length > 0 && t.modules.filter(m => !m.complete && m.available).length === 0 && <div className="ok">No training waiting right now.</div>}
-        {/* Grouped by the phase each training counts toward (owner, 2026-11-18). */}
-        {t.phases.map(ph => { const ms = t.modules.filter(m => !m.complete && m.phase === ph.id); return ms.length ? <div key={ph.id}><h3 style={{ margin: '14px 0 6px' }}>Phase {ph.number} · {ph.label}</h3>{ms.map(m => <ModuleCard key={m.id} m={m} checks={t.checks && t.checks.byModule} base={base} office={false} onChanged={onChanged} />)}</div> : null; })}
-        {t.modules.filter(m => !m.complete && !t.phases.some(ph => ph.id === m.phase)).map(m => <ModuleCard key={m.id} m={m} checks={t.checks && t.checks.byModule} base={base} office={false} onChanged={onChanged} />)}
-        {t.modules.filter(m => m.complete).length > 0 && <><h3 style={{ margin: '14px 0 6px' }}>Completed</h3>{t.modules.filter(m => m.complete).map(m => <ModuleCard key={m.id} m={m} checks={t.checks && t.checks.byModule} base={base} office={false} onChanged={onChanged} />)}</>}
+        {/* Grouped by SOP code, the same structure as the Library (owner, 2026-12-06).
+            Each training still shows the phase it counts toward. */}
+        {t.modules.length > 0 && <TrainingByCode t={t} base={base} office={false} onChanged={onChanged} checks={t.checks && t.checks.byModule} focus={focusModule} />}
       </>}
       {tab === 'library' && <StaffLibrary onGoTraining={() => setTab('training')} />}
       {tab === 'documents' && <>

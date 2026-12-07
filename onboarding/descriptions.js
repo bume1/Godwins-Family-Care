@@ -84,7 +84,7 @@ const DESCRIPTIONS = Object.freeze({
   'C.5.01': P('State the role, rate, classification under the Fair Labor Standards Act, at-will employment status, and the service lines the clinician will cover. The start date is contingent on credential clearance and an executed protocol agreement.'),
   'C.5.08': D("Godwins Family Care LLC's confidentiality, non-disclosure and non-solicitation agreement, signed with the offer before anything else opens. It protects business information (rates, payer contracts, referral sources, the client list) and bars soliciting GFC clients or staff for twelve months after leaving. HIPAA is covered separately by the HIPAA and Confidentiality Acknowledgment."),
   'C.5.09': D('The provider lists the established patients, and their immediate family members, who are moving their care to GFC. Download the spreadsheet, fill in one row per patient, and upload it here within fourteen days of the start date. Only patients on Schedule 1 count as legacy patients under the Compensation Addendum. It holds protected health information, so it is uploaded only here.'),
-  'C.5.02': P('Determine exempt or non-exempt status before the first time record is submitted and record the determination and its reasoning in the personnel file. Confirm the determination with counsel where the compensation structure is mixed.'),
+  'C.5.02': P('Determine exempt or non-exempt status before the first time record is submitted and record the determination and its reasoning in the personnel file. Where the compensation structure is mixed, the Chief Executive Officer confirms the determination.'),
   'C.5.03': P('Form I-9 within three business days of the start date, Form W-4, direct deposit authorization, and personal details, all submitted through the Godwins Family Care application.'),
   'C.5.04': P('Employee Handbook, Staff Code of Conduct, Field Addendum, HIPAA and Confidentiality Acknowledgment, and the Clinical Policies and Procedures. The handbook governs the clinician as an employee and the clinical manual governs clinical practice; both are acknowledged.'),
   'C.5.05': P('Availability is submitted through the application on the cadence set in the Employee Handbook. Submitting availability does not constitute being scheduled, and schedule changes are processed through the application rather than by message.'),
@@ -120,7 +120,7 @@ const DESCRIPTIONS = Object.freeze({
 
   // ---- D · Clinician, contracted --------------------------------------------
   'D.4.01': P('Confirm in writing which service lines the clinician will cover: independent medical examinations, private pay primary care, insured primary care, behavioral health, or a combination. The service lines determine the credentialing path and are established before any other step.'),
-  'D.4.02': P('Execute the agreement with the insurance obligation and the quality, documentation, and client experience standards written in as contractual deliverables. Commencement is contingent on credential clearance and an executed protocol agreement. Counsel reviews the agreement before execution.'),
+  'D.4.02': P('Execute the agreement with the insurance obligation and the quality, documentation, and client experience standards written in as contractual deliverables. Commencement is contingent on credential clearance and an executed protocol agreement. The Chief Executive Officer reviews the agreement before execution.'),
   'D.4.03': P('Form W-9 and vendor payment setup. Neither Form I-9 nor Form W-4 is collected. Confidentiality and the twelve-month non-solicitation covenant are established by the independent contractor agreement.'),
   'D.4.04': A('Execute a business associate agreement where the clinician\'s access or role requires one.'),
   'D.4.05': D('The provider lists the established patients, and their immediate family members, who are moving their care to GFC. Download the spreadsheet, fill in one row per patient, and upload it here within fourteen days of the start date. Only patients on Schedule 1 count as legacy patients under the Compensation Addendum. It holds protected health information, so it is uploaded only here.'),
@@ -139,7 +139,7 @@ const DESCRIPTIONS = Object.freeze({
   'D.6.04': D('The contracted clinician completes Godwins Family Care\'s HIPAA and confidentiality module on Care Courses and files the certificate.'),
 
   // ---- E · Clinician, hybrid ------------------------------------------------
-  'E.2.01': A('A separate, complete independent contractor agreement for the examination work, neither conditioned on the employment agreement. Counsel reviews the two agreements together.'),
+  'E.2.01': A('A separate, complete independent contractor agreement for the examination work, neither conditioned on the employment agreement. The two agreements are reviewed together before signing.'),
   'E.2.02': A('Form W-9 and vendor payment setup for the contracted examination engagement, kept separate from the payroll records of the employed engagement.'),
   'E.2.03': A('The records must show two genuinely separate relationships: the clinician may decline an examination, timing follows the contracting organization and the clinician\'s availability, and time records, payment runs and remittances are kept separately.'),
 
@@ -156,6 +156,11 @@ const DESCRIPTIONS = Object.freeze({
   'F.5.07': A('Verification against the exclusion lists at hire, and monthly after that, where the role supports a federally reimbursed service line.'),
   'F.6.01': P('Open the state unemployment tax account, record the work state for withholding purposes, and address the workers\' compensation election under that state\'s law. Requirements vary materially by state.'),
   'F.6.02': P('The employee does not record hours until payroll is able to compensate lawfully in the work state. Resolve this before the start date rather than after.'),
+  // Contractor versions (owner, 2026-12-07): a 1099 contractor's row reads these.
+  'F.5.01.contractor': D('The independent contractor services agreement: the services, the fee, the term, and that you work as an independent contractor, not an employee. Signed by both parties.'),
+  'F.5.02.contractor': D('The office records that the role is engaged as an independent contractor (1099), before your first invoice.'),
+  'F.5.03.contractor': D('In Pay Setup: a Form W-9, or a Form W-8BEN if you live outside the U.S., and how you are paid. Contractors give no I-9 or W-4.'),
+  'F.6.03.contractor': D('Your hours are recorded in Apploye. The office invites you, you sign in with the email on your GFC account, and your invoice is built from Apploye in My GFC, Hours & Pay (SOP-PAY-07).'),
   'F.6.03': P('Time recording activated in the Godwins Family Care application and tested with the employee before the first shift.'),
   'F.7.01': P('Google Workspace account with the issued signature block, and an extension on the main line for any role involving telephone contact. System access is provisioned at the minimum level the role requires.'),
   'F.7.02': P('Approved materials for the role from the current library. Materials are not modified or improvised.'),
@@ -165,7 +170,7 @@ const DESCRIPTIONS = Object.freeze({
   'F.CC.01': D('What each kind of clinician at Godwins Family Care may do, so you know which provider to support with what. Built from the permissions the app itself enforces.'),
   'F.CC.02': D('The work a care coordinator does for a licensed clinician, and the clinical acts a coordinator never performs.'),
   'F.CC.03': D('A supervisor watches you support each kind of clinician in the app, from a prepared note to a co-signed care plan, and signs off.'),
-  'F.8.01': A('Counsel reviews the compensation plan in writing before the first commission is paid. Prospecting may proceed in the interim.'),
+  'F.8.01': A('The compensation plan is reviewed for compliance in writing before the first commission is paid. Prospecting may proceed in the interim.'),
   'F.9.01': A('A structured review at day thirty addressing performance, obstacles, and whether ramp expectations are being met.'),
   'F.9.02': A('A structured review at day sixty addressing performance, obstacles, and whether ramp expectations are being met.'),
   'F.9.03': A('A structured review at day ninety addressing performance, obstacles, and whether ramp expectations are being met.'),
@@ -178,7 +183,7 @@ const DESCRIPTIONS = Object.freeze({
   'G.2.05': A('The approved collateral: the facility brochure, the Continuous Care Program flyer, the records release, and the service differentiation explainer.'),
   'G.2.06': A('The Community Care Liaison Playbook (daily workflow, system rules, weekly structure and check-in agenda) and the Training Plan (the four-week curriculum) are issued during systems provisioning.'),
   'G.3.01': A('The role is scheduled for six to twelve pre-approved hours per week. Availability is submitted at least two weeks in advance, and each client placed on service adds two approved hours per week, to a maximum of twelve.'),
-  'G.5.01': A('Commission is calculated from recorded system activity and submitted time records and reviewed each period. Counsel reviews the compensation plan in writing before the first commission is paid.'),
+  'G.5.01': A('Commission is calculated from recorded system activity and submitted time records and reviewed each period. The compensation plan is reviewed for compliance in writing before the first commission is paid.'),
   'G.6.01': A('On-site activity and service concerns go to the Chief Executive Officer. Clinical questions go to the Clinical Director; the liaison does not provide clinical guidance. A suspected privacy incident goes to the Chief Executive Officer immediately.'),
   'G.4.01': A('All systems provisioned and tested, documents executed, availability submitted, portal training delivered, same-day activity recording established, and initial meetings scheduled with facility decision-makers.'),
   'G.4.02': A('Pipeline training delivered, stages and follow-up tasks managed without prompting, demonstrations and facility education sessions delivered with the Georgia team, and initial family consultations conducted.'),

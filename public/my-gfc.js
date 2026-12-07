@@ -171,6 +171,13 @@ function Tile({ icon, title, sub, onClick }) {
 }
 
 // ---- Onboarding ---------------------------------------------------------------
+// The library is a My GFC section now. On /my the link switches to it in place
+// (a same-page hash link would not re-render); anywhere else it navigates.
+const libraryHere = (e) => {
+  if (window.location.pathname !== '/my') return;
+  e.preventDefault();
+  window.dispatchEvent(new CustomEvent('mygfc:go', { detail: 'library' }));
+};
 function OnboardingSummary({ onboarding, compact }) {
   if (!onboarding) return <p className="mg-note">Loading your onboarding…</p>;
   if (onboarding.error) return <p className="mg-note">Your onboarding could not be loaded right now.</p>;
@@ -178,7 +185,7 @@ function OnboardingSummary({ onboarding, compact }) {
     return (
       <div>
         <p className="mg-note">The office hasn't started your onboarding checklist yet. It will show here once they do.</p>
-        <a className="mg-btn mg-ghost" href="/onboarding#library"><i className="ti ti-books" />Open the Training Library</a>
+        <a className="mg-btn mg-ghost" href="/my#library" onClick={libraryHere}><i className="ti ti-books" />Open the Training Library</a>
       </div>
     );
   }
@@ -197,7 +204,7 @@ function OnboardingSummary({ onboarding, compact }) {
       {!compact && <p style={{ color: 'var(--mut)', fontSize: 14 }}>Your checklist, uploads, policy acknowledgments and training all live on your onboarding page.</p>}
       <a className="mg-btn" href="/onboarding"><i className="ti ti-route" />Open My Onboarding</a>
       <a className="mg-btn mg-ghost" href="/onboarding#training" style={{ marginLeft: 8 }}><i className="ti ti-school" />My Training</a>
-      <a className="mg-btn mg-ghost" href="/onboarding#library" style={{ marginLeft: 8 }}><i className="ti ti-books" />Training Library</a>
+      <a className="mg-btn mg-ghost" href="/my#library" onClick={libraryHere} style={{ marginLeft: 8 }}><i className="ti ti-books" />Training Library</a>
     </div>
   );
 }
@@ -1173,6 +1180,10 @@ const STAFF_SECTIONS = [
   { id: 'desk', label: 'Mia Desk', icon: 'ti-message-chatbot', short: 'Mia', notCaregiver: true, subtitle: 'Get an answer or help from the GFC team.' },
   { id: 'announcements', label: 'Announcements', icon: 'ti-speakerphone', short: 'News', notCaregiver: true, subtitle: 'News and app updates from the office.' },
   { id: 'onboarding', label: 'Onboarding', icon: 'ti-route', subtitle: 'Your checklist, uploads and training.' },
+  // The Training Library in the menu (owner, 2026-12-07): the same library as
+  // /onboarding#library, from one shared file (staff-library.js). Caregivers
+  // keep theirs in the caregiver app.
+  { id: 'library', label: 'Training Library', icon: 'ti-books', short: 'Library', notCaregiver: true },
   { id: 'documents', label: 'My Documents', icon: 'ti-file-text', short: 'Documents', subtitle: 'What you signed, and every file on record for you.' },
   { id: 'policies', label: 'Policies', icon: 'ti-book', subtitle: 'The latest version of every policy you work under.' },
   { id: 'folders', label: 'Shared Folders', icon: 'ti-folders', short: 'Folders', subtitle: 'The Drive folders set up for your role.' },
@@ -1242,6 +1253,7 @@ function StaffTiles({ data, go, only, extra }) {
   const all = [
     { id: 'desk', el: <Tile key="desk" icon="ti-message-chatbot" title="Mia Desk" sub="Ask the GFC team" onClick={() => go('desk')} /> },
     { id: 'onboarding', el: <Tile key="onboarding" icon="ti-route" title="Onboarding" sub="Your checklist and training" onClick={() => go('onboarding')} /> },
+    { id: 'library', el: <Tile key="library" icon="ti-books" title="Training Library" sub="Trainings and SOPs for your role" onClick={() => go('library')} /> },
     { id: 'documents', el: <Tile key="documents" icon="ti-file-text" title="My Documents" sub={docs && signed ? `${signed.length} signed · ${docs.length} on file` : 'What you signed and sent'} onClick={() => go('documents')} /> },
     { id: 'policies', el: <Tile key="policies" icon="ti-book" title="Policies" sub={policies && policies.some(p => p.signed && !p.signed.current) ? 'A policy was updated' : 'The current version of each policy'} onClick={() => go('policies')} /> },
     { id: 'folders', el: <Tile key="folders" icon="ti-folders" title="Shared Folders" sub={folders ? `${folders.length} assigned to you` : 'Drive folders for your role'} onClick={() => go('folders')} /> },
@@ -1253,13 +1265,17 @@ function StaffTiles({ data, go, only, extra }) {
     { id: 'incident', el: <Tile key="incident" icon="ti-alert-triangle" title="Report an Incident" sub="Incidents and near misses" onClick={() => { window.location.href = '/incident-report'; }} /> }
   ];
   const cg = data.profile && data.profile.isCaregiver;
-  return <div className="mg-tiles">{extra}{all.filter(t => (!only || only.includes(t.id)) && !(cg && t.id === 'availability')).map(t => t.el)}</div>;
+  return <div className="mg-tiles">{extra}{all.filter(t => (!only || only.includes(t.id)) && !(cg && (t.id === 'availability' || t.id === 'library'))).map(t => t.el)}</div>;
 }
 
 // The body of one staff section. Returns null for a view it does not own.
 function StaffView({ view, data }) {
   const { profile, onboarding, docs, signed, policies, stubs, folders, hours, setErr, loadFolders } = data;
   if (view === 'onboarding') return <Section><OnboardingSummary onboarding={onboarding} /></Section>;
+  if (view === 'library' && !profile.isCaregiver) {
+    const L = window.GFCStaffLibrary;
+    return <Section>{L ? <L.StaffLibrary embedded onGoTraining={() => { window.location.href = '/onboarding#training'; }} /> : <p className="mg-note">Loading…</p>}</Section>;
+  }
   if (view === 'desk' && !profile.isCaregiver) return <MiaDesk profile={profile} />;
   if (view === 'welcome' && !profile.isCaregiver) {
     const UI = window.GFCWelcomePacketUI;

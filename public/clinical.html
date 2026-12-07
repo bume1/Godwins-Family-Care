@@ -503,6 +503,7 @@
       updateOrderTemplate: (id, body) => authedFetch(`/api/clinical/order-templates/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       retireOrderTemplate: (id) => authedFetch(`/api/clinical/order-templates/${id}/retire`, { method: 'POST' }),
       orderAsTemplate: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/as-template`),
+      orderAsReorder: (orderId) => authedFetch(`/api/clinical/orders/${encodeURIComponent(orderId)}/as-reorder`),
       addReferralProvider: (body) => authedFetch('/api/clinical/referral-providers', { method: 'POST', body: JSON.stringify(body) }),
       updateReferralProvider: (id, body) => authedFetch(`/api/clinical/referral-providers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
       acceptReferral: (orderId) => authedFetch(`/api/clinical/orders/${orderId}/accept`, { method: 'POST', body: '{}' }),
@@ -581,9 +582,53 @@
     const LEGACY_VIEWS = Object.freeze({ results: { view: 'inbox', inboxTab: 'results' }, overdue: { view: 'inbox', inboxTab: 'overdue' }, queue: { href: '/billing#claims' } });
     const INBOX_TABS = [['work', 'To Do'], ['results', 'Results'], ['faxes', 'Incoming Faxes'], ['overdue', 'Overdue Orders']];
 
+    // Owner, 2026-12-07: every place in the workspace has its own address, so
+    // Back, Refresh and a copied link land where the person was instead of My
+    // Day. The address is the hash:
+    //   #myday · #inbox · #inbox/results · #schedule · #charts …
+    //   #patient/<clientId>/<tab>            a chart tab
+    //   #patient/<clientId>/orders/<filter>  the Orders list, filtered
+    //   #patient/<clientId>/visits/enc/<id>  one open visit note
+    // Old single-word links (#results, #overdue, #inbox, #veterans) still read.
+    // An address that names nothing real returns null and the caller keeps
+    // what it has: a link must never render a place that does not exist.
+    const parseRoute = (hash) => {
+      const raw = String(hash || '').replace(/^#/, '');
+      if (!raw) return null;
+      const parts = raw.split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+      if (parts[0] === 'patient' && parts[1]) {
+        const r = { view: 'charts', patientId: parts[1], tab: parts[2] || 'summary' };
+        if (r.tab === 'visits' && parts[3] === 'enc' && parts[4]) r.encounterUuid = parts[4];
+        else if (r.tab === 'orders' && parts[3]) r.ordersFilter = parts[3];
+        return r;
+      }
+      const legacy = LEGACY_VIEWS[parts[0]];
+      if (legacy && !legacy.href) return { view: legacy.view, inboxTab: legacy.inboxTab };
+      if (parts[0] === 'inbox') return { view: 'inbox', inboxTab: INBOX_TABS.some(([k]) => k === parts[1]) ? parts[1] : 'work' };
+      if (NAV_VIEWS.some(v => v.key === parts[0] && !v.href)) return { view: parts[0] };
+      return null;
+    };
+    const routeHash = ({ view, inboxTab, patientId, tab, ordersFilter, encounterUuid }) => {
+      if (view === 'charts' && patientId) {
+        let out = `patient/${encodeURIComponent(patientId)}/${tab || 'summary'}`;
+        if (tab === 'visits' && encounterUuid) out += `/enc/${encodeURIComponent(encounterUuid)}`;
+        else if (tab === 'orders' && ordersFilter && ordersFilter !== 'all') out += `/${encodeURIComponent(ordersFilter)}`;
+        return out;
+      }
+      if (view === 'inbox' && inboxTab && inboxTab !== 'work') return `inbox/${inboxTab}`;
+      return view || 'myday';
+    };
+
     // A bare calendar date ("2026-10-01") parses as UTC midnight: the evening
     // BEFORE in Georgia, so every date-only value read a day early. Read it at
     // midday UTC, which is the same calendar day in every US zone.
+    // A wait in hours reads in minutes under an hour ("15 minutes", not "0.25 hours").
+    const escalationWait = (hours) => {
+      const h = Number(hours);
+      if (!Number.isFinite(h) || h <= 0) return 'a short wait';
+      if (h < 1) { const m = Math.round(h * 60); return `${m} ${m === 1 ? 'minute' : 'minutes'}`; }
+      return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+    };
     const fmtDate = (iso) => iso
       ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? `${iso}T12:00:00Z` : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
       : '—';
@@ -696,7 +741,7 @@
       const padRef = useRef(null);
       const blank = {
         title: '', permittedOrderTypes: [], permittedTests: '', permittedExecutorRoles: [],
-        indications: '', patientScope: 'panel', effectiveAt: '', expiresAt: '',
+        indications: '', patientScope: 'panel', namedClientIds: [], effectiveAt: '', expiresAt: '',
         requiresCoSign: false, coSignWithinDays: '', notes: ''
       };
       // A revision starts from the version it supersedes — retyping a protocol
@@ -708,12 +753,22 @@
         permittedExecutorRoles: [...(o.permittedExecutorRoles || [])],
         indications: (o.indications || []).join(', '),
         patientScope: o.patientScope || 'panel',
+        namedClientIds: [...(o.namedClientIds || [])],
         effectiveAt: '', expiresAt: '',
         requiresCoSign: !!o.requiresCoSign,
         coSignWithinDays: o.coSignWithinDays == null ? '' : String(o.coSignWithinDays),
         notes: o.notes || ''
       });
       const [f, setF] = useState(() => (existing ? fromExisting(existing) : blank));
+      // "Named patients only" was unsaveable: the server requires the names
+      // and the form had no way to give them.
+      const [patients, setPatients] = useState(null);
+      useEffect(() => {
+        if (f.patientScope !== 'named' || patients) return;
+        let live = true;
+        api.patients('').then(r => { if (live) setPatients(r.patients || []); }).catch(() => { if (live) setPatients([]); });
+        return () => { live = false; };
+      }, [f.patientScope, patients]);
       const [busy, setBusy] = useState(false);
       const [err, setErr] = useState('');
       const toggle = (key, val) => setF(x => ({
@@ -733,6 +788,7 @@
           permittedExecutorRoles: f.permittedExecutorRoles,
           indications: protoList(f.indications),
           patientScope: f.patientScope,
+          ...(f.patientScope === 'named' ? { namedClientIds: f.namedClientIds } : {}),
           ...(f.effectiveAt ? { effectiveAt: f.effectiveAt } : {}),
           expiresAt: f.expiresAt,
           requiresCoSign: f.requiresCoSign,
@@ -786,26 +842,20 @@
                 </button>
               ))}
             </div>
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              A provider needs no protocol, so a provider is not an option. Each role is additionally held to its own
-              licence ceiling at execution, so naming a role here cannot widen what their licence allows.
-            </p>
+            <Hint>A provider needs no protocol, so a provider is not an option. Each role is still held to its own licence ceiling at execution, so naming a role here cannot widen what their licence allows.</Hint>
           </Field>
 
           <Field label="Tests this protocol permits">
             <textarea className="inp" rows={4} value={f.permittedTests}
               onChange={e => setF({ ...f, permittedTests: e.target.value })}
               placeholder={'One per line, e.g.\nHbA1c\nLipid panel\nUrine microalbumin'} />
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              Nothing outside this list can be ordered under the protocol — a test typed in at execution is refused.
-              A protocol with no list authorises nothing.
-            </p>
+            <Hint>Only tests on this list can be ordered under the protocol.</Hint>
           </Field>
 
           <Field label="ICD-10 indications">
             <input className="inp" value={f.indications} onChange={e => setF({ ...f, indications: e.target.value })}
               placeholder="e.g. E11.9, I10" />
-            <p className="text-[11.5px] text-stone-500 mt-1">An order executed under this protocol must link to one of these.</p>
+            <Hint>An order placed under this protocol must link to one of these.</Hint>
           </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -821,10 +871,19 @@
             <Field label="Expires"><input className="inp" type="date" value={f.expiresAt}
               onChange={e => setF({ ...f, expiresAt: e.target.value })} /></Field>
           </div>
-          <p className="text-[11.5px] text-stone-500 -mt-1">
-            An expiry is required. A protocol with no end date is a permission flag wearing a document's clothes;
-            annual review is the norm. Leave "effective from" blank to start today.
-          </p>
+          {f.patientScope === 'named' && (
+            <Field label="Named patients">
+              {!patients ? <div className="text-[12.5px] text-stone-500">Loading patients…</div> : (
+                <div className="flex flex-wrap gap-2">
+                  {patients.map(p => (
+                    <button key={p.id} type="button" onClick={() => toggle('namedClientIds', p.id)}
+                      className={`chip ${f.namedClientIds.includes(p.id) ? 'bg-primary text-white' : 'bg-stone-100 text-stone-700'}`}>{p.name}</button>
+                  ))}
+                </div>
+              )}
+            </Field>
+          )}
+          <div className="-mt-1"><Hint>An expiry is required; annual review is usual. Leave "effective from" blank to start today.</Hint></div>
 
           <Field label="Co-signature">
             <label className="flex items-center gap-2 text-[13px]">
@@ -842,9 +901,7 @@
 
           <Field label="Your signature">
             <SignaturePad padRef={padRef} />
-            <p className="text-[11.5px] text-stone-500 mt-1">
-              Signing is what makes this a signed clinical document. Unsigned it stays a draft and nobody can act on it.
-            </p>
+            <Hint>Unsigned, the protocol stays a draft and nobody can act on it.</Hint>
           </Field>
 
           {err && <div className="card border-red-200 bg-red-50 text-red-700 text-sm px-4 py-3">{err}</div>}
@@ -977,10 +1034,7 @@
             <h1 className="cw-title">Standing orders</h1>
             {canAuthor && <button className="btn gold" onClick={() => { setFlash(''); setMode({ kind: 'new' }); }}><i className="ti ti-plus" />New Protocol</button>}
           </div>
-          <p className="text-[13px] text-stone-600 mb-3">
-            A signed protocol lets an RN, LCSW or LMSW place an order under a provider's authority, within the tests and
-            diagnoses it names.
-          </p>
+          <div className="mb-3"><Hint>A signed protocol lets an RN, LCSW or LMSW place an order under a provider's authority, within the tests and diagnoses it names.</Hint></div>
           {/* Not a hidden button: a reader is told who may write one, in the
               server's own words, rather than wondering where the control is. */}
           {!canAuthor && <div className="card px-4 py-3 text-[13px] text-stone-600 mb-3">{data.authorRefusal}</div>}
@@ -1009,8 +1063,10 @@
     };
 
     // ── Pre-filled field wrapper: visibly marked until clinician-confirmed ──
-    const Prefilled = ({ fieldKey, confirmed, onConfirm, children }) => {
+    // quiet: nothing was pre-filled, so show the field plainly (no badge).
+    const Prefilled = ({ fieldKey, confirmed, onConfirm, children, quiet }) => {
       const isConfirmed = confirmed.includes(fieldKey);
+      if (quiet) return <div>{children}</div>;
       return (
         <div className={`rounded-lg p-2 ${isConfirmed ? '' : 'prefill'}`}>
           {children}
@@ -1782,7 +1838,7 @@
       for (const [k, , kinds] of INBOX_GROUPS) if (Array.isArray(kinds) && kinds.includes(kind)) return k;
       return 'other';
     };
-    const InboxView = ({ onOpenEncounter, onOpenChart }) => {
+    const InboxView = ({ onOpenEncounter, onOpenChart, onChanged }) => {
       const [data, setData] = useState(null);
       const [err, setErr] = useState('');
       const [mineOnly, setMineOnly] = useState(true);
@@ -1794,7 +1850,9 @@
       const [rowBusy, setRowBusy] = useState('');
       // 2026-11-30: the iPrescribe copy panel open on a prescription row.
       const [sendingRx, setSendingRx] = useState(null);
-      const load = () => api.inbox().then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message));
+      // Every reload after an action also refreshes the sidebar and tab counts,
+      // so a finished item stops being counted without a page reload.
+      const load = () => api.inbox().then(r => { setData(r); setErr(''); if (onChanged) onChanged(); }).catch(e => setErr(e.message));
       useEffect(() => { load(); }, []);
       if (err) return <div className="p-4 lg:p-7"><div className="card p-4 text-sm text-red-600">{err}</div></div>;
       if (!data) return <div className="p-4 lg:p-7"><div className="card p-6 text-stone-500 text-sm">Loading your inbox…</div></div>;
@@ -2737,8 +2795,19 @@
     // One order, opened. The working record while an order is being finalized:
     // the details, where it goes, who sent what, and notes and files that only
     // ever get added to.
-    const OrderDetail = ({ order, data, onBack, onChanged }) => {
+    const OrderDetail = ({ order, data, onBack, onChanged, onReorder }) => {
       const canAnnotate = useCanEditOrderDestination();
+      // Reorder (owner, 2026-12-07): the server says whether this viewer places
+      // the copy (a provider) or drafts it for a clinician to sign (a care
+      // coordinator). Anyone else gets no button.
+      const reorderMode = (data && data.placement && data.placement.reorderMode) || null;
+      const canReorder = !!reorderMode && !!onReorder && ['lab', 'imaging', 'procedure', 'referral', 'dme'].includes(order.orderType);
+      const startReorder = async () => {
+        setBusy('reorder'); setErr(''); setMsg('');
+        try { const r = await api.orderAsReorder(order.id); onReorder(r); }
+        catch (e) { setErr(e.message || 'That did not open.'); }
+        finally { setBusy(''); }
+      };
       // What came back for THIS order: the result or consult note filed
       // against it. Read from the same results list the Results tab reads.
       const [results, setResults] = useState(null);
@@ -2785,12 +2854,15 @@
       })() : [];
       const facts = Object.entries(bucket)
         // The pending flags are shown as the amber chip, never as a raw "Yes".
-        .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending')
+        .filter(([k, v]) => v !== null && v !== '' && v !== undefined && typeof v !== 'object' && k !== 'agencyPending' && k !== 'facilityPending'
+          // Internal record ids mean nothing to a clinician.
+          && !/Id$/.test(k))
         .map(([k, v]) => {
           const label = ({ facilityName: 'Imaging Centre', facilityFax: 'Imaging Centre Fax', facilityPhone: 'Imaging Centre Phone' })[k]
             || k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
           const digits = String(v).replace(/\D/g, '');
           const shown = typeof v === 'boolean' ? (v ? 'Yes' : 'No')
+            : k === 'destination' ? (({ external: 'Outside provider', internal: 'Our care team' })[v] || String(v))
             : /(Fax|Phone)$/.test(k) && digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
             : /Date$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? fmtDate(v)
             : /Time$/.test(k) && /^\d{2}:\d{2}$/.test(String(v)) ? (() => { const [h, m] = String(v).split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; })()
@@ -2810,6 +2882,7 @@
             <div className="text-[11.5px] text-stone-500 mt-0.5">
               {[order.orderReference, order.priority, order.createdAt && `Placed ${fmtDate(order.createdAt)}`, order.orderingClinician && order.orderingClinician.name && `by ${order.orderingClinician.name}`].filter(Boolean).join(' · ')}
             </div>
+            {order.reorderOf && <div className="text-[12px] text-stone-600 mt-1" data-reorder-of={order.reorderOf.orderId}><i className="ti ti-repeat" /> Reorder of {order.reorderOf.orderReference || 'an earlier order'}</div>}
             {dx.length > 0 && <div className="text-[12px] text-stone-600 mt-1">Diagnoses: {dx.join(', ')}</div>}
             {facts.length > 0 && (
               <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[12.5px]">
@@ -2834,11 +2907,18 @@
                 onLabDetails={(body) => run('act', () => api.labDetails(order.id, body))}
                 onResult={(r) => run('act', () => api.attachResult(order.id, resultFormData(r)))} />
             </div>
-            {canSaveAsTemplate && !asTemplate && (
-              <div className="mt-2">
-                <button type="button" className="chip border bg-white text-primary border-stone-200" disabled={busy === 'tpl'} onClick={startTemplate}>
-                  <i className="ti ti-template" /> {busy === 'tpl' ? 'Opening…' : 'Save as Template'}
-                </button>
+            {((canSaveAsTemplate && !asTemplate) || canReorder) && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {canReorder && (
+                  <button type="button" className="chip border bg-white text-primary border-stone-200" data-reorder={order.id} disabled={busy === 'reorder'} onClick={startReorder}>
+                    <i className="ti ti-repeat" /> {busy === 'reorder' ? 'Opening…' : 'Reorder'}
+                  </button>
+                )}
+                {canSaveAsTemplate && !asTemplate && (
+                  <button type="button" className="chip border bg-white text-primary border-stone-200" disabled={busy === 'tpl'} onClick={startTemplate}>
+                    <i className="ti ti-template" /> {busy === 'tpl' ? 'Opening…' : 'Save as Template'}
+                  </button>
+                )}
               </div>
             )}
             {asTemplate && (
@@ -2996,7 +3076,25 @@
     // and says whether this viewer may place anything (placement), so the
     // page never offers a button the route refuses. Module scope
     // (react_input_focus).
-    const NewOrderPanel = ({ patient, placement, orders, presetType, onPlaced }) => {
+    // The line above a copied order's form: which order it came from.
+    const ReorderFrom = ({ reorder }) => {
+      const f = (reorder && reorder.from) || {};
+      return (
+        <div className="rounded border border-stone-200 bg-stone-50 p-2.5 text-[12.5px] text-stone-700" data-reorder-from={f.orderId || ''}>
+          <i className="ti ti-repeat" /> Reorder of {f.orderReference || 'an earlier order'}{f.createdAt ? ` (${fmtDate(f.createdAt)})` : ''}
+        </div>
+      );
+    };
+    // The form body for the visit a copied order goes on. A signed visit takes
+    // no new diagnosis, so the earlier order's diagnoses are only offered as
+    // additions on a visit still open.
+    const reorderInitial = (reorder, lockedDx) => {
+      if (!reorder || !reorder.payload) return undefined;
+      const p = reorder.payload;
+      return lockedDx ? { ...p, addDiagnoses: [] } : p;
+    };
+
+    const NewOrderPanel = ({ patient, placement, orders, presetType, onPlaced, reorder, onReorderDone }) => {
       const canOrderStandingCap = useCan('orderStanding');
       const ceiling = useContext(AccessContext).credentialCeiling || [];
       const canOrderStanding = canOrderStandingCap && ceiling.some(t => t !== 'screening');
@@ -3012,6 +3110,7 @@
         api.myStandingOrders().then(r => setStandingOrders((r && r.standingOrders) || [])).catch(() => setStandingOrders([]));
       }, [open, canOrderStanding]);
       const [opening, setOpening] = useState(false);
+      useEffect(() => { if (reorder) { setOpen(true); setMsg(null); setFormKey(k => k + 1); } }, [reorder && reorder.nonce]);
       if (!placement || !placement.canPlace) return null;
       const targets = placement.targets || [];
       // An orders-only visit for today (2026-11-22) is offered whenever none is
@@ -3046,6 +3145,7 @@
             setEnrollmentWarning(null);
             setMsg({ ok: true, text: r.duplicate ? 'Already recorded. This is the order you placed a moment ago.' : r.message, warnings: r.warnings || [] });
             setOpen(false); setFormKey(k => k + 1);
+            if (reorder && onReorderDone) onReorderDone();
             if (onPlaced) onPlaced();
             return r;
           })
@@ -3060,7 +3160,7 @@
         <div className="card mb-4">
           <div className="card-h">
             <h2>{label}</h2>
-            <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : `+ ${label}`}</button>
+            <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { if (open && reorder && onReorderDone) onReorderDone(); setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : `+ ${label}`}</button>
           </div>
           {(open || msg) && (
             <div className="p-4 text-sm grid gap-2">
@@ -3098,8 +3198,10 @@
                   {chosen && chosen.afterSigning && (
                     <p className="text-[12px] text-amber-800">This visit is signed. The order is added to the note as an addendum and can use only the diagnoses the visit was signed with.</p>
                   )}
+                  {chosen && reorder && <ReorderFrom reorder={reorder} />}
                   {chosen && (
                     <OrderForm key={`${chosen.encounterUuid}|${formKey}`} clientId={patient.id}
+                      initial={reorderInitial(reorder, !!chosen.afterSigning)}
                       diagnoses={chosen.diagnoses || []} diagnosesLocked={!!chosen.afterSigning}
                       canAddDx={!!placement.canAddDiagnoses && !chosen.afterSigning}
                       types={placement.orderTypes} priorities={placement.orderPriorities} docTypes={placement.documentOrderTypes}
@@ -3287,7 +3389,7 @@
         </div>
       );
     };
-    const DraftOrdersPanel = ({ patient, placement, tick, onChanged }) => {
+    const DraftOrdersPanel = ({ patient, placement, tick, onChanged, reorder, onReorderDone }) => {
       const [data, setData] = useState(null);
       const [err, setErr] = useState('');
       const [open, setOpen] = useState(false);
@@ -3296,6 +3398,7 @@
       const [formKey, setFormKey] = useState(0);
       const [setup, setSetup] = useState({ signerId: '', encounterUuid: '', note: '' });
       const [showHistory, setShowHistory] = useState(false);
+      useEffect(() => { if (reorder) { setOpen(true); setMsg(null); setFormKey(k => k + 1); } }, [reorder && reorder.nonce]);
       const load = useCallback(() => {
         if (!patient || !patient.id) return;
         api.draftOrders(patient.id).then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message));
@@ -3319,7 +3422,7 @@
         if (!setup.signerId) { setMsg({ ok: false, text: 'Choose the clinician who will sign this order.' }); return Promise.resolve(null); }
         setBusy(true); setMsg(null);
         return api.addDraftOrder(patient.id, { payload: f, signerId: setup.signerId, encounterUuid: setup.encounterUuid || null, note: setup.note })
-          .then(r => { setMsg({ ok: true, text: r.message }); setOpen(false); setFormKey(k => k + 1); setSetup(s => ({ ...s, note: '' })); changed(); return r; })
+          .then(r => { setMsg({ ok: true, text: r.message }); setOpen(false); setFormKey(k => k + 1); setSetup(s => ({ ...s, note: '' })); if (reorder && onReorderDone) onReorderDone(); changed(); return r; })
           .catch(e => { setMsg({ ok: false, text: (e && e.message) || 'The draft did not save.' }); return null; })
           .finally(() => setBusy(false));
       };
@@ -3327,7 +3430,7 @@
         <div className="card mb-4">
           <div className="card-h">
             <h2>Draft Orders{openDrafts.length ? ` (${openDrafts.length})` : ''}</h2>
-            {data.canDraft && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : '+ New Draft Order'}</button>}
+            {data.canDraft && <button className="btn ghost !py-1 !px-2.5 text-xs" onClick={() => { if (open && reorder && onReorderDone) onReorderDone(); setOpen(v => !v); setMsg(null); }}>{open ? 'Close' : '+ New Draft Order'}</button>}
           </div>
           <div className="p-4 text-sm grid gap-2">
             {data.canDraft && <p className="text-[12px] text-stone-600">You prepare the order; the clinician you choose reviews and signs it. Nothing is sent, faxed or filed until they sign.</p>}
@@ -3338,7 +3441,9 @@
               <div className="grid gap-2">
                 {!(data.signers || []).length && <p className="text-[12.5px] text-amber-800">No active clinician can sign orders yet. An admin sets a provider's clinical role.</p>}
                 <DraftOrderSetup signers={data.signers} targets={placement && placement.targets} value={setup} onChange={setSetup} />
+                {reorder && <ReorderFrom reorder={reorder} />}
                 <OrderForm key={`new-draft|${formKey}|${setup.encounterUuid}`} clientId={patient.id} draftMode
+                  initial={reorderInitial(reorder, false)}
                   diagnoses={draftDiagnoses(placement && placement.targets, setup.encounterUuid)} canAddDx
                   types={placement && placement.orderTypes} priorities={placement && placement.orderPriorities} docTypes={placement && placement.documentOrderTypes}
                   standingOrders={[]} requireStandingOrder={false} busy={busy} saveLabel="Save Draft For Signature" onSave={save} />
@@ -3362,13 +3467,21 @@
     const OrderBrowser = ({ patient, keep, empty, presetType }) => {
       const { data, err, reload } = useChartOrders(patient && patient.id);
       const [openId, setOpenId] = useState(null);
+      // A Reorder in progress: the copied order's form body and where it came
+      // from. It opens the New Order form (provider) or the draft form (care
+      // coordinator), filled in, back on the list.
+      const [reorder, setReorder] = useState(null);
       const rows = data ? (data.orders || []).filter(keep) : null;
       const open = data && openId ? (data.orders || []).find(o => o.id === openId) : null;
-      if (open) return <OrderDetail order={open} data={data} onBack={() => setOpenId(null)} onChanged={reload} />;
+      if (open) return <OrderDetail order={open} data={data} onBack={() => setOpenId(null)} onChanged={reload}
+        onReorder={(r) => { setReorder({ ...r, nonce: Date.now() }); setOpenId(null); try { window.scrollTo({ top: 0 }); } catch (_) { /* jsdom */ } }} />;
+      const clearReorder = () => setReorder(null);
       return (
         <div>
-          <DraftOrdersPanel patient={patient} placement={data && data.placement} tick={data} onChanged={reload} />
-          <NewOrderPanel patient={patient} placement={data && data.placement} orders={data && data.orders} presetType={presetType} onPlaced={reload} />
+          <DraftOrdersPanel patient={patient} placement={data && data.placement} tick={data} onChanged={reload}
+            reorder={reorder && reorder.mode === 'draft' ? reorder : null} onReorderDone={clearReorder} />
+          <NewOrderPanel patient={patient} placement={data && data.placement} orders={data && data.orders} presetType={presetType} onPlaced={reload}
+            reorder={reorder && reorder.mode === 'place' ? reorder : null} onReorderDone={clearReorder} />
           <OrderList rows={rows} err={err} empty={empty} onOpen={setOpenId}
             signedVisits={(data && data.placement && data.placement.ordersOnlySigned) || []} />
         </div>
@@ -6817,8 +6930,10 @@
         switch (block) {
           case 'chiefConcern': return (
             <div className="grid gap-3">
-              <Prefilled fieldKey="chiefConcern" confirmed={confirmed} onConfirm={confirm}>
-                <FormattedField label={label || 'Chief concern'} value={f.chiefConcern} onChange={v => set('chiefConcern', v)}
+              {/* Marked "from intake" only when intake actually supplied it,
+                  and typing in it is the clinician's own confirmation. */}
+              <Prefilled fieldKey="chiefConcern" confirmed={pf.chiefConcern ? confirmed : ['chiefConcern']} onConfirm={confirm} quiet={!pf.chiefConcern}>
+                <FormattedField label={label || 'Chief concern'} value={f.chiefConcern} onChange={v => { set('chiefConcern', v); confirm('chiefConcern'); }}
                   carried={isCarried('chiefConcern')} onConfirmCarried={() => sn.confirm('chiefConcern')} />
               </Prefilled>
               {(pf.conditions || []).length > 0 && (
@@ -7633,25 +7748,21 @@
       const goalChoices = f.goalItems.filter(g => g.statement.trim());
       return (
         <div className="p-4 grid gap-2">
-          {reqs.length > 0 && <div className="text-[12px] text-stone-500">To save, this {line === 'PHC' ? 'home care' : 'clinical'} plan needs {reqs.map(r => r.label).join('; ')}.</div>}
+          {reqs.length > 0 && <div className="flex items-center gap-1.5"><Hint>To save, this {line === 'PHC' ? 'home care' : 'clinical'} plan needs {reqs.map(r => r.label).join('; ')}.</Hint></div>}
           {(cat.pathways || []).length > 0 && (
             <div className="rounded-xl border border-stone-200 bg-[#FBF8F2] p-3">
-              <div className="lblu mb-1.5">Start from a pathway</div>
+              <div className="lblu mb-1.5 flex items-center gap-1.5">Start from a pathway
+                <Hint>
+                  Adds the usual problem, goals, {on('interventions') ? 'interventions, ' : ''}{on('eachVisit') ? 'caregiver tasks ' : ''}and warning signs. Edit or remove anything before signing.
+                  {' '}Sources: {cat.pathways.map(p => `${p.label}: ${p.source}`).join('; ')}. Interventions follow the Omaha System categories. Targets and warning signs are starting points; individualize them for this patient.
+                </Hint>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {cat.pathways.map(p => (
                   <button key={p.key} type="button" className="chip border bg-white text-primary border-stone-200" title={`Based on: ${p.source}`}
                     onClick={() => setF(prev => applyPathway(prev, p, on))}><i className="ti ti-plus" />{p.label}</button>
                 ))}
               </div>
-              <details className="mt-1.5">
-                <summary className="text-[11px] text-stone-500 cursor-pointer">Evidence behind these suggestions</summary>
-                <ul className="text-[11px] text-stone-500 mt-1 space-y-0.5">
-                  {cat.pathways.map(p => <li key={p.key}><b>{p.label}:</b> {p.source}</li>)}
-                  <li><b>Interventions:</b> grouped by the Omaha System intervention categories (public-domain home health terminology).</li>
-                  <li>Targets and warning signs are starting points. Individualize them for this patient.</li>
-                </ul>
-              </details>
-              <p className="text-[11px] text-stone-500 mt-1.5">Adds the usual problem, goals, {on('interventions') ? 'interventions, ' : ''}{on('eachVisit') ? 'caregiver tasks ' : ''}and warning signs. Edit or remove anything before signing.</p>
             </div>
           )}
           <datalist id="cp-prognosis">{(cat.prognosisOptions || []).map(o => <option key={o} value={o} />)}</datalist>
@@ -9100,7 +9211,7 @@
             <React.Fragment>
               {chosenSaved && !editing && (
                 <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-stone-600 -mt-1">
-                  <span>Saved fax {chosenSaved.faxFormatted}. A change typed below applies to this referral only.</span>
+                  <span className="flex items-center gap-1">Saved fax {chosenSaved.faxFormatted} <Hint>A change typed below applies to this referral only. Use Edit Saved Provider to change the saved entry.</Hint></span>
                   {targets.canEditProviders && <button type="button" className="chip border bg-white text-primary border-stone-200" onClick={() => setEditing(true)}>Edit Saved Provider</button>}
                 </div>
               )}
@@ -9141,7 +9252,7 @@
               {isNew && (
                 <label className="flex items-start gap-2 text-xs mt-1">
                   <input type="checkbox" className="mt-0.5" checked={!!f.agencyPending} onChange={e => setF({ ...f, agencyPending: e.target.checked })} />
-                  <span><b>Agency not confirmed yet.</b> Place the order now and leave the fax blank. It shows as "Needs agency" until the office or social work adds the agency and fax with Update Destination. Nothing can be faxed before then.</span>
+                  <span><b>Agency not confirmed yet</b> <Hint>Place the order now and leave the fax blank. It shows as "Needs agency" until the office or social work adds the agency and fax with Update Destination. Nothing can be faxed before then.</Hint></span>
                 </label>
               )}
               <Field label="Reason for referral"><input className="inp" value={f.reason || ''} onChange={e => setF({ ...f, reason: e.target.value })} /></Field>
@@ -9421,7 +9532,7 @@
               </select>
               {requireStandingOrder && protocols.length === 0 && !canRefer &&
                 <p className="text-[11px] text-amber-700 mt-1">No active standing order authorises your credential for this work. A provider authors and signs one.</p>}
-              {picked && <p className="text-[11px] text-stone-500 mt-1">Ordering clinician of record: {picked.authorizingProvider && picked.authorizingProvider.name}. Expires {String(picked.expiresAt || '').slice(0, 10)}.</p>}
+              {picked && <p className="text-[11px] text-stone-500 mt-1">Ordering clinician of record: {picked.authorizingProvider && picked.authorizingProvider.name}. Expires {fmtDate(picked.expiresAt)}.</p>}
             </Field>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -9447,7 +9558,7 @@
             : <Field label="Tests / studies (one per line)"><textarea className="inp" rows={2} value={f.tests} onChange={e => setF({ ...f, tests: e.target.value })} /></Field>}
           {f.orderType === 'imaging' && (
             <div className="grid gap-2 p-2.5 rounded border border-stone-200 bg-stone-50">
-              <p className="text-[11px] text-stone-600">Imaging centre. Leave the fax blank if it is not confirmed yet; the order is saved as waiting on an imaging centre and a coordinator adds it later.</p>
+              <p className="text-[11px] font-semibold text-stone-700 flex items-center gap-1">Imaging centre <Hint>Leave the fax blank if it is not confirmed yet. The order waits on an imaging centre until a coordinator adds it.</Hint></p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <Field label="Imaging centre"><input className="inp" value={f.facilityName || ''} onChange={e => setF({ ...f, facilityName: e.target.value })} /></Field>
                 <Field label="Fax">
@@ -10102,7 +10213,7 @@
                 <Field label="Summary / impression"><input className="inp" value={res.summary} onChange={e => setRes({ ...res, summary: e.target.value })} /></Field>
               </div>
               {isLab && <LabValueRows rows={res.values} onChange={(values) => setRes(x => ({ ...x, values }))} catalog={labMeta.valueCatalog} panels={labMeta.panels} />}
-              <p className="text-[11px] text-stone-600">If anything on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. Values you type set this for you. A clinician reviews every result.</p>
+              <p className="text-[11px] text-stone-600 flex items-center gap-1">Interpretation <Hint>If anything on the report is flagged high, low or abnormal, choose abnormal. If the lab called it critical, choose critical. Not sure? Choose abnormal. Values you type set this for you. A clinician reviews every result.</Hint></p>
               {res.interpretation === 'critical' && <p className="text-[11px] text-amber-800">A critical result notifies the ordering clinician immediately. The notice carries no patient or clinical detail.</p>}
               <div className="flex justify-end">
                 <button className="btn !py-1.5" disabled={busy || !res.file || !res.interpretation || !res.performedBy || !res.summary || !String(res.testName || '').trim() || (res.values || []).some(v => v.key && !String(v.value || '').trim())}
@@ -10131,7 +10242,7 @@
     // consult), and any value out of range (owner review, 2026-12-05); the
     // opened row shows every value with its range and opens the report.
     const RESULT_ROW_TONE = { critical: 'bg-red-50 text-red-600', abnormal: 'bg-amber-50 text-amber-700', normal: 'bg-[#F6EFE2] text-[#9A7430]' };
-    const ResultsInbox = ({ onOpenChart }) => {
+    const ResultsInbox = ({ onOpenChart, onChanged }) => {
       const [d, setD] = useState(null);
       const [err, setErr] = useState('');
       const [openId, setOpenId] = useState(null);
@@ -10201,7 +10312,7 @@
                             <button className="btn ghost !py-1.5" onClick={() => onOpenChart(r.clientId, { tab: 'results' })}>Open Chart</button>
                           )}
                         </div>
-                        <div className="mt-3"><ResultAckForm r={r} onDone={() => { setOpenId(null); load(); }} /></div>
+                        <div className="mt-3"><ResultAckForm r={r} onDone={() => { setOpenId(null); load(); if (onChanged) onChanged(); }} /></div>
                       </div>
                     )}
                   </div>
@@ -10209,10 +10320,10 @@
               </div>
             </div>
           ))}
-          <p className="text-[11.5px] text-stone-400">
-            An unacknowledged critical result escalates to the office after {d.thresholds && d.thresholds.criticalHours} hours;
-            an abnormal one after {d.thresholds && d.thresholds.abnormalBusinessDays} business days.
-          </p>
+          <p className="text-[11.5px] text-stone-400 flex items-center gap-1">Escalation <Hint>
+            An unacknowledged critical result escalates to the office after {escalationWait(d.thresholds && d.thresholds.criticalHours)};
+            an abnormal one after {d.thresholds && d.thresholds.abnormalBusinessDays} business {d.thresholds && d.thresholds.abnormalBusinessDays === 1 ? 'day' : 'days'}.
+          </Hint></p>
           {(d.escalations || []).length > 0 && (
             <div className="card mt-5">
               <div className="card-h"><h2>Escalated (No Answer Yet)</h2><span className="chip bg-red-600 text-white">{d.escalations.length}</span></div>
@@ -12257,7 +12368,7 @@
     };
 
     // Chart tab: this patient's encounters with coded / signed state.
-    const EncountersTab = ({ patient, chart, initialEuuid, initialStep, onOpened, onChartChanged, onNewVisit, above }) => {
+    const EncountersTab = ({ patient, chart, initialEuuid, initialStep, onOpened, onOpenChange, onChartChanged, onNewVisit, above }) => {
       const canWrite = useCanDocument();
       const [data, setData] = useState(null);
       const [err, setErr] = useState('');
@@ -12268,6 +12379,8 @@
       const load = useCallback(() => { api.encounters(patient.id, showDeleted).then(r => { setData(r); setErr(''); }).catch(e => setErr(e.message)); }, [patient.id, showDeleted]);
       useEffect(load, [load]);
       useEffect(() => { if (initialEuuid) { setOpen(initialEuuid); onOpened && onOpened(); } }, [initialEuuid]);
+      // The open note is part of the address (#patient/<id>/visits/enc/<id>).
+      useEffect(() => { if (onOpenChange) onOpenChange(open); }, [open]);
       if (open) return <EncounterPanel key={open} initialStep={initialStep} patient={patient} euuid={open} chart={chart} onChartChanged={onChartChanged} onBack={() => { setOpen(null); load(); onChartChanged && onChartChanged(); }} onChanged={() => { load(); onChartChanged && onChartChanged(); }} />;
       if (err) return <p className="text-red-600 text-sm p-4">{err}</p>;
       if (!data) return <p className="text-sm text-stone-500 p-4">Loading encounters from OpenEMR…</p>;
@@ -13033,12 +13146,19 @@
       const [chart, setChart] = useState(null);
       const [tab, setTabRaw] = useState('summary');
       const [ordersFilter, setOrdersFilter] = useState('all');
+      // The visit note open on the Visits tab, as reported by that tab; it is
+      // only part of the address, never a second copy of which note is open.
+      const [openEnc, setOpenEnc] = useState(null);
+      // Bumped when Back/Forward changes the open note on a chart already
+      // showing, so the Visits tab remounts on the note the address names.
+      const [routeNonce, setRouteNonce] = useState(0);
       // Chart tabs merged on 2026-11-04 keep their old names as aliases, so a
       // link, an inbox row or a digest line naming one still lands.
       const setTab = (t) => {
         const alias = CHART_TAB_ALIASES[t];
-        if (alias) { if (alias.ordersFilter) setOrdersFilter(alias.ordersFilter); setTabRaw(alias.tab); return; }
+        if (alias) { if (alias.ordersFilter) setOrdersFilter(alias.ordersFilter); setOpenEnc(null); setTabRaw(alias.tab); return; }
         if (t === 'orders') setOrdersFilter('all');
+        if (t !== 'visits') setOpenEnc(null);
         setTabRaw(t);
       };
       const [encStep, setEncStep] = useState(null); // the step an opened encounter starts on
@@ -13086,16 +13206,17 @@
       // fragment still falls back to My Day — a link must never render a tab
       // that does not exist. Read once, at mount: a later hash change is the
       // person navigating, and yanking the tab out from under them is worse.
-      const [view, setViewRaw] = useState(() => {
+      // Since 2026-12-07 the fragment is also kept up to date as the person
+      // moves (see parseRoute), and Back/Forward re-read it.
+      const initialRoute = useRef(null);
+      if (initialRoute.current === null) {
         const h = String(window.location.hash || '').replace(/^#/, '');
-        if (LEGACY_VIEWS[h] && LEGACY_VIEWS[h].href) { window.location.replace(LEGACY_VIEWS[h].href); return 'myday'; }
-        if (LEGACY_VIEWS[h]) return LEGACY_VIEWS[h].view;
-        return NAV_VIEWS.some(v => v.key === h) ? h : 'myday';
-      }); // 'myday' (4.12) | 'charts' | 'schedule' (4.2) | 'inbox' (4.9, with Results and Overdue) | …
-      const [inboxTab, setInboxTab] = useState(() => {
-        const h = String(window.location.hash || '').replace(/^#/, '');
-        return (LEGACY_VIEWS[h] && LEGACY_VIEWS[h].inboxTab) || 'work';
-      });
+        if (LEGACY_VIEWS[h] && LEGACY_VIEWS[h].href) window.location.replace(LEGACY_VIEWS[h].href);
+        initialRoute.current = parseRoute(window.location.hash) || false;
+      }
+      const [view, setViewRaw] = useState(() => (initialRoute.current && initialRoute.current.view) || 'myday');
+      // 'myday' (4.12) | 'charts' | 'schedule' (4.2) | 'inbox' (4.9, with Results and Overdue) | …
+      const [inboxTab, setInboxTab] = useState(() => (initialRoute.current && initialRoute.current.inboxTab) || 'work');
       // Every move between views comes through here, so a digest line or an
       // old link naming Results, Overdue or the Coding queue still lands.
       const setView = useCallback((v) => {
@@ -13138,6 +13259,7 @@
       const openPatient = (p, opts) => {
         selIdRef.current = p.id;
         setSel(p); setChart(null); setTab((opts && opts.tab) || 'summary'); setEncStep((opts && opts.step) || null);
+        if (opts && opts.ordersFilter) setOrdersFilter(opts.ordersFilter);
         // "Recent" on the Patients page: a per-browser convenience, so it is
         // localStorage, read and written defensively.
         try {
@@ -13148,6 +13270,7 @@
         setLinkCandidates([]);  // candidates belong to the patient that produced them
         setView('charts'); setHpApptEid((opts && opts.appointmentEid) || null);
         setEncTarget((opts && opts.encounterUuid) || null);
+        setOpenEnc((opts && opts.encounterUuid) || null);
         api.chart(p.id).then(c => { if (selIdRef.current === p.id) setChart(c); }).catch(e => { if (selIdRef.current === p.id) setErr(e.message); });
       };
       // Calendar → chart navigation (4.2): open the chart, or jump straight
@@ -13175,6 +13298,68 @@
         setHpApptEid(null); setTab('visit');
       };
       const openEncounter = (euuid, step) => { setEncTarget(euuid); setEncStep(step || null); setTab('visits'); };
+
+      // ── The address (owner, 2026-12-07) ────────────────────────────────
+      // One effect writes where the person is into the hash, pushing a
+      // history entry for each move so Back returns to the place before. A
+      // chart named by the address waits for that chart to open before the
+      // address is touched, so a refresh on a chart never falls back to the
+      // patient list or My Day while the chart loads.
+      const pendingRoute = useRef(initialRoute.current && initialRoute.current.patientId ? initialRoute.current : null);
+      const routeWritten = useRef(false);
+      const currentRoute = routeHash({ view, inboxTab, patientId: sel && sel.id, tab, ordersFilter,
+        encounterUuid: tab === 'visits' ? (openEnc || encTarget) : null });
+      useEffect(() => {
+        if (!user) return;
+        const pending = pendingRoute.current;
+        if (pending) {
+          if (!(view === 'charts' && sel && sel.id === pending.patientId)) return;
+          pendingRoute.current = null;
+        }
+        const want = `#${currentRoute}`;
+        if (window.location.hash === want) { routeWritten.current = true; return; }
+        const url = `${window.location.pathname}${window.location.search}${want}`;
+        if (routeWritten.current && !pending) window.history.pushState(null, '', url);
+        else window.history.replaceState(null, '', url);
+        routeWritten.current = true;
+      }, [user, currentRoute]);
+      // A chart named by the address on load opens once the person is signed in.
+      const openedInitial = useRef(false);
+      useEffect(() => {
+        if (!user || openedInitial.current) return;
+        openedInitial.current = true;
+        const r = initialRoute.current;
+        if (r && r.patientId) {
+          openChartById(r.patientId, { tab: r.tab, encounterUuid: r.encounterUuid, ordersFilter: r.ordersFilter });
+        }
+      }, [user]);
+      // Back, Forward, or an address typed in: go where it says.
+      const applyRoute = (r) => {
+        if (r.view === 'charts' && r.patientId) {
+          if (view === 'charts' && sel && sel.id === r.patientId) {
+            setTab(r.tab);
+            if (r.ordersFilter) setOrdersFilter(r.ordersFilter);
+            setEncTarget(r.encounterUuid || null); setOpenEnc(r.encounterUuid || null);
+            setRouteNonce(n => n + 1);
+            return;
+          }
+          pendingRoute.current = r;
+          openChartById(r.patientId, { tab: r.tab, encounterUuid: r.encounterUuid, ordersFilter: r.ordersFilter });
+          return;
+        }
+        pendingRoute.current = null;
+        if (r.view === 'charts') setSel(null);
+        setScheduleDate(null);
+        setViewRaw(r.view);
+        if (r.view === 'inbox') setInboxTab(r.inboxTab || 'work');
+      };
+      const applyRouteRef = useRef(applyRoute);
+      applyRouteRef.current = applyRoute;
+      useEffect(() => {
+        const onPop = () => { const r = parseRoute(window.location.hash); if (r) applyRouteRef.current(r); };
+        window.addEventListener('popstate', onPop);
+        return () => window.removeEventListener('popstate', onPop);
+      }, []);
       const documentFromSchedule = (appt) => {
         const p = (patients || []).find(x => x.id === appt.clientId);
         if (!p) return;
@@ -13390,9 +13575,9 @@
                 {inboxTab === 'work' && (
                   <InboxView
                     onOpenEncounter={(clientId, euuid) => openChartById(clientId, { tab: 'encounters', encounterUuid: euuid })}
-                    onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />
+                    onOpenChart={(clientId, opts) => openChartById(clientId, opts)} onChanged={loadBadges} />
                 )}
-                {inboxTab === 'results' && <ResultsInbox onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />}
+                {inboxTab === 'results' && <ResultsInbox onOpenChart={(clientId, opts) => openChartById(clientId, opts)} onChanged={loadBadges} />}
                 {inboxTab === 'faxes' && access.inboundFaxDesk && <IncomingFaxes onOpenChart={(clientId, opts) => openChartById(clientId, opts)} onChanged={loadBadges} />}
                 {inboxTab === 'overdue' && <OverdueOrders onOpenChart={(clientId, opts) => openChartById(clientId, opts)} />}
               </>
@@ -13488,8 +13673,8 @@
                     linkCandidates={linkCandidates} onDismissCandidates={() => { setLinkCandidates([]); setErr(''); }}
                     isAdmin={access.role === 'admin'} onChartChanged={() => { loadPatients(); refreshChart(); }}
                     onGoTab={setTab} />}
-                  {tab === 'visits' && <EncountersTab patient={sel} chart={chart} initialEuuid={encTarget} initialStep={encStep}
-                    onOpened={() => setEncTarget(null)} onChartChanged={() => { loadPatients(); refreshChart(); }}
+                  {tab === 'visits' && <EncountersTab key={`visits-${routeNonce}`} patient={sel} chart={chart} initialEuuid={encTarget} initialStep={encStep}
+                    onOpened={() => setEncTarget(null)} onOpenChange={setOpenEnc} onChartChanged={() => { loadPatients(); refreshChart(); }}
                     onNewVisit={access.canDocument ? startVisit : null}
                     above={<ApptsTab patient={sel} patients={patients || []} chart={chart} onDocumentHp={(eid) => { setHpApptEid(eid); setTab('visit'); }}
                       onEncounterCreated={(euuid) => openEncounter(euuid)} />} />}

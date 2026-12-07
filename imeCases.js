@@ -48,7 +48,7 @@ const retentionDays = (env) => {
 // 38 U.S.C. 7332 ("Before building", item 3). Until counsel confirms that
 // examining for the claim is a permitted use, those records are EXCLUDED, not
 // read. Fail closed: the setting has to be affirmatively true to lift it.
-const RESTRICTED_7332_LABEL = '38 U.S.C. 7332 record (drug or alcohol abuse treatment, HIV, or sickle cell anemia), excluded pending counsel review';
+const RESTRICTED_7332_LABEL = '38 U.S.C. 7332 record (drug or alcohol abuse treatment, HIV, or sickle cell anemia), excluded from review';
 const usc7332Cleared = (env) => ['1', 'true', 'yes', 'on'].includes(String((env || process.env).GFC_IME_7332_CLEARED || '').trim().toLowerCase());
 // A BACKSTOP, not the control. The instruction tells the model to leave these
 // records out; this catches the item that slipped through. It errs toward

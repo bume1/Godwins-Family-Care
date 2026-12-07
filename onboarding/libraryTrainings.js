@@ -33,7 +33,8 @@ const COLLECTION = 'onboarding_library_trainings';
 const SHARED_MODULE_IDS = Object.freeze(['TRN-001', 'TRN-002', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-013', 'TRN-014', 'TRN-005', 'TRN-216', 'TRN-217']);
 
 // Where training sits on each chapter's checklist. R1 (a supervising
-// physician under agreement, not on staff) takes no library training.
+// physician under agreement, not on staff) takes only its own app-usage list
+// (chapterR1.TRAINING), never the shared or role-table extras.
 const TRAINING_PHASE = Object.freeze({
   A: 'A.7', B: 'B.7', C: 'C.7', D: 'D.6', E: 'C.7', F: 'F.7', G: 'G.2', H: 'H.5'
 });
@@ -124,7 +125,7 @@ function sharedFor(id, chapterId) {
  * each with the phase it sits in. `alreadyIds` are the modules the chapter
  * already gives them, so nothing appears twice.
  */
-function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes }) {
+function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes, moduleTrain }) {
   const phase = TRAINING_PHASE[chapterId];
   if (!phase) return [];
   const have = new Set(alreadyIds || []);
@@ -132,10 +133,15 @@ function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes }) {
   // the care coordinator gets the coordinator trainings too.
   const types = [accountType].concat(alsoTypes || []).filter(Boolean);
   const blocked = (m) => !!accountType && (m.notFor || []).includes(accountType);
+  // The procedure table (owner, 2026-12-06; procedureAccess.js): where the
+  // office set who must train on a training's procedure, that list decides,
+  // for this rule and every other.
+  const mt = moduleTrain || {};
+  const ruledOut = (id) => !!accountType && Array.isArray(mt[id]) && !mt[id].some(t => types.includes(t));
   const out = [];
   for (const id of SHARED_MODULE_IDS) {
     const m = findModule(id);
-    if (!m || have.has(id) || blocked(m)) continue;
+    if (!m || have.has(id) || blocked(m) || ruledOut(id)) continue;
     out.push(Object.assign({ module: m, phase, shared: true }, sharedFor(id, chapterId)));
     have.add(id);
   }
@@ -143,7 +149,7 @@ function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes }) {
   // coordinator and liaison modules), and clinical modules a role outside the
   // clinician chapter also takes (`alsoFor`, the RN's clinical set).
   for (const m of MODULES) {
-    if (have.has(m.id) || blocked(m)) continue;
+    if (have.has(m.id) || blocked(m) || ruledOut(m.id)) continue;
     const byAudience = m.audience && types.some(t => m.audience.includes(t));
     const byAlso = (m.alsoFor || []).some(t => types.includes(t));
     if (!byAudience && !byAlso) continue;
@@ -151,11 +157,23 @@ function extrasFor({ chapterId, accountType, rows, alreadyIds, alsoTypes }) {
     have.add(m.id);
   }
   for (const row of live(rows)) {
-    if (!accountType || !types.some(t => (row.types || []).includes(t)) || have.has(String(row.id))) continue;
+    if (!accountType || !types.some(t => (row.types || []).includes(t)) || have.has(String(row.id)) || ruledOut(String(row.id))) continue;
     // A contracted clinician takes no training the office signs off (D.1-D.2).
     if (chapterId === 'D' && row.signoff === 'OBSERVED') continue;
     out.push({ module: toModule(row), phase, shared: false });
     have.add(String(row.id));
+  }
+  // A role the office added to a procedure gets its trainings here, in their
+  // training phase. A credential-gated module stays with its credential rule.
+  if (accountType) {
+    for (const id of Object.keys(mt)) {
+      if (have.has(id) || !mt[id].some(t => types.includes(t))) continue;
+      const m = findAny(id, rows);
+      if (!m || (m.credentials || []).length) continue;
+      if (chapterId === 'D' && m.addedByOffice && m.signoff === 'OBSERVED') continue;
+      out.push({ module: m, phase, shared: false, byTable: true });
+      have.add(id);
+    }
   }
   return out;
 }
@@ -198,7 +216,8 @@ const DEFAULT_CHAPTER = Object.freeze({ caregiver: 'A', rn: 'B', provider: 'C', 
  * uses. `baseFor(chapterId)` returns the ids that chapter's own curriculum
  * carries. → { [moduleId]: [type…] }
  */
-function whoGets(rows, baseFor) {
+function whoGets(rows, baseFor, moduleTrain) {
+  const mt = moduleTrain || {};
   const out = {};
   for (const t of STAFF_TYPES) {
     // The same type filters the checklist applies: a module not for this type
@@ -210,9 +229,10 @@ function whoGets(rows, baseFor) {
       if (!m) return true;
       if ((m.notFor || []).includes(t)) return false;
       if ((m.credentials || []).length && !(m.openTo || []).includes(t)) return false;
+      if (Array.isArray(mt[id]) && !mt[id].includes(t)) return false;
       return true;
     });
-    const ids = base.concat(extrasFor({ chapterId: DEFAULT_CHAPTER[t], accountType: t, rows, alreadyIds: base }).map(x => x.module.id));
+    const ids = base.concat(extrasFor({ chapterId: DEFAULT_CHAPTER[t], accountType: t, rows, alreadyIds: base, moduleTrain: mt }).map(x => x.module.id));
     for (const id of ids) (out[id] = out[id] || []).push(t);
   }
   return out;

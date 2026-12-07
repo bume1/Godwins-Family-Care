@@ -719,16 +719,18 @@ test('My Day is the default landing view', () => {
   // by the one rule, so the rule is what is asserted — a known view opens,
   // ANYTHING ELSE opens the day — plus a precondition per named link, so
   // dropping either destination from NAV_VIEWS fails here.
-  assert.match(pageCode, /const h = String\(window\.location\.hash \|\| ''\)\.replace\(\/\^#\/, ''\);/);
-  assert.match(pageCode, /return NAV_VIEWS\.some\(v => v\.key === h\) \? h : 'myday';/,
+  // 2026-12-07: the fragment reader is parseRoute (deep links). A known view
+  // opens, an unknown address returns null, and null opens the day.
+  assert.match(pageCode, /if \(NAV_VIEWS\.some\(v => v\.key === parts\[0\] && !v\.href\)\) return \{ view: parts\[0\] \};\s*return null;/,
     'the workspace must open on the day unless the fragment names a view that exists');
+  assert.match(pageCode, /useState\(\(\) => \(initialRoute\.current && initialRoute\.current\.view\) \|\| 'myday'\)/);
   assert.match(pageCode, /\{ key: 'inbox', tab: 'Inbox'/, 'precondition: #inbox (the referral email) must still resolve');
   // 2026-11-04: #queue, #results and #overdue are folded views. They still
   // land: the coding queue is the billing page, the other two Inbox tabs.
   assert.match(pageCode, /queue: \{ href: '\/billing#claims' \}/, '#queue lands on the billing page');
   assert.match(pageCode, /results: \{ view: 'inbox', inboxTab: 'results' \}/, '#results lands on the Inbox\'s Results tab');
   assert.match(pageCode, /overdue: \{ view: 'inbox', inboxTab: 'overdue' \}/, '#overdue lands on the Inbox\'s Overdue tab');
-  assert.match(pageCode, /if \(LEGACY_VIEWS\[h\]\) return LEGACY_VIEWS\[h\]\.view;/, 'and the fragment reader honours them');
+  assert.match(pageCode, /const legacy = LEGACY_VIEWS\[parts\[0\]\];\s*if \(legacy && !legacy\.href\) return \{ view: legacy\.view, inboxTab: legacy\.inboxTab \};/, 'and the fragment reader honours them');
   assert.match(pageCode, /\{ key: 'queues', tab: 'Tasks'/, 'precondition: #queues (the to-do emails) must still resolve');
   assert.match(pageCode, /<MyDayView/);
 });

@@ -77,6 +77,7 @@ const staffDocs = require('../staffDocuments');
 const TM = require('../onboarding/trainingMaterial');
 const DL = require('../onboarding/documentLinks');
 const SR = require('../onboarding/sopRegister');
+const PA = require('../onboarding/procedureAccess');  // one table for who trains and who reads (2026-12-06)
 const INV = require('../onboarding/inventorySheet');
 
 const RECORDS = 'onboarding_records';
@@ -213,7 +214,10 @@ module.exports = function createOnboardingRoutes(deps) {
       // themselves, so a held module or a narrowed grant cannot hide one.
       const careCoordinator = accountTypes.hasType(who, 'coordinator');
       const alsoTypes = accountTypes.rolesOf(who).slice(1);
-      return { careCoordinator, alsoTypes, rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
+      // A 1099 contractor (owner, 2026-12-07): read from the account's W-2 /
+      // 1099 setting, the one the staff clock and payroll also read.
+      const contractor = who.employmentType === '1099';
+      return { careCoordinator, alsoTypes, contractor, rows: [{ kind: 'staff_welcome', item: 'WELCOME', title: 'Welcome packet', required: true, source: 'gfc_sign',
         status: signed ? 'complete' : 'missing', signedAt: signed ? (sp.signed_at || null) : null }],
         certified: false, licenseLevel: null };
     }
@@ -248,7 +252,7 @@ module.exports = function createOnboardingRoutes(deps) {
   // Her inputs with what the packet says about her certificates.
   // Her license level is read from her account, like her certificates from
   // her packet: facts about her, never typed into Setup.
-  const withPacketFacts = (inputs, pk) => Object.assign({}, inputs || {}, { holdsCareCertificate: !!(pk && pk.certified), licenseLevel: (pk && pk.licenseLevel) || null, careCoordinator: !!(pk && pk.careCoordinator), alsoTypes: (pk && pk.alsoTypes) || [] });
+  const withPacketFacts = (inputs, pk) => Object.assign({}, inputs || {}, { holdsCareCertificate: !!(pk && pk.certified), licenseLevel: (pk && pk.licenseLevel) || null, careCoordinator: !!(pk && pk.careCoordinator), alsoTypes: (pk && pk.alsoTypes) || [], contractor: !!(pk && pk.contractor) });
 
   // ---- the whole team's library (owner, 2026-11-10) -------------------------
   // Trainings the office added, scoped to account types. Read fresh on every
@@ -257,6 +261,12 @@ module.exports = function createOnboardingRoutes(deps) {
   let libCache = [];
   const libraryRows = async () => { libCache = (await db.get(LT.COLLECTION)) || []; return libCache; };
   const findModule = (id) => LT.findAny(id, libCache);
+  // Every role the signed-in person holds, read from their stored account
+  // (the session copy carries only the primary role). Primary first.
+  const rolesOfViewer = async (req) => {
+    const u = ((await getUsers()) || []).find(x => String(x.id) === String(req.user.id));
+    return accountTypes.rolesOf(u || req.user);
+  };
   const typeOfRec = async (rec) => {
     const u = ((await getUsers()) || []).find(x => String(x.id) === String(rec.userId));
     return u ? accountTypes.accountTypeOf(u) : null;
@@ -269,6 +279,26 @@ module.exports = function createOnboardingRoutes(deps) {
   // Which policy line a training shows (2026-11-10): the office's own edit,
   // else what an office-added training was given, else the catalog's.
   const effectivePolicy = (id, mod, matRow) => TM.policyOverride(matRow) || (mod && mod.policy) || LC.policyFor(id);
+  // One table for who trains and who reads (owner, 2026-12-06). Each
+  // procedure's Must-train roles default to today's training rule; the
+  // office's edits live in the SOP register. `moduleTrain` is what every
+  // checklist build reads, so the Training tab, the Library and the office
+  // views all follow the same row. See onboarding/procedureAccess.js.
+  async function procTable() {
+    const stored = (await db.get(SR.COLLECTION)) || {};
+    const rows = LT.live(await libraryRows());
+    const mats = await materials();
+    const pool = MODULES.concat(rows.map(LT.toModule));
+    const byProc = PA.trainingsByProc(pool, (x) => effectivePolicy(x.id, x, mats[x.id]));
+    const over = PA.overrides(stored);
+    const who0 = LT.whoGets(rows, T.chapterBaseIds);
+    // Retroactive (owner, 2026-12-06): every current employee's checklist
+    // follows the table, whatever chapter they were first set up in.
+    const mt = PA.alignedTrain(byProc, who0, over, pool);
+    const defaults = PA.defaultTrain(byProc, who0);
+    return { stored, rows, pool, byProc, over, mt, mtEdits: PA.moduleTrain(byProc, over), defaults, who: LT.whoGets(rows, T.chapterBaseIds, mt),
+      trainOf: (p) => PA.effectiveTrain(p, defaults, over) };
+  }
   async function sopState() {
     if (!loader.sops) return { ok: false, ids: null, sections: {}, reason: 'SOP reader unavailable' };
     try { return await loader.sops(); } catch (e) { return { ok: false, ids: null, sections: {}, reason: e.message }; }
@@ -322,7 +352,8 @@ module.exports = function createOnboardingRoutes(deps) {
       libraryTrainings: await libraryRows(),
       accountType: await typeOfRec(rec),
       materialReady: await readyCheck(),
-      itemOverrides: await itemOverrides()
+      itemOverrides: await itemOverrides(),
+      ...(await procTable().then(p => ({ moduleTrain: p.mt, editedTrain: p.mtEdits })))
     });
     // Acknowledged documents link their canonical Drive copy.
     track.items.forEach(it => {
@@ -370,11 +401,15 @@ module.exports = function createOnboardingRoutes(deps) {
       const mod = findModule(x.id);
       x.policy = TM.policyOverride(mats[x.id]) || (x.policyOverride !== undefined ? x.policyOverride : ((mod && mod.policy) || LC.policyFor(x.id)));
       delete x.policyOverride;
+      // The SOP code it sits under, the same answer the office Library gives
+      // (owner, 2026-12-06: staff training follows the SOP-code structure).
+      x.sopCode = SR.codeForModule(mod || x, x.policy);
       x.waitingOnSop = !x.complete && waitingOnSop(x.id, mats, mat);
       if (x.waitingOnSop) x.available = false;
       if (ins[x.id] && ins[x.id].text) x.description = ins[x.id].text;
       if (audience === 'office') x.instructionsEditedBy = (ins[x.id] || {}).byName || null;
     });
+    track.sopCodes = (await sopRegister()).reg.codes.slice().sort((a, b) => a.order - b.order).map(c => ({ code: c.code, name: c.name, covers: c.covers }));
     track.person = { userId: rec.userId, name: rec.userName, startDate: rec.inputs && rec.inputs.startDate || null };
     track.manual = { ok: !!m.ok, version: m.ok ? m.currentVersion : null, reason: m.ok ? null : (m.reason || null) };
     return track;
@@ -904,18 +939,29 @@ module.exports = function createOnboardingRoutes(deps) {
     const rec = find(await all(), req.user.id);
     let mine = new Set();
     if (rec) { try { mine = new Set((await buildFor(rec, 'new_hire')).modules.map(x => x.id)); } catch (e) { mine = new Set(); } }
+    // Grouped by SOP code, like the office Library, and narrowed to the roles
+    // this person holds (owner, 2026-12-06). Who gets a training comes from
+    // the same rule the checklist uses.
+    const roles = await rolesOfViewer(req);
+    const who = (await procTable()).who;
+    const { reg } = await sopRegister();
     return res.json({
       groups: LC.GROUPS.concat(['Added by GFC']),
       onboardingStarted: !!rec,
+      roles, roleLabel: roles.map(t => SR.TYPE_LABELS[t] || LT.TYPE_LABELS[t]).filter(Boolean).join(' and ') || null,
+      sopCodes: reg.codes.slice().sort((a, b) => a.order - b.order).map(c => ({ code: c.code, name: c.name, covers: c.covers })),
       modules: pool.map(x => {
         const mat = mm.byModule[x.id];
         const ready = !!(mat && mat.ready);
+        const policy = effectivePolicy(x.id, x, mats[x.id]) || null;
         return {
+          sopCode: SR.codeForModule(x, policy),
+          forMyRoles: mine.has(x.id) || (who[x.id] || []).some(t => roles.includes(t)),
           id: x.id, title: x.title, group: (LC.entryFor(x.id) || {}).group || 'Added by GFC',
           audience: LT.audienceLabel(x), format: x.format, shownFormat: TM.shownFormat(x.format, mat).format, formatPlanned: TM.shownFormat(x.format, mat).planned,
           minutes: x.minutes || null, host: x.host, signoff: x.signoff,
           description: (ins[x.id] && ins[x.id].text) || x.description || null,
-          policy: effectivePolicy(x.id, x, mats[x.id]) || null,
+          policy,
           ready, comingSoon: !ready && waitingOnSop(x.id, mats, mat),
           assigned: mine.has(x.id)
         };
@@ -942,6 +988,14 @@ module.exports = function createOnboardingRoutes(deps) {
 
   // The SOP sections a module teaches, in the catalog's order, plus the
   // office's links and files. A section that could not be read says so.
+  // The clinical SOPs are one file per code group (2026-12-07): a module opens
+  // the file holding its first SOP section.
+  function sopFileKey(sops, ids) {
+    const id = (ids || []).find(x => sops.fileBySop && sops.fileBySop[x]);
+    return id ? sops.fileBySop[id] : null;
+  }
+  function sopFileUrl(sops, ids) { return driveViewUrl(sopFileKey(sops, ids) || 'SOP_SYS_01'); }
+  function sopFileVersion(sops, ids) { const k = sopFileKey(sops, ids); return (k && sops.versions && sops.versions[k]) || null; }
   async function materialBody(moduleId, mat) {
     const sops = await sopState();
     return {
@@ -950,7 +1004,7 @@ module.exports = function createOnboardingRoutes(deps) {
         const sec = sops.sections && sops.sections[id];
         return sec ? { id, title: sec.title, lines: sec.lines } : { id, title: null, lines: null, unreadable: true };
       }),
-      sopDocument: { version: sops.version || null, url: driveViewUrl('CLINICAL_SOPS_SET1'), readError: sops.ok ? null : (sops.reason || 'The SOP document could not be read.') },
+      sopDocument: { version: sopFileVersion(sops, mat.sops), url: sopFileUrl(sops, mat.sops), readError: sops.ok ? null : (sops.reason || 'The SOP document could not be read.') },
       links: mat.links || [], files: mat.files || [], note: mat.note || ''
     };
   }
@@ -973,14 +1027,14 @@ module.exports = function createOnboardingRoutes(deps) {
   // (owner, 2026-11-18): the office library links each name to that person.
   async function trainingHolders() {
     const rows = await all(); const users = await getUsers(); const m = await manual();
-    const [revs, custom, lib, ready, ovr] = await Promise.all([reviews(), customTasks(), libraryRows(), readyCheck(), itemOverrides()]);
+    const [revs, custom, lib, ready, ovr, pt] = await Promise.all([reviews(), customTasks(), libraryRows(), readyCheck(), itemOverrides(), procTable()]);
     const out = {};
     for (const rec of rows) {
       const u = users.find(x => String(x.id) === String(rec.userId)) || {};
       if (u.accountStatus === 'inactive') continue;
       const pk = await packetFor(rec);
       const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, pk), record: rec, today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: pk.rows, customTasks: custom,
-        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr });
+        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt, editedTrain: pt.mtEdits });
       for (const mod of t.modules || []) (out[mod.id] = out[mod.id] || []).push({ userId: String(rec.userId), name: rec.userName || u.name || 'Staff member', complete: !!mod.complete });
     }
     return out;
@@ -998,16 +1052,17 @@ module.exports = function createOnboardingRoutes(deps) {
     const lib = await libraryRows();
     const ready = await readyCheck();
     const ovr = await itemOverrides();
+    const pt = await procTable();
     // Someone deactivated leaves the onboarding board (owner, 2026-12-03); the record is kept.
     const people = rows.filter(rec => !deactivated.isDeactivated(users.find(x => String(x.id) === String(rec.userId)))).map(rec => {
       const u = users.find(x => String(x.id) === String(rec.userId)) || {};
       const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, packets[rec.userId]), record: rec, today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: packets[rec.userId].rows, customTasks: custom,
-        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr });
+        libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt, editedTrain: pt.mtEdits });
       const current = t.phases.find(p => !p.complete) || null;
       const next = t.items.find(i => i.status !== T.STATUS.COMPLETE && i.status !== T.STATUS.NOT_APPLICABLE && i.next) || null;
       return {
         userId: rec.userId, name: rec.userName || u.name, credential: u.prescriberCredential || u.licenseLevel || null,
-        relationship: rec.inputs.relationship || ((T.CHAPTERS[rec.inputs.chapter] || {}).CHAPTER || {}).relationship || 'W2', chapter: (rec.inputs && rec.inputs.chapter) || 'C', startDate: rec.inputs.startDate || null,
+        relationship: t.chapter.relationship === '1099' ? '1099' : (rec.inputs.relationship || ((T.CHAPTERS[rec.inputs.chapter] || {}).CHAPTER || {}).relationship || 'W2'), chapter: (rec.inputs && rec.inputs.chapter) || 'C', startDate: rec.inputs.startDate || null,
         progress: t.counts.items ? Math.round((t.counts.complete / t.counts.items) * 100) : 0,
         currentPhase: current ? { number: current.number, label: current.label } : null,
         next: next ? { title: next.title, waitingOnHer: next.next.hers, actorLabel: next.next.actorLabel } : null,
@@ -1142,7 +1197,7 @@ module.exports = function createOnboardingRoutes(deps) {
     // else what the person's account type implies.
     const u = (await getUsers()).find(x => String(x.id) === String(rec.userId));
     const chapter = (req.body && req.body.chapter) || (before && before.chapter) || defaultChapterFor(u);
-    rec.inputs = Object.assign(T.normalizeInputs(Object.assign({}, req.body || {}, { chapter, holdsCareCertificate: false, licenseLevel: null, careCoordinator: false, alsoTypes: [] })), { relationship: (T.CHAPTERS[chapter] && T.CHAPTERS[chapter].CHAPTER.relationship) || 'W2' });
+    rec.inputs = Object.assign(T.normalizeInputs(Object.assign({}, req.body || {}, { chapter, holdsCareCertificate: false, licenseLevel: null, careCoordinator: false, alsoTypes: [], contractor: false })), { relationship: (T.CHAPTERS[chapter] && T.CHAPTERS[chapter].CHAPTER.relationship) || 'W2' });
     await save(rec);
     await event({ userId: rec.userId, type: 'inputs', byId: req.user.id, byName: req.user.name, before, after: rec.inputs });
     if (isNew) await notifyStarted(rec);
@@ -1366,7 +1421,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const revs = await reviews();
     const added = LT.live(await libraryRows()).map(LT.toModule);
     const pool = MODULES.concat(added);
-    const who = LT.whoGets(LT.live(await libraryRows()), T.chapterBaseIds);
+    const who = (await procTable()).who;
     const mm = await materialMap(pool.map(x => x.id));
     const mats = await materials();
     const flags = Object.fromEntries(VF.evaluateAll(MODULES, { currentVersion: m.ok ? m.currentVersion : '2.2', reviews: revs, changeLog: m.changeLog }).map(f => [f.moduleId, f]));
@@ -1403,7 +1458,7 @@ module.exports = function createOnboardingRoutes(deps) {
       groups: LC.GROUPS.concat(['Added by GFC']), nextSteps: LC.NEXT,
       sopCodes: SR.DEFAULT_CODES.map(c => ({ code: c.code, name: c.name, covers: c.covers, area: c.area, order: c.order })),
       referenceRows: LC.referenceRows(),
-      sopDocument: { ok: !!mm.sops.ok, version: mm.sops.version || null, reason: mm.sops.ok ? null : (mm.sops.reason || null), url: driveViewUrl('CLINICAL_SOPS_SET1') }
+      sopDocument: { ok: !!mm.sops.ok, version: mm.sops.version || null, reason: mm.sops.ok ? null : (mm.sops.reason || null), url: driveViewUrl('SOP_SYS_01') }
     };
   }
 
@@ -1573,17 +1628,58 @@ module.exports = function createOnboardingRoutes(deps) {
     const canSeeAll = isOffice(req.user);
     const everyone = canSeeAll && String(req.query.all || '') === '1';
     const type = accountTypes.accountTypeOf(req.user);
-    return res.json({ type, typeLabel: SR.TYPE_LABELS[type] || null, canSeeAll, everyone,
-      groups: SR.view(reg, { type, everyone }) });
+    // Every role they hold, not only the first (owner, 2026-12-04).
+    const types = await rolesOfViewer(req);
+    // Reading follows training (owner, 2026-12-06): a role that must train on
+    // a procedure can always open its SOP.
+    const pt = await procTable();
+    return res.json({ type, types, typeLabel: types.map(t => SR.TYPE_LABELS[t]).filter(Boolean).join(' and ') || null, canSeeAll, everyone,
+      groups: PA.viewFor(reg, { types, everyone }, pt.trainOf) });
   });
-  const sopAdminPayload = (reg, user) => ({
+  // The one table (owner, 2026-12-06): a row per procedure with who must
+  // train on it and who can read it, and the trainings tied to it.
+  function procedureRows(reg, pt) {
+    const titleOf = new Map(pt.pool.map(m => [m.id, m.title]));
+    const rows = [];
+    reg.docs.filter(d => !d.retired).forEach(d => d.procedures.forEach(p => {
+      if (rows.some(r => r.id === p.id)) return;
+      const train = pt.trainOf(p.id);
+      const read = new Set((d.roles || []).concat(train));
+      rows.push({ id: p.id, title: p.title, code: SR.codeOf(p.id), docKey: d.key, docTitle: d.title,
+        train, trainDefault: pt.defaults[p.id] || [], edited: !!pt.over[p.id],
+        editedBy: pt.over[p.id] ? ((pt.stored.procedures || {})[p.id] || {}).byName || null : null,
+        readRoles: SR.STAFF_TYPES.filter(t => read.has(t)), docRoles: (d.roles || []).slice(),
+        trainings: (pt.byProc[p.id] || []).map(id => ({ id, title: titleOf.get(id) || id })) });
+    }));
+    const tied = new Set(Object.keys(pt.byProc).flatMap(p => pt.byProc[p]));
+    const unlinked = pt.pool.filter(m => !tied.has(m.id)).map(m => ({ id: m.id, title: m.title, forTypes: pt.who[m.id] || [] }));
+    return { procedures: rows, unlinkedTrainings: unlinked };
+  }
+  const sopAdminPayload = (reg, user, pt) => Object.assign({
     canEdit: isSuperAdmin(user), roles: SR.STAFF_TYPES.map(t => ({ value: t, label: SR.TYPE_LABELS[t] })),
     codes: reg.codes.slice().sort((a, b) => a.order - b.order), docs: reg.docs,
     groups: SR.view(reg, { everyone: true }), collisions: SR.collisions(reg)
-  });
+  }, pt ? procedureRows(reg, pt) : {});
   router.get('/api/onboarding/admin/sops', authenticateToken, requireOffice, async (req, res) => {
     const { reg } = await sopRegister();
-    return res.json(sopAdminPayload(reg, req.user));
+    return res.json(sopAdminPayload(reg, req.user, await procTable()));
+  });
+  // Who must train on a procedure. Super Admin only; {reset:true} goes back to
+  // today's rule. Everyone's checklist follows on their next load.
+  router.put('/api/onboarding/admin/sops/procedures/:id', authenticateToken, requireOffice, async (req, res) => {
+    if (!isSuperAdmin(req.user)) return res.status(403).json(SOP_SUPER_ADMIN);
+    const id = String(req.params.id || '').toUpperCase();
+    const { stored, reg } = await sopRegister();
+    if (!reg.docs.some(d => !d.retired && d.procedures.some(p => p.id === id))) return res.status(404).json({ error: 'No SOP in the register has that procedure.', code: 'PROCEDURE_UNKNOWN' });
+    const v = PA.validateTrain(req.body);
+    if (!v.ok) return res.status(400).json({ error: v.error, code: v.code });
+    const procedures = Object.assign({}, stored.procedures || {});
+    if (v.reset) delete procedures[id];
+    else procedures[id] = { train: v.train, at: nowIso(), byId: req.user.id, byName: req.user.name || req.user.email };
+    const next = Object.assign({}, stored, { procedures });
+    await db.set(SR.COLLECTION, next);
+    await logActivity(req.user.id, req.user.name, v.reset ? 'procedure_train_reset' : 'procedure_train_changed', 'sop_register', id, { train: v.reset ? null : v.train });
+    return res.json(sopAdminPayload(SR.build(next), req.user, await procTable()));
   });
   const SOP_SUPER_ADMIN = { error: 'Only the Super Admin changes the SOP register.', code: 'SOP_SUPER_ADMIN' };
   router.post('/api/onboarding/admin/sops/docs', authenticateToken, requireOffice, async (req, res) => {
@@ -1597,7 +1693,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const next = Object.assign({}, stored, { docs });
     await db.set(SR.COLLECTION, next);
     await logActivity(req.user.id, req.user.name, 'sop_added', 'sop_register', key, { procedures: v.patch.procedures.map(p => p.id), roles: v.patch.roles });
-    return res.status(201).json(Object.assign({ key }, sopAdminPayload(SR.build(next), req.user)));
+    return res.status(201).json(Object.assign({ key }, sopAdminPayload(SR.build(next), req.user, await procTable())));
   });
   router.put('/api/onboarding/admin/sops/docs/:key', authenticateToken, requireOffice, async (req, res) => {
     if (!isSuperAdmin(req.user)) return res.status(403).json(SOP_SUPER_ADMIN);
@@ -1618,7 +1714,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const next = Object.assign({}, stored, { docs });
     await db.set(SR.COLLECTION, next);
     await logActivity(req.user.id, req.user.name, 'sop_changed', 'sop_register', key, { fields: Object.keys(v.patch) });
-    return res.json(sopAdminPayload(SR.build(next), req.user));
+    return res.json(sopAdminPayload(SR.build(next), req.user, await procTable()));
   });
   router.put('/api/onboarding/admin/sops/codes/:code', authenticateToken, requireOffice, async (req, res) => {
     if (!isSuperAdmin(req.user)) return res.status(403).json(SOP_SUPER_ADMIN);
@@ -1630,7 +1726,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const next = Object.assign({}, stored, { codes });
     await db.set(SR.COLLECTION, next);
     await logActivity(req.user.id, req.user.name, 'sop_code_changed', 'sop_register', v.code, {});
-    return res.json(sopAdminPayload(SR.build(next), req.user));
+    return res.json(sopAdminPayload(SR.build(next), req.user, await procTable()));
   });
   // The Clinical Director records a review against the current manual, which
   // clears a flag; or confirms a module's drafted manual sections, which makes

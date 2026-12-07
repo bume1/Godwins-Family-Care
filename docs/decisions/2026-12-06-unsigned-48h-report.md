@@ -7,6 +7,6 @@ The Clinical P&P manual (9.2) says unsigned notes past forty-eight hours are rep
 - Served on `GET /api/clinical/analytics` as `unsignedPastStandard`; Reports shows an "Unsigned Past 48 Hours" card, saying so plainly when every note is signed in time.
 - The Clinical Director reviews this card weekly. No automatic email was added.
 
-## Clinical P&P v2.4 and Clinical SOPs Set 1 v1.5 linked
+## Document links
 
-The onboarding sources now point at the reissued copies in Drive Current (manual `1B-PViR_yTzy6JyCnBXbPJskNRv5QybKx`, SOP Set 1 `1s1gHQ2HSo7oyhwZ9UkTIA3O2hiV9PNQD`); v2.3 and v1.4 moved to Superseded. The clinician acknowledgment stays at v2.2 until the owner decides whether v2.4 needs a new signature.
+This PR first linked Clinical P&P v2.4 and Clinical SOPs Set 1 v1.5. Main has since moved on: it now links P&P v2.5 and splits the SOP set into one file per code (PR #474 and #479). The merge keeps main's links; this PR adds only the report.

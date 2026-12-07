@@ -31,7 +31,6 @@ const ALL = 'Every role', CG = 'Caregivers', EX = 'Exams lane', SY = 'Systems an
   CP = 'Clinical prep', RD = 'Ready to see patients', F90 = 'First 90 days',
   OF = 'Office', CC = 'Care coordination', LI = 'Community liaison';
 const M = (sections) => ({ doc: 'CLINICAL_MANUAL', sections });
-const SOP = (sop, sections) => ({ doc: 'CLINICAL_SOPS_SET1', sections: `${sop} · Manual ${sections}` });
 const PHC = (sections) => ({ doc: 'PHC_MANUAL', sections });
 // A standalone SOP (2026-12-04), read from the SOP register so the link and
 // the register cannot disagree. A source-backed SOP resolves through sources.
@@ -42,6 +41,9 @@ const SA = (sopId, sections) => {
   return d.source ? { doc: d.source, sections: `${sopId}${sections ? ` · ${sections}` : ''}` }
     : { sop: sopId, title: `${sopId} ${d.title}`, fileId: d.fileId, sections: sections || 'Whole SOP' };
 };
+// A clinical SOP, now one file per code group (2026-12-07): the file comes
+// from the register by the first procedure named.
+const SOP = (sop, sections) => ({ doc: SA(sop.match(/SOP-[A-Z]+-\d+/)[0]).doc, sections: `${sop} · Manual ${sections}` });
 const e = (group, policy, next, note) => Object.freeze({ group, policy: policy ? Object.freeze(policy) : null, next, note: note || '' });
 
 const CATALOG = Object.freeze({
@@ -58,7 +60,7 @@ const CATALOG = Object.freeze({
 
   'TRN-501': e(CG, PHC('11.1 scheduling, 11.2 attendance, 11.3 timekeeping'), 'done', 'Video: Accepting Shifts, Clocking In - GFC App.'),
   'TRN-502': e(CG, PHC('9.2 documenting services, 9.3 corrections, 11.3 timekeeping'), 'done', 'Video: Submitting Visit Report, Clocking Out - GFC App.'),
-  'TRN-503': e(CG, PHC('17.1 qualification before client contact, 17.3 orientation'), 'done', 'Video: Home Care Staff Onboarding-Documents. Also attached: the Staff Pay Guide and SOP Set 2 (SOP-SIG-02, signing from the app). The same pay guide is on the pay step of the onboarding list.'),
+  'TRN-503': e(CG, PHC('17.1 qualification before client contact, 17.3 orientation'), 'done', 'Video: Home Care Staff Onboarding-Documents. Also attached: the Staff Pay Guide and SOP-SIG-02 (signing from the app). The same pay guide is on the pay step of the onboarding list.'),
 
   'TRN-102': e(EX, null, 'external'),
   'TRN-103': e(EX, null, 'external'),

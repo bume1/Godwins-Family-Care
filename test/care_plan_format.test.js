@@ -195,7 +195,7 @@ test('medication work assigned to a caregiver is flagged, and saving still goes 
   assert.ok(r.plan, 'advice never refuses the save');
   const where = r.warnings.map(w => w.where);
   assert.ok(where.includes('Each visit') && where.includes('Intervention') && where.includes('Medications'));
-  assert.ok(r.warnings.some(w => /pill organizer/.test(w.warning) && /counsel/.test(w.warning)), 'filling an organizer is a scope question');
+  assert.ok(r.warnings.some(w => /pill organizer/.test(w.warning) && /Below LPN/.test(w.warning)), 'filling an organizer is a scope question');
   assert.ok(r.warnings.some(w => /No caregiver is assigned yet/.test(w.warning) && /vital signs/.test(w.warning)), 'with nobody assigned, it says what the sign-off is');
 });
 

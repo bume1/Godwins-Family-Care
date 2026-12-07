@@ -30,8 +30,9 @@ async function mount(t) {
     checks: async () => ({ ok: true, sops: { 'SOP-SYS-01': [{ prompt: 'Where is the record?', answer: 'OpenEMR.', source: 'Manual 3.1' }] }, library: {}, errors: [] })
   };
   const notices = [];
+  const users = [OFFICE, NP];
   const notify = require('../notifications').createNotifier({
-    getUsers: async () => [OFFICE, NP],
+    getUsers: async () => users,
     queueNotification: async (type, id, email, name, data) => { notices.push({ type, email, ...data }); return { id: 'q' }; },
     getAppBaseUrl: async () => 'https://app.test.local',
     emailTransport: { transportStatus: () => ({ baaCovered: true }) },
@@ -40,7 +41,7 @@ async function mount(t) {
   const app = express();
   app.use(express.json());
   app.use(require('../routes/onboarding')({
-    db, config: {}, logActivity: async () => {}, getUsers: async () => [OFFICE, NP],
+    db, config: {}, logActivity: async () => {}, getUsers: async () => users,
     authenticateToken: (req, _res, next) => { req.user = current; next(); },
     drive, detectFileType: () => 'image/png', uuidv4: () => Math.random().toString(36).slice(2), sourceLoader,
     // The notifier is injected because server.js injects one (2026-11-09).
@@ -56,7 +57,7 @@ async function mount(t) {
     let data = null; try { data = await res.json(); } catch (_) { /* binary */ }
     return { status: res.status, data };
   };
-  return { store, uploads, call, base, notices, as: (u) => { current = u; } };
+  return { store, uploads, call, base, notices, users, as: (u) => { current = u; } };
 }
 
 const startHer = async (h, inputs) => {
@@ -135,7 +136,7 @@ test('the office files an older signed copy, and it reads stale, never complete'
   const p = await h.call('GET', `/api/onboarding/admin/people/${NP.id}`);
   const ack = p.data.track.items.find(i => i.id === 'C.5.04').acknowledgments.find(a => a.id === 'CLINICAL_MANUAL');
   assert.strictEqual(ack.stale, true);
-  assert.ok(ack.links[0].includes('1B-PViR_yTzy6JyCnBXbPJskNRv5QybKx'), 'the canonical copy');
+  assert.ok(ack.links[0].includes('1GPVkIDGXp12qfbSXFkjkABdi4fCNoQIF'), 'the canonical copy');
 });
 
 test('an upload lands in her clinician folder, completes her send step, and the Drive id never leaves the server', async (t) => {
@@ -251,12 +252,32 @@ test('the admin team is onboarded on Chapter F: no clinical training, and a Fiel
   assert.ok(!tr.items.some(i => i.id === 'F.6.01'), 'no out-of-state registration for a Georgia worker');
   const ack = tr.items.find(i => i.id === 'F.5.05').acknowledgments.find(a => a.id === 'ADMIN_MANUAL');
   assert.strictEqual(ack.required, '2.3');
-  assert.ok(ack.links[0].includes('1Is3mkhE753PmTS10j6CfLT5YRFwpytQP'), 'the canonical Administrative P&P');
+  assert.ok(ack.links[0].includes('1xGFz0xxYI0U9g8GemrsCqD_eJeWb3udI'), 'the canonical Administrative P&P');
   await h.call('PUT', `/api/onboarding/admin/people/${OFFICE.id}/inputs`, { entersResidence: true, workState: 'TX' });
   const q = (await h.call('GET', `/api/onboarding/admin/people/${OFFICE.id}`)).data.track;
   assert.strictEqual(q.chapter.id, 'F', 'the chapter is kept when inputs change');
   assert.ok(q.items.some(i => i.id === 'F.5.06') && q.items.some(i => i.id === 'F.6.01'));
   void COORD;
+});
+
+test('a 1099 contractor on Chapter F gets the contractor rows, read from the account (owner, 2026-12-07)', async (t) => {
+  const h = await mount(t);
+  h.as(OFFICE);
+  const CON = { id: 'c9', name: 'Casey Contractor', role: 'user', isManager: true, clinicalRole: 'coordinator', accountType: 'coordinator', employmentType: '1099', worksOutsideUs: true };
+  h.users.push(CON);
+  const set = await h.call('PUT', `/api/onboarding/admin/people/${CON.id}/inputs`, { chapter: 'F', startDate: '2026-12-08', contractor: false });
+  assert.strictEqual(set.status, 200);
+  const tr = (await h.call('GET', `/api/onboarding/admin/people/${CON.id}`)).data.track;
+  const by = Object.fromEntries(tr.items.map(i => [i.id, i]));
+  assert.strictEqual(by['F.5.01'].title, 'Independent contractor agreement', 'Setup sending contractor:false does not override the account');
+  assert.strictEqual(by['F.5.03'].title, 'Tax form and payout details');
+  assert.strictEqual(by['F.6.03'].title, 'Hours in Apploye');
+  assert.ok(by['F.CC.01'], 'still gets the care coordinator scope rows');
+  // The office changes the account to W-2: the rows follow on the next read.
+  CON.employmentType = 'W2';
+  const w2 = (await h.call('GET', `/api/onboarding/admin/people/${CON.id}`)).data.track;
+  assert.strictEqual(w2.items.find(i => i.id === 'F.5.03').title, 'Employment and tax documentation');
+  assert.strictEqual(w2.items.find(i => i.id === 'F.6.03').title, 'Time recording');
 });
 
 test('a registered nurse is onboarded on Chapter B: PHC P&P 3.1, clearance before client contact, supervisory items only when delegated', async (t) => {

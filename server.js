@@ -130,6 +130,7 @@ const faxCover = require('./faxCover');
 const inboundFax = require('./inboundFax');          // RingRx inbound faxes: the holding queue before a person files each one                  // RingRx fax: the app sends requisitions itself, inert until its API key is set
 const labOrders = require('./labOrders');            // Quest lab orders: draw site, requisition #, collected (owner, 2026-11-30)      // referrals, DME, requisitions, sends, overdue (4.10 A)
 const orderTemplates = require('./orderTemplates'); // saved pre-filled orders, no patient in them (2026-12-04)
+const orderReorder = require('./orderReorder');     // copy a placed order into a new one: providers place, coordinators draft (2026-12-07)
 const referralDirectory = require('./referralDirectory'); // saved outside providers for referrals (2026-10-12)
 const controlled = require('./controlledSubstances'); // the Schedule II guard (4.10 B)
 const rxTransmission = require('./rxTransmission'); // entered here, sent in iPrescribe (2026-11-30)
@@ -17414,6 +17415,12 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
     // deleted, so the id always resolves). The template filled the form; the
     // order itself was checked like any other.
     if (typeof req.body.templateId === 'string' && /^[\w-]{1,64}$/.test(req.body.templateId)) built.order.templateId = req.body.templateId;
+    // Started as a Reorder (2026-12-07): keep which order it copied, and only
+    // an order of this same patient.
+    if (req.body.reorderOf) {
+      const reorderOf = orderReorder.reorderOfFor(req.body, await loadRows('clinical_orders'), ctx.client.id);
+      if (reorderOf) built.order.reorderOf = reorderOf;
+    }
     const warnings = [];
 
     // ── Session 4.8: direct authority, or authority granted by a protocol ──
@@ -18016,6 +18023,9 @@ app.get('/api/clinical/patients/:clientId/orders', authenticateToken, requireCli
           canAddDiagnoses: clinicalRoles.canClinicalWrite(req.user),
           // A care coordinator drafts orders for a clinician to sign (2026-12-03).
           canDraft: clinicalRoles.can(req.user, C.DRAFT_ORDER),
+          // Reorder (2026-12-07): 'place' for a provider, 'draft' for a care
+          // coordinator, null for everyone else (no button).
+          reorderMode: orderReorder.reorderModeFor(req.user),
           todaysOrdersOnly: await (async () => {
             const [recs, atts] = await Promise.all([loadRows('encounter_billing'), loadRows('encounter_attestations')]);
             const t = todaysOrdersOnlyVisit(recs, atts, client.id, practiceToday());
@@ -18498,6 +18508,27 @@ app.get('/api/clinical/orders/:orderId/as-template', authenticateToken, requireC
     res.json({ template: t.value, patientDetails: orderTemplates.patientDetailsIn(t.value.fields, found.client) });
   } catch (error) {
     console.error('Order as template read error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+// Reorder (owner, 2026-12-07). Only READS the order and answers the new order
+// form's body for a copy of it. Nothing is placed or drafted here: a provider
+// places the copy through the normal order route, a coordinator saves it as a
+// draft for a clinician to sign. Anyone else is refused.
+app.get('/api/clinical/orders/:orderId/as-reorder', authenticateToken, requireClinicalRead, async (req, res) => {
+  try {
+    const mode = orderReorder.reorderModeFor(req.user);
+    if (!mode) {
+      return res.status(403).json({ error: 'Reordering is limited to a provider, or a care coordinator preparing a draft for a provider to sign.', code: 'REORDER_NOT_PERMITTED' });
+    }
+    const found = await loadOrderForActor(req.params.orderId, res, req);
+    if (!found) return;
+    const source = (await loadRows('encounter_billing')).find(r => r && r.encounterUuid === found.order.encounterUuid && r.clientId === found.order.clientId);
+    const r = orderReorder.reorderPayload(found.order, { sourceDiagnoses: source && source.diagnoses });
+    if (r.error) return res.status(400).json({ error: r.error, code: r.code });
+    res.json({ mode, payload: r.payload, from: { orderId: found.order.id, orderReference: found.order.orderReference || null, createdAt: found.order.createdAt || null } });
+  } catch (error) {
+    console.error('Order reorder read error:', error);
     res.status(500).json({ error: 'Server error' });
   }
 });

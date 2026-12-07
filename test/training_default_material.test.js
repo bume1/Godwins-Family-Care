@@ -11,9 +11,12 @@ const { findModule } = require('../onboarding/modules');
 
 const ACTOR = { id: 'a', name: 'Admin' };
 
-const SET1 = 'https://drive.google.com/file/d/1jqOm5e2_-gx75cxt-ZwbVgauNRTYOWk3/view';
-const SET2 = 'https://drive.google.com/file/d/1Um5Lyf6TERpJemr5A5xqMvQLmqI69YO6/view';
-const SET4 = 'https://drive.google.com/file/d/1u1hh4tDt7tWTkclS-cqS227uOTJiGQlU/view';
+// Read from sources.js, the one place a Drive pointer is written.
+const { driveViewUrl } = require('../onboarding/sources');
+const ACC1 = driveViewUrl('SOP_ACC_01');
+const SET1 = driveViewUrl('ADMIN_SOPS_SET1');
+const SET2 = driveViewUrl('ADMIN_SOPS_SET2');
+const SET4 = driveViewUrl('ADMIN_SOPS_SET4');
 const PAY = 'https://drive.google.com/file/d/1pdgksZaDfczISVC6uTV20bMT0MKaHWVv/view';
 const APP_UPDATES = 'https://drive.google.com/file/d/1Q8YLuHuxhZoSdYJSZw-gErD1cQmjSgSau81J44L_YDY/view';
 
@@ -31,7 +34,7 @@ test('existing Drive material is attached and those trainings read ready', () =>
   // The app training was split into one module per SOP (owner, 2026-12-04):
   // each takes the document that teaches it.
   const urls = (id) => all[id].links.map(l => l.url);
-  assert.deepStrictEqual(urls('TRN-010'), [SET1, APP_UPDATES], 'signing in: Set 1, then the guide to app updates');
+  assert.deepStrictEqual(urls('TRN-010'), [ACC1, APP_UPDATES], 'signing in: SOP-ACC-01, then the guide to app updates');
   assert.deepStrictEqual(urls('TRN-011'), [SET1]);
   assert.deepStrictEqual(urls('TRN-012'), [SET2]);
   assert.deepStrictEqual(urls('TRN-014'), [SET4, PAY], 'hours and pay: Set 4, then the staff pay guide');
@@ -66,10 +69,19 @@ test('the seed never overrides the office: not twice, not after removal, not ove
   assert.deepStrictEqual(TM.seedDefaults(first, 'T2').seeded, [], 'once only');
   const removed = TM.remove(first['TRN-010'], 'links', 'default-TRN-010-sop-set1', ACTOR, 'T3');
   assert.ok(!TM.seedDefaults(Object.assign({}, first, { 'TRN-010': removed }), 'T4').seeded.includes('TRN-010'), 'a removal stays removed');
-  const own = TM.addLink(null, { label: 'Our copy of Set 1', url: SET1, kind: 'document' }, ACTOR, 'T0', 'x1');
+  const own = TM.addLink(null, { label: 'Our copy of SOP-ACC-01', url: ACC1, kind: 'document' }, ACTOR, 'T0', 'x1');
   const kept = TM.seedDefaults({ 'TRN-010': own }, 'T5').all['TRN-010'];
-  assert.strictEqual(kept.links.filter(l => /1jqOm5e2_-gx/.test(l.url)).length, 1, 'the same document is never added twice');
-  assert.strictEqual(kept.links[0].label, 'Our copy of Set 1', 'the office label stays');
+  assert.strictEqual(kept.links.filter(l => l.url === ACC1).length, 1, 'the same document is never added twice');
+  assert.strictEqual(kept.links[0].label, 'Our copy of SOP-ACC-01', 'the office label stays');
+});
+
+test('a seeded link follows a split: the stored "Set 1" label and file are replaced on read (2026-12-07)', () => {
+  const stored = { links: [{ id: 'default-TRN-010-sop-set1', url: 'https://drive.google.com/file/d/1E3MZ8CTwJSL_woaV_nWhGEKk6R86EIW5/view',
+    label: 'Administrative SOPs Set 1: Signing In, Onboarding and Training (SOP-ACC-01)', kind: 'document' }], files: [], defaultKeysSeeded: ['sop-set1'] };
+  const mat = TM.materialFor(findModule('TRN-010'), stored, null);
+  assert.strictEqual(mat.links[0].url, ACC1);
+  assert.match(mat.links[0].label, /^SOP-ACC-01 · /);
+  assert.ok(!/Set 1|SOP-ONB/.test(mat.links[0].label));
 });
 
 test('a deployment with the retired TRN-004 keeps its stored record, and its successors get their own material', () => {

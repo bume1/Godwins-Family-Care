@@ -41,6 +41,8 @@ const DESC = require('./descriptions');
 
 const { ACTORS, ACTIONS, FILED_BY } = V;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Chapters where the training table follows the person's roles (2026-12-06).
+const ROLE_TABLE_CHAPTERS = Object.freeze(['A', 'B', 'C', 'E', 'F', 'G']);
 const isYmd = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const ymd = (v) => (isYmd(v) ? v : String(v || '').slice(0, 10));
 const daysBetween = (a, b) => Math.floor((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DAY_MS);
@@ -127,6 +129,10 @@ function normalizeInputs(raw) {
     // A care coordinator gets the clinical scope items (owner, 2026-11-09).
     // Read from their account by the server, never set in Setup.
     careCoordinator: r.careCoordinator === true,
+    // A 1099 contractor in an employed chapter (owner, 2026-12-07): the W-2
+    // paperwork rows read as their contractor version. Read from the
+    // account's W-2 / 1099 setting by the server, never set in Setup.
+    contractor: r.contractor === true,
     // The person's account type (owner, 2026-12-04): social work skips the
     // medical modules, and TRN-211 opens to them. Set by buildTrack.
     accountType: typeof r.accountType === 'string' && r.accountType ? r.accountType : null,
@@ -166,6 +172,8 @@ function matchesWhen(when, inputs) {
   if (when.legacyPatients === true && !inputs.legacyPatients) return false;
   if (when.fortyHourRoute === true && !inputs.fortyHourRoute) return false;
   if (when.careCoordinator === true && !inputs.careCoordinator) return false;
+  if (when.contractor === true && !inputs.contractor) return false;
+  if (when.contractor === false && inputs.contractor) return false;
   // An element tied to a class shows when that class is set, or when none is
   // set yet (the office sees every route until it records which applies).
   if (when.caregiverClass && inputs.caregiverClass && when.caregiverClass !== inputs.caregiverClass) return false;
@@ -174,7 +182,15 @@ function matchesWhen(when, inputs) {
 
 function composeChecklist(inputs) {
   const i = normalizeInputs(inputs);
-  return chapterOf(i).ITEMS.filter(it => matchesWhen(it.when, i));
+  return chapterOf(i).ITEMS.filter(it => matchesWhen(it.when, i)).map(it => asContractor(it, i));
+}
+
+// A row that carries a contractor version (`forContractor`) reads as that
+// version for a 1099 contractor: same id and same steps, so what is already
+// recorded against the row stays where it is.
+function asContractor(it, i) {
+  if (!i.contractor || !it.forContractor) return it;
+  return Object.freeze(Object.assign({}, it, it.forContractor, { descId: `${it.id}.contractor`, forContractor: undefined }));
 }
 
 const findItem = (id) => ALL_ITEMS.find(it => it.id === String(id || '')) || null;
@@ -675,7 +691,7 @@ function applyItemOverrides(list, overrides, phases) {
     });
 }
 
-function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersion, moduleReviews, legacy, packetRows, customTasks, libraryTrainings, accountType, materialReady, itemOverrides } = {}) {
+function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersion, moduleReviews, legacy, packetRows, customTasks, libraryTrainings, accountType, materialReady, itemOverrides, moduleTrain, editedTrain } = {}) {
   const i = normalizeInputs(Object.assign({}, inputs || {}, accountType ? { accountType } : {}));
   const ch = chapterOf(i);
   const rec = record || {};
@@ -760,8 +776,8 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
       documents: it.document ? [it.document] : (st && st.document ? [st.document].concat(st.alsoDocuments || []) : []),
       // What the item is, in words (owner, 2026-11-09). Where the words came
       // from is the office's to know, not the new hire's.
-      description: (DESC.descriptionFor(it.id) || {}).text || null,
-      descriptionSource: office ? ((DESC.descriptionFor(it.id) || {}).source || null) : undefined
+      description: (DESC.descriptionFor(it.descId || it.id) || DESC.descriptionFor(it.id) || {}).text || null,
+      descriptionSource: office ? ((DESC.descriptionFor(it.descId || it.id) || DESC.descriptionFor(it.id) || {}).source || null) : undefined
     };
   });
 
@@ -770,11 +786,24 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
   // general modules and the trainings the office scoped to their account
   // type, in their chapter's training phase (libraryTrainings.js).
   const own = chapterTraining(ch);
-  const base = MODULES.filter(m => !m.audience && (own ? own.has(m.id) : (ch === C || ch.CHAPTER.usesTrainingLibrary === true)) && moduleApplies(m, i));
-  const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id),
+  const alsoTypes = [...new Set((i.alsoTypes || []).concat(i.careCoordinator ? ['coordinator'] : []))];
+  // The procedure table (owner, 2026-12-06): a training whose procedure the
+  // office edited goes only to the roles listed there, whichever rule gave it.
+  const myTypes = accountType ? [accountType].concat(alsoTypes) : [];
+  // Retroactive (owner, 2026-12-06): in the employed chapters a person gets
+  // what the table gives their roles, whatever chapter they were set up in.
+  // A contracted clinician, a student or the supervising physician keeps
+  // that relationship's own curriculum, with only the office's edits applied.
+  const mt = (ROLE_TABLE_CHAPTERS.includes(ch.CHAPTER.id) ? moduleTrain : (editedTrain || moduleTrain)) || {};
+  const base = MODULES.filter(m => !m.audience && (own ? own.has(m.id) : (ch === C || ch.CHAPTER.usesTrainingLibrary === true)) && moduleApplies(m, i)
+    && !(myTypes.length && Array.isArray(mt[m.id]) && !mt[m.id].some(t => myTypes.includes(t))));
+  const extras = LT.extrasFor({ chapterId: ch.CHAPTER.id, accountType, rows: libraryTrainings, alreadyIds: base.map(m => m.id), moduleTrain: mt,
     // A manager who is also a care coordinator gets the coordinator trainings (owner, 2026-12-04).
     // Every other role they hold adds that role's trainings too.
-    alsoTypes: [...new Set((i.alsoTypes || []).concat(i.careCoordinator ? ['coordinator'] : []))] });
+    alsoTypes })
+    // A training the table adds keeps its lane and credential rule: an
+    // examinations-only clinician is not given clinical-visit trainings.
+    .filter(x => !x.byTable || moduleApplies(x.module, i));
   const extraPhase = new Map(extras.map(x => [x.module.id, x.phase]));
   const extraOf = new Map(extras.map(x => [x.module.id, x]));
   const modules = base.concat(extras.map(x => x.module)).map(m => {
@@ -838,7 +867,9 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
     });
 
   const out = {
-    chapter: ch.CHAPTER, inputs: i, lanes: lanesOf(i), trainingCourses,
+    // A 1099 contractor on an employed chapter reads as contracted (2026-12-07).
+    chapter: i.contractor && ch.CHAPTER.relationship === 'W2' ? Object.freeze(Object.assign({}, ch.CHAPTER, { relationship: '1099' })) : ch.CHAPTER,
+    inputs: i, lanes: lanesOf(i), trainingCourses,
     phases, items, modules, determinations,
     // Built-in tasks the office took off this chapter's checklist, so they can be restored.
     hiddenItems: office ? checklist.concat(custom).filter(it => itemOverrides && itemOverrides[it.id] && itemOverrides[it.id].hidden).map(it => ({ id: it.id, title: it.title, phase: it.phase })) : undefined,

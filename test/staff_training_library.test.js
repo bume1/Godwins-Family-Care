@@ -109,16 +109,23 @@ test('a training on her own onboarding is marked, and a client is refused the li
 
 test('the pages: staff reach the library, and Document Links lives in the Admin Hub', () => {
   const ob = read('public/onboarding.html');
-  assert.ok(/const StaffLibrary = /.test(ob));
+  const lib = read('public/staff-library.js');
+  // One library, two doors (2026-12-07): /onboarding#library and My GFC → Training Library.
+  assert.ok(/const StaffLibrary = /.test(lib) && !/const StaffLibrary = \(/.test(ob), 'one copy, in the shared file');
+  assert.ok(ob.includes('src="/staff-library.js"') && read('public/my.html').includes('src="/staff-library.js"'));
+  const my = read('public/my-gfc.js');
+  assert.ok(my.includes("{ id: 'library', label: 'Training Library'"), 'a Training Library section in the My GFC menu');
+  assert.ok(my.includes('<L.StaffLibrary embedded onGoTraining='), 'rendered in place, under the page title only');
+  assert.ok(lib.includes('{!embedded && <h2'), 'no second "Training Library" heading inside My GFC');
   assert.ok(ob.includes("['library', 'Library', 'ti-books']"), 'a Library tab on her onboarding');
   assert.ok(ob.includes("window.location.hash === '#library'"), '#library opens it');
   assert.ok(/!d\.started\) return [^\n]*<StaffLibrary \/>/.test(ob), 'open before her onboarding starts');
   assert.ok(!/DocumentLinks|document-links/.test(ob), 'Document Links left the Training Library');
-  assert.ok(ob.includes("w.library ? `/api/onboarding/library/${m}/material`"));
+  assert.ok(lib.includes("w.library ? `/api/onboarding/library/${m}/material`"));
   const hub = read('public/admin-hub.html');
   assert.ok(hub.includes("case 'policy_files': return <><SopRegisterCard token={token} /><PolicyFilesPage token={token} /></>;"), 'Policy & SOP Files, with SOPs by Code above it');
   assert.ok(hub.includes("{ id: 'policy_files', label: 'Policy & SOP Files'"));
   assert.ok(hub.includes('/api/onboarding/admin/document-links'));
-  assert.ok(read('public/my-gfc.js').includes('/onboarding#library'));
+  assert.ok(my.includes('href="/my#library"'), 'My GFC links open its own section');
   assert.ok(read('public/caregiver.html').includes('/onboarding#library'));
 });

@@ -216,7 +216,7 @@ test('the orders list serves where an order can go and whether this viewer may p
 
 // ---- the page ---------------------------------------------------------------
 test('page: the Orders, Referrals and Imaging places each offer New Order', () => {
-  assert.match(PAGE, /const NewOrderPanel = \(\{ patient, placement, orders, presetType, onPlaced \}\) => \{/);
+  assert.match(PAGE, /const NewOrderPanel = \(\{ patient, placement, orders, presetType, onPlaced, reorder, onReorderDone \}\) => \{/);
   const browser = fnBody(PAGE, 'const OrderBrowser = (');
   assert.match(browser, /<NewOrderPanel patient=\{patient\} placement=\{data && data\.placement\} orders=\{data && data\.orders\} presetType=\{presetType\}/);
   assert.match(PAGE, /keep=\{o => o\.orderType === 'referral'\} presetType="referral"/);

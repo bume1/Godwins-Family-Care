@@ -89,6 +89,9 @@ const ITEMS = Object.freeze([
   // ---- F.5 · Offer and Employment Documentation ----------------------------
   { id: 'F.5.01', phase: 'F.5', title: 'Offer letter and employment agreement', ref: P('F.5'),
     steps: [step(A.EXECUTIVE_DIRECTOR, X.EXECUTE, STATED), step(A.NEW_HIRE, X.SIGN, INFERRED)],
+    // A 1099 contractor signs a services agreement, not an employment one
+    // (owner, 2026-12-07). Same id and steps, so the offer signer still ticks it.
+    forContractor: { title: 'Independent contractor agreement' },
     classifications: [], classificationNote: NO_F2_ROW },
   // Every W-2 hire signs GFC's confidentiality, non-disclosure and
   // non-solicitation agreement up front, with the offer (owner, 2026-12-02).
@@ -98,12 +101,17 @@ const ITEMS = Object.freeze([
     classifications: [], classificationNote: 'Owner addition, 2026-12-02; not a Playbook row.' },
   { id: 'F.5.02', phase: 'F.5', title: 'Wage and hour classification', ref: P('F.2'),
     steps: [step(A.EXECUTIVE_DIRECTOR, X.RECORD, STATED)],
+    forContractor: { title: 'Contractor classification' },
     classifications: [cls('Statutory', 'Wage and hour classification', F2)] },
   { id: 'F.5.03', guide: PAY_GUIDE, link: { label: 'Open Pay Setup', url: '/my#hours/pay' }, phase: 'F.5', title: 'Employment and tax documentation', ref: P('F.5'),
     steps: [step(A.NEW_HIRE, X.SUBMIT, STATED), step(A.PAYROLL_FINANCE_OFFICER, X.VERIFY, STATED)],
     // Ticks from Pay Setup (owner, 2026-11-18).
     packet: ['payform:w4', 'payform:i9', 'payform:pay'],
     elements: ['Form I-9 within three business days of the start date', 'Form W-4', 'Direct deposit authorization', 'Emergency contact information'],
+    // A contractor gives a W-9, or a W-8BEN when living outside the U.S., and
+    // how they are paid. No I-9 or W-4 (owner, 2026-12-07).
+    forContractor: { title: 'Tax form and payout details', packet: ['payform:w9', 'payform:pay'],
+      elements: ['Form W-9, or Form W-8BEN for a contractor living outside the U.S.', 'How you are paid (bank deposit or Remitly)'] },
     classifications: [cls('Statutory and regulatory', 'Work authorization', F2)] },
   { id: 'F.5.04', phase: 'F.5', title: 'Background check', ref: P('F.5'),
     steps: [step(A.CREDENTIALING_OWNER, X.RECORD, STATED)],
@@ -131,6 +139,8 @@ const ITEMS = Object.freeze([
     classifications: [], classificationNote: NO_F2_ROW },
   { id: 'F.6.03', link: { label: 'Open Time Clock', url: '/my#hours/clock' }, phase: 'F.6', title: 'Time recording', ref: P('F.6'),
     steps: [step(A.PAYROLL_FINANCE_OFFICER, X.PROVISION, STATED), step(A.NEW_HIRE, X.COMPLETE, INFERRED)],
+    // A contractor records hours in Apploye, not the app's clock (SOP-PAY-07).
+    forContractor: { title: 'Hours in Apploye', link: { label: 'Open Hours & Pay', url: '/my#hours/pay' } },
     classifications: [], classificationNote: NO_F2_ROW },
 
   // ---- F.7 · Systems Access and Role Training ------------------------------
@@ -176,7 +186,7 @@ const ITEMS = Object.freeze([
     steps: [step(A.SUPERVISOR, X.OBSERVE, STATED)],
     classifications: [], classificationNote: OWNER_ITEM },
   // F.8, where applicable: counsel review before the first commission is paid.
-  { id: 'F.8.01', phase: 'F.7', title: 'Variable compensation plan reviewed by counsel', ref: P('F.8'), when: { variableComp: true },
+  { id: 'F.8.01', phase: 'F.7', title: 'Variable compensation plan reviewed in writing', ref: P('F.8'), when: { variableComp: true },
     steps: [step(A.EXECUTIVE_DIRECTOR, X.RECORD, INFERRED)],
     classifications: [], classificationNote: 'Playbook F.8 sets this out as a practice, with no F.2 row.' },
 

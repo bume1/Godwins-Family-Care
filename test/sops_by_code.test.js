@@ -83,16 +83,23 @@ test('a caregiver sees only the SOPs for her role; clinical and office codes sta
   for (const c of ['ORD', 'RX', 'INT', 'REC', 'EXM']) assert.ok(!codes.includes(c), `${c} is not a caregiver's`);
 });
 
-test('a provider sees the clinical set under every code it covers, with the cross-reference', () => {
+test('a provider sees each clinical code as its own file (one code group per document, 2026-12-07)', () => {
   const groups = SR.view(SR.build({}), { type: 'provider' });
   const ord = groups.find(g => g.code === 'ORD');
-  assert.ok(ord.documents.some(d => d.key === 'CLINICAL_SOPS_SET1' && d.procedures.every(p => p.id.startsWith('SOP-ORD-')) && d.otherCodes.includes('RX')));
+  assert.ok(ord.documents.some(d => d.key === 'SOP_ORD_01_02' && d.procedures.every(p => p.id.startsWith('SOP-ORD-')) && d.otherCodes.length === 0));
   assert.ok(ord.documents.some(d => d.key === 'SOP_ORD_03'));
 });
 
 test('a source-backed SOP follows the Policy & SOP Files link', () => {
-  const before = SR.build({}).docs.find(d => d.key === 'CLINICAL_SOPS_SET1').fileId;
-  assert.strictEqual(before, S.SOURCES.CLINICAL_SOPS_SET1.driveFileId);
+  const before = SR.build({}).docs.find(d => d.key === 'SOP_SYS_01').fileId;
+  assert.strictEqual(before, S.SOURCES.SOP_SYS_01.driveFileId);
+});
+
+test('no SOP document mixes code groups (owner, 2026-12-07)', () => {
+  for (const d of SR.DEFAULT_DOCS) {
+    const codes = new Set(d.procedures.map(p => p.id.split('-')[1]));
+    assert.strictEqual(codes.size, 1, `${d.key} mixes ${[...codes].join(', ')}`);
+  }
 });
 
 async function mount(t) {
@@ -160,7 +167,7 @@ test('the Super Admin retargets, adds, retires and renames; a manager reads but 
 
   // A source-backed SOP's link is changed in Policy & SOP Files, not here.
   h.as(OFFICE);
-  r = await h.call('PUT', '/api/onboarding/admin/sops/docs/CLINICAL_SOPS_SET1', { link: 'https://drive.google.com/file/d/1abcdefghijklmnopqrstuvwxyz12/view' });
+  r = await h.call('PUT', '/api/onboarding/admin/sops/docs/SOP_SYS_01', { link: 'https://drive.google.com/file/d/1abcdefghijklmnopqrstuvwxyz12/view' });
   assert.strictEqual(r.status, 400); assert.strictEqual(r.data.code, 'SOP_LINK_FOLLOWS_SOURCE');
 
   // Add a new SOP under a new code; bad input is refused with a reason.
@@ -193,7 +200,7 @@ test('the Super Admin retargets, adds, retires and renames; a manager reads but 
 test('the register is a registered collection and the pages read it', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   assert.ok(read('dataMigration.js').includes("key: 'sop_register'"));
-  assert.ok(read('public/onboarding.html').includes("/api/onboarding/sops"));
+  assert.ok(read('public/staff-library.js').includes("/api/onboarding/sops"), 'the staff Library (onboarding and My GFC)');
   assert.ok(read('public/admin-hub.html').includes("/api/onboarding/admin/sops"));
 });
 
@@ -211,7 +218,10 @@ test('the staff "every role" view and the admin view are built from one register
   const staff = src.slice(src.indexOf("router.get('/api/onboarding/sops'"), src.indexOf('const sopAdminPayload'));
   const admin = src.slice(src.indexOf('const sopAdminPayload'), src.indexOf("router.get('/api/onboarding/admin/sops'"));
   assert.ok(/await sopRegister\(\)/.test(staff), 'staff view reads the shared register');
-  assert.ok(/SR\.view\(reg, \{ type, everyone \}\)/.test(staff));
+  // Every role the person holds, not only the first (owner, 2026-12-06).
+  // Reading follows training (owner, 2026-12-06): the same builder, widened by the procedure table.
+  assert.ok(/PA\.viewFor\(reg, \{ types, everyone \}, pt\.trainOf\)/.test(staff));
+  assert.ok(/await rolesOfViewer\(req\)/.test(staff), 'roles read from the stored account');
   assert.ok(/SR\.view\(reg, \{ everyone: true \}\)/.test(admin), 'admin view is every role, same builder');
   const SR = require('../onboarding/sopRegister');
   const reg = SR.build({});
