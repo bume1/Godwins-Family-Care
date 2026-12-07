@@ -182,7 +182,8 @@ test('build: calls arrive through the signed Quo webhook and nothing on that pat
   assert.ok(!/record\('not_answered'\)/.test(fn), 'an unanswered call is no longer dropped');
   assert.match(fn, /'call_missed'/);
   // Either GFC line (Care Team 346 or the office main line 404) is a GFC call.
-  assert.match(fn, /if \(!quoSms\.gfcLines\(\)\.includes\(ev\.officePhone\)\) return record\('other_line'\)/);
+  assert.match(fn, /if \(!linesFor\(evt\)\.includes\(ev\.officePhone\)\) return record\('other_line'\)/);
+  assert.match(SRC_FOR_LINES(), /const linesFor = \(evt\) => \(fromRingRx\(evt\) \? \[ringrxComms\.clinicalLine\(\)\] : quoSms\.gfcLines\(\)\)/, 'a Quo event is still filed only for the Quo lines');
   assert.match(fn, /resolveCaller\(ev\.patientPhone/, 'one patient or nothing: an ambiguous number is never guessed');
   assert.match(fn, /keepUnmatched\(/, 'a number on nobody\'s file is kept for the office, not dropped');
 });
@@ -228,3 +229,4 @@ test('build: the note screen fills in the encounter date and always sends it (ow
   // The server dates the encounter from the note first.
   assert.match(serverSrc, /date: note\.visitDate \|\| \(appointment && appointment\.pc_eventDate\) \|\| practiceToday\(\)/);
 });
+function SRC_FOR_LINES() { return require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'messaging.js'), 'utf8'); }

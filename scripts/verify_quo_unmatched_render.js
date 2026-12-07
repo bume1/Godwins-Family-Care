@@ -37,11 +37,15 @@ const ok = (name, cond, detail) => {
   else { fails.push(name); console.log(`FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
 };
 const ADMIN = { id: 'u-admin', name: 'Bianca Ume', email: 'admin@example.test', ...at.fieldsFor('admin') };
+let CONNECTED = true;
 const VIEW = () => ({
   numbers: [
     { phone: '+14045550111', display: '(404) 555-0111', calls: 2, missedCalls: 1, texts: 1, lines: ['346 line', 'Main line'], first: '2026-12-05T14:00:00Z', last: '2026-12-07T15:00:00Z' },
-    { phone: '+14045550122', display: '(404) 555-0122', calls: 0, missedCalls: 0, texts: 3, lines: ['Main line'], first: '2026-12-04T14:00:00Z', last: '2026-12-06T15:00:00Z' }
+    { phone: '+14045550122', display: '(404) 555-0122', calls: 0, missedCalls: 0, texts: 3, lines: ['Main line'], first: '2026-12-04T14:00:00Z', last: '2026-12-06T15:00:00Z' },
+    { phone: '+16785550144', display: '(678) 555-0144', calls: 1, missedCalls: 0, texts: 0, lines: ['RingRx clinical line'], first: '2026-12-07T13:00:00Z', last: '2026-12-07T13:00:00Z' }
   ],
+  quoSettings: CONNECTED ? { checked: true, ok: true, problems: [] } : { checked: true, ok: false, problems: ['No webhook sends this app any event for the 346 line.'] },
+  ringrxSettings: CONNECTED ? { checked: true, ok: true, line: '(770) 275-8990', problems: [] } : { checked: true, ok: false, line: '(770) 275-8990', problems: ['RingRx is not sending finished calls to this app.'] },
   clients: [{ id: 'c-1', name: 'TEST PatientOne' }, { id: 'c-2', name: 'TEST PatientTwo' }],
   alternates: [{ clientId: 'c-2', clientName: 'TEST PatientTwo', phone: '+14045550133', display: '(404) 555-0133', label: 'Daughter', addedByName: 'Bianca Ume', addedAt: '2026-12-07T13:00:00Z' }],
   webhook: { receiving: true, lastEventAt: '2026-12-07T15:00:00Z', last30: { callsCharted: 12, textsCharted: 30, notOnFile: 4, otherLine: 0 } },
@@ -66,6 +70,11 @@ const json = (res, body, status) => { res.writeHead(status || 200, { 'Content-Ty
     }
     if (url === '/api/staff/hub') return json(res, { areas: at.hubAreasFor(ADMIN), landing: at.landingFor(ADMIN) });
     if (url === '/api/admin/quo-unmatched' && req.method === 'GET') return json(res, VIEW());
+    if ((url === '/api/admin/quo-connect' || url === '/api/admin/ringrx-calls-connect') && req.method === 'POST') {
+      posts.push({ url });
+      CONNECTED = true;
+      return json(res, { ...VIEW(), result: url.includes('ringrx') ? { textsBound: true } : { ok: true, made: [] } });
+    }
     if ((url.startsWith('/api/admin/quo-unmatched/') || url === '/api/admin/quo-backfill') && req.method === 'POST') {
       let b = ''; req.on('data', c => { b += c; });
       return req.on('end', () => {
@@ -88,7 +97,7 @@ const json = (res, body, status) => { res.writeHead(status || 200, { 'Content-Ty
   const browser = await chromium.launch();
   const shot = process.env.GFC_PROBE_SHOT;
   for (const [label, size] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
-    posts.length = 0;
+    posts.length = 0; CONNECTED = true;
     const ctx = await browser.newContext({ viewport: size, deviceScaleFactor: shot ? 2 : 1 });
     await ctx.addInitScript(([u]) => {
       localStorage.setItem('unified_token', 't'); localStorage.setItem('admin_token', 't');
@@ -111,6 +120,8 @@ const json = (res, body, status) => { res.writeHead(status || 200, { 'Content-Ty
     ok(`${label}: unmatched numbers listed with counts and lines`, text.includes('(404) 555-0111') && text.includes('2 calls (1 missed), 1 text') && text.includes('346 line, Main line') && text.includes('3 texts'));
     ok(`${label}: numbers already added are listed`, text.includes('TEST PatientTwo') && text.includes('(404) 555-0133 (Daughter)'));
     ok(`${label}: last backfill run is summarized`, text.includes('7 calls and 19 texts filed from 14 numbers'));
+    ok(`${label}: both phone systems read as connected`, text.includes('Quo sends this app every call and text event on both lines.') && text.includes('RingRx sends this app every call and text on the clinical line, (770) 275-8990.'));
+    ok(`${label}: a clinical-line caller is listed under its line`, text.includes('(678) 555-0144') && text.includes('RingRx clinical line'));
     if (shot) await card.screenshot({ path: path.join(shot, `quo-unmatched-${label}.png`) });
     const row = card.locator('div.py-3', { hasText: '(404) 555-0111' }).first();
     ok(`${label}: Add to File waits for a patient`, await row.locator('button', { hasText: 'Add to File' }).isDisabled());
@@ -135,6 +146,29 @@ const json = (res, body, status) => { res.writeHead(status || 200, { 'Content-Ty
     await page.waitForTimeout(500);
     const bf = posts.find(p => p.url === '/api/admin/quo-backfill');
     ok(`${label}: Run Backfill sends the chosen days`, bf && bf.body.days === 180, JSON.stringify(bf));
+    CONNECTED = false;
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(600);
+    await page.locator('text=Notifications >> visible=true').first().click();
+    await page.waitForTimeout(600);
+    await page.locator('button', { hasText: /^settings$/i }).first().click();
+    await page.waitForTimeout(800);
+    const card2 = page.locator('div', { has: page.locator('h3', { hasText: 'Calls and Texts Not Matched to a Patient' }) }).last();
+    await card2.locator('button', { hasText: 'Connect Quo' }).click();
+    await page.waitForTimeout(500);
+    ok(`${label}: Connect Quo posts and reports`, posts.some(p => p.url === '/api/admin/quo-connect') && (await card2.innerText()).includes('Quo now sends this app every call and text event on both lines.'));
+    CONNECTED = false;
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForTimeout(600);
+    await page.locator('text=Notifications >> visible=true').first().click();
+    await page.waitForTimeout(600);
+    await page.locator('button', { hasText: /^settings$/i }).first().click();
+    await page.waitForTimeout(800);
+    const card3 = page.locator('div', { has: page.locator('h3', { hasText: 'Calls and Texts Not Matched to a Patient' }) }).last();
+    await card3.locator('button', { hasText: 'Connect RingRx calls and texts' }).click();
+    await page.waitForTimeout(500);
+    ok(`${label}: Connect RingRx posts and reports`, posts.some(p => p.url === '/api/admin/ringrx-calls-connect') && (await card3.innerText()).includes("RingRx now sends the clinical line's calls and texts to this app."));
+    CONNECTED = true;
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok(`${label}: no sideways scroll`, overflow <= 1, String(overflow));
     ok(`${label}: no page errors`, errors.length === 0, errors.join(' | '));

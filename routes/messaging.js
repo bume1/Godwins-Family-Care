@@ -39,7 +39,10 @@ const nf = require('../public/note-format.js');   // the message formatting: pla
 const familyLinks = require('../familyLinks');   // POA is per patient; one family account can cover several
 const quoSms = require('../quoSms');   // Care Team messages by text (owner, 2026-10-15)
 const phoneLogin = require('../phoneLogin');   // phone sign-in: update notices by text (owner, 2026-11-18)
-const chartComms = require('../chartCommunications');   // calls into the chart (owner, 2026-10-19)
+const chartComms = require('../chartCommunications');
+const ringrxComms = require('../ringrxComms');   // the RingRx clinical line's calls and texts (owner, 2026-12-07)
+const ringrx = require('../ringrx');
+const inboundFax = require('../inboundFax');   // calls into the chart (owner, 2026-10-19)
 const textHandoff = require('../textHandoff');   // patient texts handed to the right coordinator (owner, 2026-12-03)
 const deactivated = require('../deactivated');   // deactivated clients are never offered (owner, 2026-12-03)
 const clinicalRoles = require('../clinicalRoles');
@@ -1279,7 +1282,15 @@ module.exports = function createMessagingRoutes(deps) {
       await db.set(UNMATCHED, list);
     } catch (e) { console.error('[QUO] could not keep an unmatched event:', e.message); }
   }
-  const lineName = (officePhone) => (officePhone === quoSms.careTeamNumber() ? 'care_team' : 'main');
+  const lineName = (officePhone) => (officePhone === quoSms.careTeamNumber() ? 'care_team'
+    : officePhone === ringrxComms.clinicalLine() ? 'clinical' : 'main');
+  const LINE_LABELS = { care_team: '346 line', main: 'Main line', clinical: 'RingRx clinical line' };
+  // A RingRx event (id `ringrx:`) is filed only for the clinical line; a Quo
+  // event only for Quo's two lines. Quo's events are signed by Quo, so no Quo
+  // event carries a RingRx id.
+  const fromRingRx = (evt) => /^ringrx:/.test(String(evt && evt.data && evt.data.object && evt.data.object.id || ''));
+  const linesFor = (evt) => (fromRingRx(evt) ? [ringrxComms.clinicalLine()] : quoSms.gfcLines());
+  const sourceName = (evt) => (fromRingRx(evt) ? 'RingRx' : 'Quo');
 
   // ==========================================================================
   // Calls on a GFC line (Main or 346) go on the patient's chart (owner,
@@ -1322,7 +1333,7 @@ module.exports = function createMessagingRoutes(deps) {
       return record(isSummary ? 'summary_added' : 'transcript_added', { callRowId: calls[i].id });
     }
     // A call on either GFC line is a GFC call with the patient.
-    if (!quoSms.gfcLines().includes(ev.officePhone)) return record('other_line');
+    if (!linesFor(evt).includes(ev.officePhone)) return record('other_line');
     if (i !== -1 && !calls[i].pending_summary) return record('duplicate_call');
     const who = resolveCaller(ev.patientPhone, await getUsers());
     if (!who.hit) {
@@ -1339,7 +1350,7 @@ module.exports = function createMessagingRoutes(deps) {
       calls.push(row);
     }
     await db.set('phone_calls', calls);
-    await logActivity('quo-webhook', 'Quo', ev.answered ? 'phone_call_recorded' : 'phone_call_missed_recorded', 'client', row.client_id,
+    await logActivity(fromRingRx(evt) ? 'ringrx-webhook' : 'quo-webhook', sourceName(evt), ev.answered ? 'phone_call_recorded' : 'phone_call_missed_recorded', 'client', row.client_id,
       { callRowId: row.id, direction: row.direction, withPoa: row.with_poa, withContact: row.with_contact, durationSec: row.duration_sec, replay: !!opts.replay });
     return record(ev.answered ? 'call_waiting' : 'call_missed', { clientId: row.client_id, callRowId: row.id });
   }
@@ -1354,7 +1365,7 @@ module.exports = function createMessagingRoutes(deps) {
     // Both GFC lines (owner, 2026-12-03): a patient who texts the Main line is
     // as much a patient texting us as one on the Care Team line. Replies still
     // go out from the Care Team line.
-    if (!quoSms.gfcLines().includes(ev.officePhone)) return { outcome: 'other_line' };
+    if (!linesFor(evt).includes(ev.officePhone)) return { outcome: 'other_line' };
 
     const events = await readRows('sms_events');
     const key = `${ev.direction}:${ev.id}`;
@@ -1506,7 +1517,7 @@ module.exports = function createMessagingRoutes(deps) {
       const sort = textHandoff.classify(ev.body);
       const settings = (await db.get(HANDOFF_SETTINGS)) || {};
       const to = textHandoff.recipientFor(sort.route, settings, users, clinicalRoles.canManageTasks);
-      const line = ev.officePhone === quoSms.careTeamNumber() ? 'care_team' : 'main';
+      const line = lineName(ev.officePhone);
       const client = hit ? hit.client : null;
       const poaName = hit && hit.isPoa ? (hit.user.name || null) : null;
       const at = nowIso();
@@ -1681,6 +1692,138 @@ module.exports = function createMessagingRoutes(deps) {
     res.status(v.ok ? 200 : 503).json(v);
   });
 
+  // Signing keys for webhooks this app made itself (Connect Quo below). Kept
+  // only on the server, beside QUO_WEBHOOK_SECRET; never shown or logged.
+  const QUO_KEYS = 'quo_webhook_keys';
+  async function storedQuoKeys() {
+    const rows = (await db.get(QUO_KEYS)) || [];
+    return rows.map(r => r && r.key).filter(Boolean);
+  }
+
+  // Connect Quo: make whatever webhooks the check says are missing, pointed at
+  // this app, for exactly the lines missing them. Nothing existing is changed.
+  async function connectQuo() {
+    const check = await quoWebhookCheck({ fresh: true });
+    if (!check.checked) return { ok: false, error: check.problems[0] || 'Could not read Quo.' };
+    if (check.ok) return { ok: true, made: [], check };
+    const base = await appBase();
+    if (!/^https:\/\//i.test(base)) return { ok: false, error: 'The app address is not https, so Quo cannot be pointed at it.' };
+    const all = await smsClient.listPhoneNumbers();
+    const idOf = (name) => {
+      const number = name === 'Main line' ? quoSms.officeNumber() : quoSms.careTeamNumber();
+      return (all.find(p => p.number === number) || {}).id || null;
+    };
+    const byKind = new Map();
+    for (const line of check.lines) {
+      const id = idOf(line.name);
+      if (!id) continue;
+      for (const ev of line.missingEvents) {
+        const kind = quoSms.WEBHOOK_KIND_FOR_EVENT[ev];
+        if (!byKind.has(kind)) byKind.set(kind, { events: new Set(), ids: new Set() });
+        byKind.get(kind).events.add(ev);
+        if (kind === 'messages') byKind.get(kind).events.add('message.delivered');
+        byKind.get(kind).ids.add(id);
+      }
+    }
+    const made = []; const failed = [];
+    for (const [kind, want] of byKind) {
+      try {
+        const w = await smsClient.createWebhook(kind, { url: `${base}/api/webhooks/quo`, events: [...want.events], resourceIds: [...want.ids], label: 'GFC app: calls and texts to chart' });
+        if (w.key) {
+          const rows = (await db.get(QUO_KEYS)) || [];
+          rows.push({ id: w.id, kind, key: w.key, created_at: nowIso() });
+          await db.set(QUO_KEYS, rows);
+        }
+        made.push({ kind, events: [...want.events], keyKept: !!w.key });
+      } catch (e) { failed.push({ kind, error: String(e.message).slice(0, 160) }); }
+    }
+    const after = await quoWebhookCheck({ fresh: true });
+    return { ok: !failed.length && after.ok, made, failed, check: after };
+  }
+  router.post('/api/admin/quo-connect', authenticateToken, requireAdminOnly, async (req, res) => {
+    try {
+      const out = await connectQuo();
+      await logActivity(req.user.id, req.user.name || req.user.email, 'quo_webhooks_connected', 'quo', null,
+        { made: (out.made || []).map(m => m.kind), failed: (out.failed || []).length });
+      if (out.error) return res.status(502).json({ error: out.error, code: 'QUO_CONNECT_FAILED' });
+      res.json({ ...(await unmatchedView()), result: out });
+    } catch (e) { console.error('[QUO] connect error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+
+  // ==========================================================================
+  // The RingRx clinical line (owner, 2026-12-07). RingRx posts each text and
+  // each finished call; ringrxComms turns them into the events the Quo
+  // handlers read, so they file to the chart by the same code. Authenticated
+  // with the same secret as the fax callback.
+  // ==========================================================================
+  async function ringrxWebhook(req, res, toEvent) {
+    try {
+      const check = inboundFax.verifyWebhook(req.headers);
+      if (!check.ok) return res.status(check.status).json({ error: check.status === 503 ? 'RingRx is not connected.' : 'Not authorized.', code: check.code });
+      const evt = toEvent(ringrxComms.readBody(req));
+      // RingRx retries anything that is not 2xx, so an event we do not file
+      // (another number, an internal call) is still answered 200.
+      if (!evt) return res.json({ received: true, outcome: 'ignored' });
+      const out = await handleQuoEvent(evt);
+      res.json({ received: true, outcome: out.outcome });
+    } catch (e) {
+      console.error('[RINGRX] call/text webhook error:', e);
+      if (!res.headersSent) res.status(500).json({ error: 'Server error' });
+    }
+  }
+  router.post('/api/webhooks/ringrx/sms', (req, res) => ringrxWebhook(req, res, (b) => ringrxComms.smsEvent(b)));
+  router.post('/api/webhooks/ringrx/cdr', (req, res) => ringrxWebhook(req, res, (b) => ringrxComms.cdrEvent(b)));
+
+  const ringrxClient = deps.ringrxClient || ringrx;
+  let ringrxCheck = { at: 0, value: null };
+  async function ringrxCallsCheck({ fresh = false } = {}) {
+    if (!fresh && ringrxCheck.value && Date.now() - ringrxCheck.at < 10 * 60 * 1000) return ringrxCheck.value;
+    let value;
+    const api = ringrxClient.status();
+    const hook = inboundFax.webhookStatus();
+    if (!api.configured || !hook.configured) {
+      value = { checked: false, ok: false, problems: [api.configured ? hook.reason : api.reason].filter(Boolean) };
+    } else {
+      try {
+        const urls = ringrxComms.callbackUrls(await appBase());
+        const st = await ringrxClient.callsAndTextsStatus({ smsUrl: urls.sms, cdrUrl: urls.cdr, number: ringrxComms.clinicalLine() });
+        const problems = [];
+        if (!st.numberFound) problems.push('The clinical line was not found on the RingRx account.');
+        if (!st.calls) problems.push('RingRx is not sending finished calls to this app.');
+        if (!st.texts) problems.push('RingRx is not sending the clinical line\'s texts to this app.');
+        value = { checked: true, ok: !problems.length, calls: st.calls, texts: st.texts, problems };
+      } catch (e) {
+        value = { checked: false, ok: false, problems: [`Could not read RingRx's settings: ${String(e.message).slice(0, 120)}`] };
+      }
+    }
+    value.line = quoSms.prettyPhone(ringrxComms.clinicalLine());
+    value.at = nowIso();
+    ringrxCheck = { at: Date.now(), value };
+    return value;
+  }
+  router.get('/healthz/ringrx-calls', async (req, res) => {
+    const v = await ringrxCallsCheck();
+    res.status(v.ok ? 200 : 503).json(v);
+  });
+  router.post('/api/admin/ringrx-calls-connect', authenticateToken, requireAdminOnly, async (req, res) => {
+    try {
+      const hook = inboundFax.webhookStatus();
+      if (!hook.configured) return res.status(503).json({ error: hook.reason, code: 'RINGRX_WEBHOOK_NOT_CONFIGURED' });
+      const api = ringrxClient.status();
+      if (!api.configured) return res.status(503).json({ error: api.reason, code: 'RINGRX_NOT_CONFIGURED' });
+      const urls = ringrxComms.callbackUrls(await appBase());
+      let out;
+      try {
+        out = await ringrxClient.connectCallsAndTexts({ smsUrl: urls.sms, cdrUrl: urls.cdr, number: ringrxComms.clinicalLine(),
+          username: inboundFax.BASIC_USERNAME, password: String(process.env.RINGRX_WEBHOOK_SECRET || '').trim() });
+      } catch (e) { return res.status(502).json({ error: e.message, code: e.code || 'RINGRX_SETUP_FAILED' }); }
+      await logActivity(req.user.id, req.user.name || req.user.email, 'ringrx_calls_texts_connected', 'ringrx', out.cdrCallbackId,
+        { textsBound: out.textsBound, created: out.created });
+      await ringrxCallsCheck({ fresh: true });
+      res.json({ ...(await unmatchedView()), result: out });
+    } catch (e) { console.error('[RINGRX] connect error:', e); res.status(500).json({ error: 'Server error' }); }
+  });
+
   async function unmatchedView() {
     const users = await getUsers();
     const rows = await readRows(UNMATCHED);
@@ -1690,7 +1833,7 @@ module.exports = function createMessagingRoutes(deps) {
       if (!r || r.status !== 'open' || ignored.includes(r.phone)) continue;
       const g = byPhone.get(r.phone) || { phone: r.phone, display: quoSms.prettyPhone(r.phone), calls: 0, missedCalls: 0, texts: 0, lines: new Set(), first: r.at, last: r.at };
       if (r.kind === 'call') { g.calls++; if (r.answered === false) g.missedCalls++; } else g.texts++;
-      g.lines.add(r.line === 'care_team' ? '346 line' : 'Main line');
+      g.lines.add(LINE_LABELS[r.line] || 'Main line');
       if (String(r.at) < String(g.first)) g.first = r.at;
       if (String(r.at) > String(g.last)) g.last = r.at;
       byPhone.set(r.phone, g);
@@ -1726,6 +1869,7 @@ module.exports = function createMessagingRoutes(deps) {
         }
       },
       quoSettings: await quoWebhookCheck(),
+      ringrxSettings: await ringrxCallsCheck(),
       backfill: { available: !!process.env.QUO_API_KEY && typeof smsClient.listCalls === 'function', last: (await db.get(BACKFILL_LAST)) || null }
     };
   }
@@ -1809,7 +1953,7 @@ module.exports = function createMessagingRoutes(deps) {
     try {
       const phone = quoSms.toE164(req.body && req.body.phone);
       if (!phone) return res.status(400).json({ error: 'That is not a US phone number.', code: 'PHONE_INVALID' });
-      if (quoSms.gfcLines().includes(phone)) return res.status(400).json({ error: 'That is a GFC line, not a patient number.', code: 'PHONE_IS_GFC_LINE' });
+      if (quoSms.gfcLines().concat(ringrxComms.clinicalLine()).includes(phone)) return res.status(400).json({ error: 'That is a GFC line, not a patient number.', code: 'PHONE_IS_GFC_LINE' });
       const label = String((req.body && req.body.label) || '').trim().slice(0, 60) || null;
       const users = await getUsers();
       const client = activeClients(users).find(u => String(u.id) === String(req.body && req.body.clientId));
@@ -1901,7 +2045,7 @@ module.exports = function createMessagingRoutes(deps) {
   // anything it signed, even an event we do not use, so it does not retry.
   router.post('/api/webhooks/quo', async (req, res) => {
     try {
-      const secrets = quoSms.webhookSecrets();
+      const secrets = quoSms.webhookSecrets().concat(await storedQuoKeys());
       const header = req.headers['openphone-signature'] || req.headers['quo-signature'];
       const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
       if (!secrets.length) return res.status(503).json({ error: 'The Quo webhook is not set up: QUO_WEBHOOK_SECRET is missing on the server.', code: 'SMS_NOT_CONFIGURED' });

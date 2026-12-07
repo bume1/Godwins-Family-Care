@@ -193,8 +193,8 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-PRV-01', 'Office privacy and security in GFC systems')] }),
   doc({ key: 'SOP_OPS_01', fileId: '1u-3fir6PoED3F_ZGDZLMXdE2CUwmwqmR', title: 'Mia Desk Requests', roles: OFFICE, procedures: [
     P('SOP-OPS-01', 'Working Mia Desk requests')] }),
-  doc({ key: 'SOP_OPS_02', fileId: '1IBbgyYPnD-nQIvUCkfz9zqFsjgytGWfz', title: 'Patient Calls and Texts on the Chart', roles: ['admin', 'manager'], procedures: [
-    P('SOP-OPS-02', 'Filing patient calls and texts to the chart, adding numbers and filing past calls and texts')] }),
+  doc({ key: 'SOP_OPS_02', fileId: '1NRmpZAfvdatlJt_ziOaU5wae-Le9K7mA', title: 'Patient Calls and Texts on the Chart', roles: ['admin', 'manager'], procedures: [
+    P('SOP-OPS-02', 'Filing patient calls and texts to the chart on all three lines, connecting Quo and RingRx, adding numbers and filing past calls and texts')] }),
   doc({ key: 'SOP_SAL_01', fileId: '16-Qz0kvSgBWqMThVui4dRBoL1WeJNEFU', title: 'Sales Portal and Partner Outreach', roles: ['admin', 'manager', 'liaison'], procedures: [
     P('SOP-SAL-01', 'The Sales Portal and partner outreach')] }),
   doc({ key: 'SOP_CPL_02', fileId: '10uR-uYdrNPExWIciziZBlKHjgLwRDgg2', title: 'Writing and Signing a Care Plan', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
