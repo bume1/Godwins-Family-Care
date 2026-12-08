@@ -12092,7 +12092,8 @@
                 ? <SignedNoteView note={ns.note} noteSections={d.noteSections} signature={ns.signature} revisions={ns.revisions} />
                 : <>
                     {d.notesError && <p className="text-xs text-red-600">{d.notesError}</p>}
-                    {!d.notesError && d.narrativeNotes.length === 0 && <p className="text-xs text-amber-700">No narrative note found on this encounter in OpenEMR — signing requires one.</p>}
+                    {!d.notesError && !d.ordersOnly && d.narrativeNotes.length === 0 && <p className="text-xs text-amber-700">No narrative note found on this encounter in OpenEMR — signing requires one.</p>}
+                    {d.ordersOnly && d.narrativeNotes.length === 0 && <p className="text-xs text-stone-500">Orders only. This visit has no note.</p>}
                     {d.narrativeNotes.map(n => (
                       <div key={n.id} className="grid gap-1.5 text-xs">
                         {[['S', n.subjective], ['O', n.objective], ['A', n.assessment], ['P', n.plan]].map(([k, v]) => v ? <div key={k}><b className="text-primary">{k}</b> <span className="whitespace-pre-wrap">{v}</span></div> : null)}
