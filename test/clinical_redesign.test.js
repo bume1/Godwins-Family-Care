@@ -123,7 +123,7 @@ test('Inbox, Results and the visit checklist open the right chart section', () =
   assert.match(inbox, /onOpenChart\(i\.clientId, i\.kind === 'care_plan_co_sign' \? \{ tab: 'careplan' \} : i\.kind === 'internal_referral' \? \{ tab: 'referrals' \} : \(i\.kind === 'rx_to_send' \|\| i\.kind === 'rx_to_check' \|\| i\.kind === 'rx_fill_problem'\) \? \{ tab: 'medications' \} : undefined\)/);
   const app = slice('const App = () => {', 'ReactDOM.createRoot');
   assert.match(app, /<InboxView[\s\S]{0,200}onOpenChart=\{\(clientId, opts\) => openChartById\(clientId, opts\)\}/);
-  assert.match(app, /<ResultsInbox onOpenChart=\{\(clientId, opts\) => openChartById\(clientId, opts\)\} \/>/);
+  assert.match(app, /<ResultsInbox onOpenChart=\{\(clientId, opts\) => openChartById\(clientId, opts\)\}[^>]*\/>/);
   assert.match(app, /<MyDayView user=\{user\} onOpenChart=\{\(clientId, opts\) => openChartById\(clientId, opts\)\}/);
   const details = slice('const VisitDetails = (', '\n    // ── The AI review card');
   for (const t of ['problems', 'allergies', 'orders', 'referrals', 'results', 'careplan']) {

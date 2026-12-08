@@ -16242,11 +16242,14 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       narrativeNotes: narrative.map(n => ({ id: String(n.id), date: n.date, subjective: n.subjective, objective: n.objective, assessment: n.assessment, plan: n.plan })),
       notesError,
       record, state: encounterStateOf(record, ctx.attestation), closed: ctx.closed,
-      prescriptions: ctx.prescriptions, orders: (ctx.orders || []).map(o => orderForViewer(o, req.user)), attestation: ctx.attestation, addenda: ctx.addenda,
+      prescriptions: ctx.prescriptions, orders: (ctx.orders || []).map(o => orderForViewer(o, req.user, ctx.attestation ? [ctx.attestation] : [])), attestation: ctx.attestation, addenda: ctx.addenda,
       // An orders-only visit is signed closed with its orders (2026-11-30).
       // The server answers who may; the page only draws it.
       ordersOnly: record.ordersOnly === true && !record.note,
       canSignOrdersOnly: clinicalRoles.canSignOrdersOnly(req.user) && clinicalRoles.canClinicalWrite(req.user),
+      // Who is named as rendering clinician can change until the visit is signed.
+      canChangeRendering: !ctx.closed && record.noteStatus !== clinicalNotes.NOTE_STATUS.VOIDED && clinicalRoles.canClinicalWrite(req.user),
+      renderingOptions: (!ctx.closed && clinicalRoles.canClinicalWrite(req.user)) ? renderingOptionsFor(await getUsers(), ctx.client) : [],
       // Readiness as it applies to THIS viewer: an RN's or LMSW's signature is
       // an author signature and is held to the note-only gate; everyone else,
       // and the clinician addendum, to the full one.
@@ -17252,6 +17255,11 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authe
     await db.set('encounter_attestations', atts);
     const record = {
       ...ctx.record,
+      // A provider or LCSW who signs the orders rendered the visit. An RN may
+      // sign orders too, but does not render it: the ordering clinician stays.
+      ...(clinicalRoles.canRenderVisit(req.user)
+        ? { renderingProvider: attestation.signedBy || ctx.record.renderingProvider, renderingProviderClinicalRole: attestation.signedByClinicalRole || ctx.record.renderingProviderClinicalRole || null }
+        : {}),
       noteStatus: clinicalNotes.NOTE_STATUS.SIGNED,
       closedAt: attestation.signedAt, updatedAt: attestation.signedAt,
       coSignStatus: 'not_required',
@@ -17278,6 +17286,68 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authe
     const f = clinicalRepo.emrFailureResponse(error) ||
       { status: 500, body: { error: `The orders were not signed: ${error.message}`, code: 'ORDERS_SIGN_FAILED' } };
     res.status(f.status).json(f.body);
+  }
+});
+
+// ── The rendering clinician of an unsigned visit (owner, 2026-12-08) ──────
+// A visit records the person who opened it until it is signed. When the office
+// opens an orders-only visit and a clinician places the orders, the visit is
+// that clinician's: an orders-only visit takes the ordering clinician, unless a
+// rendering clinician was chosen on purpose or the current one is a licensed
+// clinician who already has live orders on it. Signing still names the signer.
+const renderingDefaultForOrder = async (record, priorOrders, order) => {
+  if (!record || !isOpenOrdersOnly(record) || record.renderingProviderChosen) return null;
+  const orderingId = order && order.orderingClinician && order.orderingClinician.id;
+  const currentId = record.renderingProvider && record.renderingProvider.id;
+  if (!orderingId || String(orderingId) === String(currentId || '')) return null;
+  const users = await getUsers();
+  const ordering = users.find(u => u && String(u.id) === String(orderingId));
+  if (!clinicalRoles.canRenderVisit(ordering)) return null;
+  const current = currentId ? users.find(u => u && String(u.id) === String(currentId)) : null;
+  const currentHasOrders = (priorOrders || []).some(o => o && o.id !== order.id && String(o.status || '') !== 'cancelled' &&
+    o.orderingClinician && String(o.orderingClinician.id) === String(currentId || ''));
+  if (clinicalRoles.canRenderVisit(current) && currentHasOrders) return null;
+  return ordering;
+};
+// Who may be named, for the picker: licensed clinicians who bill on their own
+// signature, the patient's assigned clinicians first.
+const renderingOptionsFor = (users, client) => {
+  const team = new Set(((client && client.careTeam && client.careTeam.assignedFNPs) || []).map(String));
+  return (users || []).filter(u => clinicalRoles.canRenderVisit(u))
+    .map(u => ({ id: u.id, name: u.name || u.email, npi: clinicalRepo.actorRecord(u).npi, onCareTeam: team.has(String(u.id)) }))
+    .sort((a, b) => (Number(b.onCareTeam) - Number(a.onCareTeam)) || String(a.name).localeCompare(String(b.name)));
+};
+app.put('/api/clinical/patients/:clientId/encounters/:euuid/rendering-clinician', authenticateToken, requireClinicalWrite, async (req, res) => {
+  try {
+    const ctx = await loadEncounterContext(req, res, { createRecord: false });
+    if (!ctx) return;
+    if (!ctx.record) return res.status(404).json({ error: 'Encounter not found', code: 'ENCOUNTER_NOT_FOUND' });
+    if (ctx.closed) return res.status(409).json({ error: 'This visit is signed. The clinician who signed it rendered it.', code: 'ENCOUNTER_CLOSED' });
+    if (ctx.record.noteStatus === clinicalNotes.NOTE_STATUS.VOIDED) return res.status(409).json({ error: 'This visit was deleted.', code: 'NOTE_VOIDED' });
+    const userId = String((req.body || {}).userId || '').trim();
+    const users = await getUsers();
+    const target = users.find(u => u && String(u.id) === userId);
+    if (!target) return res.status(400).json({ error: 'Choose a clinician.', code: 'RENDERING_USER_REQUIRED' });
+    if (!clinicalRoles.canRenderVisit(target)) {
+      return res.status(400).json({ error: `${target.name || 'That person'} cannot render a visit. Choose a provider or an LCSW.`, code: 'RENDERING_NOT_LICENSED' });
+    }
+    const before = ctx.record.renderingProvider || null;
+    const now = new Date().toISOString();
+    const record = {
+      ...ctx.record,
+      renderingProvider: clinicalRepo.actorRecord(target),
+      renderingProviderClinicalRole: clinicalRoles.resolveClinicalRole(target),
+      renderingProviderChosen: { byId: req.user.id, byName: req.user.name || req.user.email, at: now },
+      updatedAt: now
+    };
+    await saveBillingRecord(ctx.rows, record);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'rendering_clinician_changed', 'client', ctx.client.id, {
+      encounterUuid: ctx.encounterUuid, fromUserId: before ? before.id : null, toUserId: target.id
+    });
+    res.json({ message: `Rendering clinician set to ${target.name || 'the clinician'}.`, renderingProvider: record.renderingProvider });
+  } catch (error) {
+    console.error('Rendering clinician error:', error);
+    res.status(500).json({ error: `The rendering clinician was not changed: ${error.message}`, code: 'RENDERING_CHANGE_FAILED' });
   }
 });
 
@@ -17335,7 +17405,7 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
           });
           if (again.addendum) await recordEncounterAddendum(ctx, again.addendum, { req, warnings: replayWarnings, source: again.addendum.source });
         }
-        return res.json({ message: 'Already recorded. This is the order you just placed.', order: orderForViewer(prior, req.user), duplicate: true, warnings: replayWarnings });
+        return res.json({ message: 'Already recorded. This is the order you just placed.', order: orderForViewer(prior, req.user, await loadRows('encounter_attestations')), duplicate: true, warnings: replayWarnings });
       }
       if (orderSubmitsInFlight.has(submitKey)) {
         return res.status(409).json({ error: 'This order is already being saved. Wait a moment, then refresh the list.', code: 'ORDER_IN_FLIGHT' });
@@ -17589,6 +17659,14 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
       // The shared writer syncs the note and saves the record itself.
       await recordEncounterAddendum(ctx, orderAddendum, { req, warnings, source: orderAddendum.source });
     } else {
+      if (ctx.record && !ctx.closed) {
+        const swapTo = await renderingDefaultForOrder(ctx.record, ctx.orders, built.order);
+        if (swapTo) {
+          ctx.record.renderingProvider = clinicalRepo.actorRecord(swapTo);
+          ctx.record.renderingProviderClinicalRole = clinicalRoles.resolveClinicalRole(swapTo);
+          ctx.record.updatedAt = new Date().toISOString();
+        }
+      }
       const syncWarning = await syncStructuredNote(ctx.emr, ctx.client, ctx.record);
       if (syncWarning) warnings.push(syncWarning);
       await saveBillingRecord(ctx.rows, ctx.record);
@@ -17624,7 +17702,7 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
         : execution
           ? `Order recorded under standing order "${execution.standingOrderRef.title}" v${execution.standingOrderRef.version}.`
           : 'Order recorded.',
-      order: orderForViewer(built.order, req.user), warnings,
+      order: orderForViewer(built.order, req.user, await loadRows('encounter_attestations')), warnings,
       careTeamAdded: referralFollowUp ? referralFollowUp.careTeamAdded : false,
       referralProvider: referralFollowUp ? referralFollowUp.provider : null
     });
@@ -18394,7 +18472,7 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
     const sent = rows[idx].sends[rows[idx].sends.length - 1];
     res.json({
       message: `${applied.resend ? 'Re-sent' : 'Sent'} by RingRx to ${applied.send.recipientName}. RingRx is delivering it now.`,
-      order: orderForViewer(rows[idx], req.user), send: sent, resend: applied.resend, warnings
+      order: orderForViewer(rows[idx], req.user, await loadRows('encounter_attestations')), send: sent, resend: applied.resend, warnings
     });
   } catch (error) {
     console.error('RingRx fax error:', error);
@@ -18425,7 +18503,7 @@ app.post('/api/clinical/orders/:orderId/fax-status', authenticateToken, requireC
     if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
     rows[idx] = applied.order;
     await db.set('clinical_orders', rows);
-    res.json({ order: orderForViewer(rows[idx], req.user), send: applied.send });
+    res.json({ order: orderForViewer(rows[idx], req.user, await loadRows('encounter_attestations')), send: applied.send });
   } catch (error) {
     console.error('RingRx status error:', error);
     res.status(500).json({ error: 'Server error' });
@@ -18497,7 +18575,7 @@ app.post('/api/clinical/orders/:orderId/scheduled', authenticateToken, requireCl
     await logActivity(req.user.id, req.user.name || req.user.email, applied.order.orderType === 'imaging' ? 'imaging_scheduled' : 'referral_scheduled', 'client', client.id, {
       orderId: order.id, orderReference: order.orderReference, appointmentDate: bucket.appointmentDate
     });
-    res.json({ message: `${applied.order.orderType === 'imaging' ? 'Imaging' : 'Referral'} scheduled for ${bucket.appointmentDate}${bucket.appointmentTime ? ` at ${bucket.appointmentTime}` : ''}`, order: orderForViewer(applied.order, req.user) });
+    res.json({ message: `${applied.order.orderType === 'imaging' ? 'Imaging' : 'Referral'} scheduled for ${bucket.appointmentDate}${bucket.appointmentTime ? ` at ${bucket.appointmentTime}` : ''}`, order: orderForViewer(applied.order, req.user, await loadRows('encounter_attestations')) });
   } catch (error) {
     console.error('Referral schedule error:', error);
     res.status(500).json({ error: 'Server error' });
@@ -18645,7 +18723,7 @@ const labStep = (apply, activity, message) => async (req, res) => {
       orderId: order.id, orderReference: order.orderReference, requisitionNumber: lab.requisitionNumber,
       ...(applied.changes ? { fields: applied.changes.map(c => c.field) } : {})
     });
-    res.json({ message: message(applied), order: orderForViewer(applied.order, req.user) });
+    res.json({ message: message(applied), order: orderForViewer(applied.order, req.user, await loadRows('encounter_attestations')) });
   } catch (error) {
     console.error(`Lab order ${activity} error:`, error);
     res.status(500).json({ error: 'Server error' });
@@ -18841,7 +18919,7 @@ app.post('/api/clinical/orders/:orderId/result-hold', authenticateToken, require
     await logActivity(req.user.id, req.user.name || req.user.email, held ? 'result_hold_set' : 'result_hold_removed', 'client', found.client.id,
       { orderId: applied.order.id, orderReference: applied.order.orderReference });
     res.json({ message: held ? 'The result will stay off the patient portal until it is reviewed.' : 'Hold removed. The result will reach the patient portal when it is filed.',
-      order: orderForViewer(applied.order, req.user) });
+      order: orderForViewer(applied.order, req.user, await loadRows('encounter_attestations')) });
   } catch (error) {
     console.error('Result hold error:', error);
     res.status(500).json({ error: 'Server error' });

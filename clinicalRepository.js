@@ -1299,7 +1299,10 @@ const applyCoding = (record, { diagnoses, services }, actor, billingNpi, at) => 
     ...record,
     diagnoses: dx.diagnoses,
     services: svc.services,
-    renderingProvider: actorRecord(actor),
+    // A rendering clinician chosen on purpose stays until the visit is signed,
+    // and so does one on an orders-only visit, which follows whoever ordered.
+    // Coding by the office does not replace either.
+    renderingProvider: (record.renderingProvider && (record.renderingProviderChosen || (record.ordersOnly === true && !record.note))) ? record.renderingProvider : actorRecord(actor),
     billingProviderNpi: normalizeNpiValue(billingNpi) || record.billingProviderNpi || null,
     updatedAt: now
   };

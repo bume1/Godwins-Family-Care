@@ -96,6 +96,7 @@ const FNP = staff('fnp_1', 'Bethel Godwins', 'provider', { prescriberCredential:
 const FNP2 = staff('fnp_2', 'Second Provider', 'provider');
 const RN = staff('rn_1', 'Ruth Nolan', 'rn');
 const COORD = staff('coord_1', 'Cora Dent', 'coordinator');
+const ADMIN = { id: 'admin_1', name: 'Office Admin (TEST DATA)', email: 'admin_1@example.test', role: 'admin', accountStatus: 'active' };
 const VIEW = { id: 'view_1', name: 'Vera Hill (TEST DATA)', email: 'view_1@example.test', role: 'user', isManager: true, hasClinicalAccess: false,
   clinicalRole: 'readOnly', accountType: 'manager', managerClinicalAccess: 'view', accountStatus: 'active' };
 const PATIENT = {
@@ -104,6 +105,7 @@ const PATIENT = {
   openEmrFacilityId: '5', intake: { dob: '1948-03-11' }
 };
 const BARE = { ...PATIENT, id: 'c_bare', email: 'c_bare@example.test', slug: 'order-bare', openEmrPatientId: 'uuid-bare' };
+const RC = { ...PATIENT, id: 'c_rc', email: 'c_rc@example.test', slug: 'order-rc', openEmrPatientId: 'uuid-rc' };
 const LAPSED = { ...PATIENT, id: 'c_lapsed', email: 'c_lapsed@example.test', slug: 'order-lapsed', openEmrPatientId: 'uuid-lapsed' };
 const TODAY = require(path.join(__dirname, '..', 'public', 'gfc-time.js')).zonedParts(new Date()).isoDate;
 
@@ -121,7 +123,7 @@ const attest = (euuid, signedAt, codes) => ({
 
 (async () => {
   const hash = await bcrypt.hash(PW, 4);
-  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([PATIENT, BARE, LAPSED, FNP, FNP2, RN, VIEW, COORD].map(u => ({ ...u, password: hash }))));
+  STORE.set('users', require('./lib/probeCareTeams').withCareTeams([PATIENT, BARE, RC, LAPSED, FNP, FNP2, RN, VIEW, COORD, ADMIN].map(u => ({ ...u, password: hash }))));
   STORE.set('gfc_payer_credentialing', { billing_npi_used: '1234567893', billing_provider_name: 'GFC' });
   STORE.set('encounter_billing', [
     billing('enc-draft', '2026-11-05', ['I10']),
@@ -139,7 +141,7 @@ const attest = (euuid, signedAt, codes) => ({
   require(path.join(__dirname, '..', 'server.js'));
   await new Promise(r => setTimeout(r, 3000));
   const tok = {};
-  for (const [k, u] of Object.entries({ fnp: FNP, fnp2: FNP2, rn: RN, view: VIEW, coord: COORD })) tok[k] = await login(u.email);
+  for (const [k, u] of Object.entries({ fnp: FNP, fnp2: FNP2, rn: RN, view: VIEW, coord: COORD, admin: ADMIN })) tok[k] = await login(u.email);
   if (!tok.fnp || !tok.rn || !tok.view || !tok.fnp2) { console.log('LOGIN FAILED', tok); process.exit(1); }
   const P = `/api/clinical/patients/${PATIENT.id}`;
   const lab = (key, extra = {}) => ({ orderType: 'lab', tests: ['CBC'], priority: 'routine', diagnosisCodes: ['I10'], notes: 'Secret clinical note', idempotencyKey: key, ...extra });
@@ -306,6 +308,43 @@ const attest = (euuid, signedAt, codes) => ({
   r = await call('GET', `${P}/orders`, tok.fnp);
   const sl = r.body && r.body.placement.targets.filter(t => t.afterSigning);
   check('the latest REAL signed visit keeps the after-signing slot', sl && sl.length === 1 && sl[0].encounterUuid === 'enc-latest', sl);
+
+  console.log('\n── 9. The rendering clinician on an unsigned visit (2026-12-08) ──');
+  const RCP = `/api/clinical/patients/${RC.id}`;
+  r = await call('POST', `${RCP}/encounters/orders-only`, tok.admin);
+  const rc = r.body && r.body.encounterUuid;
+  const rcRec = () => rows('encounter_billing').find(x => x.encounterUuid === rc);
+  check('the office opens an orders-only visit', r.status === 200 && rc && rcRec().renderingProvider.id === ADMIN.id, r.body);
+  r = await call('POST', `${RCP}/encounters/${rc}/orders`, tok.fnp, lab('key-rc-1', { diagnosisCodes: ['R05.9'], addDiagnoses: [{ code: 'R05.9', description: 'Cough' }] }));
+  check('a provider places the orders and becomes the rendering clinician', r.status === 200 && rcRec().renderingProvider.id === FNP.id && rcRec().renderingProvider.npi === FNP.npi, rcRec().renderingProvider);
+  r = await call('POST', `${RCP}/encounters/${rc}/orders`, tok.fnp2, lab('key-rc-2', { diagnosisCodes: ['R05.9'] }));
+  check('a second provider ordering does not take it over', r.status === 200 && rcRec().renderingProvider.id === FNP.id, rcRec().renderingProvider);
+  r = await call('GET', `${RCP}/encounters/${rc}`, tok.admin);
+  check('the encounter view offers the change, the care team first, licensed only', r.status === 200 && r.body.canChangeRendering === true &&
+    r.body.renderingOptions.some(o => o.id === FNP.id) && !r.body.renderingOptions.some(o => o.id === RN.id || o.id === ADMIN.id), r.body && r.body.renderingOptions);
+  check('its orders carry their (unsigned) signature, so Send and Mark Faxed stay hidden', (r.body.orders || []).length === 2 && r.body.orders.every(o => o.signature && o.signature.signed === false), (r.body.orders || []).map(o => o.signature));
+  r = await call('PUT', `${RCP}/encounters/${rc}/rendering-clinician`, tok.admin, { userId: RN.id });
+  check('an RN cannot be named', r.status === 400 && r.body.code === 'RENDERING_NOT_LICENSED' && rcRec().renderingProvider.id === FNP.id, r.body);
+  r = await call('PUT', `${RCP}/encounters/${rc}/rendering-clinician`, tok.view, { userId: FNP2.id });
+  check('a view-only manager cannot change it', r.status === 403, r.body);
+  r = await call('PUT', `${RCP}/encounters/${rc}/rendering-clinician`, tok.admin, { userId: FNP2.id });
+  check('the office names another provider, and who chose is kept', r.status === 200 && rcRec().renderingProvider.id === FNP2.id && rcRec().renderingProviderChosen.byId === ADMIN.id, r.body);
+  r = await call('POST', `${RCP}/encounters/${rc}/orders`, tok.fnp, lab('key-rc-3', { diagnosisCodes: ['R05.9'] }));
+  check('a later order does not undo the choice', r.status === 200 && rcRec().renderingProvider.id === FNP2.id, rcRec().renderingProvider);
+  r = await call('PUT', `${RCP}/encounters/${rc}/coding`, tok.admin, { diagnoses: rcRec().diagnoses, services: [] });
+  check('coding by the office does not undo it either', r.status === 200 && rcRec().renderingProvider.id === FNP2.id, [r.status, r.body, rcRec().renderingProvider]);
+  r = await call('POST', `${RCP}/encounters/${rc}/sign-orders`, tok.rn, { attest: true });
+  check('an RN signing the orders leaves the provider as rendering clinician', r.status === 200 && rcRec().renderingProvider.id === FNP2.id, [r.body, rcRec().renderingProvider]);
+  r = await call('PUT', `${RCP}/encounters/${rc}/rendering-clinician`, tok.admin, { userId: FNP.id });
+  check('a signed visit cannot be changed', r.status === 409 && r.body.code === 'ENCOUNTER_CLOSED' && rcRec().renderingProvider.id === FNP2.id, r.body);
+  r = await call('GET', `${RCP}/encounters/${rc}`, tok.admin);
+  check('and the view stops offering it', r.status === 200 && r.body.canChangeRendering === false && (r.body.renderingOptions || []).length === 0);
+  r = await call('POST', `${RCP}/encounters/orders-only`, tok.admin);
+  const rc2 = r.body && r.body.encounterUuid;
+  await call('POST', `${RCP}/encounters/${rc2}/orders`, tok.fnp, lab('key-rc-4', { diagnosisCodes: ['R05.9'], addDiagnoses: [{ code: 'R05.9' }] }));
+  r = await call('POST', `${RCP}/encounters/${rc2}/sign-orders`, tok.fnp, { attest: true });
+  const rc2Rec = rows('encounter_billing').find(x => x.encounterUuid === rc2);
+  check('a provider who signs the orders is the rendering clinician', r.status === 200 && rc2Rec.renderingProvider.id === FNP.id, rc2Rec.renderingProvider);
 
   console.log(`\n${pass}/${pass + fail} checks passed`);
   process.exit(fail ? 1 : 0);

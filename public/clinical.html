@@ -493,6 +493,7 @@
       suggestDiagnoses: (id, euuid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/ai/suggest-diagnoses`, { method: 'POST', body: '{}' }),
       justifyModifier: (id, euuid, body) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/modifier-justification`, { method: 'POST', body: JSON.stringify(body) }),
       coSignNote: (id, euuid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/co-signatures`, { method: 'POST', body: JSON.stringify({ attest: true }) }),
+      setRenderingClinician: (id, euuid, userId) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/rendering-clinician`, { method: 'PUT', body: JSON.stringify({ userId }) }),
       attachNote: (id, euuid, appointmentEid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/appointment`, { method: 'PUT', body: JSON.stringify({ appointmentEid }) }),
       addAddendum: (id, euuid, text) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/addenda`, { method: 'POST', body: JSON.stringify({ text }) }),
       resync: (id, euuid) => authedFetch(`/api/clinical/patients/${id}/encounters/${euuid}/resync`, { method: 'POST' }),
@@ -11807,6 +11808,7 @@
       useEffect(() => { if (factsMinutes && !(d && d.totalTime)) setTotalMins(m => m || String(factsMinutes)); }, [factsMinutes]);
       const [coSignAttest, setCoSignAttest] = useState(false);
       const [attachOpen, setAttachOpen] = useState(false);
+      const [renderPick, setRenderPick] = useState(null);
       const [attachAppts, setAttachAppts] = useState(null);
       const [showRx, setShowRx] = useState(false); const [showOrder, setShowOrder] = useState(false);
       const [sendingRx, setSendingRx] = useState(null); // 2026-11-30: the iPrescribe copy panel that is open
@@ -11948,7 +11950,23 @@
               <div className="flex flex-wrap gap-4 text-xs text-stone-500">
                 <span>Date <b>{d.encounter.date ? fmtDate(d.encounter.date) : '—'}</b></span>
                 <AdminOnly><span>OpenEMR encounter <b>#{d.encounter.eid || '—'}</b></span></AdminOnly>
-                <span>Rendering clinician <b>{npiLabel(d.record.renderingProvider)}</b></span>
+                {renderPick === null ? (
+                  <span>Rendering clinician <b>{npiLabel(d.record.renderingProvider)}</b>
+                    {d.canChangeRendering && (d.renderingOptions || []).length > 0 && (
+                      <button className="ml-1.5 text-primary underline" onClick={() => setRenderPick(String((d.record.renderingProvider && d.record.renderingProvider.id) || ''))}>Change</button>
+                    )}
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-1.5">Rendering clinician
+                    <select className="input !py-0.5 !text-xs" value={renderPick} onChange={e => setRenderPick(e.target.value)} aria-label="Rendering clinician">
+                      <option value="">Choose…</option>
+                      {(d.renderingOptions || []).map(o => <option key={o.id} value={o.id}>{o.name}{o.npi ? ` (NPI ${o.npi})` : ''}{o.onCareTeam ? ' · care team' : ''}</option>)}
+                    </select>
+                    <button className="btn !py-0.5 !px-2 text-xs" disabled={!renderPick || busy === 'rendering'}
+                      onClick={() => run('rendering', () => api.setRenderingClinician(patient.id, euuid, renderPick)).then(onOk(() => setRenderPick(null)))}>Save</button>
+                    <button className="text-stone-400" onClick={() => setRenderPick(null)} aria-label="Cancel"><i className="ti ti-x" /></button>
+                  </span>
+                )}
                 {ba.canBill && <span>Billing provider NPI <b>{d.billingNpiUsed || <span className="text-red-600">not configured (Settings)</span>}</b></span>}
               </div>
               {d.encounter.billingNote && <AdminOnly><div className="text-xs text-stone-500">OpenEMR billing note: {d.encounter.billingNote}</div></AdminOnly>}
