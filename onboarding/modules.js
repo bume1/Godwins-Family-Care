@@ -185,6 +185,7 @@ const MODULES_RAW = [
   { id: 'TRN-221', title: 'Prescriptions in iPrescribe and the pharmacy fill check', phase: 'C.7', stage: 'CLINICAL_PREP', lanes: ['CLINICAL'], format: 'READ', minutes: 15, host: H.CLINICAL_DIRECTOR, signoff: S.ATTEST, alsoFor: ['rn'], notFor: SW, sop: 'SOP-RX-02', requiredFor: ['phase:C.8'] },
   { id: 'TRN-222', title: 'Referrals and social work notes', phase: 'C.7', stage: 'CLINICAL_PREP', lanes: ['CLINICAL'], format: 'READ', minutes: 15, host: H.CLINICAL_DIRECTOR, signoff: S.ATTEST, requiredFor: [], audience: ['lcsw', 'lmsw'] },
   { id: 'TRN-223', title: 'RN supervisory visit and annual competency observation', phase: 'C.7', stage: 'CLINICAL_PREP', format: 'READ', minutes: 15, host: H.CLINICAL_DIRECTOR, signoff: S.ATTEST, sop: 'SOP-HCS-02', requiredFor: [], audience: ['rn'] },
+  { id: 'TRN-224', title: 'Messaging in the app: Care Update and Care Team', phase: 'C.7', stage: 'CLINICAL_PREP', format: 'READ', minutes: 15, host: H.CLINICAL_DIRECTOR, signoff: S.ATTEST, sop: 'SOP-MSG-01', requiredFor: [], audience: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver'] },
 
   // Care coordinators (a coordinator account, or a manager who also holds the
   // coordinator clinical role). Coordinators never work in OpenEMR.

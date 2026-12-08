@@ -48,7 +48,7 @@ const ready = (id) => !notReady.has(id);
 
 test('a library training with no material does not hold the phase open; once it has material, it does', () => {
   const training = {};
-  for (const id of [...LT.SHARED_MODULE_IDS, 'TRN-501', 'TRN-502', 'TRN-503']) if (!notReady.has(id)) training[id] = { completedAt: '2026-11-10T12:00:00Z', version: '1' };
+  for (const id of [...LT.SHARED_MODULE_IDS, 'TRN-224', 'TRN-501', 'TRN-502', 'TRN-503']) if (!notReady.has(id)) training[id] = { completedAt: '2026-11-10T12:00:00Z', version: '1' };
   const build = (materialReady) => T.buildTrack({ inputs: { chapter: 'A' }, record: { userId: 'c1', training }, accountType: 'caregiver', materialReady });
   const open = build(ready).phases.find(p => p.id === 'A.7').outstandingModules;
   assert.deepStrictEqual(open, [], 'TRN-216/217 have no material and do not count');

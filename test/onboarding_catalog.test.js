@@ -141,7 +141,7 @@ test('module ids are the Library\'s and are never renumbered', () => {
     'TRN-001', 'TRN-002', 'TRN-003', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-013', 'TRN-014',
     'TRN-005', 'TRN-006', 'TRN-008',
     'TRN-009', 'TRN-501', 'TRN-502', 'TRN-503',
-    ...Array.from({ length: 23 }, (_, i) => `TRN-2${String(i + 1).padStart(2, '0')}`),
+    ...Array.from({ length: 24 }, (_, i) => `TRN-2${String(i + 1).padStart(2, '0')}`),
     'TRN-701', 'TRN-702',
     ...Array.from({ length: 21 }, (_, i) => `TRN-6${String(i + 1).padStart(2, '0')}`),
     'TRN-801',
