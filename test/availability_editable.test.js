@@ -73,7 +73,9 @@ test('the route asks the STORE whether this is a change, never the body', () => 
     'derived from stored rows, so a body claiming to be a change cannot buy a nearer date');
   assert.ok(!/isChange\s*=\s*(!!)?\s*(body|req\.body)/.test(block),
     'the caller must never declare its own floor');
-  assert.match(block, /\{ isChange \}/, 'and it must be passed to the validator');
+  assert.match(block, /\{ isChange, isCaregiver \}/, 'and it must be passed to the validator');
+  assert.match(block, /const isCaregiver = cg\.isCaregiver\(subject\)/,
+    'the caregiver floor is read from the SUBJECT, so the office recording for a caregiver still gets it');
 });
 
 test('the Super Admin, a manager and a care coordinator record for somebody else, read by account type', () => {
@@ -340,4 +342,35 @@ test('ROUTE: append-only survives — the newest row is the one in force', async
   assert.equal(rows.length, 2, 'nothing was overwritten');
   assert.equal(rows.filter(x => x.current).length, 1, 'exactly one is in force');
   assert.equal(rows.find(x => x.current).windows[0].day, 'Fri', 'and it is the newest');
+});
+
+// ---- Short notice for staff who are not caregivers (owner report, 2026-12-08)
+// A new clinical coordinator could not enter availability for his first two
+// weeks: the two-week floor built for caregiver shifts applied to everyone.
+
+test('a non-caregiver\'s FIRST submission works at short notice', () => {
+  const asStaff = (days) => sched.validateAvailability({ effectiveFrom: plus(days), windows: W }, new Date(), { isChange: false, isCaregiver: false });
+  assert.ok(asStaff(sched.AVAILABILITY_CHANGE_LEAD_DAYS).valid, 'tomorrow is fine for office and clinical staff');
+  assert.ok(asStaff(90).valid, 'and further out too');
+  const r = asStaff(0);
+  assert.ok(!r.valid, 'short notice is still not same-day');
+  const lead = r.errors.find(e => e.code === 'AVAILABILITY_LEAD_TIME');
+  assert.strictEqual(lead.required, sched.AVAILABILITY_CHANGE_LEAD_DAYS);
+  assert.doesNotMatch(lead.message, /change/i, 'a first submission is not told it is a change');
+});
+
+test('a caregiver\'s FIRST submission still needs two weeks', () => {
+  const r = sched.validateAvailability({ effectiveFrom: plus(7), windows: W }, new Date(), { isChange: false, isCaregiver: true });
+  assert.ok(!r.valid);
+  assert.strictEqual(sched.availabilityLeadDays({ isCaregiver: true }), sched.AVAILABILITY_LEAD_DAYS);
+  assert.strictEqual(sched.availabilityLeadDays({ isCaregiver: false }), sched.AVAILABILITY_CHANGE_LEAD_DAYS);
+  assert.strictEqual(sched.availabilityLeadDays(), sched.AVAILABILITY_LEAD_DAYS, 'saying nothing is the strict floor');
+});
+
+test('the form reads the viewer\'s own first-submission floor from the server', () => {
+  const src = stripComments(read('routes/scheduling.js'));
+  assert.match(src, /ownFirstLeadDays: sched\.availabilityLeadDays\(\{ isChange: false, isCaregiver: cg\.isCaregiver\(req\.user\) \}\)/);
+  const comp = read('public/components/caregiver-schedule.js');
+  assert.match(comp, /r\.ownFirstLeadDays/);
+  assert.match(comp, /repeat every week from that date until you change them/);
 });

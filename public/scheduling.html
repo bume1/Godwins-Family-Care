@@ -2035,7 +2035,7 @@ const App = () => {
             <h2>Submitted availability</h2>
             <p className="sub">
               {availRules
-                ? `A first submission starts at least ${availRules.leadDays} days ahead; a change to availability already on file can start ${availRules.changeLeadDays === 1 ? 'the next day' : `${availRules.changeLeadDays} days ahead`}.`
+                ? `A caregiver's first submission starts at least ${availRules.leadDays} days ahead. Other staff, and any change to availability already on file, can start ${availRules.changeLeadDays === 1 ? 'the next day' : `${availRules.changeLeadDays} days ahead`}.`
                 : 'Availability is submitted ahead of time.'}
               {' '}Post schedules from the one in force.
             </p>

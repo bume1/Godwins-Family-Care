@@ -396,7 +396,10 @@ module.exports = function createSchedulingRoutes(deps) {
       // so a body claiming to be a change cannot buy itself a nearer date.
       const isChange = rows.some(r => r && String(r.caregiver_id) === String(subject.id));
 
-      const { valid, errors, clean } = sched.validateAvailability(body, new Date(), { isChange });
+      // The two-week first-submission floor is a caregiver rule; read from the
+      // SUBJECT's record, so the office recording for a caregiver still gets it.
+      const isCaregiver = cg.isCaregiver(subject);
+      const { valid, errors, clean } = sched.validateAvailability(body, new Date(), { isChange, isCaregiver });
       if (!valid) {
         const lead = errors.find(e => e.code === 'AVAILABILITY_LEAD_TIME');
         return res.status(400).json({
@@ -528,7 +531,10 @@ module.exports = function createSchedulingRoutes(deps) {
         // field catalog and the competency list already bought here.
         rules: {
           leadDays: sched.AVAILABILITY_LEAD_DAYS,
-          changeLeadDays: sched.AVAILABILITY_CHANGE_LEAD_DAYS
+          changeLeadDays: sched.AVAILABILITY_CHANGE_LEAD_DAYS,
+          // The floor for THIS viewer's own first submission: two weeks for a
+          // caregiver, short notice for every other staff member.
+          ownFirstLeadDays: sched.availabilityLeadDays({ isChange: false, isCaregiver: cg.isCaregiver(req.user) })
         },
         access: { recordForOthers: isAvailabilityRecorder(req.user), viewAll: isAvailabilityViewer(req.user) },
         // Whether this person keeps weekly planned hours beside it (contractors).
