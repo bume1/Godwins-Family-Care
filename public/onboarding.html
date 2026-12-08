@@ -721,9 +721,12 @@ const ItemDrawer = ({ item, track, base, office, viewerIsSubject, onClose, onCha
         {item.files.length > 0 && (
           <div><label className="f">Files</label>
             {item.files.map(f => (
-              <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, padding: '4px 0', fontSize: 14 }}>
-                <a href="#" onClick={e => { e.preventDefault(); openFile(PATHS.file(base, item.id, f.id), f.name).catch(x => setErr(x.message)); }}>{f.name}</a>
-                <span className="meta" style={{ color: 'var(--mut)', fontSize: 12.5 }}>{fmtDate(f.uploadedAt)}{f.filedBy === 'OFFICE_ON_BEHALF' ? ` · filed by ${f.uploadedByName}` : ''}{f.status === 'accepted' ? ' · Accepted' : ''}</span>
+              <div key={f.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '4px 0', fontSize: 14 }}>
+                {/* Name over its date, so every row lines up whatever the name's length. */}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <a href="#" style={{ overflowWrap: 'anywhere' }} onClick={e => { e.preventDefault(); openFile(PATHS.file(base, item.id, f.id), f.name).catch(x => setErr(x.message)); }}>{f.name}</a>
+                  <div className="meta" style={{ color: 'var(--mut)', fontSize: 12.5 }}>{fmtDate(f.uploadedAt)}{f.filedBy === 'OFFICE_ON_BEHALF' ? ` · filed by ${f.uploadedByName}` : ''}{f.status === 'accepted' ? ' · Accepted' : ''}</div>
+                </div>
                 {/* Admins and managers edit a task's own files (owner, 2026-11-18). */}
                 {office && base.userId && !String(f.id).includes(':') && <FileTools f={f} fileUrl={`/api/onboarding/admin/people/${encodeURIComponent(base.userId)}/items/${encodeURIComponent(item.id)}/files/${encodeURIComponent(f.id)}`}
                   onReplace={(file) => run(async () => { const fd = new FormData(); fd.append('file', file); if (upKinds.length > 1) fd.append('kind', upKind || (upKinds[0] || {}).kind || ''); await call(PATHS.files(base, item.id), { method: 'POST', body: fd }); await call(`/api/onboarding/admin/people/${encodeURIComponent(base.userId)}/items/${encodeURIComponent(item.id)}/files/${encodeURIComponent(f.id)}`, { method: 'DELETE' }); }, 'Replaced.')}

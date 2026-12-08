@@ -6,3 +6,5 @@ Owner report: files attached to onboarding tasks were not opening. The server an
 - Onboarding task files, course certificates, training material (office and staff) and My GFC documents, signed copies and pay stubs all open through it. The My GFC hours spreadsheet stays a download.
 - `routes/onboarding.js` types a served file by its bytes first (`typeOf`), so an older row stored as octet-stream (a phone photo with no extension) still previews.
 - Verified: `test/onboarding_file_preview.test.js` (5 tests, mutations caught); `scripts/demo/verify_onboarding_file_preview.js` 40/40 in Chromium, staff and office, laptop and phone, PDF and an extensionless phone photo, with no download fired.
+- The file row in a task now shows the name over its date, so rows line up whatever the name's length (the dates sat at different positions before).
+- SOP-ONB-05 to 07 is v1.5 (Drive 1NkqFt5L4_oe3OgrDuTBnul69gZvqoVIz): Part C says how to open a file on a task, with Figures 3 and 4. v1.4 moved to Superseded/ONB; `onboarding/sources.js` points at the new file.
