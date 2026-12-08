@@ -23,7 +23,7 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
   profiles[String(u.id)] = { userId: String(u.id), workerType: '1099', payType: 'hourly', hourlyRateCents: 1100, payScheduleKey: 'staff', taxResidence: 'foreign',
     w8ben: { name: 'Jordan Ellis', signedName: 'Jordan Ellis', signedAt: '2026-11-17T15:00:00Z' },
     taxAddress: { firstName: 'Jordan', lastName: 'Ellis', line1: '100 Test St', city: 'Atlanta', state: 'GA', zip: '30339' },
-    payMethod: { method: 'remitly', remitlyCountry: 'Egypt', remitlyDelivery: 'bank_deposit', remitlyProvider: 'Test Bank', remitlyPhone: '+20 100 555 0101' }, history: [] };
+    payMethod: { method: 'remitly', remitlyCountry: 'Egypt', remitlyDelivery: 'mobile_wallet', remitlyProvider: 'Test Wallet', remitlyPhone: '+20 100 555 0101', remitlyName: 'Jordan Ellis', remitlyAddress: { line: '12 Test Rd', city: 'Cairo', region: '', postal: '' } }, history: [] };
   await STORE.set('users', users); await STORE.set('payroll_profiles', profiles);
   const csv = path.join(OUT, 'Apploye_Timesheet_Nov30-Dec6.csv');
   fs.writeFileSync(csv, 'Date,Member,Project,Time Worked\n2026-11-30,Jordan Ellis,Care Coordination,1:30\n2026-12-01,Jordan Ellis,Care Coordination,2:37\n');
@@ -39,8 +39,15 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
     [/unpkg\.com\/@babel\/standalone/, N + '/babel-standalone-7.29.18/package/babel.min.js', 'application/javascript'],
     [/tabler-icons\.min\.css/, N + '/tabler-icons-webfont-3.1.0/package/dist/tabler-icons.min.css', 'text/css'],
   ];
+  const TW = 'window.tailwind = window.tailwind || {};\n' + fs.readFileSync(N + '/tailwindcss-browser-4.3.5/package/dist/index.global.js', 'utf8');
+  await ctx.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+    const st = document.createElement('style'); st.type = 'text/tailwindcss';
+    st.textContent = '@theme { --color-primary: #033D50; --color-accent: #C9A44A; --color-cream: #FAF7F2; --color-stone-100: #F1ECE2; --color-stone-500: #5b6b73; }';
+    document.head.appendChild(st);
+  }));
   await ctx.route(/^https:\/\//, async route => {
     const url = route.request().url();
+    if (url.startsWith('https://cdn.tailwindcss.com')) return route.fulfill({ status: 200, body: TW, contentType: 'application/javascript' });
     const hit = MAP.find(m => m[0].test(url));
     if (hit) return route.fulfill({ status: 200, body: fs.readFileSync(hit[1]), contentType: hit[2], headers: { 'access-control-allow-origin': '*' } });
     const fm = url.match(/tabler-icons-webfont@3\.1\.0\/dist\/(fonts\/[^?#]+)/);
@@ -51,7 +58,7 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
   pg.on('pageerror', e => console.log('PAGEERR', e.message));
   pg.on('dialog', d => d.accept());
   const shot = async (name, loc) => { await pg.waitForTimeout(700); await pg.locator(loc).first().screenshot({ path: path.join(OUT, `${name}.png`) }); console.log('SHOT', name); };
-  const signIn = async (email, pw) => { const l = await login(email, pw); await pg.goto(BASE + '/login'); await pg.evaluate((L) => { for (const k of ['unified_token','admin_token','token_user']) {} localStorage.setItem('unified_token', L.token); localStorage.setItem('admin_token', L.token); localStorage.setItem('unified_user', JSON.stringify(L.user)); localStorage.setItem('user', JSON.stringify(L.user)); }, l); };
+  const signIn = async (email, pw) => { const l = await login(email, pw); await pg.goto(BASE + '/gfc-time.js'); await pg.evaluate((L) => { localStorage.clear(); localStorage.setItem('unified_token', L.token); localStorage.setItem('admin_token', L.token); localStorage.setItem('unified_user', JSON.stringify(L.user)); localStorage.setItem('user', JSON.stringify(L.user)); }, l); };
   await signIn('jordan.ellis@example.com', 'DemoPass!2026');
   await pg.goto(BASE + '/my'); await pg.waitForTimeout(2500);
   await pg.locator('aside.mg-side button', { hasText: 'Hours & Pay' }).first().click(); await pg.waitForTimeout(3000);
@@ -69,5 +76,9 @@ const OUT = process.argv[2] || path.join(__dirname, 'out');
   // Office sends it back with a note, to show what the contractor sees.
   const inv = ((await STORE.get('contractor_invoices')) || []);
   console.log('stored', JSON.stringify(inv.map(x => ({ no: x.invoiceNo, t: x.totalCents, s: x.status, att: !!x.attachment }))));
+  // SOP-PAY-08: the office opens the submitted invoice on Payroll → Contractors.
+  await signIn('admin@godwinsfamilycarellc.com', 'gfcforever2026');
+  await pg.goto(BASE + '/payroll#contractors'); await pg.waitForSelector('text=JE-2026-12-06', { timeout: 15000 }); await pg.waitForTimeout(1000);
+  await shot('p03_office_review', 'div.py-2.border-b:has-text("JE-2026-12-06")');
   await br.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
