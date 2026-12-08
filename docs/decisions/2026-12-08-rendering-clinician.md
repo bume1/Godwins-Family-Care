@@ -28,3 +28,7 @@ Verified: test/rendering_clinician.test.js (11 tests, 8 mutations caught);
 scripts/verify_new_order.js section 9 over real HTTP (87/87); the encounter
 view rendered in Chromium against the real server (Change → Save sets the
 clinician; no Send or Mark Faxed on unsigned orders).
+
+## Follow-up: the orders-only title follows the rendering clinician
+
+An orders-only visit's OpenEMR title is "Orders only — <clinician stamp>", stamped at creation with whoever opened it, so a visit the office opened kept reading as the office's after Bethel was named. The title is now rewritten (`retitleOrdersOnlyVisit`) when the clinician is changed, when an order moves the default to the ordering clinician, and when a provider signing the orders becomes the rendering clinician. Only while the visit has no note. A refused rewrite is a warning, never a failed save. Re-saving the same clinician rewrites a stale title, which is how existing visits are corrected.

@@ -59,6 +59,11 @@ openemr.forActor = () => new Proxy({}, {
         if (puuid === 'uuid-lapsed') { const e = new Error('Sign in to OpenEMR to continue.'); e.code = 'EMR_NOT_CONNECTED'; e.status = 409; throw e; }
         const eid = String(++EMR.seq); EMR.encounters.push({ puuid, eid, euuid: `enc-${eid}`, ...fields }); return { euuid: `enc-${eid}`, eid };
       };
+      // A title rewrite lands on the stored encounter, as OpenEMR's PUT would.
+      case 'updateEncounter': return async (puuid, euuid, fields) => {
+        const e = EMR.encounters.find(x => x.euuid === euuid); if (!e) throw new Error('no such encounter');
+        Object.assign(e, fields); return e;
+      };
       // The coding queue degrades to the app's own records.
       case 'getAllEncounters': return async () => { throw new Error('FHIR encounter feed not stubbed'); };
       case 'postOrder': return async (puuid, euuid, payload) => { await new Promise(r => setTimeout(r, 300)); const id = String(++EMR.seq); EMR.orders.push({ id, euuid, payload }); return { procedure_order_id: id }; };
@@ -315,8 +320,11 @@ const attest = (euuid, signedAt, codes) => ({
   const rc = r.body && r.body.encounterUuid;
   const rcRec = () => rows('encounter_billing').find(x => x.encounterUuid === rc);
   check('the office opens an orders-only visit', r.status === 200 && rc && rcRec().renderingProvider.id === ADMIN.id, r.body);
+  const rcTitle = () => (EMR.encounters.find(x => x.euuid === rc) || {}).reason || '';
+  check('its OpenEMR title names the office opener at first', /^Orders only — Office Admin/.test(rcTitle()), rcTitle());
   r = await call('POST', `${RCP}/encounters/${rc}/orders`, tok.fnp, lab('key-rc-1', { diagnosisCodes: ['R05.9'], addDiagnoses: [{ code: 'R05.9', description: 'Cough' }] }));
   check('a provider places the orders and becomes the rendering clinician', r.status === 200 && rcRec().renderingProvider.id === FNP.id && rcRec().renderingProvider.npi === FNP.npi, rcRec().renderingProvider);
+  check('and the title follows them, with their NPI', rcTitle() === `Orders only — ${FNP.name} (NPI ${FNP.npi})`, rcTitle());
   r = await call('POST', `${RCP}/encounters/${rc}/orders`, tok.fnp2, lab('key-rc-2', { diagnosisCodes: ['R05.9'] }));
   check('a second provider ordering does not take it over', r.status === 200 && rcRec().renderingProvider.id === FNP.id, rcRec().renderingProvider);
   r = await call('GET', `${RCP}/encounters/${rc}`, tok.admin);
@@ -329,12 +337,16 @@ const attest = (euuid, signedAt, codes) => ({
   check('a view-only manager cannot change it', r.status === 403, r.body);
   r = await call('PUT', `${RCP}/encounters/${rc}/rendering-clinician`, tok.admin, { userId: FNP2.id });
   check('the office names another provider, and who chose is kept', r.status === 200 && rcRec().renderingProvider.id === FNP2.id && rcRec().renderingProviderChosen.byId === ADMIN.id, r.body);
+  check('the title is rewritten to the chosen provider', r.body.retitled === true && rcTitle().startsWith(`Orders only — ${FNP2.name}`), [r.body, rcTitle()]);
+  r = await call('PUT', `${RCP}/encounters/${rc}/rendering-clinician`, tok.admin, { userId: FNP2.id });
+  check('saving the same choice again rewrites a stale title', r.status === 200 && r.body.retitled === true, r.body);
   r = await call('POST', `${RCP}/encounters/${rc}/orders`, tok.fnp, lab('key-rc-3', { diagnosisCodes: ['R05.9'] }));
   check('a later order does not undo the choice', r.status === 200 && rcRec().renderingProvider.id === FNP2.id, rcRec().renderingProvider);
   r = await call('PUT', `${RCP}/encounters/${rc}/coding`, tok.admin, { diagnoses: rcRec().diagnoses, services: [] });
   check('coding by the office does not undo it either', r.status === 200 && rcRec().renderingProvider.id === FNP2.id, [r.status, r.body, rcRec().renderingProvider]);
   r = await call('POST', `${RCP}/encounters/${rc}/sign-orders`, tok.rn, { attest: true });
   check('an RN signing the orders leaves the provider as rendering clinician', r.status === 200 && rcRec().renderingProvider.id === FNP2.id, [r.body, rcRec().renderingProvider]);
+  check('and leaves the title naming that provider', rcTitle().startsWith(`Orders only — ${FNP2.name}`), rcTitle());
   r = await call('PUT', `${RCP}/encounters/${rc}/rendering-clinician`, tok.admin, { userId: FNP.id });
   check('a signed visit cannot be changed', r.status === 409 && r.body.code === 'ENCOUNTER_CLOSED' && rcRec().renderingProvider.id === FNP2.id, r.body);
   r = await call('GET', `${RCP}/encounters/${rc}`, tok.admin);

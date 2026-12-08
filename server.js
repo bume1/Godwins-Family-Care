@@ -17149,6 +17149,22 @@ const orderPlacementFor = async (client) => {
 const ORDERS_ONLY_REASON = 'Orders only';
 const isOpenOrdersOnly = (r) => !!r && r.ordersOnly === true && !r.note &&
   String(r.noteStatus || '') !== clinicalNotes.NOTE_STATUS.VOIDED;
+// The OpenEMR title of an orders-only visit names its rendering clinician, so
+// it is rewritten whenever that clinician changes (owner, 2026-12-08: a title
+// still naming the person who opened the visit read as theirs). Only while it
+// is still an orders-only visit with no note: a note's title is the note's.
+// A failed rewrite is a warning, never a failed save.
+const ordersOnlyTitleFor = (who) => `${ORDERS_ONLY_REASON} — ${clinicalRepo.actorStamp(who)}`.slice(0, 250);
+const retitleOrdersOnlyVisit = async (emr, client, record, who, warnings) => {
+  if (!record || record.ordersOnly !== true || record.note || !who || !emr || !client || !client.openEmrPatientId) return false;
+  try {
+    await emr.updateEncounter(client.openEmrPatientId, record.encounterUuid, { reason: ordersOnlyTitleFor(who) });
+    return true;
+  } catch (e) {
+    if (Array.isArray(warnings)) warnings.push(`The visit title in OpenEMR still names the earlier clinician: ${e.message}`);
+    return false;
+  }
+};
 const todaysOrdersOnlyVisit = (records, attestations, clientId, today) => (records || []).find(r =>
   r && r.clientId === clientId && isOpenOrdersOnly(r) && String(r.date || '').slice(0, 10) === today &&
   !(attestations || []).some(a => a && a.encounterUuid === r.encounterUuid && a.signedAt)) || null;
@@ -17268,6 +17284,9 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authe
       chargesPosted: false, chargeError: null
     };
     const warnings = [...attestation.warnings];
+    const renderingChanged = String((record.renderingProvider && record.renderingProvider.id) || '') !==
+      String((ctx.record.renderingProvider && ctx.record.renderingProvider.id) || '');
+    if (renderingChanged) await retitleOrdersOnlyVisit(ctx.emr, ctx.client, { ...record, note: null }, record.renderingProvider, warnings);
     const syncWarning = await syncStructuredNote(ctx.emr, ctx.client, record);
     if (syncWarning) warnings.push(syncWarning);
     await saveBillingRecord(ctx.rows, record);
@@ -17341,10 +17360,12 @@ app.put('/api/clinical/patients/:clientId/encounters/:euuid/rendering-clinician'
       updatedAt: now
     };
     await saveBillingRecord(ctx.rows, record);
+    const warnings = [];
+    const retitled = await retitleOrdersOnlyVisit(ctx.emr, ctx.client, record, record.renderingProvider, warnings);
     await logActivity(req.user.id, req.user.name || req.user.email, 'rendering_clinician_changed', 'client', ctx.client.id, {
-      encounterUuid: ctx.encounterUuid, fromUserId: before ? before.id : null, toUserId: target.id
+      encounterUuid: ctx.encounterUuid, fromUserId: before ? before.id : null, toUserId: target.id, retitled
     });
-    res.json({ message: `Rendering clinician set to ${target.name || 'the clinician'}.`, renderingProvider: record.renderingProvider });
+    res.json({ message: `Rendering clinician set to ${target.name || 'the clinician'}.`, renderingProvider: record.renderingProvider, retitled, warnings });
   } catch (error) {
     console.error('Rendering clinician error:', error);
     res.status(500).json({ error: `The rendering clinician was not changed: ${error.message}`, code: 'RENDERING_CHANGE_FAILED' });
@@ -17665,6 +17686,7 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/orders', authentica
           ctx.record.renderingProvider = clinicalRepo.actorRecord(swapTo);
           ctx.record.renderingProviderClinicalRole = clinicalRoles.resolveClinicalRole(swapTo);
           ctx.record.updatedAt = new Date().toISOString();
+          await retitleOrdersOnlyVisit(ctx.emr, ctx.client, ctx.record, ctx.record.renderingProvider, warnings);
         }
       }
       const syncWarning = await syncStructuredNote(ctx.emr, ctx.client, ctx.record);
