@@ -308,7 +308,7 @@ test('sendText refuses to send without a named line', async () => {
 // Care Team line only, which is the second assertion.
 test('texts on either GFC line are read; replies still leave from the Care Team line', async () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'messaging.js'), 'utf8');
-  assert.match(src, /if \(!quoSms\.gfcLines\(\)\.includes\(ev\.officePhone\)\) return \{ outcome: 'other_line' \};/);
+  assert.match(src, /if \(!linesFor\(evt\)\.includes\(ev\.officePhone\)\) return \{ outcome: 'other_line' \};/);
   assert.match(src, /smsClient\.sendText\(\{ to: row\.to, content: row\.content, from: quoSms\.careTeamNumber\(\) \}\)/);
 });
 

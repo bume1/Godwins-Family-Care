@@ -36,6 +36,8 @@ const NOT_UI_CALLED = [
   { method: 'POST', path: '/api/webhooks/ringrx/fax', reason: 'RingRx posts each inbound fax here; secret-verified. Never a browser.' },
   { method: 'POST', path: '/api/webhooks/stripe', reason: 'Stripe posts here; signature-verified. Never a browser.' },
   { method: 'POST', path: '/api/webhooks/quo', reason: 'Quo posts here. Never a browser.' },
+  { method: 'POST', path: '/api/webhooks/ringrx/sms', reason: 'RingRx posts clinical-line texts here. Never a browser.' },
+  { method: 'POST', path: '/api/webhooks/ringrx/cdr', reason: 'RingRx posts clinical-line call records here. Never a browser.' },
   { method: 'POST', path: '/api/payroll/paystubs', reason: 'The payroll Google Apps Script posts here with PAYROLL_INGEST_KEY. Never a browser.', evidence: 'scripts/payroll_paystubs.gs' },
   { method: 'GET', path: '/api/payroll/automation/tax-sources', reason: 'The payroll automations Apps Script reads the pages to watch here with PAYROLL_INGEST_KEY. Never a browser.', evidence: 'scripts/payroll_automations.gs' },
   { method: 'POST', path: '/api/payroll/automation/:p', reason: 'The payroll automations Apps Script posts here with PAYROLL_INGEST_KEY on its triggers. Never a browser.', evidence: 'scripts/payroll_automations.gs' },

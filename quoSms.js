@@ -324,11 +324,44 @@ function createClient({ fetchImpl } = {}) {
     pages('/messages', { phoneNumberId, participants: participant, createdAfter });
   const getCallSummary = async (callId) => { const d = await get(`/call-summaries/${encodeURIComponent(callId)}`); return d && d.data ? d.data : null; };
   const getCallTranscript = async (callId) => { const d = await get(`/call-transcripts/${encodeURIComponent(callId)}`); return d && d.data ? d.data : null; };
+  // Quo lists webhooks per user (the workspace owner when none is named), so
+  // every user's are read: a webhook made in the Quo app by anyone counts.
   async function listWebhooks() {
-    const data = await get('/webhooks');
-    return (data && data.data) || [];
+    const seen = new Map();
+    const add = (rows) => (rows || []).forEach(h => { if (h && h.id && !seen.has(h.id)) seen.set(h.id, h); });
+    const first = await get('/webhooks');
+    add(first && first.data);
+    let users = [];
+    try { const u = await get('/users', { maxResults: 50 }); users = (u && u.data) || []; } catch (_) { users = []; }
+    for (const u of users) {
+      if (!u || !u.id) continue;
+      try { const d = await get('/webhooks', { userId: u.id }); add(d && d.data); } catch (_) { /* that user's list is not readable with this key */ }
+    }
+    return [...seen.values()];
   }
-  return { sendText, listPhoneNumbers, listCalls, listMessages, getCallSummary, getCallTranscript, listWebhooks };
+  // Make one webhook. `kind` is Quo's path for it: messages, calls,
+  // call-summaries or call-transcripts. Quo answers with the signing key,
+  // which the caller keeps on the server and never shows.
+  async function createWebhook(kind, { url, events, resourceIds, label }) {
+    const key = process.env.QUO_API_KEY;
+    if (!key) { const e = new Error('Quo is not set up (QUO_API_KEY).'); e.code = 'SMS_NOT_CONFIGURED'; throw e; }
+    if (!['messages', 'calls', 'call-summaries', 'call-transcripts'].includes(kind)) throw new Error('Unknown Quo webhook kind.');
+    const res = await doFetch(`${base()}/webhooks/${kind}`, {
+      method: 'POST',
+      headers: { Authorization: key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, events, resourceIds, label, status: 'enabled' })
+    });
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    if (!res.ok) {
+      const e = new Error(`Quo refused the webhook (${res.status})${data && data.message ? ': ' + data.message : ''}`);
+      e.status = res.status;
+      throw e;
+    }
+    const w = (data && data.data) || data || {};
+    return { id: w.id || null, key: w.key || null, events: w.events || events };
+  }
+  return { sendText, listPhoneNumbers, listCalls, listMessages, getCallSummary, getCallTranscript, listWebhooks, createWebhook };
 }
 
 // The events the chart needs from each GFC line, and whether Quo's webhook
@@ -336,6 +369,10 @@ function createClient({ fetchImpl } = {}) {
 // `lines` is [{ name, number, id }]. Answers names and gaps only: never a
 // webhook URL, key or id, so the result is safe to show anywhere.
 const REQUIRED_WEBHOOK_EVENTS = ['message.received', 'call.completed', 'call.summary.completed', 'call.transcript.completed'];
+const WEBHOOK_KIND_FOR_EVENT = {
+  'message.received': 'messages', 'call.completed': 'calls',
+  'call.summary.completed': 'call-summaries', 'call.transcript.completed': 'call-transcripts'
+};
 function webhookCoverage(hooks, lines, { path = '/api/webhooks/quo' } = {}) {
   const ours = (Array.isArray(hooks) ? hooks : []).filter(h => h && !h.deletedAt && String(h.url || '').includes(path));
   const live = ours.filter(h => String(h.status || 'enabled').toLowerCase() === 'enabled');
@@ -396,7 +433,7 @@ function readEvent(evt) {
 }
 
 module.exports = {
-  REQUIRED_WEBHOOK_EVENTS, webhookCoverage,
+  REQUIRED_WEBHOOK_EVENTS, WEBHOOK_KIND_FOR_EVENT, webhookCoverage,
   QUIET_START, QUIET_END, MAX_TEXT_BODY,
   toE164, prettyPhone, fromNumber, careTeamNumber, officeNumber, gfcLines, CARE_TEAM_LINE_DEFAULT, status,
   phonesForClient, phoneForUser, matchPhone, matchCallPhone, textsOn, optInFromIncomingText,

@@ -287,6 +287,9 @@ app.use('/api/webhooks/quo', express.raw({ type: () => true, limit: '1mb' }));
 // RingRx posts each received fax as the raw PDF bytes (not multipart), so the
 // body is read raw. Faxes run to many pages, hence the larger limit.
 app.use('/api/webhooks/ringrx/fax', express.raw({ type: () => true, limit: '40mb' }));
+// RingRx's text and call callbacks: read raw and parsed in ringrxComms.readBody,
+// whether RingRx sends JSON or a form.
+app.use(['/api/webhooks/ringrx/sms', '/api/webhooks/ringrx/cdr'], express.raw({ type: () => true, limit: '1mb' }));
 app.use(bodyParser.json({ limit: config.BODY_PARSER_LIMIT }));
 // Session 5.4: request context (request id, hashed IP) for every request, and
 // the PHI-access audit row for every request under a PHI prefix. Registered

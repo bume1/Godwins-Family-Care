@@ -75,7 +75,7 @@ const prettyPhone = (e164) => {
   return m ? `(${m[1]}) ${m[2]}-${m[3]}` : String(e164 || 'unknown number');
 };
 
-const LINE_LABEL = { main: 'Main line', care_team: '346 line' };
+const LINE_LABEL = { main: 'Main line', care_team: '346 line', clinical: 'RingRx clinical line' };
 
 // The text to the coordinator. Rule 1: name, callback, reason, nothing else.
 // `patientName` is null for a number that is not on file.

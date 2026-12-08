@@ -291,7 +291,60 @@ const createRingRx = ({ env = process.env, fetchImpl = (...a) => fetch(...a), no
     return { callbackId, created, bound, skipped, services: services.length };
   };
 
-  return { status, sendFax, getFax, getFaxPdf, connectInboundFax, _accessToken: accessToken };
+  // Calls and texts on the clinical line, for the chart (owner, 2026-12-07).
+  // Creates (or refreshes) one `sms` callback and one `cdr` callback pointing
+  // at the app, then binds the sms callback to the clinical number. The cdr
+  // callback covers the whole account; the app keeps only clinical-line calls.
+  // A number already sending its texts to another callback is left alone.
+  const ensureCallback = async (callbacks, { type, url, name, username, password }) => {
+    const base = String(url).split('?')[0];
+    const cb = callbacks.find(c => c && String(c.url || '').split('?')[0] === base);
+    const wanted = { name, callback_type: type, url, use_basic_auth: true, auth_username: username, auth_password: password };
+    if (!cb) return { cb: unwrap(await jsonCall('/pbxcallbacks', 'POST', { pbx_callback: wanted }), 'pbx_callback'), created: true };
+    const out = unwrap(await jsonCall('/pbxcallbacks', 'PATCH', { pbx_callback: { ...cb, ...wanted, id: cb.id } }), 'pbx_callback') || cb;
+    return { cb: out, created: false };
+  };
+  const connectCallsAndTexts = async ({ smsUrl, cdrUrl, username, password, number }) => {
+    for (const u of [smsUrl, cdrUrl]) {
+      if (!/^https:\/\//i.test(String(u || ''))) throw new RingRxError('The callback address must start with https://.', { code: 'RINGRX_BAD_CALLBACK_URL' });
+    }
+    if (!password) throw new RingRxError('The webhook secret is not set on the server.', { code: 'RINGRX_WEBHOOK_SECRET_MISSING' });
+    const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+    if (digits(number).length !== 10) throw new RingRxError('The clinical line number is not set.', { code: 'RINGRX_NO_CLINICAL_NUMBER' });
+    const callbacks = listOf(await jsonCall('/pbxcallbacks', 'GET'), 'pbx_callbacks').map(c => unwrap(c, 'pbx_callback'));
+    const sms = await ensureCallback(callbacks, { type: 'sms', url: smsUrl, name: 'GFC app texts to chart', username, password });
+    const cdr = await ensureCallback(callbacks, { type: 'cdr', url: cdrUrl, name: 'GFC app calls to chart', username, password });
+    const smsId = pickId(sms.cb);
+    const cdrId = pickId(cdr.cb);
+    if (!smsId || !cdrId) throw new RingRxError('RingRx saved the callback but did not say its id.', { code: 'RINGRX_SETUP_FAILED' });
+    const numbers = listOf(await jsonCall('/phonenumbers', 'GET'), 'phone_numbers').map(n => unwrap(n, 'phone_number'));
+    const rec = numbers.find(n => n && [n.number, n.phone_number, n.did, n.name].some(v => digits(v) === digits(number)));
+    let textsBound = false; let textsSkipped = null;
+    if (!rec) textsSkipped = 'the clinical number was not found on the RingRx account';
+    else {
+      const current = rec.pbx_callback_id == null || rec.pbx_callback_id === '' ? null : String(rec.pbx_callback_id);
+      if (current && current !== smsId) textsSkipped = 'the clinical number already sends its texts to another callback';
+      else {
+        if (current !== smsId) await jsonCall('/phonenumbers', 'PATCH', { phone_number: { ...rec, pbx_callback_id: smsId } });
+        textsBound = true;
+      }
+    }
+    return { smsCallbackId: smsId, cdrCallbackId: cdrId, created: { sms: sms.created, cdr: cdr.created }, textsBound, textsSkipped };
+  };
+  // Which of the two callbacks exist, and whether the clinical number sends
+  // its texts to ours. Names and yes/no only.
+  const callsAndTextsStatus = async ({ smsUrl, cdrUrl, number }) => {
+    const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+    const callbacks = listOf(await jsonCall('/pbxcallbacks', 'GET'), 'pbx_callbacks').map(c => unwrap(c, 'pbx_callback'));
+    const find = (u) => callbacks.find(c => c && String(c.url || '').split('?')[0] === String(u).split('?')[0]);
+    const sms = find(smsUrl); const cdr = find(cdrUrl);
+    const numbers = listOf(await jsonCall('/phonenumbers', 'GET'), 'phone_numbers').map(n => unwrap(n, 'phone_number'));
+    const rec = numbers.find(n => n && [n.number, n.phone_number, n.did, n.name].some(v => digits(v) === digits(number)));
+    const textsBound = !!(sms && rec && String(rec.pbx_callback_id || '') === String(pickId(sms)));
+    return { calls: !!cdr, texts: textsBound, numberFound: !!rec };
+  };
+
+  return { status, sendFax, getFax, getFaxPdf, connectInboundFax, connectCallsAndTexts, callsAndTextsStatus, _accessToken: accessToken };
 };
 
 const defaultClient = createRingRx();
@@ -301,5 +354,7 @@ module.exports = {
   sendFax: (...a) => defaultClient.sendFax(...a),
   getFax: (...a) => defaultClient.getFax(...a),
   getFaxPdf: (...a) => defaultClient.getFaxPdf(...a),
-  connectInboundFax: (...a) => defaultClient.connectInboundFax(...a)
+  connectInboundFax: (...a) => defaultClient.connectInboundFax(...a),
+  connectCallsAndTexts: (...a) => defaultClient.connectCallsAndTexts(...a),
+  callsAndTextsStatus: (...a) => defaultClient.callsAndTextsStatus(...a)
 };
