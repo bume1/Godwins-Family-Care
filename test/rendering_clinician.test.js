@@ -233,8 +233,9 @@ test('a stale orders-only title is corrected when a clinical writer opens the vi
   assert.equal(staleOrdersOnlyTitle({ ...rec, note: { cc: 'x' } }, 'Orders only — Bianca Ume'), false);
   assert.equal(staleOrdersOnlyTitle(rec, 'Follow-up — Bianca Ume'), false);
   const view = slice("app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken", 'let narrative = []');
-  assert.match(view, /canClinicalWrite\(req\.user\) && staleOrdersOnlyTitle\(record, emrRow\.reason\)/);
-  assert.match(view, /if \(healed\) emrRow\.reason = ordersOnlyTitleFor/);
+  assert.match(view, /const stale = staleOrdersOnlyTitle\(record, emrRow\.reason\)/);
+  assert.match(view, /titleHeal\.ok = await retitleOrdersOnlyVisit\(emr, client, record, record\.renderingProvider, warns\)/);
+  assert.match(view, /if \(titleHeal\.ok\) emrRow\.reason = ordersOnlyTitleFor/);
 });
 
 test('a credential already in the name is not added twice', () => {
