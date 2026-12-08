@@ -296,6 +296,39 @@ const normalizePayers = (client) => {
   };
 };
 
+// ---- The identifiers a screen or a fax prints beside the patient's name ----
+// "MBI" is a claim about a number: that it is the Medicare Beneficiary
+// Identifier CMS issued. A Medicare Advantage card carries the PLAN's member
+// ID, and intake often has it typed into the Medicare number box. Printing
+// that as "MBI" sends staff to Palmetto with a plan number, so the label is
+// earned only by a number in the MBI format. Everything else is shown under
+// the payer's own name.
+//
+//   mbi       a well-formed MBI, or null
+//   memberId  { label, value, payerName } for the first-ranked payer whose ID
+//             is not that MBI, or null
+const patientIdentifiers = (client) => {
+  const c = client || {};
+  const intake = obj(c.intake);
+  const medicareBlock = blockOf(c, 'medicare').block;
+  const typedMedicareId = normalizeMbi(medicareBlock.id);
+  const mbi = [medicareBlock.id, c.mbi, intake.mbi, obj(c.payer).memberId].map(normalizeMbi).find(v => v && MBI_RE.test(v)) || null;
+  const payers = normalizePayers(c);
+  const short = (s) => (str(s).length > 32 ? `${str(s).slice(0, 31)}…` : str(s));
+  let memberId = null;
+  for (const e of payers.entries) {
+    let value = str(e.memberId);
+    // An Advantage plan with no member ID of its own, and a number in the
+    // Medicare box that is not an MBI: that number is the plan's.
+    if (!value && e.kind === 'medicare_advantage' && typedMedicareId && typedMedicareId !== mbi) value = typedMedicareId;
+    if (!value || value === mbi) continue;
+    const label = e.kind === 'medicare_ffs' ? 'Medicare ID' : `${short(e.payerName) || 'Member'} ID`;
+    memberId = { label, value, payerName: e.payerName || null, kind: e.kind };
+    break;
+  }
+  return { mbi, memberId };
+};
+
 // The one Medicare question. A record whose payer cannot be read is NOT
 // Medicare: warning everybody makes the warning meaningless.
 const isMedicare = (client) => normalizePayers(client).entries.some(e => MEDICARE_KINDS.includes(e.kind));
@@ -541,7 +574,7 @@ module.exports = {
   RANK_OPTIONS, QMB_OPTIONS,
   MBI_RE, normalizeMbi, checkMbi,
   readQmb, readRank, kindFromLegacy,
-  normalizePayers, isMedicare, validateRanks, normalizeIntakeInsurance,
+  normalizePayers, patientIdentifiers, isMedicare, validateRanks, normalizeIntakeInsurance,
   fingerprint, buildVerification, verificationState,
   checkInsuranceForBilling, qmbBlocksPatientBilling,
   buildOpenEmrInsuranceRow

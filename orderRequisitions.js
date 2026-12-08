@@ -525,7 +525,9 @@ const buildDmeOrder = ({ id, clientId, puuid, encounterUuid, input, actor, encou
   // ── SWO element 1: from the RECORD, not the form ──
   const beneficiaryName = clean(client && client.name, 160) ||
     [clean(intake.firstName, 80), clean(intake.lastName, 80)].filter(Boolean).join(' ');
-  const mbi = clean(i.mbi || (client && client.mbi) || intake.mbi || ((client && client.payer) || {}).memberId, 40) || null;
+  // Only a number in the MBI format is read off the record as the MBI; a plan
+  // member ID is not one (insuranceEligibility.patientIdentifiers).
+  const mbi = clean(i.mbi || insuranceEligibility.patientIdentifiers(client).mbi, 40) || null;
   if (!beneficiaryName && !mbi) {
     return { error: 'The beneficiary has neither a name nor an MBI on file — SWO element 1. Fill in the client record first.', code: 'DME_SWO_NO_BENEFICIARY' };
   }
@@ -1340,6 +1342,99 @@ const delegatingPhysicianGaps = (dp) => {
   return ['name', 'address', 'phone'].filter(k => !String(v[k] || '').trim());
 };
 
+// ── Is this order signed? (owner, 2026-12-08) ─────────────────────────────
+// An order is signed when the visit it sits on is signed: Sign & Submit on a
+// visit with a note, Sign Orders on an orders-only visit. An order added after
+// a visit was signed is signed by the addendum that placing it writes, so its
+// signature time is its own. An order executed under a standing order carries
+// the protocol's signature. Until one of those exists, the requisition prints
+// no electronic signature and the order is not sent.
+const orderSignature = (order, attestations) => {
+  const o = order || {};
+  if (o.standingOrder && o.standingOrder.id) {
+    return { signed: true, basis: 'standing_order', signedAt: o.createdAt || null };
+  }
+  const att = (attestations || []).find(a => a && o.encounterUuid && String(a.encounterUuid) === String(o.encounterUuid) && a.signedAt) || null;
+  if (!att) return { signed: false, basis: null, signedAt: null };
+  const afterSigning = String(o.createdAt || '') > String(att.signedAt);
+  return { signed: true, basis: afterSigning ? 'addendum' : 'visit', signedAt: afterSigning ? o.createdAt : att.signedAt };
+};
+const ORDER_UNSIGNED_REFUSAL = Object.freeze({
+  error: 'This order is not signed yet. The ordering clinician signs the visit it is on (Sign Orders on an orders-only visit), then it can be sent.',
+  code: 'ORDER_NOT_SIGNED'
+});
+
+// ── Editing the order sheet while it is unsigned (owner, 2026-12-08) ──────
+// The words on the sheet (the notes, and on a referral the reason and the
+// clinical summary) stay editable by the ordering clinician until the order is
+// signed or sent. After that the sheet is what was signed, and a change is a
+// new note on the order.
+const SHEET_FIELDS = Object.freeze({
+  notes: { label: 'Notes', max: 2000 },
+  reason: { label: 'Reason for referral', max: 1000, referralOnly: true, required: true },
+  clinicalSummary: { label: 'Clinical summary', max: 4000, referralOnly: true, required: true }
+});
+const sheetEditRefusal = ({ order, signature, actor }) => {
+  const o = order || {};
+  if (!actor || !o.orderingClinician || String(o.orderingClinician.id) !== String(actor.id)) {
+    return { status: 403, error: 'Only the clinician who placed this order edits its sheet.', code: 'ORDER_SHEET_NOT_YOURS' };
+  }
+  if (signature && signature.signed) {
+    return { status: 409, error: 'This order is signed. Add a note to the order instead of changing the sheet.', code: 'ORDER_SHEET_SIGNED' };
+  }
+  if (String(o.status || '') !== 'ordered' || (o.sends || []).length) {
+    return { status: 409, error: 'This order has been sent or closed, so its sheet is fixed. Add a note to the order instead.', code: 'ORDER_SHEET_LOCKED' };
+  }
+  return null;
+};
+const applySheetEdit = ({ order, input, actor, at }) => {
+  const o = order || {};
+  const i = input || {};
+  const isReferral = o.orderType === 'referral';
+  const next = { ...o, referral: isReferral ? { ...(o.referral || {}) } : o.referral };
+  const changes = [];
+  for (const [key, def] of Object.entries(SHEET_FIELDS)) {
+    if (i[key] === undefined) continue;
+    if (def.referralOnly && !isReferral) continue;
+    const value = clean(i[key], def.max);
+    if (def.required && !value) return { error: `${def.label} cannot be blank.`, code: 'ORDER_SHEET_FIELD_REQUIRED' };
+    const before = def.referralOnly ? (next.referral[key] || '') : (next[key] || '');
+    if (value === before) continue;
+    if (def.referralOnly) next.referral[key] = value; else next[key] = value;
+    changes.push({ field: key, label: def.label });
+  }
+  if (!changes.length) return { error: 'Nothing changed.', code: 'ORDER_SHEET_NO_CHANGE' };
+  const stamp = at || new Date().toISOString();
+  next.sheetEdits = [...(o.sheetEdits || []), { at: stamp, by: { id: actor.id, name: actor.name || null }, fields: changes.map(c => c.field) }];
+  next.updatedAt = stamp;
+  return { order: next, changes };
+};
+
+// ── The patient's address on a requisition (owner report, 2026-12-08) ─────
+// The first structured address that has something in it, then the one-line
+// address the intake keeps, then the chart's own demographics. An empty
+// structured object is not an address: reading `client.address || ...` picked
+// `{}` and printed a dash on a referral whose patient had an address on file.
+const addressParts = (a) => {
+  if (!a) return '';
+  if (typeof a === 'string') return a.trim();
+  if (typeof a !== 'object') return '';
+  const street = [a.line1 || a.street || (Array.isArray(a.line) ? a.line.join(' ') : a.line), a.line2].filter(x => x && String(x).trim()).join(' ');
+  const cityState = [a.city, a.state].filter(x => x && String(x).trim()).join(', ');
+  return [street, cityState, a.zip || a.postalCode || a.postal_code].filter(x => x && String(x).trim()).join(' ').trim();
+};
+const patientAddressLine = (client, fhirPatient) => {
+  const c = client || {};
+  const intake = c.intake || {};
+  for (const cand of [intake.address, c.address, intake.addressLine1, c.addressLine1]) {
+    const line = addressParts(cand);
+    if (line) return line;
+  }
+  const fa = fhirPatient && Array.isArray(fhirPatient.address)
+    ? (fhirPatient.address.find(a => a && a.use === 'home') || fhirPatient.address[0]) : null;
+  return addressParts(fa) || '';
+};
+
 module.exports = {
   DELEGATED_CREDENTIALS, needsDelegatingPhysician, normalizeDelegatingPhysician, delegatingPhysicianGaps,
   publicOrder, orderPlacementTargets, afterSigningGate, signedDiagnoses, buildOrderAddendumText, orderIdempotencyKey,
@@ -1364,5 +1459,6 @@ module.exports = {
   OVERDUE_DAYS, overdueThresholdFor, isAwaitingResult, overdueAgeDays, isOverdue, buildOverdueList,
   DEFAULT_RETURN_FAX_LABEL, normalizeRequisitionSettings, seedReturnFax,
   requisitionFileName, REQUISITION_CATEGORY,
-  normalizeIcd10
+  normalizeIcd10,
+  orderSignature, ORDER_UNSIGNED_REFUSAL, patientAddressLine, SHEET_FIELDS, sheetEditRefusal, applySheetEdit
 };

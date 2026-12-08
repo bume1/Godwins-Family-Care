@@ -453,7 +453,7 @@ test('external: a new provider is saved when asked, a fax twin is not, and a sav
 // ── 9. The page draws what the server answers ───────────────────────────────
 
 test('the page offers accept, complete and cancel only where the server says so', () => {
-  const view = sliceBetween(SERVER, 'const orderForViewer = (o, user) => {', '\n};\n');
+  const view = sliceBetween(SERVER, 'const orderForViewer = (o, user, attestations) => {', '\n};\n');
   assert.match(view, /acceptOrComplete: !!to && !!user && String\(to\.id\) === String\(user\.id\)/);
   assert.match(view, /coordinate: !internal && clinicalRoles\.canCoordinateOrder\(user, o\)/);
   assert.match(view, /cancel: clinicalRoles\.canCancelOrder\(user, o\) &&/);
