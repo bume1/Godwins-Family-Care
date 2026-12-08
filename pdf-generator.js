@@ -1984,8 +1984,18 @@ async function stampRequisitionPages(bytes, ids) {
   const pages = doc.getPages();
   const total = pages.length;
   const idPart = ids.mbi ? `MBI ${ids.mbi}` : (ids.altId ? `${ids.altId.label} ${reqDash(ids.altId.value)}` : null);
-  const line = [reqDash(ids.patientName), `DOB ${reqDash(ids.dob)}`, idPart].filter(Boolean).join('   ·   ');
+  const joinLine = (id, sep = '   ·   ') => [reqDash(ids.patientName), `DOB ${reqDash(ids.dob)}`, id].filter(Boolean).join(sep);
   const ref = String(ids.reference || '');
+  // The identifier line shares the strip with the order reference. A long plan
+  // name ran the line into the reference, so the two read as one string on a
+  // fax. Never below the 10pt fax floor: drop the plan name from the label
+  // first, then tighten the separators. The member ID itself is never dropped.
+  const fitLine = (pageWidth) => {
+    const room = (pageWidth - 2 * REQ.L) - bold.widthOfTextAtSize(ref, REQ.ID) - 14;
+    const shortId = !ids.mbi && ids.altId ? `ID ${reqDash(ids.altId.value)}` : idPart;
+    const tries = [joinLine(idPart), joinLine(shortId), joinLine(shortId, ' · ')];
+    return tries.find((t) => bold.widthOfTextAtSize(t, REQ.BODY) <= room) || tries[tries.length - 1];
+  };
   const black = rgb(0, 0, 0);
   pages.forEach((page, i) => {
     const { width, height } = page.getSize();
@@ -1999,6 +2009,7 @@ async function stampRequisitionPages(bytes, ids) {
     page.drawRectangle({ x: 0, y: height - 30, width, height: 30, color: white });
     page.drawRectangle({ x: 0, y: 0, width, height: 54, color: white });
 
+    const line = fitLine(width);
     page.drawText(line, { x: L, y: height - 20, size: REQ.BODY, font: bold, color: black });
     page.drawText(ref, { x: R - bold.widthOfTextAtSize(ref, REQ.ID), y: height - 21, size: REQ.ID, font: bold, color: black });
     page.drawLine({ start: { x: L, y: height - 27 }, end: { x: R, y: height - 27 }, thickness: 1, color: black });
