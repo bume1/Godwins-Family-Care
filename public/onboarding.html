@@ -412,6 +412,26 @@ const RecurringRow = ({ r, base, onChanged, onError }) => {
   );
 };
 
+// The person's Documents, inside their onboarding record: every file on a task,
+// every signed policy and every signed request, one list. It reads the same
+// store as My Documents, so the two can never disagree.
+const PersonDocuments = ({ userId }) => {
+  const [docs, setDocs] = useState(null); const [err, setErr] = useState('');
+  useEffect(() => { let live = true; setDocs(null); setErr('');
+    call(`/api/caregiver/documents?caregiverId=${encodeURIComponent(userId)}`).then(r => { if (live) setDocs(r.documents || []); }).catch(e => { if (live) setErr(e.message); });
+    return () => { live = false; }; }, [userId]);
+  return <div className="card"><div className="card-h"><h2>Documents</h2></div>
+    {err && <div className="note" style={{ color: '#9B2C2C' }}>{err}</div>}
+    {!docs && !err && <div className="note">Loading.</div>}
+    {docs && docs.length === 0 && <div className="note">No documents on file yet.</div>}
+    {docs && docs.map(d => <div key={d.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #F1ECE1', fontSize: 14 }}>
+      <div style={{ flex: 1 }}><a href="#" onClick={e => { e.preventDefault(); openFile(`/api/caregiver/documents/${d.id}/file`, d.fileName); }}>{d.fileName}</a>
+        <div className="note" style={{ margin: 0 }}>{d.kindLabel} · {fmtDate(d.uploadedAt)}{d.uploadedByName ? ` · ${d.uploadedByOffice ? 'Filed by' : 'From'} ${d.uploadedByName}` : ''}</div></div>
+      <span className="pill">{d.status === 'accepted' ? 'On File' : d.status === 'rejected' ? 'Returned' : 'Received'}</span>
+    </div>)}
+  </div>;
+};
+
 const Renewals = ({ track, base, office, onChanged }) => {
   const [err, setErr] = useState('');
   const r = track.renewals || { items: [], recurring: [] };
@@ -1604,7 +1624,7 @@ const Person = ({ userId, onBack }) => {
           </div>
         </div>
         <div className="tabs">
-          {[['checklist', 'Checklist'], ['credentialing', 'Credentialing'], ['readiness', 'Ready to See Patients'], ['training', 'Training'], ['renewals', `Renewals${(t.counts.renewalsDue + t.counts.recurringDue) ? ` (${t.counts.renewalsDue + t.counts.recurringDue})` : ''}`], ['activity', 'Activity'], ['setup', 'Setup']]
+          {[['checklist', 'Checklist'], ['credentialing', 'Credentialing'], ['readiness', 'Ready to See Patients'], ['training', 'Training'], ['renewals', `Renewals${(t.counts.renewalsDue + t.counts.recurringDue) ? ` (${t.counts.renewalsDue + t.counts.recurringDue})` : ''}`], ['documents', 'Documents'], ['activity', 'Activity'], ['setup', 'Setup']]
             // Credentialing and readiness are the clinician chapters'. A contracted
             // clinician (D) gets only the non-clinical modules her chapter names.
             .filter(([k]) => k === 'training' ? ((t.modules || []).length > 0 || (t.trainingCourses || []).length > 0) : (['C', 'D', 'E'].includes(t.chapter.id) || !['credentialing', 'readiness'].includes(k))).map(([k, l]) =>
@@ -1679,6 +1699,7 @@ const Person = ({ userId, onBack }) => {
         </div>
       )}
       {tab === 'renewals' && <div className="card"><div className="card-h"><h2>Renewals and Ongoing Duties</h2></div><Renewals track={t} base={base} office onChanged={load} /></div>}
+      {tab === 'documents' && <PersonDocuments userId={userId} />}
       {tab === 'activity' && (
         <div className="card"><div className="card-h"><h2>Activity</h2></div>
           {data.events.length === 0 && <div className="note">Nothing recorded yet.</div>}

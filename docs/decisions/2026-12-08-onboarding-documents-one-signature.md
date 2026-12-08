@@ -28,3 +28,15 @@
 - Mutation check: removing the overlay fails the route test.
 - One guard repointed (Attach Document condition).
 - Full suite 4890, 0 failing. Page compiles.
+
+## Also: a Documents tab in each person's onboarding record
+
+The office no longer leaves onboarding to see a person's files. The new
+Documents tab lists everything in `caregiver_documents` for that person (task
+uploads, signed policies, signed requests), the same store My Documents reads.
+Self-test: `scripts/demo/verify_onboarding_policy_link.js`, 15 of 15.
+
+Not changed here, owner questions: the Administrative manual is requested at
+v2.3 and the Clinical manual at v2.2 while newer versions are published; the
+job description has no file attached, so it cannot appear in Documents until
+a role-specific file is linked.

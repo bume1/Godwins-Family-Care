@@ -69,3 +69,10 @@ test('the policy task opens the policy and the signed copy, and never asks to at
   const portal = read('routes/staffPortal.js');
   assert.ok(portal.includes("router.get('/api/my/admin/policy-docs/:policyId/file'"));
 });
+
+test('a person\'s onboarding record has a Documents tab that reads the same store as My Documents', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
+  assert.match(html, /\['documents', 'Documents'\], \['activity', 'Activity'\]/);
+  assert.match(html, /tab === 'documents' && <PersonDocuments userId=\{userId\} \/>/);
+  assert.match(html, /\/api\/caregiver\/documents\?caregiverId=\$\{encodeURIComponent\(userId\)\}/);
+});
