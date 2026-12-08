@@ -95,7 +95,7 @@ const RAW_SOURCES = Object.freeze({
     key: 'SOP_ORD_01_02',
     title: 'SOP-ORD-01 and 02 · Order Entry, Requisitions and Results Management',
     docNumber: 'GFC-CLIN-SOP-ORD-01-02',
-    driveFileId: '1iMcvOpbb8eUXxB3b4biuTnsLoGjYQhsD',
+    driveFileId: '14miSasiQiJiufydjepXu_oKlTvkq0oV6',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
     transcribedFromVersion: '1.1'
