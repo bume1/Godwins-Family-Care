@@ -23230,7 +23230,7 @@ app.get('/api/clinical/work-queues', authenticateToken, requireClinicalRead, asy
       .map(r => ({
         encounterUuid: r.encounterUuid, clientId: r.clientId,
         patientName: nameOf(r.clientId),
-        date: String(r.createdAt || '').slice(0, 10) || null,
+        date: clinicalRepo.encounterVisitDate(r),
         codingStatus: r.codingStatus || null
       }))
       .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));

@@ -1260,6 +1260,18 @@ const buildEncounterServices = (list, diagnoses) => {
 // the stamp is checked against the POS OpenEMR actually holds, and two
 // independent facts are what make that check mean anything: re-deriving the
 // type from the encounter's own POS would make it agree with itself.
+// The date a work queue shows for an encounter is the VISIT date, never the
+// day its billing record was created. A call note drafted a month after the
+// call (Nov 4 call, record created Dec 5) otherwise reads as a Dec 5 visit.
+// Order: the note's own visit date, then the encounter date read from
+// OpenEMR, then the record's creation day as a last resort.
+const encounterVisitDate = (record) => {
+  const r = record || {};
+  const ymd = (v) => { const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v || '')); return m ? m[1] : null; };
+  return ymd(r.note && r.note.visitDate) || ymd(r.date) || ymd(r.createdAt) || null;
+};
+
+
 const buildEncounterBillingRecord = ({ id, clientId, puuid, encounterUuid, encounterEid, reason, date, actor, billingNpi, narrativeNoteSid, visit, at }) => ({
   id,
   visit: normalizeVisit(visit),
@@ -3066,6 +3078,7 @@ const buildPatientBanner = ({ client, linked, emrAllergies, facility, lastVisitA
 };
 
 module.exports = {
+  encounterVisitDate,
   locationNeedsVideoRoom, isVideoModality, LOCATION_NEEDS_VIDEO, APPT_LOCATIONS,
   TELEHEALTH_CHECKS, TELEHEALTH_CHECK_KEYS, PRACTICE_STATE,
   telehealthElectionOf, buildTelehealthChecklist,

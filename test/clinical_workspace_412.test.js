@@ -2172,3 +2172,15 @@ test('the note templates are SERVED, so the form cannot drift from the gate', ()
       `the catalog must include ${k}`);
   }
 });
+
+test('the Unsigned queue shows the visit date, not the day the record was created', () => {
+  // Dec 8 2026: a Nov 4 call note drafted on Dec 5 read as a Dec 5 visit.
+  const body = routeBody(serverCode, "app.get('/api/clinical/work-queues'");
+  assert.match(body, /date: clinicalRepo\.encounterVisitDate\(r\)/);
+  assert.ok(!/date: String\(r\.createdAt/.test(body), 'creation day is not the visit date');
+  const { encounterVisitDate } = require('../clinicalRepository');
+  assert.strictEqual(encounterVisitDate({ note: { visitDate: '2026-11-04' }, date: '2026-11-04', createdAt: '2026-12-05T21:25:57Z' }), '2026-11-04');
+  assert.strictEqual(encounterVisitDate({ date: '2026-11-03', createdAt: '2026-11-09T22:23:52Z' }), '2026-11-03');
+  assert.strictEqual(encounterVisitDate({ createdAt: '2026-11-02T20:41:03Z' }), '2026-11-02');
+  assert.strictEqual(encounterVisitDate(null), null);
+});
