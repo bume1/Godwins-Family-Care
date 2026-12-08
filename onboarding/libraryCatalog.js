@@ -93,6 +93,7 @@ const CATALOG = Object.freeze({
   'TRN-220': e(CP, M('11.3 and the CLIA certificate scope'), 'confirm', 'Observed competency. Confirm which written standard it is checked against.'),
   'TRN-221': e(CP, SA('SOP-RX-02'), 'done', 'Also for RNs. Not for social work.'),
   'TRN-222': e(CP, SA('SOP-DOC-02', 'Manual 9, 15'), 'done', 'LCSW and LMSW only.'),
+  'TRN-224': e(ALL, SA('SOP-MSG-01'), 'done', 'Care Update is read by the patient, their POA and chosen family. Care Team is staff only.'),
   'TRN-223': e(CG, SA('SOP-HCS-02'), 'done', 'RNs only. Supervisory visits follow the Georgia 92-day rule.'),
 
   'TRN-301': e(RD, null, 'none'),

@@ -46,8 +46,8 @@ async function mount(t) {
 
 test('a caregiver gets the six general modules in their training phase, and no clinical curriculum', () => {
   const t = T.buildTrack({ inputs: { chapter: 'A' }, record: { userId: 'c1' }, accountType: 'caregiver' });
-  const expected = [...LT.SHARED_MODULE_IDS, 'TRN-501', 'TRN-502', 'TRN-503'].sort();
-  assert.deepStrictEqual(t.modules.map(m => m.id).sort(), expected, 'the six general modules plus the three caregiver app videos');
+  const expected = [...LT.SHARED_MODULE_IDS, 'TRN-224', 'TRN-501', 'TRN-502', 'TRN-503'].sort();
+  assert.deepStrictEqual(t.modules.map(m => m.id).sort(), expected, 'the six general modules, messaging (SOP-MSG-01) and the three caregiver app videos');
   t.modules.forEach(m => assert.strictEqual(m.phase, 'A.7', m.id));
   assert.deepStrictEqual(t.phases.find(p => p.id === 'A.7').requiredModules.sort(), expected, 'they count toward the phase');
 });

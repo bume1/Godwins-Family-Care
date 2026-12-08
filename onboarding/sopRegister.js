@@ -70,6 +70,7 @@ const DEFAULT_CODES = Object.freeze([
   // Added 2026-12-04 with the standalone SOPs written to back the training map.
   ['PRV', 'Privacy and Security', 'Handling client information in GFC systems, devices and messages.', 'Chief Executive Officer', 'admin'],
   ['OPS', 'Office Operations', 'Working the Mia Desk request queue and other day-to-day office work.', 'Chief Executive Officer', 'admin'],
+  ['MSG', 'Messaging', 'Choosing who reads a message in the app: Care Update for the patient and chosen family, Care Team for staff only.', 'Clinical Director', 'clinical'],
   ['SAL', 'Sales and Partner Outreach', 'The Sales Portal, partner visits and referral source follow-up.', 'Chief Executive Officer', 'admin'],
   ['PAT', 'Patient Acceptance and First Visit', 'Referral review, intake, consents and the first-visit standard.', 'Clinical Director', 'clinical'],
   ['EMR', 'Emergencies and Change in Condition', 'Medical emergencies in the residence and a change in a client\'s condition.', 'Clinical Director', 'clinical'],
@@ -195,6 +196,8 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-OPS-01', 'Working Mia Desk requests')] }),
   doc({ key: 'SOP_OPS_02', fileId: '1NRmpZAfvdatlJt_ziOaU5wae-Le9K7mA', title: 'Patient Calls and Texts on the Chart', roles: ['admin', 'manager'], procedures: [
     P('SOP-OPS-02', 'Filing patient calls and texts to the chart on all three lines, connecting Quo and RingRx, adding numbers and filing past calls and texts')] }),
+  doc({ key: 'SOP_MSG_01', fileId: '1dFx6R8X_B8I7HOJ9L4dLTcvn-Ricz_Fv', title: 'Messaging in the App: Care Update and Care Team', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw', 'caregiver'], procedures: [
+    P('SOP-MSG-01', 'Choosing the message type, sending a Care Update or a Care Team message, and choosing which family receive an update')] }),
   doc({ key: 'SOP_SAL_01', fileId: '16-Qz0kvSgBWqMThVui4dRBoL1WeJNEFU', title: 'Sales Portal and Partner Outreach', roles: ['admin', 'manager', 'liaison'], procedures: [
     P('SOP-SAL-01', 'The Sales Portal and partner outreach')] }),
   doc({ key: 'SOP_CPL_02', fileId: '10uR-uYdrNPExWIciziZBlKHjgLwRDgg2', title: 'Writing and Signing a Care Plan', roles: ['provider', 'rn', 'lcsw', 'coordinator', 'lmsw'], procedures: [
