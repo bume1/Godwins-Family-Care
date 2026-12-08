@@ -284,6 +284,10 @@ test('the user form keeps an OpenEMR username and the server trims it to a safe 
   assert.match(src, /users\[idx\]\.openEmrUsername = normalizeOpenEmrUsername\(openEmrUsername\)/);
   const hub = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin-hub.html'), 'utf8');
   assert.match(hub, /openEmrUsername: user\.openEmrUsername \|\| ''/);
+  // Shown for every staff account, Super Admin included, not only clinicians.
+  const field = hub.indexOf('OpenEMR username</label>');
+  const guard = hub.lastIndexOf("{!['client', 'family', 'vendor'].includes(formData.role) && (", field);
+  assert.ok(guard > 0 && field - guard < 200, 'username field sits under the staff-wide guard');
 });
 
 test('a stale orders-only title is corrected when a clinical writer opens the visit', () => {

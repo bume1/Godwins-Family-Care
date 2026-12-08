@@ -3574,6 +3574,16 @@
                     </div>
                   )}
 
+                  {!['client', 'family', 'vendor'].includes(formData.role) && (
+                    <div className="mt-3">
+                      <label className="block text-sm font-medium text-gray-700 mb-1">OpenEMR username</label>
+                      <input type="text" value={formData.openEmrUsername || ''}
+                        onChange={(e) => setFormData({ ...formData, openEmrUsername: e.target.value.replace(/[^A-Za-z0-9._@-]/g, '').slice(0, 64) })}
+                        placeholder="Their OpenEMR sign-in name"
+                        className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary" />
+                      <p className="text-xs text-gray-500 mt-1">OpenEMR records this person as the author when the app updates a visit (title, place of service). Use the exact name they sign in to OpenEMR with.</p>
+                    </div>
+                  )}
                   {/* License Level — shown for Caregiver (vendor) role */}
                   {formData.role === 'vendor' && (
                     <div id="sr-credentials" className="border-t pt-4">
@@ -3709,17 +3719,6 @@
                           <p className="text-xs text-gray-500 mt-1">Stamped as the rendering clinician on every note, order, prescription and signed encounter (Session 4.4 attribution). Leave blank if not credentialed.</p>
                         </div>
                       )}
-                      {(formData.hasClinicalAccess || formData.role === 'admin') && (
-                        <div className="mt-3">
-                          <label className="block text-sm font-medium text-gray-700 mb-1">OpenEMR username</label>
-                          <input type="text" value={formData.openEmrUsername || ''}
-                            onChange={(e) => setFormData({ ...formData, openEmrUsername: e.target.value.replace(/[^A-Za-z0-9._@-]/g, '').slice(0, 64) })}
-                            placeholder="Their OpenEMR sign-in name"
-                            className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary" />
-                          <p className="text-xs text-gray-500 mt-1">OpenEMR records this person as the author when the app updates a visit (title, place of service). Use the exact name they sign in to OpenEMR with.</p>
-                        </div>
-                      )}
-
                       {/* ── Session 4.10: prescribing credential + DEA ──────
                           Georgia APRNs may not prescribe Schedule I or II
                           substances, and `clinicalRole: 'provider'` cannot tell
