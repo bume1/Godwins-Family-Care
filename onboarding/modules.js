@@ -214,7 +214,8 @@ const MODULES_RAW = [
     ['TRN-618', 'SOP-PAY-11', 'Getting into PINACLE: login, token and payment permissions'],
     ['TRN-619', 'SOP-RCM-01', 'Claims and the revenue cycle'],
     ['TRN-620', 'SOP-OPS-01', 'Mia Desk requests'],
-    ['TRN-621', 'SOP-OPS-02', 'Patient calls and texts on the chart']
+    ['TRN-621', 'SOP-OPS-02', 'Patient calls and texts on the chart'],
+    ['TRN-622', 'SOP-OPS-03', 'Patient and family feedback']
   ].map(([id, sop, title]) => ({ id, sop, title, phase: 'F.7', stage: 'OFFICE', format: 'READ', minutes: 15, host: H.EXECUTIVE_DIRECTOR, signoff: S.ATTEST, requiredFor: [], audience: ['admin', 'manager'] })),
 
   // Community Care Liaison.

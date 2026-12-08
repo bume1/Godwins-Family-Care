@@ -29,6 +29,7 @@ const WHO = Object.freeze({
 const LOCATIONS = Object.freeze({
   home: 'In my home or residence',
   atlanta: 'Atlanta (Vinings)',
+  buckhead: 'Atlanta (Buckhead)',
   savannah: 'Savannah',
   brunswick: 'Brunswick',
   telehealth: 'Video or phone visit',
@@ -57,6 +58,7 @@ function normalize(body) {
   const wantsContact = b.wantsContact === true || b.wantsContact === 'true' || b.wantsContact === 'on';
   const publishOk = b.publishOk === true || b.publishOk === 'true' || b.publishOk === 'on';
   const nameAs = Object.prototype.hasOwnProperty.call(NAME_AS, b.nameAs) ? b.nameAs : 'first_initial';
+  const src = cleanSource(b.src);
 
   const missing = [];
   if (!who) missing.push('who you are');
@@ -76,8 +78,116 @@ function normalize(body) {
     ok: true,
     row: {
       who, location, rating, comments, firstName, lastName, email, phone,
-      wantsContact, publishOk, nameAs, displayName,
+      wantsContact, publishOk, nameAs, displayName, src,
     },
+  };
+}
+
+// Which send a response came from (?src= on the link, e.g. "dec-2026-patients").
+// A short tag only: lower-case letters, digits and dashes, so a link can never
+// carry a name or anything else into the record.
+function cleanSource(v) {
+  const t = String(v == null ? '' : v).toLowerCase().trim().slice(0, 40);
+  return /^[a-z0-9][a-z0-9-]*$/.test(t) ? t : '';
+}
+
+// ---- The office's follow-up (owner, 2026-12-08) -----------------------------
+// Every response starts "new". The office marks it reviewed, or records what
+// was done when someone followed up. A response NEEDS follow-up when the
+// person asked to be contacted or rated the visit 1 or 2 stars; those are the
+// ones the office email flags and the list puts first.
+const STATUSES = Object.freeze({
+  new: 'New',
+  reviewed: 'Reviewed',
+  followed_up: 'Followed up',
+});
+
+function needsFollowUp(row) {
+  if (!row) return false;
+  return row.wantsContact === true || (Number.isInteger(row.rating) && row.rating <= 2);
+}
+
+function statusOf(row) {
+  return row && Object.prototype.hasOwnProperty.call(STATUSES, row.status) ? row.status : 'new';
+}
+
+// True while a flagged response has no recorded follow-up.
+function awaitingFollowUp(row) {
+  return needsFollowUp(row) && statusOf(row) !== 'followed_up';
+}
+
+// Returns { ok: true, patch } or { ok: false, status, error, code }.
+// Recording a follow-up needs a note saying what was done.
+function checkUpdate(body, actor, now = new Date()) {
+  const b = body || {};
+  const status = Object.prototype.hasOwnProperty.call(STATUSES, b.status) ? b.status : '';
+  if (!status) return { ok: false, status: 400, error: 'Choose New, Reviewed or Followed up.', code: 'FEEDBACK_BAD_STATUS' };
+  const note = String(b.note == null ? '' : b.note).replace(/\r\n?/g, '\n').trim().slice(0, 2000);
+  if (status === 'followed_up' && !note) {
+    return { ok: false, status: 400, error: 'Add a note saying how you followed up.', code: 'FEEDBACK_NOTE_REQUIRED' };
+  }
+  const who = actor ? { id: actor.id || null, name: actor.name || actor.email || 'Staff' } : { id: null, name: 'Staff' };
+  return { ok: true, patch: { status, note, updatedBy: who, updatedAt: now.toISOString() } };
+}
+
+// Applies a checked patch. History is kept, newest last.
+function applyUpdate(row, patch) {
+  const history = Array.isArray(row.history) ? row.history.slice() : [];
+  history.push({ status: patch.status, note: patch.note, by: patch.updatedBy, at: patch.updatedAt });
+  return Object.assign({}, row, {
+    status: patch.status,
+    followUpNote: patch.note || row.followUpNote || '',
+    updatedBy: patch.updatedBy,
+    updatedAt: patch.updatedAt,
+    history,
+  });
+}
+
+// What the office list shows for one row, labels resolved.
+function staffRow(row) {
+  return {
+    id: row.id,
+    at: row.at,
+    who: row.who, whoLabel: WHO[row.who] || row.who || '',
+    location: row.location || '', locationLabel: LOCATIONS[row.location] || '',
+    rating: row.rating || null,
+    comments: row.comments || '',
+    name: [row.firstName, row.lastName].filter(Boolean).join(' '),
+    email: row.email || '', phone: row.phone || '',
+    wantsContact: row.wantsContact === true,
+    publishOk: row.publishOk === true, displayName: row.displayName || 'Anonymous',
+    src: row.src || '',
+    status: statusOf(row), statusLabel: STATUSES[statusOf(row)],
+    needsFollowUp: needsFollowUp(row),
+    awaitingFollowUp: awaitingFollowUp(row),
+    followUpNote: row.followUpNote || '',
+    updatedBy: row.updatedBy || null, updatedAt: row.updatedAt || null,
+    history: Array.isArray(row.history) ? row.history : [],
+  };
+}
+
+// Newest first, with anything still awaiting follow-up on top.
+function sortForOffice(rows) {
+  return rows.slice().sort((a, b) => {
+    const fa = awaitingFollowUp(a) ? 0 : 1, fb = awaitingFollowUp(b) ? 0 : 1;
+    if (fa !== fb) return fa - fb;
+    return String(b.at || '').localeCompare(String(a.at || ''));
+  });
+}
+
+// Totals for the top of the list: how many, the average rating, how many
+// still awaiting follow-up, and the same broken out by send (src).
+function summarize(rows) {
+  const one = (list) => {
+    const rated = list.filter(r => Number.isInteger(r.rating));
+    const avg = rated.length ? Math.round((rated.reduce((s, r) => s + r.rating, 0) / rated.length) * 10) / 10 : null;
+    return { count: list.length, rated: rated.length, averageRating: avg, awaitingFollowUp: list.filter(awaitingFollowUp).length };
+  };
+  const bySrc = {};
+  for (const r of rows) { const k = r.src || ''; (bySrc[k] = bySrc[k] || []).push(r); }
+  return {
+    all: one(rows),
+    bySource: Object.keys(bySrc).sort().map(k => Object.assign({ src: k }, one(bySrc[k]))),
   };
 }
 
@@ -98,7 +208,13 @@ function officeFields(row) {
     { label: 'Phone', value: row.phone || '' },
     { label: 'Wants a call back', value: row.wantsContact ? 'Yes' : 'No' },
     { label: 'OK to quote on website', value: row.publishOk ? `Yes, as "${row.displayName}"` : 'No' },
+    { label: 'Needs follow-up', value: needsFollowUp(row) ? 'Yes' : 'No' },
+    { label: 'Sent from', value: row.src || 'Direct link' },
   ];
 }
 
-module.exports = { normalize, googleReviewUrl, officeFields, WHO, LOCATIONS, NAME_AS };
+module.exports = {
+  normalize, googleReviewUrl, officeFields, cleanSource,
+  needsFollowUp, awaitingFollowUp, statusOf, checkUpdate, applyUpdate, staffRow, sortForOffice, summarize,
+  WHO, LOCATIONS, NAME_AS, STATUSES,
+};

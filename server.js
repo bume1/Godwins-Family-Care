@@ -4633,6 +4633,18 @@ app.post('/api/assessment', async (req, res) => {
 // vague notice instead and reads the message in the store.
 const websiteContactLimited = signups.makeLimiter({ max: 5, windowMs: 3600 * 1000 });
 const WEBSITE_CONTACT_DONE = 'Thank you. Your message was sent and someone from our office will get back to you within one business day.';
+// Website forms are stored as one list per form, read and written whole. Two
+// people sending at the same moment would each read the list, add their row
+// and write it back, and one row would be lost. Every write to these lists
+// goes through this chain, one at a time (owner, 2026-12-08, before a send to
+// past patients). The app runs as one process, so an in-process chain covers it.
+let websiteFormChain = Promise.resolve();
+const withWebsiteFormLock = (fn) => {
+  const run = websiteFormChain.then(fn, fn);
+  websiteFormChain = run.catch(() => {});
+  return run;
+};
+
 app.post('/api/website/contact', async (req, res) => {
   try {
     const b = req.body || {};
@@ -4652,9 +4664,11 @@ app.post('/api/website/contact', async (req, res) => {
     const ipKey = roiRepo.hashIp(clientIpFrom(req), JWT_SECRET);
     if (websiteContactLimited(ipKey)) return res.status(429).json({ error: 'Too many messages from here. Please try again in an hour, or call the office.', code: 'CONTACT_RATE_LIMITED' });
     const row = { id: uuidv4(), name, email, phone, subject, message, at: new Date().toISOString(), ipHash: ipKey, source: 'website_contact' };
-    const rows = (await db.get('website_contact_messages')) || [];
-    rows.push(row);
-    await db.set('website_contact_messages', rows);
+    await withWebsiteFormLock(async () => {
+      const rows = (await db.get('website_contact_messages')) || [];
+      rows.push(row);
+      await db.set('website_contact_messages', rows);
+    });
     await logActivity('public', 'Website visitor', 'website_contact_received', 'website_contact', row.id, {});
     const fields = [
       { label: 'Name', value: name }, { label: 'Email', value: email }, { label: 'Phone', value: phone }, { label: 'Subject', value: subject },
@@ -4687,7 +4701,10 @@ app.post('/api/website/contact', async (req, res) => {
 // review link, once GOOGLE_REVIEW_URL is set, goes back to EVERY submitter:
 // Google bans offering it only to happy reviewers.
 const websiteFeedback = require('./websiteFeedback');
-const websiteFeedbackLimited = signups.makeLimiter({ max: 5, windowMs: 3600 * 1000 });
+// 20 an hour from one address (owner, 2026-12-08, before a send to past
+// patients): a facility or a family on one Wi-Fi can answer several times,
+// and the honeypot still turns away bots.
+const websiteFeedbackLimited = signups.makeLimiter({ max: 20, windowMs: 3600 * 1000 });
 const WEBSITE_FEEDBACK_DONE = 'Thank you. Your feedback reached our team, and we read every one.';
 app.post('/api/website/feedback', async (req, res) => {
   try {
@@ -4699,18 +4716,28 @@ app.post('/api/website/feedback', async (req, res) => {
     const ipKey = roiRepo.hashIp(clientIpFrom(req), JWT_SECRET);
     if (websiteFeedbackLimited(ipKey)) return res.status(429).json({ error: 'Too many submissions from here. Please try again in an hour, or call the office.', code: 'FEEDBACK_RATE_LIMITED' });
     const row = { id: uuidv4(), ...out.row, at: new Date().toISOString(), ipHash: ipKey, source: 'website_feedback' };
-    const rows = (await db.get('website_feedback')) || [];
-    rows.push(row);
-    await db.set('website_feedback', rows);
+    await withWebsiteFormLock(async () => {
+      const rows = (await db.get('website_feedback')) || [];
+      rows.push(row);
+      await db.set('website_feedback', rows);
+    });
     await logActivity('public', 'Website visitor', 'website_feedback_received', 'website_feedback', row.id, { who: row.who, rating: row.rating });
-    const headline = row.who === 'veteran' ? 'New veteran feedback from the website' : 'New feedback from the website';
-    const full = emailTemplates.renderGfcEmail({ headline, paragraphs: [row.comments || '(No comments, rating only.)'], fields: websiteFeedback.officeFields(row) });
+    const flagged = websiteFeedback.needsFollowUp(row);
+    const feedbackUrl = `${await getAppBaseUrl()}${appLinks.PATHS.FEEDBACK}`;
+    const headline = (flagged ? 'Needs follow-up: ' : '') + (row.who === 'veteran' ? 'New veteran feedback from the website' : 'New feedback from the website');
+    const full = emailTemplates.renderGfcEmail({
+      headline,
+      paragraphs: [row.comments || '(No comments, rating only.)'],
+      fields: websiteFeedback.officeFields(row),
+      ctaLabel: 'Open Feedback', ctaUrl: feedbackUrl,
+    });
     sendEmail(config.ROI_ADMIN_EMAIL, headline, full.text, { htmlBody: full.html, phi: true })
       .then(r => (r && r.success === false) ? Promise.reject(new Error(r.error || 'refused')) : r)
       .catch(() => {
         const vague = emailTemplates.renderGfcEmail({
           headline,
           paragraphs: ['Someone left feedback through the website. The comments could not be emailed; read them in the app.', `Reference: ${row.id}`],
+          ctaLabel: 'Open Feedback', ctaUrl: feedbackUrl,
         });
         return sendEmail(config.ROI_ADMIN_EMAIL, headline, vague.text, { htmlBody: vague.html });
       })
@@ -4719,6 +4746,50 @@ app.post('/api/website/feedback', async (req, res) => {
   } catch (error) {
     console.error('Website feedback error:', error);
     res.status(500).json({ error: 'Something went wrong. Please try again or call the office.' });
+  }
+});
+
+// The office's Feedback list (owner, 2026-12-08): Clients & Patients →
+// Feedback. Whoever holds the Clients module (the office by default) reads
+// every response and records what was done. Responses can hold PHI, so the
+// read is audited.
+const requireFeedbackStaff = (req, res, next) => {
+  if (req.user && (req.user.role === config.ROLES.ADMIN || accountTypes.hasModule(req.user, 'clients'))) return next();
+  return res.status(403).json({ error: 'Feedback is for the office.', code: 'FEEDBACK_OFFICE_ONLY' });
+};
+app.get('/api/gfc/admin/website-feedback', authenticateToken, requireFeedbackStaff, async (req, res) => {
+  try {
+    const rows = ((await db.get('website_feedback')) || []).filter(Boolean);
+    await logActivity(req.user.id, req.user.name, 'website_feedback_list_viewed', 'website_feedback', null, { count: rows.length });
+    res.json({
+      feedback: websiteFeedback.sortForOffice(rows).map(websiteFeedback.staffRow),
+      summary: websiteFeedback.summarize(rows),
+      statuses: websiteFeedback.STATUSES,
+    });
+  } catch (error) {
+    console.error('Website feedback list error:', error);
+    res.status(500).json({ error: 'Could not load feedback.' });
+  }
+});
+app.put('/api/gfc/admin/website-feedback/:id', authenticateToken, requireFeedbackStaff, async (req, res) => {
+  try {
+    const check = websiteFeedback.checkUpdate(req.body, req.user);
+    if (!check.ok) return res.status(check.status).json({ error: check.error, code: check.code });
+    let updated = null;
+    await withWebsiteFormLock(async () => {
+      const rows = (await db.get('website_feedback')) || [];
+      const i = rows.findIndex(r => r && r.id === req.params.id);
+      if (i === -1) return;
+      rows[i] = websiteFeedback.applyUpdate(rows[i], check.patch);
+      updated = rows[i];
+      await db.set('website_feedback', rows);
+    });
+    if (!updated) return res.status(404).json({ error: 'That response was not found.', code: 'FEEDBACK_NOT_FOUND' });
+    await logActivity(req.user.id, req.user.name, 'website_feedback_updated', 'website_feedback', updated.id, { status: updated.status });
+    res.json({ feedback: websiteFeedback.staffRow(updated) });
+  } catch (error) {
+    console.error('Website feedback update error:', error);
+    res.status(500).json({ error: 'Could not save. Please try again.' });
   }
 });
 

@@ -47,6 +47,7 @@ const PATHS = Object.freeze({
   ADMIN: '/admin',                          // the admin hub. NOT `/admin-hub`, which 404s.
   ENROLLMENT: '/admin/enrollment',
   ASSESSMENTS: '/clients?tab=assessments',  // the free-assessment queue (2026-11-25)
+  FEEDBACK: '/clients?tab=feedback',        // website feedback the office follows up on (2026-12-08)
   FREE_ASSESSMENT: '/assessment',           // the public free-assessment form
   MESSAGES: '/messages',                    // managers + care coordinators (owner, 2026-10-15)
   LOGIN: '/login',
