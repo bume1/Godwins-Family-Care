@@ -728,6 +728,14 @@ module.exports = function createOnboardingRoutes(deps) {
     await event({ userId: rec.userId, type: 'course_certificate', collection: c.col.id, courseId: c.course.id, cycle: c.cycle, byId: actor.id, byName: actor.name, onBehalf: actor.isOffice });
     return res.json({ ok: true });
   }
+  // A stored file is typed by its BYTES first. Older rows were typed by file
+  // name, and a phone photo with no extension stored as octet-stream, which
+  // the page cannot preview (same rule as serveStoredDocument, #486).
+  const typeOf = (buf, stored) => {
+    let t = null;
+    try { t = detectFileType ? detectFileType(buf) : null; } catch (_) { t = null; }
+    return t || stored || 'application/octet-stream';
+  };
   async function doCourseDownload(req, res, rec) {
     const byCycle = ((rec.courseCerts || {})[req.params.collectionId]) || {};
     const f = [].concat(...Object.values(byCycle).map(cy => ((cy[req.params.courseId] || {}).files || []))).find(x => x.id === req.params.fileId);
@@ -735,7 +743,7 @@ module.exports = function createOnboardingRoutes(deps) {
     try {
       const buf = await drive.downloadFileBuffer(f.driveFileId);
       await logActivity(req.user.id, req.user.name, 'onboarding_file_read', 'onboarding', rec.userId, { courseId: req.params.courseId, fileId: f.id });
-      res.setHeader('Content-Type', f.mime || 'application/octet-stream');
+      res.setHeader('Content-Type', typeOf(buf, f.mime));
       res.setHeader('Content-Disposition', contentDisposition('inline', f.name));
       return res.send(buf);
     } catch (e) {
@@ -766,7 +774,7 @@ module.exports = function createOnboardingRoutes(deps) {
           mime = 'application/pdf'; name = `${name}.pdf`;
         }
         await logActivity(req.user.id, req.user.name, 'onboarding_file_read', 'onboarding', rec.userId, { itemId: req.params.itemId, fileId: f.id });
-        res.setHeader('Content-Type', mime);
+        res.setHeader('Content-Type', typeOf(buf, mime));
         res.setHeader('Content-Disposition', contentDisposition('inline', name));
         return res.send(buf);
       } catch (e) {
@@ -787,7 +795,7 @@ module.exports = function createOnboardingRoutes(deps) {
       if (!driveId) return res.status(404).json({ error: 'No stored file is attached to that record.', code: 'DOC_FILE_MISSING' });
       const buf = await drive.downloadFileBuffer(driveId);
       await logActivity(req.user.id, req.user.name, 'onboarding_file_read', 'onboarding', rec.userId, { itemId: req.params.itemId, fileId: f.id });
-      res.setHeader('Content-Type', mime || 'application/octet-stream');
+      res.setHeader('Content-Type', typeOf(buf, mime));
       res.setHeader('Content-Disposition', contentDisposition('inline', f.name));
       return res.send(buf);
     } catch (e) {
@@ -1014,7 +1022,7 @@ module.exports = function createOnboardingRoutes(deps) {
     try {
       const buf = await drive.downloadFileBuffer(f.driveFileId);
       await logActivity(req.user.id, req.user.name, 'onboarding_material_file_read', 'onboarding', moduleId, { fileId: f.id });
-      res.setHeader('Content-Type', f.mime || 'application/octet-stream');
+      res.setHeader('Content-Type', typeOf(buf, f.mime));
       res.setHeader('Content-Disposition', contentDisposition('inline', f.name));
       return res.send(buf);
     } catch (e) {

@@ -135,6 +135,7 @@
 <script src="/staff-nav.js"></script>
 <script src="/sop-format.js"></script>
 <script src="/pdf-pages.js"></script>
+<script src="/file-preview.js"></script>
 <script type="text/babel" src="/welcome-packet-ui.js"></script>
 <script type="text/babel" src="/document-sign-ui.js"></script>
 <script type="text/babel" src="/staff-library.js"></script>
@@ -160,15 +161,10 @@ const call = async (path, opts = {}) => {
   return data;
 };
 
-// A file opens through the app with the token in the HEADER, never the URL.
-const openFile = async (path, name) => {
-  const res = await fetch(path, { headers: { Authorization: `Bearer ${getToken()}` } });
-  if (!res.ok) throw new Error('That file could not be opened.');
-  const blob = await res.blob();
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name || 'document'; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-};
+// A file opens ON THE PAGE through the app, with the token in the HEADER,
+// never the URL (/file-preview.js). A hidden download link showed nothing on
+// a phone or in the in-app browser, so task files read as "not opening".
+const openFile = async (path, name) => window.GFCFilePreview.open({ path, name, token: getToken() });
 
 const TZ = window.GFC_TIME && window.GFC_TIME.PRACTICE_TIMEZONE;
 const fmtDate = (iso) => {
