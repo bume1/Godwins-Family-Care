@@ -16169,6 +16169,14 @@ app.get('/api/clinical/patients/:clientId/encounters', authenticateToken, requir
   }
 });
 
+// The soap_note LIST can return another encounter's note (openemr.getSoapNotes:
+// form_id collisions across encounters). It is a fallback ONLY for encounters
+// documented before 4.4, whose record never carried a note sid. An orders-only
+// visit, or any record that states its own sid (null included), never reads it:
+// 2026-12-08 a signed orders-only visit displayed another visit's call note.
+const soapListFallbackAllowed = (record) => !!record && record.ordersOnly !== true && !record.note &&
+  !Object.prototype.hasOwnProperty.call(record, 'narrativeNoteSid');
+
 // ── Encounter detail: everything the encounter panel needs in one read ────
 app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken, requireClinicalRead, async (req, res) => {
   try {
@@ -16203,7 +16211,7 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
         if (n) narrative = [n];
       } catch (e) { notesError = e.message; }
     }
-    if (!narrative.length && notesR.ok) {
+    if (!narrative.length && notesR.ok && soapListFallbackAllowed(record)) {
       narrative = notesR.v.filter(n => String(n.id) !== String(record.structuredNoteSid || '') && !/^\[GFC STRUCTURED RECORD/.test(String(n.subjective || '')));
     }
     const hasNote = narrative.length > 0;
@@ -19950,7 +19958,7 @@ const readinessFor = async (ctx, { billingChecks = true, gate, payer, ncci } = {
   let hasNote = false;
   try {
     if (ctx.record.narrativeNoteSid) hasNote = !!(await ctx.emr.getSoapNote(ctx.client.openEmrPatientId, ctx.encounterUuid, ctx.record.narrativeNoteSid));
-    if (!hasNote) {
+    if (!hasNote && soapListFallbackAllowed(ctx.record)) {
       hasNote = (await ctx.emr.getSoapNotes(ctx.client.openEmrPatientId, ctx.encounterUuid))
         .some(x => String(x.id) !== String(ctx.record.structuredNoteSid || '') && !/^\[GFC STRUCTURED RECORD/.test(String(x.subjective || '')));
     }
