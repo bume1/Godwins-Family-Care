@@ -191,7 +191,9 @@ function FormBody({ which, data, form, set }) {
         <option value="">Choose…</option>
         {!abroad && <><option value="direct_deposit">Direct deposit</option><option value="check">Paper check</option></>}
         {data.contractor && abroad && Object.entries((data.overseas && data.overseas.payMethods) || { remitly: 'Remitly' }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        {data.contractor && abroad && <option value="direct_deposit">Direct deposit to a U.S. bank account</option>}
       </select>
+      {abroad && form.method === 'direct_deposit' && <p className="mg-note">For a U.S. bank account in your name, including one you opened through an app from abroad. It needs a 9-digit U.S. routing number. For a bank outside the U.S., choose Remitly.</p>}
       {form.method === 'direct_deposit' && (
         <div>
           <label>Bank name</label><input name="bankName" type="text" value={form.bankName || ''} onChange={e => set({ ...form, bankName: e.target.value })} />

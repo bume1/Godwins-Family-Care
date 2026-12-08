@@ -200,3 +200,21 @@ test('Remitly: a setup saved before the name, address and account number were as
   assert.ok(pp.missingForPay(p, { asContractor: true }).some(m => /Remitly details/.test(m)));
   assert.equal(pp.publicProfile(p).payMethod.needsUpdate, true);
 });
+
+// A contractor abroad who holds a U.S. bank account (owner, 2026-12-08: one
+// opened through an app such as Nsave) is paid by direct deposit like anyone
+// else. The form offers it beside Remitly; the server never refused it.
+test('a contractor abroad can choose direct deposit to a U.S. bank account', async () => {
+  const h = harness();
+  h.store.set('payroll_settings', { overseas: { enabled: true, payMethods: ['remitly'] } });
+  h.store.set('payroll_profiles', { ana: { ...pp.defaultProfile({ id: 'ana', role: 'user' }), workerType: '1099', taxResidence: 'foreign' } });
+  const r = await h.call('ana', 'PUT', '/api/my/pay-setup/pay-method', { method: 'direct_deposit', bankName: 'Nsave (Community Federal)', routing: '026073150', account: '8310006087123', accountType: 'checking' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.profile.payMethod.method, 'direct_deposit');
+  assert.equal(r.body.profile.payMethod.accountLast4, '7123');
+  assert.ok(r.body.profile.checklist.find(c => c.key === 'pay').done, 'pay row done');
+  const raw = JSON.stringify(h.store.get('payroll_profiles'));
+  for (const secret of ['026073150', '8310006087123']) assert.ok(!raw.includes(secret), `${secret} sealed`);
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'my-pay.js'), 'utf8');
+  assert.match(src, /data\.contractor && abroad && <option value="direct_deposit">Direct deposit to a U\.S\. bank account<\/option>/);
+});
