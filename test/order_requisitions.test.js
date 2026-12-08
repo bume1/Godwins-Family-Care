@@ -1028,3 +1028,20 @@ test('A6: the requisition route reads the delegating physician off the stored us
   assert.match(SERVER_CODE, /REQUISITION_NO_DELEGATING_PHYSICIAN/);
   assert.match(SERVER_CODE, /delegatingPhysician: u\.delegatingPhysician \|\| null/, 'GET /api/users must return it or the form wipes it on save');
 });
+
+test('the stamp line never runs into the order reference, even with a long plan name (2026-12-08)', async () => {
+  const { StandardFonts } = require('pdf-lib');
+  const client = { ...MEDICARE_CLIENT, payer: undefined, intake: { ...MEDICARE_CLIENT.intake,
+    insuranceTypes: ['Medicare Advantage'],
+    medicare: { id: '912345678', advantagePlan: 'UnitedHealthcare Dual Complete Plan', rank: 'Primary' } } };
+  const r = await renderRequisition(LAB_ORDER(), { client });
+  const font = await r.doc.embedFont(StandardFonts.HelveticaBold);
+  const top = r.pageRuns(0).slice(0, 6);
+  const idRun = top.find(x => /DOB/.test(x.text));
+  const refRun = top.find(x => /^GFC-ORD-/.test(x.text));
+  assert.ok(idRun && refRun, 'both the identifier line and the reference are in the top strip');
+  assert.match(idRun.text, /912345678/, 'the member ID itself is never dropped');
+  assert.ok(idRun.size >= 10, 'never below the 10pt fax floor');
+  const right = idRun.x + font.widthOfTextAtSize(idRun.text, idRun.size);
+  assert.ok(right < refRun.x, `identifier line ends at ${right.toFixed(1)}, reference starts at ${refRun.x.toFixed(1)}`);
+});
