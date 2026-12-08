@@ -1141,6 +1141,19 @@ module.exports = function createStaffPortalRoutes(deps) {
     }
     return res.json({ policies: Array.from(byPolicy.values()) });
   });
+  // The office opens the policy itself from a person's onboarding task
+  // (owner, 2026-12-08), the same PDF they sign.
+  router.get('/api/my/admin/policy-docs/:policyId/file', authenticateToken, async (req, res) => {
+    // Whoever works onboarding (admins, and anyone with the onboarding module).
+    if (!(isAdminTeam(req.user) || accountTypes.hasModule(req.user, 'onboarding'))) return res.status(403).json({ error: 'Office access required.', code: 'OFFICE_ONLY' });
+    const doc = PS.docById(req.params.policyId);
+    if (!doc || !(doc.driveFileIds || []).length) return res.status(404).json({ error: 'That policy has no file to open.', code: 'POLICY_UNKNOWN' });
+    let built; try { built = await policyPdfFor(doc); } catch (err) { return policyUnavailable(res); }
+    await logActivity(req.user.id, req.user.name || req.user.email, 'policy_opened', 'staff_policy', doc.id, { office: true });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', contentDisposition('inline', `${doc.title}.pdf`));
+    return res.send(built.bytes);
+  });
   router.get('/api/my/policy-docs/:policyId/file', authenticateToken, requireStaff, async (req, res) => {
     const o = await owedPolicy(req, res); if (!o) return;
     let built; try { built = await policyPdfFor(o.doc); } catch (err) { return policyUnavailable(res); }

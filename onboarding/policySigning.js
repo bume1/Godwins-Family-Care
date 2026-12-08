@@ -65,4 +65,39 @@ function forPerson({ inputs, signings, record, userId }) {
   return policiesFor(inputs).map(doc => statusOf(doc, { signings, record, userId }));
 }
 
-module.exports = { docById, policiesFor, statusOf, forPerson };
+// One signature, both places (owner, 2026-12-08): "if you sign it in the
+// onboarding area ... it also now tells the documents area, and the other way
+// round." A policy signed in My GFC → Documents is recorded on their
+// onboarding items when it is signed, but an item added later (a new chapter,
+// a re-composed checklist, a record started after the signing) never saw it.
+// So the track reads the signings too: every item that asks for a policy
+// shows a signing that satisfies it, with the signed copy. READ ONLY: the
+// stored record is not changed, and a signing never overrides a satisfying
+// record already on the item (a paper copy the office filed stays as filed).
+function withSignings(record, signings) {
+  if (!record || !record.userId) return record;
+  const mine = (signings || []).filter(r => r && String(r.userId) === String(record.userId))
+    .sort((a, b) => String(b.signedAt).localeCompare(String(a.signedAt)));
+  if (!mine.length) return record;
+  const items = Object.assign({}, record.items || {});
+  let changed = false;
+  for (const item of T.composeChecklist(record.inputs || {})) {
+    for (const id of item.acknowledges || []) {
+      const doc = docById(id);
+      if (!doc) continue;
+      const st = items[item.id] || {};
+      const got = st.acknowledgments && st.acknowledgments[id];
+      if (got && T.ackSatisfies(doc, got)) continue;
+      const s = mine.find(r => r.policyId === id && T.ackSatisfies(doc, { version: r.version, method: r.method }));
+      if (!s) continue;
+      const acks = Object.assign({}, st.acknowledgments || {});
+      acks[id] = { version: s.version, at: s.signedAt, byId: String(s.userId), byName: s.printedName || null,
+        filedBy: require('./vocabulary').FILED_BY.SELF, method: s.method, documentId: s.documentId || null, fromDocuments: true };
+      items[item.id] = Object.assign({}, st, { acknowledgments: acks });
+      changed = true;
+    }
+  }
+  return changed ? Object.assign({}, record, { items }) : record;
+}
+
+module.exports = { docById, policiesFor, statusOf, forPerson, withSignings };

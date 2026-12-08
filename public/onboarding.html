@@ -459,6 +459,8 @@ const Rechecks = ({ track, base, onChanged }) => {
 // server (`a.action`), which reads the one setting each policy declares.
 const PolicyAck = ({ a, itemId, base, office, busy, ackVersion, setAckVersion, run, onChanged }) => {
   const [open, setOpen] = useState(false);
+  const [err, setErr] = useState('');
+  const DS = window.GFCDocSign;
   const signs = a.action === 'sign';
   const WS = window.GFCDocSign && window.GFCDocSign.SignWorkspace;
   const doc = { id: `policy:${a.id}`, kind: 'policy', policyId: a.id, title: a.title, version: a.required, action: a.action, fileName: `${a.title}.pdf` };
@@ -472,6 +474,13 @@ const PolicyAck = ({ a, itemId, base, office, busy, ackVersion, setAckVersion, r
       {a.current && <div className="meta" style={{ color: 'var(--green)' }}><i className="ti ti-check" /> {signs ? (a.method === 'paper' ? 'Signed on paper' : 'Signed') : 'Acknowledged'}{a.filedBy === 'OFFICE_ON_BEHALF' ? ' · filed by the office' : ''}{a.signedAt ? ` · ${fmtDate(a.signedAt)}` : ''}</div>}
       {a.stale && <div className="err">Signed v{a.signed} · v{a.required} needed</div>}
       {a.needsSignature && <div className="err">Acknowledged{a.signedAt ? ` ${fmtDate(a.signedAt)}` : ''}, but this document has to be signed.</div>}
+      {/* The policy and the signed copy open from here, the same files their
+          Documents hold (owner, 2026-12-08). */}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '4px 0' }}>
+        {office && hasFile && DS && <button className="btn sm ghost" onClick={() => DS.openPdf(`/api/my/admin/policy-docs/${encodeURIComponent(a.id)}/file`, `${a.title}.pdf`).catch(e => setErr(e.message))}><i className="ti ti-file-text" />Open Policy</button>}
+        {a.current && a.documentId && DS && <button className="btn sm ghost" onClick={() => DS.openPdf(office ? `/api/caregiver/documents/${encodeURIComponent(a.documentId)}/file` : `/api/my/documents/${encodeURIComponent(a.documentId)}/file`, `${a.title} (signed).pdf`).catch(e => setErr(e.message))}><i className="ti ti-file-check" />{office ? 'Open Signed Copy' : 'Open My Copy'}</button>}
+      </div>
+      {err && <div className="err">{err}</div>}
       {!a.current && !office && hasFile && <button className="btn sm" disabled={busy} onClick={() => setOpen(true)}>{signs ? 'Sign Here' : 'Open and Acknowledge'}</button>}
       {!a.current && !office && !hasFile && !signs && <button className="btn sm" disabled={busy} onClick={() => run(() => call(PATHS.ack(base, itemId, a.id), { method: 'POST', body: {} }), 'Acknowledged.')}>Acknowledge</button>}
       {!a.current && !office && !hasFile && signs && <div className="meta">The office will give you this to sign.</div>}
@@ -575,7 +584,8 @@ const ItemDrawer = ({ item, track, base, office, viewerIsSubject, onClose, onCha
         )}
         {/* Attach a PDF for her to sign on this item (owner, 2026-11-10). */}
         {/* A signature step carries its own Send button (owner, 2026-11-18); other items keep this one at the top. */}
-        {office && !item.document && item.steps.some(s => s.hers) && !item.steps.some(s => s.hers && s.action === 'SIGN') && track.person && <AttachDocument item={item} userId={track.person.userId} onDone={onChanged} />}
+        {/* Not on a policy task: those policies are signed from the list below (owner, 2026-12-08). */}
+        {office && !item.document && !item.acknowledgments && item.steps.some(s => s.hers) && !item.steps.some(s => s.hers && s.action === 'SIGN') && track.person && <AttachDocument item={item} userId={track.person.userId} onDone={onChanged} />}
         {item.acknowledgments ? (
           <div>
             <label className="f">Documents to sign or acknowledge</label>

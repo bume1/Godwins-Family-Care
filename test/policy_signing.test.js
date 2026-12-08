@@ -239,3 +239,14 @@ test('the office can upload a signed paper copy on an offer letter or policy ite
   const page = read('public/onboarding.html');
   assert.strictEqual((page.match(/Upload Signed Paper Copy/g) || []).length, 2);
 });
+
+test('the office opens a policy from a person\'s onboarding task; staff cannot use the office route (2026-12-08)', async (t) => {
+  const h = await mount(t);
+  h.as(ADMIN);
+  const r = await h.call('GET', '/api/my/admin/policy-docs/CODE_OF_CONDUCT/file');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.bytes.slice(0, 5).toString(), '%PDF-');
+  assert.strictEqual((await h.call('GET', '/api/my/admin/policy-docs/NOPE/file')).status, 404);
+  h.as(CG);
+  assert.strictEqual((await h.call('GET', '/api/my/admin/policy-docs/CODE_OF_CONDUCT/file')).status, 403);
+});
