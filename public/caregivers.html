@@ -372,7 +372,7 @@ const VisitLogRow = ({ v, reload, setErr, setOk }) => {
           <b>{v.clientName || v.clientId} · {v.visitType || 'Visit'}</b>
           {v.clientId && <a className="mu" style={{ marginLeft: 8 }} href={clientHref(v.clientId)}>Open Client Record</a>}
           <div className="mu">
-            {v.caregiverName} · {v.licenseLevel ? titleize(v.licenseLevel) + ' · ' : ''}{fmtPlainDate(v.visitDate)}
+            {v.caregiverName} · {v.licenseLevel ? String(v.licenseLevel).toUpperCase() + ' · ' : ''}{fmtPlainDate(v.visitDate)}
             {v.submittedAt ? ` · filed ${fmtWhen(v.submittedAt)}` : ''}
           </div>
         </div>
@@ -408,24 +408,93 @@ const VisitLogRow = ({ v, reload, setErr, setOk }) => {
   );
 };
 
-const VisitLogs = ({ rows, reload, setErr, setOk, status, setStatus }) => (
-  <div className="card">
-    <h2>Visit logs</h2>
-    <p className="sub">What caregivers documented. A skilled LPN note files as Pending Review.</p>
-    <div style={{ maxWidth: 260, marginBottom: 10 }}>
-      <label>Status</label>
-      <select value={status} onChange={e => setStatus(e.target.value)}>
-        <option value="pending_review">Pending review</option>
-        <option value="">All</option>
-        <option value="submitted">Submitted</option>
-        <option value="reviewed">Reviewed</option>
-      </select>
+// A pay period (or any range) at once, with the whole range as one PDF and one
+// spreadsheet (owner, 2026-12-07). Without dates the tab is the review queue
+// it always was: newest first, by status.
+const VisitLogs = ({ rows, allRows, meta, reload, setErr, setOk, status, setStatus, range, setRange }) => {
+  const [busy, setBusy] = useState('');
+  const ranged = !!(range.from && range.to);
+  const badRange = ranged && range.to < range.from;
+  // Caregivers in the loaded range, for the narrowing picker.
+  const caregivers = [...new Map((allRows || rows).map(v => [v.caregiverId, v.caregiverName || 'Caregiver'])).entries()]
+    .sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+  const query = () => {
+    const q = new URLSearchParams({ from: range.from, to: range.to });
+    if (status) q.set('status', status);
+    if (range.caregiverId) q.set('caregiverId', range.caregiverId);
+    return q.toString();
+  };
+  const exportFile = async (ext) => {
+    setErr(''); setOk(''); setBusy(ext);
+    try {
+      const path = ext === 'pdf' ? '/api/caregiver/visit-logs/export.pdf' : '/api/caregiver/visit-logs/export.xlsx';
+      await downloadDocument(`${path}?${query()}`, `GFC_visit_logs.${ext}`);
+    } catch (e) { setErr(e.message); }
+    finally { setBusy(''); }
+  };
+  const setDates = (patch) => {
+    const next = { ...range, ...patch, caregiverId: '' };
+    // A period means every log in it, not only the ones waiting on review.
+    if (next.from && next.to && status === 'pending_review') setStatus('');
+    setRange(next);
+  };
+  return (
+    <div className="card">
+      <h2>Visit logs</h2>
+      <p className="sub">What caregivers documented. A skilled LPN note files as Pending Review.</p>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 }}>
+        <div style={{ width: 170 }}>
+          <label>From</label>
+          <input type="date" value={range.from} onChange={e => setDates({ from: e.target.value })} />
+        </div>
+        <div style={{ width: 170 }}>
+          <label>To</label>
+          <input type="date" value={range.to} onChange={e => setDates({ to: e.target.value })} />
+        </div>
+        <div style={{ width: 200 }}>
+          <label>Status</label>
+          <select value={status} onChange={e => setStatus(e.target.value)}>
+            <option value="pending_review">Pending review</option>
+            <option value="">All</option>
+            <option value="submitted">Submitted</option>
+            <option value="reviewed">Reviewed</option>
+          </select>
+        </div>
+        {ranged && (
+          <div style={{ width: 220 }}>
+            <label>Caregiver</label>
+            <select value={range.caregiverId} onChange={e => setRange({ ...range, caregiverId: e.target.value })}>
+              <option value="">All caregivers</option>
+              {caregivers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </div>
+        )}
+        {(range.from || range.to) && (
+          <button className="btn sm ghost" onClick={() => setRange({ from: '', to: '', caregiverId: '' })}>Clear Dates</button>
+        )}
+      </div>
+      {badRange && <div className="err">The To date is before the From date.</div>}
+      {ranged && !badRange && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', margin: '4px 0 8px' }}>
+          <span className="mu">
+            {meta.total} visit log{meta.total === 1 ? '' : 's'} from {fmtPlainDate(range.from)} to {fmtPlainDate(range.to)}
+          </span>
+          <span className="btns" style={{ marginTop: 0 }}>
+            <button className="btn sm" disabled={!!busy || meta.total === 0} onClick={() => exportFile('pdf')}>
+              {busy === 'pdf' ? 'Preparing…' : 'Download All as PDF'}
+            </button>
+            <button className="btn sm ghost" disabled={!!busy || meta.total === 0} onClick={() => exportFile('xlsx')}>
+              {busy === 'xlsx' ? 'Preparing…' : 'Download Spreadsheet'}
+            </button>
+          </span>
+        </div>
+      )}
+      {rows.length === 0
+        ? <Empty icon="clipboard-check">Nothing here.</Empty>
+        : rows.map(v => <VisitLogRow key={v.id} v={v} reload={reload} setErr={setErr} setOk={setOk} />)}
     </div>
-    {rows.length === 0
-      ? <Empty icon="clipboard-check">Nothing here.</Empty>
-      : rows.map(v => <VisitLogRow key={v.id} v={v} reload={reload} setErr={setErr} setOk={setOk} />)}
-  </div>
-);
+  );
+};
 
 // ============================================================================
 // Incidents — falls and abuse/neglect, filed as their own records
@@ -720,13 +789,20 @@ const App = () => {
   const [incidents, setIncidents] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [logStatus, setLogStatus] = useState('pending_review');
+  const [logRange, setLogRange] = useState({ from: '', to: '', caregiverId: '' });
+  const [logMeta, setLogMeta] = useState({ total: 0 });
   const [loading, setLoading] = useState(true);
   const [denied, setDenied] = useState(false);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
 
   const reload = useCallback(async () => {
-    const q = logStatus ? `?status=${encodeURIComponent(logStatus)}` : '';
+    const qp = new URLSearchParams();
+    if (logStatus) qp.set('status', logStatus);
+    if (logRange.from && logRange.to && logRange.to >= logRange.from) {
+      qp.set('from', logRange.from); qp.set('to', logRange.to);
+    }
+    const q = qp.toString() ? `?${qp.toString()}` : '';
     const [e, v, i, d, p, w] = await Promise.all([
       api('/api/caregiver/escalations').catch(er => { if (er.status === 403) setDenied(true); return { escalations: [] }; }),
       api(`/api/caregiver/visit-logs${q}`).catch(() => ({ visitLogs: [] })),
@@ -739,11 +815,12 @@ const App = () => {
     ]);
     setEscalations(e.escalations || []);
     setVisitLogs(v.visitLogs || []);
+    setLogMeta({ total: typeof v.total === 'number' ? v.total : (v.visitLogs || []).length });
     setIncidents(i.incidents || []);
     setDocuments(d.documents || []);
     setWaitingLogs(p.visitLogs || []);
     setNotCleared((w.caregivers || []).filter(c => !c.cleared));
-  }, [logStatus]);
+  }, [logStatus, logRange.from, logRange.to]);
 
   useEffect(() => {
     if (!getToken()) { window.location.replace('/login'); return; }
@@ -801,8 +878,11 @@ const App = () => {
 
         {tab === 'waiting' && <Waiting escalations={escalations} pendingLogs={waitingLogs} incidents={incidents} documents={documents} notCleared={notCleared} />}
         {tab === 'escalations' && <Escalations rows={escalations} reload={reload} setErr={setErr} setOk={setOk} />}
-        {tab === 'logs' && <VisitLogs rows={visitLogs} reload={reload} setErr={setErr} setOk={setOk}
-          status={logStatus} setStatus={setLogStatus} />}
+        {tab === 'logs' && <VisitLogs
+          rows={logRange.caregiverId ? visitLogs.filter(v => v.caregiverId === logRange.caregiverId) : visitLogs}
+          meta={logRange.caregiverId ? { total: visitLogs.filter(v => v.caregiverId === logRange.caregiverId).length } : logMeta}
+          allRows={visitLogs} reload={reload} setErr={setErr} setOk={setOk}
+          status={logStatus} setStatus={setLogStatus} range={logRange} setRange={setLogRange} />}
         {tab === 'incidents' && <Incidents rows={incidents} />}
         {tab === 'documents' && <Documents rows={documents} reload={reload} setErr={setErr} setOk={setOk} />}
         {tab === 'onboarding' && <Onboarding setErr={setErr} setOk={setOk} />}
