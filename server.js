@@ -38162,6 +38162,20 @@ app.listen(PORT, () => {
     ? `📨 Provider invites: PHI-free invitations from ${calState.inviteCalendarId} to each clinician's own email`
     : `📨 Provider invites: OFF — ${calState.configured ? 'GOOGLE_PROVIDER_INVITE_CALENDAR_ID is not set' : 'the clinical calendar is not configured'}, so clinicians are not invited`);
 
+  // Care Team is staff only (owner, 2026-12-07): a Care Team thread that
+  // carries the patient or their family moves to Care Update. Idempotent.
+  // Tried again a minute later if the user directory was not readable yet.
+  const splitCareTeam = async (attempt) => {
+    try {
+      const r = await messagingRouter.splitPatientCareTeamThreads();
+      if (r.moved) console.log(`💬 Moved ${r.moved} patient Care Team conversation(s) to Care Update (Care Team is staff only)`);
+    } catch (err) {
+      console.error('Care Team / Care Update split failed:', err.message);
+      if (attempt < 3) setTimeout(() => splitCareTeam(attempt + 1), 60 * 1000).unref?.();
+    }
+  };
+  splitCareTeam(1);
+
   // Safety net: reactivate any admin accounts that are inactive (prevent lockout)
   (async () => {
     try {

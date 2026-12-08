@@ -120,7 +120,7 @@ test('pure: the patient AND their POA are recognised as the patient; plain famil
 test('a clinician message is texted to the patient and the POA who turned texts on', async () => {
   const h = await boot();
   try {
-    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_team', clientId: 'client-1', body: 'Your labs look good.' });
+    const r = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_update', clientId: 'client-1', body: 'Your labs look good.' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     await new Promise(res => setTimeout(res, 50));
     const box = stored(h, 'sms_outbox');
@@ -138,7 +138,7 @@ test('nobody is texted who has not turned texts on, or on another channel', asyn
   const users = USERS().map(u => (u.id === 'client-1' || u.id === 'poa-1') ? { ...u, smsOptIn: null } : u);
   const h = await boot({ users });
   try {
-    await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_team', clientId: 'client-1', body: 'hello' });
+    await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_update', clientId: 'client-1', body: 'hello' });
     assert.equal(stored(h, 'sms_outbox').length, 0);
   } finally { h.close(); }
   const h2 = await boot();
@@ -154,7 +154,7 @@ test('nobody is texted who has not turned texts on, or on another channel', asyn
 test('a text from the patient lands in their Care Team thread as them', async () => {
   const h = await boot();
   try {
-    const t = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_team', clientId: 'client-1', body: 'How are you feeling?' });
+    const t = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_update', clientId: 'client-1', body: 'How are you feeling?' });
     const r = await h.hook(incoming('+14045550100', 'Much better today'));
     assert.equal(r.data.outcome, 'recorded', JSON.stringify(r.data));
     const m = stored(h, 'messages').find(x => x.body === 'Much better today');
@@ -180,7 +180,7 @@ test('a text from the POA lands in the patient\'s thread, attributed to the POA'
     assert.equal(m.from_role, 'POA');
     assert.match(m.display_name, /as POA for Juanita Guess/);
     const th = stored(h, 'message_threads').find(x => x.id === m.thread_id);
-    assert.equal(th.channel, 'care_team');
+    assert.equal(th.channel, 'care_update');
   } finally { h.close(); }
 });
 
@@ -213,7 +213,7 @@ test('STOP turns texts off for that person; START turns them back on', async () 
     let poa = stored(h, 'users').find(u => u.id === 'poa-1');
     assert.equal(poa.smsOptIn.enabled, false);
     assert.equal(stored(h, 'messages').length, 0, 'STOP is not a message');
-    await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_team', clientId: 'client-1', body: 'update' });
+    await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_update', clientId: 'client-1', body: 'update' });
     assert.ok(!stored(h, 'sms_outbox').some(x => x.user_id === 'poa-1'));
     await h.hook(incoming('+14045550200', 'start'));
     poa = stored(h, 'users').find(u => u.id === 'poa-1');
@@ -224,7 +224,7 @@ test('STOP turns texts off for that person; START turns them back on', async () 
 test('a reply typed in the Quo app is recorded once; our own send is not recorded twice', async () => {
   const h = await boot();
   try {
-    const t = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_team', clientId: 'client-1', body: 'Check your BP tonight.' });
+    const t = await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_update', clientId: 'client-1', body: 'Check your BP tonight.' });
     // Our own send, echoed back by Quo.
     const sent = stored(h, 'sms_outbox').find(x => x.status === 'sent' && x.to === '+14045550100');
     if (sent) assert.equal((await h.hook(outgoing('+14045550100', sent.content, sent.quo_message_id))).data.outcome, 'own_send');
@@ -243,7 +243,7 @@ test('a reply typed in the Quo app is recorded once; our own send is not recorde
 test('a failed send is retried and then gives up; a turned-off switch cancels a waiting text', async () => {
   const h = await boot({ quoDown: true });
   try {
-    await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_team', clientId: 'client-1', body: 'x' });
+    await h.call('fnp-1', 'POST', '/api/messaging/threads', { channel: 'care_update', clientId: 'client-1', body: 'x' });
     const box = stored(h, 'sms_outbox');
     assert.ok(box.every(r => r.status === 'retry' || r.status === 'waiting'));
     // Make every row due and drain until it gives up.

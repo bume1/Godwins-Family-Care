@@ -144,7 +144,8 @@ test('the chart Messages split is the server\'s mark, never a list on the page',
   assert.match(comp, /return state\.audience === 'patient' \? withPatient : !withPatient;/);
   assert.match(routes0(), /patientFacing: msg\.isPatientFacing\(t\)/);
   const repo = require('../messagingRepository');
-  assert.strictEqual(repo.withPatient('care_team'), true);
+  assert.strictEqual(repo.withPatient('care_team'), false, 'Care Team is staff only (owner, 2026-12-07)');
+  assert.strictEqual(repo.withPatient('care_update'), true);
   assert.strictEqual(repo.withPatient('clinical_escalation'), true, 'the client is a participant');
   assert.strictEqual(repo.withPatient('clinical_oversight'), false, 'clinician and caregiver only');
   assert.strictEqual(repo.withPatient('behavioral_escalation'), false);

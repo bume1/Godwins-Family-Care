@@ -720,7 +720,7 @@ test('R14. a patient is told PHI-free on EVERY channel they are on, never the st
   const server = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const port = server.address().port;
   try {
-    for (const [channel, sender] of [['care_team', 'ru1'], ['support', 'ra1'],
+    for (const [channel, sender] of [['care_update', 'ru1'], ['support', 'ra1'],
                                      ['clinical_escalation', 'ru1'], ['admin_direct', 'ra1'],
                                      // Care Coordination was retired 2026-10-15; a case
                                      // manager now reaches the patient by Care Update.
@@ -743,5 +743,13 @@ test('R14. a patient is told PHI-free on EVERY channel they are on, never the st
       assert.match(m.body, /Sign in to your portal/, `${channel}: it says a message is waiting`);
       assert.strictEqual(m.ctaUrl, '/portal#messages', `${channel}: straight to Messages, not the portal home`);
     }
+    // Care Team is staff only (owner, 2026-12-07): the patient is told nothing.
+    notices.length = 0;
+    const team = await fetch(`http://127.0.0.1:${port}/api/messaging/threads`, {
+      method: 'POST', headers: { 'x-as': 'ru1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: 'rc1', channel: 'care_team', subject: 'Test', body: 'Team note.' })
+    });
+    assert.strictEqual(team.status, 200);
+    assert.strictEqual(notices.filter(n => n.email === CLIENT.email).length, 0, 'the patient hears nothing about a Care Team note');
   } finally { server.close(); }
 });

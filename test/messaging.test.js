@@ -42,7 +42,7 @@ test('every row of the owner\'s matrix resolves to a live channel covering both 
   // The owner restated the whole matrix on 2026-10-15; it replaces the Session
   // 9 brief's table and its amendments. Several rows are one conversation read
   // from either end, which is why this test exists: lose a row and it fails.
-  assert.strictEqual(msg.MATRIX_ROWS.length, 21, 'the 2026-10-15 matrix');
+  assert.strictEqual(msg.MATRIX_ROWS.length, 23, 'the 2026-10-15 matrix, with Care Team staff only and Care Update the patient\'s conversation (2026-12-07)');
   for (const row of msg.MATRIX_ROWS) {
     const c = msg.channelById(row.channel);
     assert.ok(c, `${row.from}→${row.to} has no channel`);
@@ -72,7 +72,7 @@ test('a role is offered only the channels it may open', () => {
   const ids = (user) => msg.channelsFor({ user, client: CLIENT, users: USERS }).map(c => c.id).sort();
   // Owner, 2026-10-15: any team member starts Support; Operations and Care
   // Coordination are gone; case managers start Care Update and Care Team.
-  assert.deepStrictEqual(ids(u('client-1')), ['care_team', 'clinical_escalation', 'direct_care', 'support']);
+  assert.deepStrictEqual(ids(u('client-1')), ['care_update', 'clinical_escalation', 'direct_care', 'support']);
   assert.deepStrictEqual(ids(u('cg-1')), ['behavioral_escalation', 'care_team', 'direct_care', 'family_portal', 'support']);
   assert.deepStrictEqual(ids(u('fam-1')), ['family_portal', 'support']);
   assert.deepStrictEqual(ids(u('fnp-1')), ['care_team', 'care_update', 'clinical_escalation', 'clinical_oversight', 'support']);
@@ -222,13 +222,15 @@ test('SAFETY: a behavioral concern on a client with NO case manager still reache
 test('OWNER RULE: the client reaches everyone on their care team, case manager included', () => {
   // "client can message anyone who is assigned to them as part of their care
   // team." The brief had no client↔case-manager row at all.
-  // 2026-10-15: through Care Team, which carries the whole clinical care team.
+  // 2026-12-07: through Care Update, which carries the clinical care team.
+  // Care Team is staff only.
   const ids = msg.channelsFor({ user: u('client-1'), client: CLIENT, users: USERS }).map(c => c.id);
-  assert.ok(ids.includes('care_team'), 'a client opens Care Team');
+  assert.ok(ids.includes('care_update'), 'a client opens a Care Update');
+  assert.ok(!ids.includes('care_team'), 'and never Care Team');
   assert.ok(!ids.includes('care_coordination'), 'Care Coordination is retired');
   assert.ok(ids.includes('direct_care'), 'and still reach their caregiver');
   assert.ok(ids.includes('clinical_escalation'), 'and still reach their clinician');
-  const ct = thread({ channel: 'care_team', participant_ids: ['client-1', 'fnp-1', 'cm-1'] });
+  const ct = thread({ channel: 'care_update', participant_ids: ['client-1', 'fnp-1', 'cm-1'], patient_side_chosen: true });
   assert.strictEqual(msg.threadVisibility(u('cm-1'), ct, { client: CLIENT }).visible, true, 'the case manager is in it');
   assert.strictEqual(msg.threadVisibility(u('cg-1'), ct, { client: CLIENT }).visible, false, 'a caregiver is not');
   // An old Care Coordination thread stays readable and answerable.
@@ -761,7 +763,8 @@ test('a channel describes the OTHER person, never the viewer as somebody else', 
   assert.match(m.blurbFor('family_portal', m.ROLE.CAREGIVER), /family/i);
   assert.doesNotMatch(m.blurbFor('family_portal', m.ROLE.CAREGIVER), /your relative/);
 
-  assert.match(m.blurbFor('care_team', m.ROLE.CASE_MANAGER), /whole care team/);
+  assert.match(m.blurbFor('care_team', m.ROLE.CASE_MANAGER), /care team only/);
+  assert.match(m.blurbFor('care_update', m.ROLE.CLIENT), /your care team/);
   assert.match(m.blurbFor('direct_care', m.ROLE.CLIENT), /office can see it/, 'Direct says the office can see it');
 });
 
