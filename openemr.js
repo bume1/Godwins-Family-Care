@@ -72,6 +72,10 @@ const logEmrAccess = (actor, action, resource, patientId, details) => {
 // the provider, which every route surfaces as "connect your OpenEMR account".
 let tokenProvider = null;
 const setTokenProvider = (fn) => { tokenProvider = fn; };
+// Maps an OpenEMR provider id to the OpenEMR username an admin recorded on that
+// clinician's app user record (server.js wires it to the users store).
+let providerUsernameLookup = null;
+const setProviderUsernameLookup = (fn) => { providerUsernameLookup = fn; };
 
 class OpenEmrError extends Error {
   constructor(message, status, data, code) { super(message); this.name = 'OpenEmrError'; this.status = status; this.data = data; if (code) this.code = code; }
@@ -696,8 +700,19 @@ const forActor = (actor) => {
       const tried = [];
       let author = (current && (current.user || current.provider_username)) || null;
       if (!author) { tried.push('encounter row'); author = (tok && tok.emrUser && tok.emrUser.username) || null; }
+      if (!author) { tried.push('signed-in token'); author = (actor && actor.openEmrUsername) || null; }
       if (!author) {
-        tried.push('signed-in user');
+        tried.push('your user record (OpenEMR username blank)');
+        const ids = [current && current.provider_id != null ? String(current.provider_id) : null].filter(Boolean);
+        if (providerUsernameLookup) {
+          for (const id of ids) {
+            try { author = (await providerUsernameLookup(id)) || null; } catch (_) { author = null; }
+            if (author) break;
+          }
+        }
+        if (!author) tried.push('encounter provider\'s user record');
+      }
+      if (!author) {
         const pid = current && current.provider_id != null ? String(current.provider_id) : null;
         const want = [pid, actor && actor.openEmrProviderId != null ? String(actor.openEmrProviderId) : null].filter(Boolean);
         try {
@@ -989,6 +1004,7 @@ module.exports = {
   missingConfig,
   setActivityLogger,
   setTokenProvider,
+  setProviderUsernameLookup,
   forActor,
   getStatus,
   invalidateToken,

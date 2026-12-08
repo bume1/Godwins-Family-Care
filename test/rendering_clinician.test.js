@@ -247,8 +247,43 @@ test('with no username on the row or token, the encounter provider\'s OpenEMR us
     await openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'r' });
     assert.equal(puts[1].user, 'gfcadmin');
     delete process.env.OPENEMR_ENCOUNTER_AUTHOR;
-    await assert.rejects(openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'r' }), /tried: encounter row; signed-in user; practitioner list \(403\); OPENEMR_ENCOUNTER_AUTHOR unset/);
+    await assert.rejects(openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'r' }), /tried: encounter row; signed-in token; your user record \(OpenEMR username blank\); encounter provider's user record; practitioner list \(403\); OPENEMR_ENCOUNTER_AUTHOR unset/);
   } finally { global.fetch = realFetch; if (saved === undefined) delete process.env.OPENEMR_ENCOUNTER_AUTHOR; else process.env.OPENEMR_ENCOUNTER_AUTHOR = saved; }
+});
+
+test('the acting user\'s recorded OpenEMR username, then the encounter provider\'s, is sent as author', async () => {
+  const openemr = require('../openemr');
+  openemr.setTokenProvider(async () => ({ accessToken: 't', emrUser: { username: null } }));
+  const realFetch = global.fetch;
+  const puts = [];
+  global.fetch = async (url, opts) => {
+    const json = (o, status = 200) => ({ status, text: async () => JSON.stringify(o) });
+    if (opts.method === 'GET' && /practitioner/.test(String(url))) return json({ message: 'denied' }, 403);
+    if (opts.method === 'GET') return json({ data: [{ eid: 9, provider_id: 5 }] });
+    puts.push(JSON.parse(opts.body));
+    return json({ data: [{ eid: 9 }] });
+  };
+  try {
+    await openemr.forActor({ id: 'u1', openEmrUsername: 'admin' }).updateEncounter('pu1', 'eu1', { reason: 'r' });
+    assert.equal(puts[0].user, 'admin');
+    openemr.setProviderUsernameLookup(async (id) => (id === '5' ? 'bgodwins' : null));
+    await openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'r' });
+    assert.equal(puts[1].user, 'bgodwins');
+  } finally { global.fetch = realFetch; openemr.setProviderUsernameLookup(null); }
+});
+
+test('the user form keeps an OpenEMR username and the server trims it to a safe login name', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const m = src.match(/function normalizeOpenEmrUsername\(v\) \{[\s\S]*?\n\}/);
+  // eslint-disable-next-line no-new-func
+  const norm = new Function(`${m[0]}; return normalizeOpenEmrUsername;`)();
+  assert.equal(norm('  admin '), 'admin');
+  assert.equal(norm('b godwins'), null);
+  assert.equal(norm(''), null);
+  assert.match(src, /openEmrUsername: u\.openEmrUsername \|\| null/);
+  assert.match(src, /users\[idx\]\.openEmrUsername = normalizeOpenEmrUsername\(openEmrUsername\)/);
+  const hub = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin-hub.html'), 'utf8');
+  assert.match(hub, /openEmrUsername: user\.openEmrUsername \|\| ''/);
 });
 
 test('a stale orders-only title is corrected when a clinical writer opens the visit', () => {
@@ -270,6 +305,8 @@ test('a credential already in the name is not added twice', () => {
   const g = { name: 'Dinesh Gandhi, MD', licenseLevel: 'MD', npi: '1234567893' };
   assert.equal(clinicalRepo.actorStamp(g), 'Dinesh Gandhi, MD (NPI 1234567893)');
   assert.equal(clinicalRepo.actorStamp({ ...g, name: 'Dinesh Gandhi' }), 'Dinesh Gandhi, MD (NPI 1234567893)');
+  assert.equal(clinicalRepo.nameWithCredential('Dinesh Gandhi, MD', 'MD'), 'Dinesh Gandhi, MD');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8'), /map\.set\(String\(u\.openEmrProviderId\), clinicalRepo\.nameWithCredential\(u\.name, u\.licenseLevel\)\)/);
   const shared = fs.readFileSync(path.join(__dirname, '..', 'public', 'components', 'claim-shared.jsx'), 'utf8');
   assert.match(shared, /const npiLabel = \(p\) => p \? `\$\{p\.name \|\| '—'\}\$\{credSuffix\(p\.name, p\.licenseLevel\)\}/);
 });

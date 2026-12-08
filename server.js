@@ -645,6 +645,13 @@ const logActivity = async (userId, userName, action, entityType, entityId, detai
 // Every OpenEMR FHIR/REST call audits through the same activity trail
 // (user, role, patientId, resource, action) — Session 4.1 requirement.
 openemr.setActivityLogger(logActivity);
+// Encounter updates need a real OpenEMR username as author: the clinician whose
+// provider id is on the encounter, by the username an admin recorded for them.
+openemr.setProviderUsernameLookup(async (providerId) => {
+  const users = await getUsers();
+  const u = (users || []).find(x => x && x.openEmrUsername && String(x.openEmrProviderId || '') === String(providerId));
+  return u ? u.openEmrUsername : null;
+});
 
 // An NPI is exactly 10 digits; anything else is stored as null (never a
 // partial value that could be stamped onto a chart).
@@ -2732,6 +2739,9 @@ const authenticateToken = async (req, res, next) => {
         // OpenEMR provider (numeric pc_aid) this clinician's calendar maps to
         // (Session 4.2 scheduling; set by an admin in the user form)
         openEmrProviderId: freshUser.openEmrProviderId || null,
+        // Their own OpenEMR sign-in name: OpenEMR 8.4 needs a real username as
+        // the author of an encounter update, and nothing else carries one.
+        openEmrUsername: freshUser.openEmrUsername || null,
         // Clinician NPI — heads every note and is the rendering provider on
         // every charge (Session 4.4 §4; the EMR write itself is per-user
         // since Session 5.2)
@@ -3719,7 +3729,7 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       assignedClients, hubspotCompanyId, hubspotDealId, hubspotContactId, projectAccessLevels,
       existingPortalSlug, phone, sendWelcomeEmail: shouldSendWelcome = true,
       licenseLevel, hasClinicalAccess, enrollmentStatus, careTeam, familyOfClientId,
-      familyIsPoa, openEmrProviderId, npi, payRate, clientPayRates, rateAgreement,
+      familyIsPoa, openEmrProviderId, openEmrUsername, npi, payRate, clientPayRates, rateAgreement,
       prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment, protocolNumber, protocolEffectiveDate,
       accountType, managerClinicalAccess, familyLinks: familyLinksInput, noEmail, employmentType, loginPhone, worksOutsideUs
     } = req.body;
@@ -3824,6 +3834,7 @@ app.post('/api/users', authenticateToken, guardUserWrite, async (req, res) => {
       licenseLevel: licenseLevel || null,
       // OpenEMR provider mapping for clinician calendars (Session 4.2)
       openEmrProviderId: openEmrProviderId || null,
+      openEmrUsername: normalizeOpenEmrUsername(openEmrUsername),
       // Clinician NPI for attribution stamps (Session 4.4)
       npi: normalizeNpi(npi),
       // ── Session 4.10 ── WHAT this prescriber is, and WHAT they are enrolled
@@ -5692,6 +5703,7 @@ app.get('/api/users', authenticateToken, async (req, res) => {
       loginHeldByPoa: !!u.loginHeldByPoa,
       poaCutover: u.poaCutover || null,
       openEmrProviderId: u.openEmrProviderId || null,
+      openEmrUsername: u.openEmrUsername || null,
       npi: u.npi || null,
       // Session 4.10 — returned for the same reason clinicalRole is: a field the
       // GET omits is a field the round-tripped admin form silently wipes on save,
@@ -5845,7 +5857,7 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
       hasImplementationsAccess,
       assignedClients, phone, accountStatus, emailUnsubscribed,
       licenseLevel, hasClinicalAccess, enrollmentStatus, careTeam, familyOfClientId,
-      familyIsPoa, openEmrProviderId, npi, payRate, clientPayRates,
+      familyIsPoa, openEmrProviderId, openEmrUsername, npi, payRate, clientPayRates,
       prescriberCredential, deaNumber, deaSchedules, deaExpiresAt, medicareEnrollment, protocolNumber, protocolEffectiveDate,
       resetPassword, accountType, managerClinicalAccess, familyLinks: familyLinksInput, loginHeldByPoa, employmentType, worksOutsideUs,
       loginPhone
@@ -6166,6 +6178,7 @@ app.put('/api/users/:userId', authenticateToken, guardUserWrite, async (req, res
     }
     // Clinician → OpenEMR provider mapping (numeric pc_aid; Session 4.2 calendars)
     if (openEmrProviderId !== undefined) users[idx].openEmrProviderId = openEmrProviderId || null;
+    if (openEmrUsername !== undefined) users[idx].openEmrUsername = normalizeOpenEmrUsername(openEmrUsername);
     // Caregiver pay (owner request, 2026-09-13). Normalized through
     // caregiverRepository so the admin form, the shift post and any payroll read
     // cannot disagree about what a number means. An unusable value stores as
@@ -10229,7 +10242,7 @@ const providerNameMap = async () => {
   const users = await getUsers();
   const map = new Map();
   for (const u of users) {
-    if (u.openEmrProviderId) map.set(String(u.openEmrProviderId), u.licenseLevel ? `${u.name}, ${u.licenseLevel}` : u.name);
+    if (u.openEmrProviderId) map.set(String(u.openEmrProviderId), clinicalRepo.nameWithCredential(u.name, u.licenseLevel));
   }
   return map;
 };
@@ -14306,9 +14319,15 @@ const practiceToday = () => {
   return (p && p.isoDate) || new Date().toISOString().slice(0, 10);
 };
 
+// An OpenEMR login name, as typed in the user form. Kept to the characters
+// OpenEMR allows in a username so a stray space or quote never reaches the PUT.
+function normalizeOpenEmrUsername(v) {
+  const t = String(v == null ? '' : v).trim();
+  return /^[A-Za-z0-9._@-]{1,64}$/.test(t) ? t : null;
+}
 const actorFromReq = (req) => ({
   id: req.user.id, name: req.user.name, licenseLevel: req.user.licenseLevel || null,
-  npi: req.user.npi || null, openEmrProviderId: req.user.openEmrProviderId || null, role: req.user.role, email: req.user.email,
+  npi: req.user.npi || null, openEmrProviderId: req.user.openEmrProviderId || null, openEmrUsername: req.user.openEmrUsername || null, role: req.user.role, email: req.user.email,
   clinicalRole: clinicalRoles.resolveClinicalRole(req.user),
   hasClinicalAccess: clinicalRoles.derivedHasClinicalAccess(req.user),
   isManager: !!req.user.isManager
