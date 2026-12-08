@@ -105,5 +105,22 @@ test('attaching refuses a document sent to someone else, and only the office att
 test('the side panel offers Attach Document to Sign to the office', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
   // On a signature step the button sits on the step itself (2026-11-18).
-  assert.match(page, /\{office && !item\.document && item\.steps\.some\(s => s\.hers\) && !item\.steps\.some\(s => s\.hers && s\.action === 'SIGN'\) && track\.person && <AttachDocument/);
+  // Not on a policy task (2026-12-08): its policies are signed from its own list.
+  assert.match(page, /\{office && !item\.document && !item\.acknowledgments && item\.steps\.some\(s => s\.hers\) && !item\.steps\.some\(s => s\.hers && s\.action === 'SIGN'\) && track\.person && <AttachDocument/);
+});
+
+test('a policy signing that predates the onboarding item still shows on the task, with its copy (2026-12-08)', async (t) => {
+  const h = await mount(t);
+  // She signed the Code of Conduct in Documents before her record existed.
+  const coc = require('../onboarding/track').ALL_ACKS.find(a => a.id === 'CODE_OF_CONDUCT');
+  h.store.staff_policy_signings = [{ id: 'p1', userId: NP.id, policyId: 'CODE_OF_CONDUCT', version: coc.version, action: 'sign', method: 'signed',
+    printedName: 'Nia Provider', signedAt: '2026-12-01T12:00:00.000Z', documentId: 'cgdoc_x' }];
+  await h.call('PUT', `/api/onboarding/admin/people/${NP.id}/inputs`, { chapter: 'C' });
+  const office = (await h.call('GET', `/api/onboarding/admin/people/${NP.id}`)).data.track;
+  const a = office.items.find(i => i.id === 'C.5.04').acknowledgments.find(x => x.id === 'CODE_OF_CONDUCT');
+  assert.strictEqual(a.current, true);
+  assert.strictEqual(a.documentId, 'cgdoc_x');
+  h.as(NP);
+  const mine = (await h.call('GET', '/api/onboarding/me')).data.track;
+  assert.strictEqual(mine.items.find(i => i.id === 'C.5.04').acknowledgments.find(x => x.id === 'CODE_OF_CONDUCT').current, true);
 });

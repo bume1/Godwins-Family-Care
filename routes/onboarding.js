@@ -339,11 +339,15 @@ module.exports = function createOnboardingRoutes(deps) {
   const OVERRIDES = 'onboarding_item_overrides';
   const itemOverrides = async () => (await db.get(OVERRIDES)) || {};
 
+  // A policy signed in My GFC → Documents shows on every item that asks for
+  // it, whenever the item was added (owner, 2026-12-08). Read only.
+  const PSIGN = require('../onboarding/policySigning');
+  const policySignings = async () => (await db.get('staff_policy_signings')) || [];
   async function buildFor(rec, audience) {
     const m = await manual();
     const pk = await packetFor(rec);
     const track = T.buildTrack({
-      inputs: withPacketFacts(rec.inputs, pk), record: rec, today: today(), audience,
+      inputs: withPacketFacts(rec.inputs, pk), record: PSIGN.withSignings(rec, await policySignings()), today: today(), audience,
       manualVersion: m.ok ? m.currentVersion : '2.2',
       moduleReviews: await reviews(),
       legacy: await legacyFor(rec.userId),
@@ -1035,13 +1039,13 @@ module.exports = function createOnboardingRoutes(deps) {
   // (owner, 2026-11-18): the office library links each name to that person.
   async function trainingHolders() {
     const rows = await all(); const users = await getUsers(); const m = await manual();
-    const [revs, custom, lib, ready, ovr, pt] = await Promise.all([reviews(), customTasks(), libraryRows(), readyCheck(), itemOverrides(), procTable()]);
+    const [revs, custom, lib, ready, ovr, pt, sigs] = await Promise.all([reviews(), customTasks(), libraryRows(), readyCheck(), itemOverrides(), procTable(), policySignings()]);
     const out = {};
     for (const rec of rows) {
       const u = users.find(x => String(x.id) === String(rec.userId)) || {};
       if (u.accountStatus === 'inactive') continue;
       const pk = await packetFor(rec);
-      const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, pk), record: rec, today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: pk.rows, customTasks: custom,
+      const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, pk), record: PSIGN.withSignings(rec, sigs), today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: pk.rows, customTasks: custom,
         libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt, editedTrain: pt.mtEdits });
       for (const mod of t.modules || []) (out[mod.id] = out[mod.id] || []).push({ userId: String(rec.userId), name: rec.userName || u.name || 'Staff member', complete: !!mod.complete });
     }
@@ -1061,10 +1065,11 @@ module.exports = function createOnboardingRoutes(deps) {
     const ready = await readyCheck();
     const ovr = await itemOverrides();
     const pt = await procTable();
+    const sigs = await policySignings();
     // Someone deactivated leaves the onboarding board (owner, 2026-12-03); the record is kept.
     const people = rows.filter(rec => !deactivated.isDeactivated(users.find(x => String(x.id) === String(rec.userId)))).map(rec => {
       const u = users.find(x => String(x.id) === String(rec.userId)) || {};
-      const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, packets[rec.userId]), record: rec, today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: packets[rec.userId].rows, customTasks: custom,
+      const t = T.buildTrack({ inputs: withPacketFacts(rec.inputs, packets[rec.userId]), record: PSIGN.withSignings(rec, sigs), today: today(), audience: 'office', manualVersion: m.ok ? m.currentVersion : '2.2', moduleReviews: revs, packetRows: packets[rec.userId].rows, customTasks: custom,
         libraryTrainings: lib, accountType: u.id ? accountTypes.accountTypeOf(u) : null, materialReady: ready, itemOverrides: ovr, moduleTrain: pt.mt, editedTrain: pt.mtEdits });
       const current = t.phases.find(p => !p.complete) || null;
       const next = t.items.find(i => i.status !== T.STATUS.COMPLETE && i.status !== T.STATUS.NOT_APPLICABLE && i.next) || null;
@@ -1313,7 +1318,11 @@ module.exports = function createOnboardingRoutes(deps) {
     const rec = await personRecord(req, res); if (!rec) return;
     const doc = T.ALL_ACKS.find(d => d.id === req.params.ackId);
     if (!doc) return res.status(404).json({ error: 'Unknown document.', code: 'ACK_UNKNOWN' });
-    return doAck(req, res, rec, officeActorOf(req), trim((req.body || {}).version, 20) || doc.version);
+    // A paper copy filed here is the copy their Documents open for this
+    // policy (owner, 2026-12-08): the newest file on the item.
+    const st = (rec.items || {})[req.params.itemId] || {};
+    const paper = (st.files || []).filter(f => !f.removedAt && f.documentId).slice(-1)[0] || null;
+    return doAck(req, res, rec, officeActorOf(req), trim((req.body || {}).version, 20) || doc.version, paper ? { documentId: paper.documentId } : null);
   });
   router.post('/api/onboarding/admin/people/:userId/items/:itemId/files', authenticateToken, requireOffice, notOwnRecord, upload.single('file'), async (req, res) => {
     const rec = await personRecord(req, res); if (!rec) return;
