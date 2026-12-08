@@ -235,10 +235,10 @@ const RAW_SOURCES = Object.freeze({
     key: 'ADMIN_SOPS_SET7',
     title: 'SOP-ONB-05 to 07 · Running Staff Onboarding',
     docNumber: 'GFC-ADMIN-SOP-ONB-05-07',
-    driveFileId: '1Fsw0O8DxvSK1hGZnXrxtj_XS1oZGB0Ue',
+    driveFileId: '1NkqFt5L4_oe3OgrDuTBnul69gZvqoVIz',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     folder: '01 Company / Policies & Procedures / Current',
-    transcribedFromVersion: '1.4'
+    transcribedFromVersion: '1.5'
   }),
   // Set 9 (client intake) was split into SOP-INT-01 to 04 (2026-12-04). Those
   // live in the SOP register, so the old combined file is no longer listed here.

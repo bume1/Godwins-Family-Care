@@ -133,8 +133,10 @@ const call = async (path, opts = {}) => {
   return data;
 };
 
-// A file opens through the app with the token in the HEADER, never the URL.
-const openFile = async (path, name) => {
+// A document opens ON THE PAGE through the app, token in the HEADER
+// (/file-preview.js). A spreadsheet export is a download, so it keeps one.
+const openFile = async (path, name) => window.GFCFilePreview.open({ path, name, token: getToken() });
+const downloadFile = async (path, name) => {
   const res = await fetch(path, { headers: { Authorization: `Bearer ${getToken()}` } });
   if (!res.ok) throw new Error('That file could not be opened.');
   const blob = await res.blob();
@@ -446,7 +448,7 @@ function Hours({ hours }) {
           <div className="mg-grow"><b>{fmtTime(l.clockInAt)}{l.clientName ? ` · ${l.clientName}` : ''}</b><small>{l.totalMinutes != null ? `${(l.totalMinutes / 60).toFixed(2)} hours` : 'Still clocked in'}</small></div>
         </div>
       ))}
-      <a className="mg-btn mg-ghost" href="#" onClick={(e) => { e.preventDefault(); openFile('/api/scheduling/my-hours.csv', 'my-hours.csv').catch(() => {}); }}>
+      <a className="mg-btn mg-ghost" href="#" onClick={(e) => { e.preventDefault(); downloadFile('/api/scheduling/my-hours.csv', 'my-hours.csv').catch(() => {}); }}>
         <i className="ti ti-download" />Download My Hours
       </a>
     </div>

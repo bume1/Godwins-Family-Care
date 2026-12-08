@@ -12,15 +12,8 @@ const call = async (path) => {
   if (!res.ok) { const err = new Error((data && data.error) || `Request failed (${res.status})`); err.code = data && data.code; err.status = res.status; throw err; }
   return data;
 };
-// A file opens through the app with the token in the HEADER, never the URL.
-const openFile = async (path, name) => {
-  const res = await fetch(path, { headers: { Authorization: `Bearer ${getToken()}` } });
-  if (!res.ok) throw new Error('That file could not be opened.');
-  const blob = await res.blob();
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name || 'document'; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-};
+// A file opens ON THE PAGE through the app, token in the HEADER (/file-preview.js).
+const openFile = async (path, name) => window.GFCFilePreview.open({ path, name, token: getToken() });
 const MPATH = {
   material: (w, m) => w.library ? `/api/onboarding/library/${m}/material` : w.office ? `/api/onboarding/admin/library/${m}/material` : `/api/onboarding/me/modules/${m}/material`,
   materialFile: (w, m, f) => w.library ? `/api/onboarding/library/${m}/material/files/${f}` : w.office ? `/api/onboarding/admin/library/${m}/material/files/${f}` : `/api/onboarding/me/modules/${m}/material/files/${f}`
