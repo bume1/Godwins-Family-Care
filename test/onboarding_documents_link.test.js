@@ -76,3 +76,15 @@ test('a person\'s onboarding record has a Documents tab that reads the same stor
   assert.match(html, /tab === 'documents' && <PersonDocuments userId=\{userId\} \/>/);
   assert.match(html, /\/api\/caregiver\/documents\?caregiverId=\$\{encodeURIComponent\(userId\)\}/);
 });
+
+test('a 1099 contractor in chapter F is not asked to sign the W-2 Employee Handbook', () => {
+  const T = require('../onboarding/track');
+  const PS = require('../onboarding/policySigning');
+  const ack = (c) => T.composeChecklist({ chapter: 'F', contractor: c }).find(i => i.id === 'F.5.05').acknowledges;
+  assert.ok(ack(false).includes('EMPLOYEE_HANDBOOK'), 'a W-2 employee still signs it');
+  assert.ok(!ack(true).includes('EMPLOYEE_HANDBOOK'), 'a contractor does not');
+  assert.ok(ack(true).includes('CODE_OF_CONDUCT'));
+  assert.ok(!PS.policiesFor({ chapter: 'F', contractor: true }).some(d => d.id === 'EMPLOYEE_HANDBOOK'), 'not in their Documents either');
+  const sp = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'staffPortal.js'), 'utf8');
+  assert.match(sp, /contractor: fresh\.employmentType === '1099'/);
+});

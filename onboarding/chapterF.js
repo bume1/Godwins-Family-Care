@@ -119,6 +119,9 @@ const ITEMS = Object.freeze([
   { id: 'F.5.05', phase: 'F.5', title: 'Policy acknowledgments', ref: P('F.5'),
     steps: [step(A.NEW_HIRE, X.ACKNOWLEDGE, STATED)],
     acknowledges: ['EMPLOYEE_HANDBOOK', 'CODE_OF_CONDUCT', 'HIPAA_ACK', 'ADMIN_MANUAL', 'JOB_DESCRIPTION'],
+    // The Employee Handbook is for W-2 employees. A 1099 contractor does not
+    // sign it (owner, 2026-12-08).
+    forContractor: { acknowledges: ['CODE_OF_CONDUCT', 'HIPAA_ACK', 'ADMIN_MANUAL', 'JOB_DESCRIPTION'] },
     classifications: [], classificationNote: NO_F2_ROW },
   // F.5: "The Field Addendum applies only where the role involves entering a
   // client residence."

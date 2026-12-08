@@ -1025,7 +1025,9 @@ module.exports = function createStaffPortalRoutes(deps) {
     const rec = recs.find(r => String(r.userId) === String(u.id)) || null;
     const users = (pre && pre.users) || await getUsers();
     const fresh = users.find(x => String(x.id) === String(u.id)) || u;
-    const inputs = rec && rec.inputs ? rec.inputs : T.normalizeInputs({ chapter: require('./onboarding').defaultChapterFor(fresh) });
+    const base = rec && rec.inputs ? rec.inputs : T.normalizeInputs({ chapter: require('./onboarding').defaultChapterFor(fresh) });
+    // A 1099 contractor is read from the account, as the onboarding track does.
+    const inputs = Object.assign({}, base, { contractor: fresh.employmentType === '1099' });
     const list = PS.forPerson({ inputs, signings: (pre && pre.signings) || await policySignings(), record: rec, userId: String(u.id) });
     return { rec, recs, inputs, list };
   }
