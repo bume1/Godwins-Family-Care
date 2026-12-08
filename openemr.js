@@ -678,10 +678,22 @@ const forActor = (actor) => {
     // NOTHING — the same trap as the soap_note write, so the body is checked
     // here rather than the status code. Lets 4.5 change fields (billing
     // facility, POS, reason) after create instead of only at create time.
+    //
+    // `user` is checked by 8.4 against its users table ("Encounter Author is
+    // invalid" otherwise; seen live 2026-12-08, when the signed-in username was
+    // not on the token and 'unknown' was sent). The encounter row carries no
+    // author, so the encounter's own provider username (a real OpenEMR user)
+    // is sent, and the signed-in username is only the fallback.
     async updateEncounter(puuid, encounterUuid, fields) {
+      let current = null;
+      try { current = await getEncounterRow(puuid, encounterUuid); } catch (_) { current = null; }
+      const tok = await tokenFor(actor);
+      const author = (current && (current.user || current.provider_username)) || (tok && tok.emrUser && tok.emrUser.username) || null;
+      if (!author) throw new OpenEmrError('Could not tell who authored this encounter in OpenEMR, so it was not updated.', 409, null);
+      const group = config.OPENEMR.ENCOUNTER_GROUP;
       const res = await rawRequest({
         actor, method: 'PUT', url: apiUrl(`patient/${encodeURIComponent(puuid)}/encounter/${encodeURIComponent(encounterUuid)}`),
-        body: { user: (await tokenFor(actor)).emrUser && (await tokenFor(actor)).emrUser.username || 'unknown', group: config.OPENEMR.ENCOUNTER_GROUP, ...fields }
+        body: { user: author, group, ...fields }
       });
       const data = expectOk(res, 'update encounter');
       const body = data && typeof data === 'object' ? data : {};
