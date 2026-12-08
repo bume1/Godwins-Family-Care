@@ -16196,9 +16196,20 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
     // An orders-only title that names someone other than the rendering
     // clinician (opened before 2026-12-08, or a write OpenEMR refused) is
     // corrected when a clinical writer opens the visit, signed or not.
-    if (emrRow && clinicalRoles.canClinicalWrite(req.user) && staleOrdersOnlyTitle(record, emrRow.reason)) {
-      const healed = await retitleOrdersOnlyVisit(emr, client, record, record.renderingProvider, []);
-      if (healed) emrRow.reason = ordersOnlyTitleFor(record.renderingProvider);
+    // titleHeal says what happened, so a title that stays wrong shows why.
+    let titleHeal = null;
+    if (emrRow && record.ordersOnly === true && String(emrRow.reason || '').startsWith(`${ORDERS_ONLY_REASON} — `)) {
+      const stale = staleOrdersOnlyTitle(record, emrRow.reason);
+      titleHeal = { stale, attempted: false, ok: false, reason: null };
+      if (!stale) titleHeal.reason = !record.renderingProvider ? 'no rendering clinician on the record' : record.note ? 'the visit has a note' : 'title already current';
+      else if (!clinicalRoles.canClinicalWrite(req.user)) titleHeal.reason = 'viewer cannot write';
+      else {
+        const warns = [];
+        titleHeal.attempted = true;
+        titleHeal.ok = await retitleOrdersOnlyVisit(emr, client, record, record.renderingProvider, warns);
+        if (titleHeal.ok) emrRow.reason = ordersOnlyTitleFor(record.renderingProvider);
+        else titleHeal.reason = warns[0] || 'the update was not attempted';
+      }
     }
     // The narrative note is read by the sid the app recorded at write time.
     // The list endpoint is only a fallback for encounters documented before
@@ -16256,7 +16267,7 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
         } : {})
       } : { uuid: encounterUuid, eid: record.encounterEid, date: record.date, reason: record.reason, emrError: emrRowR.e && emrRowR.e.message },
       narrativeNotes: narrative.map(n => ({ id: String(n.id), date: n.date, subjective: n.subjective, objective: n.objective, assessment: n.assessment, plan: n.plan })),
-      notesError,
+      notesError, titleHeal,
       record, state: encounterStateOf(record, ctx.attestation), closed: ctx.closed,
       prescriptions: ctx.prescriptions, orders: (ctx.orders || []).map(o => orderForViewer(o, req.user, ctx.attestation ? [ctx.attestation] : [])), attestation: ctx.attestation, addenda: ctx.addenda,
       // An orders-only visit is signed closed with its orders (2026-11-30).
