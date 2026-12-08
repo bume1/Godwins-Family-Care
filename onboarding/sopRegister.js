@@ -159,7 +159,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-ORD-03', 'Care coordination of orders, imaging and refill requests')] }),
   doc({ key: 'SOP_RX_IPRESCRIBE', fileId: '1eBSIcFBZ-4NL2_oqw_IABH6Dc5q0R3NQ', title: 'Prescriptions in iPrescribe and the Fill Check', roles: ['provider', 'coordinator', 'rn'], procedures: [
     P('SOP-RX-02', 'Prescriptions in iPrescribe and the fill check')] }),
-  doc({ key: 'SOP_ACC_02', fileId: '1LhvWU3DCB6ofuAoBL6R4NrtxOYOVAdrT', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_ACC_02', fileId: '1zme4GsvAjAdPUEvqv7jCoM5LIiJ_LQT8', title: 'OpenEMR Accounts', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-02', 'OpenEMR accounts')] }),
   doc({ key: 'SOP_ACC_03', fileId: '19DFUhVY3lWuS6wzc82WRHPGUd1mOIfAI', title: 'GFC Email for Clinicians', roles: ['coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-ACC-03', 'GFC email for clinicians')] }),
