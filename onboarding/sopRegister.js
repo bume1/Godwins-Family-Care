@@ -186,7 +186,7 @@ const DEFAULT_DOCS = Object.freeze([
     P('SOP-BIL-01', 'Clinician coding and billing integrity')] }),
   doc({ key: 'SOP_DOC_02', fileId: '1GxEvj2fRE1HcR6WC1GzVuewSfMKICWVK', title: 'Social Work Notes', roles: ['provider', 'lcsw', 'lmsw'], procedures: [
     P('SOP-DOC-02', 'Social work notes and referrals')] }),
-  doc({ key: 'SOP_HCS_01', fileId: '1irScfo8Z0UX6pLnMSUXRaSlAVoo0V4kA', title: 'Caregiver Visit from Clock-In to Clock-Out', roles: ['admin', 'manager', 'coordinator', 'rn', 'caregiver'], procedures: [
+  doc({ key: 'SOP_HCS_01', fileId: '1o9ltNK-qBr7K4D33107hKAAJ7eKz-1Ku', title: 'Caregiver Visit from Clock-In to Clock-Out', roles: ['admin', 'manager', 'coordinator', 'rn', 'caregiver'], procedures: [
     P('SOP-HCS-01', 'Caregiver visit from clock-in to clock-out')] }),
   doc({ key: 'SOP_HCS_02', fileId: '1Xt5ufWCIptg4Q8BMuYeSBvQh_EVfHjx9', title: 'RN Supervisory Visit and Annual Competency Observation', roles: ['admin', 'manager', 'rn'], procedures: [
     P('SOP-HCS-02', 'RN supervisory visit and annual competency observation')] }),

@@ -94,6 +94,8 @@ function exportRow(entry, timeLog, fmt = {}) {
     // A number, so the column sums in Excel. Blank when there is no completed
     // clock row: "not clocked" is not "zero hours".
     hours: Number.isFinite(mins) ? Math.round((mins / 60) * 100) / 100 : '',
+    // Not a spreadsheet column: the PDF prints "4.87 hrs (4 hr 52 min)".
+    minutes: Number.isFinite(mins) ? Math.round(mins) : null,
     status: STATUS_LABEL[entry.status] || String(entry.status || '').replace(/_/g, ' '),
     filedAt: entry.submittedAt ? fmtDateTime(entry.submittedAt) : '',
     filedOffline: entry.submittedOffline ? 'Yes' : '',

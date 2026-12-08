@@ -151,19 +151,29 @@ test('the spreadsheet: one row per visit, clock times from the shift, notes kept
   assert.strictEqual(a[5].count, 3);
 });
 
-test('the PDF: a summary page, then every log on its own page', async (t) => {
+test('the PDF: every log on its own page, laid out like the logs sent to insurers', async (t) => {
   const h = await mount(t, ADMIN);
   const r = await h.get('/api/caregiver/visit-logs/export.pdf?from=2026-11-05&to=2026-12-04');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.headers.get('content-type'), 'application/pdf');
   const pages = await pdfText(r.buf);
-  assert.ok(pages.length >= 4, `summary + 3 logs, got ${pages.length} pages`);
-  assert.match(pages[0], /Caregiver Visit Logs/);
-  assert.match(pages[0], /3 visit logs/);
-  assert.match(pages[0], /4\.5 clocked hours/);
+  assert.strictEqual(pages.length, 3, `one page per log, no summary page, got ${pages.length}`);
+  for (const pg of pages) {
+    // The same branded header, sections and closing line on every page.
+    assert.match(pg, /Godwins Family Care LLC/);
+    assert.match(pg, /Caregiver Visit Log/);
+    assert.match(pg, /The visit/);
+    assert.match(pg, /A submitted visit log is never edited/);
+    assert.ok(!/Page \d+ of \d+|Visit log \d+ of/.test(pg), 'each log stands alone, no running page count');
+  }
   const all = pages.join('\n');
-  assert.match(all, /Visit log 1 of 3/);
-  assert.match(all, /Visit log 3 of 3/);
+  // Clock times as "Time in / Time out ... ET" and hours with minutes.
+  assert.match(all, /Time in[\s\S]*?AM ET/);
+  assert.match(all, /Time out[\s\S]*?PM ET/);
+  assert.match(all, /4\.50 hrs\s+\(4 hr 30 min\)/);
+  // Order on the page: Visit date, then the clock, then Filed and Status.
+  const first = pages.find(pg => /Time in/.test(pg));
+  assert.ok(first.indexOf('Visit date') < first.indexOf('Time in') && first.indexOf('Time in') < first.indexOf('Filed'));
   assert.match(all, /Client declined, tired/);
   assert.match(all, /Reviewed, no concerns\./);
   assert.match(all, /TEST Bo Other/);
@@ -209,4 +219,19 @@ test('the Visit logs tab offers the range, both downloads and the caregiver pick
   assert.match(page, /Download All as PDF/);
   assert.match(page, /Download Spreadsheet/);
   assert.match(page, /All caregivers/);
+});
+
+test('a single log downloads in the same layout, with its clock times', async (t) => {
+  const h = await mount(t, ADMIN);
+  const list = await h.get('/api/caregiver/visit-logs/export.pdf?from=2026-11-05&to=2026-11-05');
+  const r = await h.get('/api/caregiver/visit-logs/first/note.pdf');
+  assert.strictEqual(r.status, 200);
+  const one = (await pdfText(r.buf)).join('\n');
+  const fromPeriod = (await pdfText(list.buf)).find(pg => /Time in/.test(pg));
+  assert.match(one, /Time in[\s\S]*?9:00 AM ET/);
+  assert.match(one, /Time out[\s\S]*?1:30 PM ET/);
+  assert.match(one, /4\.50 hrs\s+\(4 hr 30 min\)/);
+  // The one-off download and the page in the period file say the same thing.
+  const strip = s => s.replace(/\s+/g, ' ').trim();
+  assert.strictEqual(strip(one), strip(fromPeriod));
 });

@@ -152,7 +152,8 @@ test('the face sheet exists and is assembled from the record', () => {
   // Footers are stamped on buffered pages after layout. Writing them below the
   // bottom margin during the flow makes pdfkit add a page for the overflow,
   // which produced footer-only pages in the middle of the document.
-  assert.match(gen, /function faceSheetFooters\(doc\) \{[\s\S]*?bufferedPageRange\(\)/);
+  // REPOINTED 2026-12-08: the function gained an options argument (page numbers off for visit logs).
+  assert.match(gen, /function faceSheetFooters\(doc(, opts)?\) \{[\s\S]*?bufferedPageRange\(\)/);
 });
 
 // ── Two-way document exchange ───────────────────────────────────────
