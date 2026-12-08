@@ -557,6 +557,18 @@ const isReferralTarget = (user) => {
   return true;
 };
 
+// WHO RENDERS A VISIT (owner, 2026-12-08). The clinician named on an unsigned
+// visit is someone who could bill it on their own signature: a provider or an
+// LCSW. An office admin account counts only with an NPI on file, the same rule
+// isReferralTarget follows, because admin resolves to `provider` for access and
+// the office login is not a clinician a visit should be rendered by.
+const canRenderVisit = (user) => {
+  if (!user || user.accountStatus === 'inactive') return false;
+  if (!CO_SIGN_ROLES.includes(resolveClinicalRole(user))) return false;
+  if (user.role === 'admin') return /^\d{10}$/.test(String(user.npi || '').replace(/\D/g, ''));
+  return true;
+};
+
 // ---- Care-plan signature branches on the SERVICE LINE (§3) --------------
 //   Track A / PHC  → an RN signature satisfies the care plan
 //   IHPC / clinical → a provider signature is required; an RN signature is
@@ -820,6 +832,7 @@ const ccmMinutesCount = (u) => {
 };
 
 module.exports = {
+  canRenderVisit,
   ccmMinutesCount,
   canFileChartDocuments,
   canApproveChartDocuments,

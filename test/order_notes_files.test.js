@@ -169,7 +169,7 @@ test('the routes are wired behind the right middleware', () => {
   // this viewer may do with each order), and orderForViewer strips storage ids.
   assert.match(code, /const orderForViewer = \(o, user, attestations\) => \{[\s\S]{0,600}\.\.\.orderReq\.publicOrder\(o\)/, 'orderForViewer strips storage ids');
   assert.match(code, /\.map\(o => orderForViewer\(o, req\.user, attestations\)\),\n\s+sheetFields: orderReq\.SHEET_FIELDS,\n\s+internalReferralTransitions/, 'the chart order list strips storage ids');
-  assert.match(code, /orders: \(ctx\.orders \|\| \[\]\)\.map\(o => orderForViewer\(o, req\.user\)\)/, 'the encounter detail strips them too');
+  assert.match(code, /orders: \(ctx\.orders \|\| \[\]\)\.map\(o => orderForViewer\(o, req\.user, ctx\.attestation \? \[ctx\.attestation\] : \[\]\)\)/, 'the encounter detail strips them too');
 });
 
 // ── the page ───────────────────────────────────────────────────────────────
