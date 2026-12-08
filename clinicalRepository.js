@@ -1118,14 +1118,17 @@ const sanitizeServiceFavorites = (list) => {
 // author, and the NPI is required content on a prescription — but it is an
 // author line, not an attribution workaround. The service-account clause and
 // the OPENEMR_SERVICE_ACCOUNT constant are gone (build-enforced).
+// A credential already in the name ("Dinesh Gandhi, MD") is not added twice.
+const nameWithCredential = (name, licenseLevel) => {
+  const c = String(licenseLevel || '').trim();
+  const lower = String(name || '').trim().toLowerCase();
+  const cred = c && !(lower.endsWith(`, ${c.toLowerCase()}`) || lower.endsWith(` ${c.toLowerCase()}`)) ? `, ${c}` : '';
+  return `${name}${cred}`;
+};
 const actorStamp = (actor) => {
   const name = (actor && actor.name) || 'Unknown clinician';
-  // A credential already in the name ("Dinesh Gandhi, MD") is not added twice.
-  const c = String((actor && actor.licenseLevel) || '').trim();
-  const lower = String(name).trim().toLowerCase();
-  const cred = c && !(lower.endsWith(`, ${c.toLowerCase()}`) || lower.endsWith(` ${c.toLowerCase()}`)) ? `, ${c}` : '';
   const npi = normalizeNpiValue(actor && actor.npi);
-  return `${name}${cred} (${npi ? `NPI ${npi}` : 'NPI not on file'})`;
+  return `${nameWithCredential(name, actor && actor.licenseLevel)} (${npi ? `NPI ${npi}` : 'NPI not on file'})`;
 };
 const actorRecord = (actor) => ({
   id: (actor && actor.id) || null,
@@ -3131,6 +3134,7 @@ module.exports = {
   normalizeNpiValue,
   sanitizeServiceFavorites,
   actorStamp,
+  nameWithCredential,
   actorRecord,
   buildAttributionHeader,
   buildFollowUpWrites,
