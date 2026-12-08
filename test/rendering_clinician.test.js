@@ -223,6 +223,34 @@ test('the encounter update sends the encounter\'s own provider as author, never 
   } finally { global.fetch = realFetch; }
 });
 
+test('with no username on the row or token, the encounter provider\'s OpenEMR username is looked up, then the configured fallback', async () => {
+  const openemr = require('../openemr');
+  const config = require('../config');
+  openemr.setTokenProvider(async () => ({ accessToken: 't', emrUser: { username: null } }));
+  const realFetch = global.fetch;
+  const puts = [];
+  let practitioners = [{ id: 4, username: 'someone' }, { id: 5, username: 'bgodwins' }];
+  global.fetch = async (url, opts) => {
+    const json = (o, status = 200) => ({ status, text: async () => JSON.stringify(o) });
+    if (opts.method === 'GET' && /practitioner/.test(String(url))) return practitioners ? json({ data: practitioners }) : json({ message: 'denied' }, 403);
+    if (opts.method === 'GET') return json({ data: [{ eid: 9, provider_id: 5 }] });
+    puts.push(JSON.parse(opts.body));
+    return json({ data: [{ eid: 9 }] });
+  };
+  const saved = process.env.OPENEMR_ENCOUNTER_AUTHOR;
+  assert.ok(!config.OPENEMR.ENCOUNTER_AUTHOR, 'test needs the config value unset');
+  try {
+    await openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'r' });
+    assert.equal(puts[0].user, 'bgodwins');
+    practitioners = null;
+    process.env.OPENEMR_ENCOUNTER_AUTHOR = 'gfcadmin';
+    await openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'r' });
+    assert.equal(puts[1].user, 'gfcadmin');
+    delete process.env.OPENEMR_ENCOUNTER_AUTHOR;
+    await assert.rejects(openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'r' }), /tried: encounter row; signed-in user; practitioner list \(403\); OPENEMR_ENCOUNTER_AUTHOR unset/);
+  } finally { global.fetch = realFetch; if (saved === undefined) delete process.env.OPENEMR_ENCOUNTER_AUTHOR; else process.env.OPENEMR_ENCOUNTER_AUTHOR = saved; }
+});
+
 test('a stale orders-only title is corrected when a clinical writer opens the visit', () => {
   const src = slice('const ORDERS_ONLY_REASON = ', 'const todaysOrdersOnlyVisit');
   // eslint-disable-next-line no-new-func
