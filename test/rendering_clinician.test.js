@@ -25,7 +25,15 @@
 //   M10 a failed title rewrite fails the save instead of warning
 //   M11 the change route stops rewriting the title
 //   M12 the order default stops rewriting the title
-//   M13 signing by a new provider stops rewriting the title
+//   M13 signing stops rewriting the title
+//   M14 the encounter PUT sends the signed-in username over the encounter's provider
+//   M15 opening a visit stops correcting a stale orders-only title
+//   M16 a credential already in the name is added again
+process.env.OPENEMR_BASE_URL = process.env.OPENEMR_BASE_URL || 'https://emr.test';
+process.env.OPENEMR_CLIENT_ID = process.env.OPENEMR_CLIENT_ID || 'cid';
+process.env.OPENEMR_CLIENT_SECRET = process.env.OPENEMR_CLIENT_SECRET || 'secret';
+process.env.OPENEMR_REDIRECT_URI = process.env.OPENEMR_REDIRECT_URI || 'https://app.test/cb';
+process.env.EMR_TOKEN_ENCRYPTION_KEY = process.env.EMR_TOKEN_ENCRYPTION_KEY || 'k'.repeat(64);
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -192,5 +200,47 @@ test('changing the clinician, the order default and signing each rewrite the tit
   const place = slice('const swapTo = await renderingDefaultForOrder', 'const syncWarning');
   assert.match(place, /retitleOrdersOnlyVisit\(ctx\.emr, ctx\.client, ctx\.record, ctx\.record\.renderingProvider/);
   const sign = slice('const attestation = clinicalRepo.buildOrdersOnlyAttestation', 'orders_only_signed');
-  assert.match(sign, /if \(renderingChanged\) await retitleOrdersOnlyVisit/);
+  assert.match(sign, /\n\s*await retitleOrdersOnlyVisit\(ctx\.emr, ctx\.client, \{ \.\.\.record, note: null \}, record\.renderingProvider/);
+});
+
+test('the encounter update sends the encounter\'s own provider as author, never "unknown"', async () => {
+  const openemr = require('../openemr');
+  openemr.setTokenProvider(async () => ({ accessToken: 't', emrUser: { username: null } }));
+  const realFetch = global.fetch;
+  const puts = [];
+  global.fetch = async (url, opts) => {
+    const json = (o) => ({ status: 200, text: async () => JSON.stringify(o) });
+    if (opts.method === 'GET') return json({ data: [{ eid: 9, provider_username: 'bethel', reason: 'Orders only — Bianca Ume (NPI not on file)' }] });
+    puts.push(JSON.parse(opts.body));
+    return json({ data: [{ eid: 9 }] });
+  };
+  try {
+    await openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'Orders only — Bethel' });
+    assert.equal(puts[0].user, 'bethel');
+    assert.equal(puts[0].reason, 'Orders only — Bethel');
+    global.fetch = async (url, opts) => ({ status: 200, text: async () => JSON.stringify(opts.method === 'GET' ? { data: [{ eid: 9 }] } : { data: [] }) });
+    await assert.rejects(openemr.forActor({ id: 'u1' }).updateEncounter('pu1', 'eu1', { reason: 'x' }), /Could not tell who authored/);
+  } finally { global.fetch = realFetch; }
+});
+
+test('a stale orders-only title is corrected when a clinical writer opens the visit', () => {
+  const src = slice('const ORDERS_ONLY_REASON = ', 'const todaysOrdersOnlyVisit');
+  // eslint-disable-next-line no-new-func
+  const { staleOrdersOnlyTitle } = new Function('clinicalNotes', 'clinicalRepo', `${src}\nreturn { staleOrdersOnlyTitle };`)(clinicalNotes, clinicalRepo);
+  const rec = { ordersOnly: true, renderingProvider: actor(NP) };
+  assert.equal(staleOrdersOnlyTitle(rec, 'Orders only — Bianca Ume (NPI not on file)'), true);
+  assert.equal(staleOrdersOnlyTitle(rec, 'Orders only — Nurse Practitioner (NPI 1234567893)'), false);
+  assert.equal(staleOrdersOnlyTitle({ ...rec, note: { cc: 'x' } }, 'Orders only — Bianca Ume'), false);
+  assert.equal(staleOrdersOnlyTitle(rec, 'Follow-up — Bianca Ume'), false);
+  const view = slice("app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken", 'let narrative = []');
+  assert.match(view, /canClinicalWrite\(req\.user\) && staleOrdersOnlyTitle\(record, emrRow\.reason\)/);
+  assert.match(view, /if \(healed\) emrRow\.reason = ordersOnlyTitleFor/);
+});
+
+test('a credential already in the name is not added twice', () => {
+  const g = { name: 'Dinesh Gandhi, MD', licenseLevel: 'MD', npi: '1234567893' };
+  assert.equal(clinicalRepo.actorStamp(g), 'Dinesh Gandhi, MD (NPI 1234567893)');
+  assert.equal(clinicalRepo.actorStamp({ ...g, name: 'Dinesh Gandhi' }), 'Dinesh Gandhi, MD (NPI 1234567893)');
+  const shared = fs.readFileSync(path.join(__dirname, '..', 'public', 'components', 'claim-shared.jsx'), 'utf8');
+  assert.match(shared, /const npiLabel = \(p\) => p \? `\$\{p\.name \|\| '—'\}\$\{credSuffix\(p\.name, p\.licenseLevel\)\}/);
 });

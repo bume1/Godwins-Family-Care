@@ -32,3 +32,12 @@ clinician; no Send or Mark Faxed on unsigned orders).
 ## Follow-up: the orders-only title follows the rendering clinician
 
 An orders-only visit's OpenEMR title is "Orders only — <clinician stamp>", stamped at creation with whoever opened it, so a visit the office opened kept reading as the office's after Bethel was named. The title is now rewritten (`retitleOrdersOnlyVisit`) when the clinician is changed, when an order moves the default to the ordering clinician, and when a provider signing the orders becomes the rendering clinician. Only while the visit has no note. A refused rewrite is a warning, never a failed save. Re-saving the same clinician rewrites a stale title, which is how existing visits are corrected.
+
+## Follow-up 2: why the title did not change live
+
+OpenEMR 8.4 refused the encounter PUT with "Encounter Author is invalid". The app sent the signed-in username as `user`, and that username was not on the token, so it sent the literal `unknown`. The fix is that `updateEncounter` now sends the encounter's own `provider_username`, a real OpenEMR user, and falls back to the signed-in username. It refuses to send no author at all. This also affected every other encounter PUT (facility, billing facility, attaching to an appointment).
+
+Related changes:
+- Signing an orders-only visit always rewrites its title to the rendering clinician.
+- A clinical writer opening an orders-only visit whose title names someone else corrects it, signed or not. A failure here is silent.
+- A credential already in a name ("Dinesh Gandhi, MD") is not appended twice, in either `actorStamp` or `npiLabel`.

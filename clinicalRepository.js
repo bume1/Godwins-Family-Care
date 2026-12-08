@@ -1120,7 +1120,10 @@ const sanitizeServiceFavorites = (list) => {
 // the OPENEMR_SERVICE_ACCOUNT constant are gone (build-enforced).
 const actorStamp = (actor) => {
   const name = (actor && actor.name) || 'Unknown clinician';
-  const cred = actor && actor.licenseLevel ? `, ${actor.licenseLevel}` : '';
+  // A credential already in the name ("Dinesh Gandhi, MD") is not added twice.
+  const c = String((actor && actor.licenseLevel) || '').trim();
+  const lower = String(name).trim().toLowerCase();
+  const cred = c && !(lower.endsWith(`, ${c.toLowerCase()}`) || lower.endsWith(` ${c.toLowerCase()}`)) ? `, ${c}` : '';
   const npi = normalizeNpiValue(actor && actor.npi);
   return `${name}${cred} (${npi ? `NPI ${npi}` : 'NPI not on file'})`;
 };

@@ -109,7 +109,14 @@ const SourceChip = ({ source }) => {
   const m = SOURCE_META[source] || SOURCE_META.manual;
   return <span className={`chip ${m.chip}`}>{m.label}</span>;
 };
-const npiLabel = (p) => p ? `${p.name || '—'}${p.licenseLevel ? `, ${p.licenseLevel}` : ''} · ${p.npi ? `NPI ${p.npi}` : 'NPI not on file'}` : '—';
+// A credential already in the name ("Dinesh Gandhi, MD") is not added twice.
+const credSuffix = (name, cred) => {
+  const c = String(cred || '').trim();
+  if (!c) return '';
+  const n = String(name || '').trim().toLowerCase();
+  return n.endsWith(`, ${c.toLowerCase()}`) || n.endsWith(` ${c.toLowerCase()}`) ? '' : `, ${c}`;
+};
+const npiLabel = (p) => p ? `${p.name || '—'}${credSuffix(p.name, p.licenseLevel)} · ${p.npi ? `NPI ${p.npi}` : 'NPI not on file'}` : '—';
 
 // Code picker: results come ONLY from OpenEMR-sourced data (this patient's
 // problem list, the clinician's own prior picks, the practice favorites).

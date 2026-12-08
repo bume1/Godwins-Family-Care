@@ -16184,6 +16184,13 @@ app.get('/api/clinical/patients/:clientId/encounters/:euuid', authenticateToken,
       getClinicalSettings(), getPayerCredentialing(), loadRows('clinical_code_usage'), getNcciTables(), codeCatalogService.load()
     ]);
     const emrRow = emrRowR.ok ? emrRowR.v : null;
+    // An orders-only title that names someone other than the rendering
+    // clinician (opened before 2026-12-08, or a write OpenEMR refused) is
+    // corrected when a clinical writer opens the visit, signed or not.
+    if (emrRow && clinicalRoles.canClinicalWrite(req.user) && staleOrdersOnlyTitle(record, emrRow.reason)) {
+      const healed = await retitleOrdersOnlyVisit(emr, client, record, record.renderingProvider, []);
+      if (healed) emrRow.reason = ordersOnlyTitleFor(record.renderingProvider);
+    }
     // The narrative note is read by the sid the app recorded at write time.
     // The list endpoint is only a fallback for encounters documented before
     // 4.4 (it can leak rows from other encounters — see openemr.getSoapNotes),
@@ -17165,6 +17172,8 @@ const retitleOrdersOnlyVisit = async (emr, client, record, who, warnings) => {
     return false;
   }
 };
+const staleOrdersOnlyTitle = (record, title) => !!record && record.ordersOnly === true && !record.note && !!record.renderingProvider &&
+  String(title || '').startsWith(`${ORDERS_ONLY_REASON} — `) && String(title) !== ordersOnlyTitleFor(record.renderingProvider);
 const todaysOrdersOnlyVisit = (records, attestations, clientId, today) => (records || []).find(r =>
   r && r.clientId === clientId && isOpenOrdersOnly(r) && String(r.date || '').slice(0, 10) === today &&
   !(attestations || []).some(a => a && a.encounterUuid === r.encounterUuid && a.signedAt)) || null;
@@ -17284,9 +17293,8 @@ app.post('/api/clinical/patients/:clientId/encounters/:euuid/sign-orders', authe
       chargesPosted: false, chargeError: null
     };
     const warnings = [...attestation.warnings];
-    const renderingChanged = String((record.renderingProvider && record.renderingProvider.id) || '') !==
-      String((ctx.record.renderingProvider && ctx.record.renderingProvider.id) || '');
-    if (renderingChanged) await retitleOrdersOnlyVisit(ctx.emr, ctx.client, { ...record, note: null }, record.renderingProvider, warnings);
+    // The signed title names the rendering clinician, whoever it named before.
+    await retitleOrdersOnlyVisit(ctx.emr, ctx.client, { ...record, note: null }, record.renderingProvider, warnings);
     const syncWarning = await syncStructuredNote(ctx.emr, ctx.client, record);
     if (syncWarning) warnings.push(syncWarning);
     await saveBillingRecord(ctx.rows, record);
