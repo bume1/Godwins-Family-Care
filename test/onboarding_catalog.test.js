@@ -143,7 +143,7 @@ test('module ids are the Library\'s and are never renumbered', () => {
     'TRN-009', 'TRN-501', 'TRN-502', 'TRN-503',
     ...Array.from({ length: 24 }, (_, i) => `TRN-2${String(i + 1).padStart(2, '0')}`),
     'TRN-701', 'TRN-702',
-    ...Array.from({ length: 21 }, (_, i) => `TRN-6${String(i + 1).padStart(2, '0')}`),
+    ...Array.from({ length: 22 }, (_, i) => `TRN-6${String(i + 1).padStart(2, '0')}`),
     'TRN-801',
     'TRN-301', 'TRN-302', 'TRN-303', 'TRN-304', 'TRN-401', 'TRN-402', 'TRN-403', 'TRN-404', 'TRN-405'];
   for (const r of ['TRN-004', 'TRN-007', 'TRN-101']) assert.ok(!ids.includes(r), `${r} is retired`);
