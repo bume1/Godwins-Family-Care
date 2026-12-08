@@ -136,7 +136,7 @@ test('module ids are the Library\'s and are never renumbered', () => {
   assert.strictEqual(new Set(ids).size, ids.length);
   // TRN-101 was retired and TRN-009, TRN-501–503 added (owner's Training
   // Material Tracker, 2026-11-10). TRN-004 was split into TRN-010–014 and
-  // TRN-007 retired (owner, 2026-12-04). A retired id is never reused. TRN-621 (SOP-OPS-02) added 2026-12-07.
+  // TRN-007 retired (owner, 2026-12-04). A retired id is never reused. TRN-621 (SOP-OPS-02) added 2026-12-07; TRN-622 (SOP-OPS-03) 2026-12-08.
   const expected = ['TRN-102', 'TRN-103', 'TRN-104', 'TRN-105', 'TRN-106',
     'TRN-001', 'TRN-002', 'TRN-003', 'TRN-010', 'TRN-011', 'TRN-012', 'TRN-013', 'TRN-014',
     'TRN-005', 'TRN-006', 'TRN-008',
