@@ -21,6 +21,11 @@
 //      signer replace the ordering clinician
 //   M7 applyCoding replaces a chosen clinician with the coder
 //   M8 the encounter view lists orders without their signature
+//   M9 the title is rewritten on a visit with a note
+//   M10 a failed title rewrite fails the save instead of warning
+//   M11 the change route stops rewriting the title
+//   M12 the order default stops rewriting the title
+//   M13 signing by a new provider stops rewriting the title
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -148,4 +153,44 @@ test('the encounter view passes this visit\'s signature to every order it lists'
 test('the page offers the change only when the server allows it, and calls the route', () => {
   assert.match(PAGE, /d\.canChangeRendering && \(d\.renderingOptions \|\| \[\]\)\.length > 0/);
   assert.match(PAGE, /setRenderingClinician: \(id, euuid, userId\) => authedFetch\(`\/api\/clinical\/patients\/\$\{id\}\/encounters\/\$\{euuid\}\/rendering-clinician`/);
+});
+
+// ---- the orders-only title follows the rendering clinician (2026-12-08) ----
+const buildTitle = () => {
+  const src = slice('const ORDERS_ONLY_REASON = ', 'const todaysOrdersOnlyVisit');
+  // eslint-disable-next-line no-new-func
+  return new Function('clinicalNotes', 'clinicalRepo', `${src}\nreturn { ordersOnlyTitleFor, retitleOrdersOnlyVisit };`)(clinicalNotes, clinicalRepo);
+};
+const fakeEmr = (fail) => { const calls = []; return { calls, updateEncounter: async (p, e, f) => { if (fail) throw new Error('refused'); calls.push({ p, e, f }); return {}; } }; };
+const CLIENT = { openEmrPatientId: 'pu1' };
+
+test('an orders-only title names the rendering clinician with credential and NPI', () => {
+  const { ordersOnlyTitleFor } = buildTitle();
+  assert.equal(ordersOnlyTitleFor(actor({ ...NP, licenseLevel: 'FNP' })), 'Orders only — Nurse Practitioner, FNP (NPI 1234567893)');
+});
+
+test('the title is rewritten on an orders-only visit, never on one with a note', async () => {
+  const { retitleOrdersOnlyVisit } = buildTitle();
+  const emr = fakeEmr();
+  assert.equal(await retitleOrdersOnlyVisit(emr, CLIENT, { ...ordersOnly(ADMIN), encounterUuid: 'e1' }, actor(NP), []), true);
+  assert.deepEqual(emr.calls, [{ p: 'pu1', e: 'e1', f: { reason: 'Orders only — Nurse Practitioner (NPI 1234567893)' } }]);
+  assert.equal(await retitleOrdersOnlyVisit(emr, CLIENT, { ...ordersOnly(ADMIN), encounterUuid: 'e1', note: { cc: 'x' } }, actor(NP), []), false);
+  assert.equal(await retitleOrdersOnlyVisit(emr, CLIENT, { ...ordersOnly(ADMIN), encounterUuid: 'e1', ordersOnly: false }, actor(NP), []), false);
+  assert.equal(emr.calls.length, 1);
+});
+
+test('a refused title rewrite is a warning, never a failed save', async () => {
+  const { retitleOrdersOnlyVisit } = buildTitle();
+  const warnings = [];
+  assert.equal(await retitleOrdersOnlyVisit(fakeEmr(true), CLIENT, { ...ordersOnly(ADMIN), encounterUuid: 'e1' }, actor(NP), warnings), false);
+  assert.match(warnings[0], /still names the earlier clinician/);
+});
+
+test('changing the clinician, the order default and signing each rewrite the title', () => {
+  const route = slice("app.put('/api/clinical/patients/:clientId/encounters/:euuid/rendering-clinician'", 'let placeOrderHandler');
+  assert.match(route, /retitleOrdersOnlyVisit\(ctx\.emr, ctx\.client, record, record\.renderingProvider/);
+  const place = slice('const swapTo = await renderingDefaultForOrder', 'const syncWarning');
+  assert.match(place, /retitleOrdersOnlyVisit\(ctx\.emr, ctx\.client, ctx\.record, ctx\.record\.renderingProvider/);
+  const sign = slice('const attestation = clinicalRepo.buildOrdersOnlyAttestation', 'orders_only_signed');
+  assert.match(sign, /if \(renderingChanged\) await retitleOrdersOnlyVisit/);
 });
