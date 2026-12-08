@@ -195,6 +195,10 @@
       signups: () => authedFetch('/api/gfc/admin/signups'),
       // Free assessment requests from the public website (/assessment, 11/2026).
       assessments: () => authedFetch('/api/gfc/admin/assessments'),
+      websiteFeedback: () => authedFetch('/api/gfc/admin/website-feedback'),
+      updateWebsiteFeedback: (id, body) => authedFetch(`/api/gfc/admin/website-feedback/${encodeURIComponent(id)}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      }),
       updateAssessment: (id, body) => authedFetch(`/api/gfc/admin/assessments/${id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
       }),
@@ -686,6 +690,104 @@
                 </div>
               );
             })}
+          </div>
+        </div>
+      );
+    };
+
+    // ── Website feedback (owner, 2026-12-08) ──────────────────────────
+    // Every response to /feedback, newest first, anything still waiting on a
+    // follow-up on top. A response needs one when the person asked to be
+    // contacted or gave 1 or 2 stars (websiteFeedback.js decides, not this page).
+    const FEEDBACK_FILTERS = [['follow', 'Needs Follow-up'], ['new', 'New'], ['all', 'All']];
+    const Stars = ({ n }) => n
+      ? <span aria-label={`${n} of 5 stars`} style={{ color: '#C9962F', letterSpacing: 1 }}>{'★'.repeat(n)}<span style={{ color: '#D9D4C7' }}>{'★'.repeat(5 - n)}</span></span>
+      : <span className="text-gray-400 text-sm">No rating</span>;
+    const FeedbackPanel = () => {
+      const [d, setD] = useState(null);
+      const [err, setErr] = useState('');
+      const [busy, setBusy] = useState('');
+      const [filter, setFilter] = useState(null);
+      const [src, setSrc] = useState('');
+      const [writing, setWriting] = useState({});
+      const [note, setNote] = useState({});
+      const load = useCallback(() => { api.websiteFeedback().then(setD).catch(e => setErr(e.message)); }, []);
+      useEffect(() => { load(); }, [load]);
+      if (!d) return err ? <div className="bg-danger-50 text-danger-600 text-sm rounded-lg px-3 py-2">{err}</div> : <div className="text-center text-gray-400 py-10">Loading…</div>;
+      const all = d.feedback.filter(r => !src || r.src === src);
+      const active = filter || (all.some(r => r.awaitingFollowUp) ? 'follow' : 'all');
+      const pick = (k) => k === 'follow' ? all.filter(r => r.awaitingFollowUp) : k === 'new' ? all.filter(r => r.status === 'new') : all;
+      const rows = pick(active);
+      const sum = src ? (d.summary.bySource.find(b => b.src === src) || d.summary.all) : d.summary.all;
+      const sources = d.summary.bySource.filter(b => b.src);
+      const save = (r, status) => {
+        setBusy(r.id); setErr('');
+        api.updateWebsiteFeedback(r.id, { status, note: status === 'followed_up' ? (note[r.id] || '') : '' })
+          .then(() => { setWriting({ ...writing, [r.id]: false }); setNote({ ...note, [r.id]: '' }); load(); })
+          .catch(e => setErr(e.message)).finally(() => setBusy(''));
+      };
+      return (
+        <div>
+          <div className="flex flex-wrap gap-3 mb-4">
+            <div className="card px-4 py-3"><div className="text-xs text-gray-500">Responses</div><div className="text-xl font-semibold text-primary-500">{sum.count}</div></div>
+            <div className="card px-4 py-3"><div className="text-xs text-gray-500">Average Rating</div><div className="text-xl font-semibold text-primary-500">{sum.averageRating != null ? `${sum.averageRating} of 5` : '—'}</div></div>
+            <div className="card px-4 py-3"><div className="text-xs text-gray-500">Needs Follow-up</div><div className="text-xl font-semibold" style={{ color: sum.awaitingFollowUp ? '#a3271f' : undefined }}>{sum.awaitingFollowUp}</div></div>
+          </div>
+          <div className="flex gap-2 flex-wrap items-center mb-4">
+            {FEEDBACK_FILTERS.map(([k, l]) => (
+              <button key={k} className={`chip ${active === k ? 'active' : ''}`} onClick={() => setFilter(k)}>{l} ({pick(k).length})</button>
+            ))}
+            {sources.length > 0 && (
+              <select className="input" style={{ width: 220 }} value={src} onChange={e => setSrc(e.target.value)} aria-label="Send">
+                <option value="">Every send</option>
+                {sources.map(b => <option key={b.src} value={b.src}>{b.src} ({b.count})</option>)}
+              </select>
+            )}
+          </div>
+          {err && <div className="bg-danger-50 text-danger-600 text-sm rounded-lg px-3 py-2 mb-4">{err}</div>}
+          {rows.length === 0 && <div className="card p-8 text-center text-gray-400">No feedback here.</div>}
+          <div className="space-y-3">
+            {rows.map(r => (
+              <div key={r.id} className="card p-4" style={r.awaitingFollowUp ? { borderColor: '#C9962F', borderWidth: 2 } : null}>
+                <div className="flex justify-between flex-wrap gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Stars n={r.rating} />
+                      <span className="chip">{r.statusLabel}</span>
+                      {r.awaitingFollowUp && <span className="chip" style={{ background: '#FBEFD9', color: '#7A5512' }}>{r.wantsContact ? 'Asked for a call back' : 'Low rating'}</span>}
+                    </div>
+                    <div className="text-sm text-gray-700 mt-1">{[r.whoLabel, r.locationLabel].filter(Boolean).join(' · ')}</div>
+                    <div className="text-xs text-gray-500">Received {fmtWhen(r.at)}{r.src ? ` · ${r.src}` : ''}</div>
+                  </div>
+                  <div className="text-sm text-right">
+                    <div className="font-semibold text-primary-500">{r.name || 'No name given'}</div>
+                    {r.phone && <div><a className="text-primary-500 underline" href={`tel:${r.phone.replace(/[^0-9+]/g, '')}`}>{r.phone}</a></div>}
+                    {r.email && <div><a className="text-primary-500 underline" href={`mailto:${r.email}`}>{r.email}</a></div>}
+                  </div>
+                </div>
+                {r.comments && <div className="mt-2 text-sm" style={{ whiteSpace: 'pre-wrap' }}>{r.comments}</div>}
+                {r.publishOk && <div className="text-xs text-gray-600 mt-2">OK to quote on the website as “{r.displayName}”</div>}
+                {r.history.length > 0 && (
+                  <div className="mt-2 text-sm">
+                    {r.history.map((h, i) => (
+                      <div key={i} className="border-l-2 pl-2 my-1"><span className="text-xs text-gray-500">{fmtWhen(h.at)} · {h.by && h.by.name} · {(d.statuses && d.statuses[h.status]) || h.status}</span>{h.note ? <div style={{ whiteSpace: 'pre-wrap' }}>{h.note}</div> : null}</div>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2 items-start">
+                  {r.status === 'new' && <button className="btn" disabled={busy === r.id} onClick={() => save(r, 'reviewed')}>Mark Reviewed</button>}
+                  {!writing[r.id] && <button className="btn btn-primary" disabled={busy === r.id} onClick={() => setWriting({ ...writing, [r.id]: true })}>{r.status === 'followed_up' ? 'Add Follow-up Note' : 'Record Follow-up'}</button>}
+                  {writing[r.id] && (
+                    <div className="w-full flex flex-wrap gap-2 items-start">
+                      <textarea className="input" style={{ flex: 1, minWidth: 240, minHeight: 70 }} placeholder="How you followed up" aria-label="Follow-up note"
+                        value={note[r.id] || ''} onChange={e => setNote({ ...note, [r.id]: e.target.value })} />
+                      <button className="btn btn-primary" disabled={busy === r.id || !(note[r.id] || '').trim()} onClick={() => save(r, 'followed_up')}>Save</button>
+                      <button className="btn btn-ghost" disabled={busy === r.id} onClick={() => setWriting({ ...writing, [r.id]: false })}>Cancel</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       );
@@ -3695,7 +3797,7 @@
     // and reset requests, and each client as one record (account, care team,
     // family, enrollment, consents, documents). The address carries where you
     // are (?client=, ?family=, ?tab=), so going back lands there.
-    const TABS = [['clients', 'Clients'], ['family', 'Family & Contacts'], ['assessments', 'Free Assessments'], ['referrals', 'Referral Sources'], ['signups', 'Sign-ups'], ['resets', 'Password Resets']];
+    const TABS = [['clients', 'Clients'], ['family', 'Family & Contacts'], ['assessments', 'Free Assessments'], ['referrals', 'Referral Sources'], ['signups', 'Sign-ups'], ['feedback', 'Feedback'], ['resets', 'Password Resets']];
     const viewFromUrl = () => {
       const p = new URLSearchParams(window.location.search);
       if (p.get('client')) return { page: 'detail', id: p.get('client') };
@@ -3761,7 +3863,7 @@
       const clientSide = (id) => users.some(u => String(u.id) === String(id) && ['client', 'family'].includes(u.role));
       const shared = Object.assign({}, people, { reload, onAddFamily: (clientId) => go({ page: 'addFamily', clientId }) });
       const opened = (id, msg) => { setFlash(msg || ''); reload(); if (id) go({ page: 'detail', id }); else go({ page: 'list' }); };
-      const tabs = TABS.filter(([k]) => (k === 'resets' ? superAdmin : k === 'family' ? office : true));
+      const tabs = TABS.filter(([k]) => (k === 'resets' ? superAdmin : (k === 'family' || k === 'feedback') ? office : true));
 
       return (
         <div className="max-w-6xl mx-auto px-4 lg:px-8 py-8">
@@ -3800,6 +3902,7 @@
               {tab === 'assessments' && <AssessmentPanel onCreated={reload} onOpenClient={id => go({ page: 'detail', id })} />}
               {tab === 'referrals' && <ReferralReport />}
               {tab === 'signups' && <SignupPanel user={user} onCreated={reload} />}
+              {tab === 'feedback' && office && <FeedbackPanel />}
               {tab === 'resets' && superAdmin && <CA.ResetRequests token={getToken()} users={users} />}
             </React.Fragment>
           )}
