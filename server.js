@@ -34,6 +34,7 @@ const path = require('path');
 const multer = require('multer');
 const hubspot = require('./hubspot');
 const googledrive = require('./googledrive');
+const orderFilePages = require('./orderFilePages'); // files attached to an order travel with its requisition
 const docRules = require('./clientDocuments');   // who may see and remove a client document (2026-09-29)
 const docFiling = require('./clientDocumentFiling'); // where a client file goes in Drive, named in upload order (2026-12-04)
 const pdfGenerator = require('./pdf-generator');
@@ -18279,6 +18280,12 @@ const renderOrderRequisition = async (req, order, client) => {
     } catch { /* an attachment that cannot be fetched is skipped, not fatal */ }
   }
 
+  // Files attached to the order (an F2F note, a prior report) follow, in the
+  // order they were attached. One that cannot be read is named in
+  // orderFilesFailed; the fax route refuses to send without it.
+  const ofs = await orderFilePages.collectOrderFiles(order, (f) => googledrive.downloadFileBuffer(f.driveFileId));
+  attachments.push(...ofs.buffers);
+
   const generatedAt = new Date().toISOString();
   // A REQUISITION_NO_NPI refusal propagates to the caller, which names it.
   const buffer = await pdfGenerator.generateRequisitionPDF({
@@ -18286,7 +18293,8 @@ const renderOrderRequisition = async (req, order, client) => {
     signature, patientAddress
   });
 
-  return { buffer, generatedAt, signature, fileName: orderReq.requisitionFileName(order, client), attachmentCount: attachments.length };
+  return { buffer, generatedAt, signature, fileName: orderReq.requisitionFileName(order, client), attachmentCount: attachments.length,
+    orderFilesIncluded: ofs.included, orderFilesFailed: ofs.failed };
 };
 const fileAndStampRequisition = async (req, { rows, idx, order, client }, built) => {
   const { buffer, generatedAt, fileName } = built;
@@ -18451,6 +18459,14 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
       if (e.code === 'REQUISITION_NO_NPI' || e.code === 'REQUISITION_NO_DELEGATING_PHYSICIAN') return res.status(409).json({ error: e.message, code: e.code });
       throw e;
     }
+    // Every file attached to the order goes with the fax. One that could not
+    // be read stops the send rather than going out without it.
+    if (built.orderFilesFailed && built.orderFilesFailed.length) {
+      return res.status(409).json({
+        error: `Not sent. ${built.orderFilesFailed.map(f => `"${f.name}" (${f.reason})`).join(', ')} could not be added to the fax. Remove it from the order or attach it again as a PDF, JPEG or PNG.`,
+        code: 'ORDER_FILE_UNREADABLE'
+      });
+    }
     let delivery;
     try {
       // The GFC cover page goes in front of the FAXED copy only (the chart
@@ -18509,7 +18525,8 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
     });
     const sent = rows[idx].sends[rows[idx].sends.length - 1];
     res.json({
-      message: `${applied.resend ? 'Re-sent' : 'Sent'} by RingRx to ${applied.send.recipientName}. RingRx is delivering it now.`,
+      message: `${applied.resend ? 'Re-sent' : 'Sent'} by RingRx to ${applied.send.recipientName}${(built.orderFilesIncluded || []).length ? `, with ${built.orderFilesIncluded.join(', ')}` : ''}. RingRx is delivering it now.`,
+      orderFilesIncluded: built.orderFilesIncluded || [],
       order: orderForViewer(rows[idx], req.user, await loadRows('encounter_attestations')), send: sent, resend: applied.resend, warnings
     });
   } catch (error) {
