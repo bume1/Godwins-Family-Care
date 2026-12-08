@@ -210,7 +210,7 @@ test('ringrxCover: false sends no RingRx cover fields at all', async () => {
 
 test('the page offers Send by RingRx only when the server says it is connected, and calls both routes', () => {
   const page = stripComments(PAGE);
-  assert.match(page, /\{canAdvance && ringrxFax\.configured && onFax && !agencyPending && !isQuest &&/, 'Send by RingRx only when connected, never pending, never Quest');
+  assert.match(page, /\{canAdvance && !unsigned && ringrxFax\.configured && onFax && !agencyPending && !isQuest &&/, 'Send by RingRx only when connected and signed, never pending, never Quest');
   assert.match(page, /\/api\/clinical\/orders\/\$\{orderId\}\/fax`/);
   assert.match(page, /\/api\/clinical\/orders\/\$\{orderId\}\/fax-status`/);
   assert.match(SERVER, /ringrxFax: \(\(\) => \{ const st = ringrx\.status\(\); return \{ configured: st\.configured, reason: st\.reason \}; \}\)\(\)/);

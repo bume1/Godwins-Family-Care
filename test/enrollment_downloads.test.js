@@ -166,5 +166,7 @@ test('the Drive-hosted links are deliberately left as links', () => {
   // A packet scan and the advance directive live in Google Drive, not behind
   // our API. They need no token and must not be dragged through openDocument.
   assert.match(SRC, /href=\{c\.scanUrl\}/);
-  assert.match(SRC, /href=\{client\.files\.advanceDirective\}/);
+  // The older intake link is still a plain link, passed to the Files line.
+  assert.match(SRC, /legacyUrl=\{client\.files\.advanceDirective\}/);
+  assert.match(SRC, /<a className="text-primary-500 underline" href=\{legacyUrl\}/);
 });

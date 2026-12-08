@@ -411,7 +411,9 @@ const SETTINGS = orderReq.normalizeRequisitionSettings(
 const renderRequisition = async (order, opts = {}) => {
   const buf = await pdfGenerator.generateRequisitionPDF({
     order, client: MEDICARE_CLIENT, orderingClinician: order.orderingClinician,
-    requisitionSettings: SETTINGS, diagnoses: DX, generatedAt: AT, ...opts
+    // Signed at AT unless a test says otherwise: the caller passes the
+    // order's signature state (orderReq.orderSignature).
+    requisitionSettings: SETTINGS, diagnoses: DX, generatedAt: AT, signature: { signed: true, signedAt: AT }, ...opts
   });
   const doc = await PDFDocument.load(buf);
   const runs = await packetImport.extractRuns(doc);
@@ -542,6 +544,47 @@ test('A6: the electronic signature names the clinician, their NPI, and an EASTER
   // a requisition dated — and timed — wrong.
   assert.match(text, /Electronically signed by Bethel Godwins, FNP-BC, NPI 1234567893, on 9\/22\/2026, 10:00 AM ET/);
   assert.ok(!/2:00 PM/.test(text), 'the timestamp must not be UTC');
+});
+
+test('an UNSIGNED order prints no electronic signature (owner, 2026-12-08)', async () => {
+  const { text } = await renderRequisition(LAB_ORDER(), { signature: { signed: false } });
+  assert.ok(!/Electronically signed/.test(text), 'an unsigned order must never show a signature');
+  assert.match(text, /NOT SIGNED\. Awaiting the signature of Bethel Godwins, FNP-BC/);
+  // And a caller that forgets to say is treated as unsigned, never signed.
+  const { text: t2 } = await renderRequisition(LAB_ORDER(), { signature: undefined });
+  assert.ok(!/Electronically signed/.test(t2));
+});
+
+test('an order is signed only when its visit is signed, or by protocol', () => {
+  const o = { id: 'o1', encounterUuid: 'e1', createdAt: '2026-12-08T15:00:00Z' };
+  assert.equal(orderReq.orderSignature(o, []).signed, false);
+  assert.equal(orderReq.orderSignature(o, [{ encounterUuid: 'e2', signedAt: '2026-12-08T16:00:00Z' }]).signed, false);
+  const signed = orderReq.orderSignature(o, [{ encounterUuid: 'e1', signedAt: '2026-12-08T16:00:00Z' }]);
+  assert.deepEqual([signed.signed, signed.basis, signed.signedAt], [true, 'visit', '2026-12-08T16:00:00Z']);
+  const after = orderReq.orderSignature({ ...o, createdAt: '2026-12-08T17:00:00Z' }, [{ encounterUuid: 'e1', signedAt: '2026-12-08T16:00:00Z' }]);
+  assert.deepEqual([after.basis, after.signedAt], ['addendum', '2026-12-08T17:00:00Z']);
+  assert.equal(orderReq.orderSignature({ ...o, standingOrder: { id: 'so1' } }, []).signed, true);
+});
+
+test('the requisition prints the address on file, skipping an empty structured one', () => {
+  assert.equal(orderReq.patientAddressLine({ address: {}, intake: { addressLine1: '118 Test Ln, Canton, GA 30114' } }), '118 Test Ln, Canton, GA 30114');
+  assert.equal(orderReq.patientAddressLine({ intake: { address: { line1: '1 Main St', city: 'Canton', state: 'GA', zip: '30114' } } }), '1 Main St Canton, GA 30114');
+  assert.equal(orderReq.patientAddressLine({ address: {} }, { address: [{ use: 'home', line: ['9 Chart Rd'], city: 'Atlanta', state: 'GA', postalCode: '30339' }] }), '9 Chart Rd Atlanta, GA 30339');
+  assert.equal(orderReq.patientAddressLine({}), '');
+});
+
+test('the order sheet is editable by its clinician only while unsigned and unsent', () => {
+  const o = { id: 'o1', orderType: 'referral', status: 'ordered', orderingClinician: { id: 'p1' }, notes: 'old', referral: { reason: 'r', clinicalSummary: 's' } };
+  assert.equal(orderReq.sheetEditRefusal({ order: o, signature: { signed: false }, actor: { id: 'p1' } }), null);
+  assert.equal(orderReq.sheetEditRefusal({ order: o, signature: { signed: false }, actor: { id: 'p2' } }).code, 'ORDER_SHEET_NOT_YOURS');
+  assert.equal(orderReq.sheetEditRefusal({ order: o, signature: { signed: true }, actor: { id: 'p1' } }).code, 'ORDER_SHEET_SIGNED');
+  assert.equal(orderReq.sheetEditRefusal({ order: { ...o, sends: [{}] }, signature: { signed: false }, actor: { id: 'p1' } }).code, 'ORDER_SHEET_LOCKED');
+  const ed = orderReq.applySheetEdit({ order: o, input: { notes: 'new', clinicalSummary: 'longer summary' }, actor: { id: 'p1', name: 'P' }, at: 'T' });
+  assert.equal(ed.order.notes, 'new');
+  assert.equal(ed.order.referral.clinicalSummary, 'longer summary');
+  assert.deepEqual(ed.order.sheetEdits, [{ at: 'T', by: { id: 'p1', name: 'P' }, fields: ['notes', 'clinicalSummary'] }]);
+  assert.equal(o.referral.clinicalSummary, 's', 'the stored order is not mutated');
+  assert.equal(orderReq.applySheetEdit({ order: o, input: { reason: '  ' }, actor: { id: 'p1' } }).code, 'ORDER_SHEET_FIELD_REQUIRED');
 });
 
 test('A6: a requisition is REFUSED when the ordering clinician has no NPI', async () => {

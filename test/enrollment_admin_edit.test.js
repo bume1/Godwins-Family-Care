@@ -202,7 +202,7 @@ test('the enrollment page offers no control the API will refuse', () => {
   assert.match(ENROL, /You can correct this submission/);
   // Note the arrow function in the onClick — [^>]* would stop at its ">".
   assert.match(ENROL, /\{canEdit && <button [\s\S]{0,120}?>Record Paper Signature<\/button>\}/);
-  assert.match(ENROL, /<DocumentExchange clientId=\{clientId\} canEdit=\{canEdit\} isAdmin=\{canManageRole\(user\)\} \/>/);
+  assert.match(ENROL, /<DocumentExchange clientId=\{clientId\} canEdit=\{canEdit\} isAdmin=\{canManageRole\(user\)\} onState=\{setDocState\} \/>/);
 });
 
 test('printing a blank consent stays open to staff — it is a read', () => {

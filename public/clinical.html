@@ -433,6 +433,7 @@
       // 'sent' and 'resulted' are deliberately absent from orderStatus above:
       // each has its own route because each captures EVIDENCE. The page cannot
       // reach them any other way, and neither can a curl.
+      editOrderSheet: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/sheet`, { method: 'PUT', body: JSON.stringify(body) }),
       updateOrderDestination: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/destination`, { method: 'PUT', body: JSON.stringify(body) }),
       markOrderSent: (orderId, body) => authedFetch(`/api/clinical/orders/${orderId}/sent`, { method: 'POST', body: JSON.stringify(body) }),
       // The app sends the requisition itself through RingRx, then records it.
@@ -2333,7 +2334,8 @@
         b.sex || null,
         b.mrn ? `MRN ${b.mrn}` : null,
         b.patientCode ? `Code ${b.patientCode}` : null,
-        b.mbi ? `MBI ${b.mbi}` : null
+        b.mbi ? `MBI ${b.mbi}` : null,
+        b.memberId && b.memberId.value ? `${b.memberId.label} ${b.memberId.value}` : null
       ].filter(Boolean);
       const draftOpen = !!(visitDraft && visitDraft.open);
       const line = String(b.serviceLine || (patient && patient.serviceLine) || '').toUpperCase();
@@ -2828,6 +2830,10 @@
       // the next patient. The server reads the order through the template
       // allow-list; the person edits out anything about this patient first.
       const [asTemplate, setAsTemplate] = useState(null);
+      // Editing the order sheet while unsigned (owner, 2026-12-08). The server
+      // answers whether this viewer may (order.can.editSheet).
+      const [sheet, setSheet] = useState(null);
+      const startSheet = () => setSheet({ notes: order.notes || '', reason: (order.referral || {}).reason || '', clinicalSummary: (order.referral || {}).clinicalSummary || '' });
       const canSaveAsTemplate = canAnnotate && ['referral', 'lab', 'imaging'].includes(order.orderType)
         && !(order.orderType === 'referral' && (order.referral || {}).destination === 'internal');
       const startTemplate = async () => {
@@ -2870,6 +2876,8 @@
           return [label, shown];
         });
       facts.unshift(...labFacts);
+      // The notes printed on the order sheet.
+      if (order.notes) facts.push(['Order Sheet Notes', order.notes]);
       const dx = (order.diagnosisCodes || []).map(d => (typeof d === 'string' ? d : (d && (d.code || d.icd10)) || '')).filter(Boolean);
       return (
         <div className="space-y-3">
@@ -2882,6 +2890,14 @@
             <div className="text-[11.5px] text-stone-500 mt-0.5">
               {[order.orderReference, order.priority, order.createdAt && `Placed ${fmtDate(order.createdAt)}`, order.orderingClinician && order.orderingClinician.name && `by ${order.orderingClinician.name}`].filter(Boolean).join(' · ')}
             </div>
+            {order.signature && !order.signature.signed && (
+              <div className="text-[12px] text-amber-800 mt-1" data-order-unsigned>
+                <i className="ti ti-signature" /> Not signed yet. It can be sent once {(order.orderingClinician || {}).name || 'the ordering clinician'} signs the visit.
+              </div>
+            )}
+            {order.signature && order.signature.signed && order.signature.basis !== 'standing_order' && (
+              <div className="text-[12px] text-stone-600 mt-1" data-order-signed>Signed {fmtTs(order.signature.signedAt)}</div>
+            )}
             {order.reorderOf && <div className="text-[12px] text-stone-600 mt-1" data-reorder-of={order.reorderOf.orderId}><i className="ti ti-repeat" /> Reorder of {order.reorderOf.orderReference || 'an earlier order'}</div>}
             {dx.length > 0 && <div className="text-[12px] text-stone-600 mt-1">Diagnoses: {dx.join(', ')}</div>}
             {facts.length > 0 && (
@@ -2907,6 +2923,37 @@
                 onLabDetails={(body) => run('act', () => api.labDetails(order.id, body))}
                 onResult={(r) => run('act', () => api.attachResult(order.id, resultFormData(r)))} />
             </div>
+            {order.can && order.can.editSheet && !sheet && (
+              <div className="mt-2">
+                <button type="button" className="chip border bg-white text-primary border-stone-200" data-edit-sheet={order.id} onClick={startSheet}>
+                  <i className="ti ti-pencil" /> Edit Order Sheet
+                </button>
+              </div>
+            )}
+            {sheet && (
+              <div className="mt-3 grid gap-2" data-sheet-editor>
+                {order.orderType === 'referral' && (
+                  <React.Fragment>
+                    <label className="text-[12px] text-stone-600">Reason for referral
+                      <textarea className="inp mt-1" rows={2} value={sheet.reason} onChange={e => setSheet({ ...sheet, reason: e.target.value })} />
+                    </label>
+                    <label className="text-[12px] text-stone-600">Clinical summary
+                      <textarea className="inp mt-1" rows={Math.min(10, Math.max(3, String(sheet.clinicalSummary).split('\n').length + 1))} value={sheet.clinicalSummary} onChange={e => setSheet({ ...sheet, clinicalSummary: e.target.value })} />
+                    </label>
+                  </React.Fragment>
+                )}
+                <label className="text-[12px] text-stone-600">Notes on the order sheet
+                  <textarea className="inp mt-1" rows={3} value={sheet.notes} onChange={e => setSheet({ ...sheet, notes: e.target.value })} />
+                </label>
+                <div className="flex gap-2">
+                  <button type="button" className="btn btn-primary" disabled={busy === 'sheet'}
+                    onClick={() => run('sheet', () => api.editOrderSheet(order.id, order.orderType === 'referral' ? sheet : { notes: sheet.notes }), () => setSheet(null))}>
+                    {busy === 'sheet' ? 'Saving…' : 'Save Changes'}
+                  </button>
+                  <button type="button" className="btn ghost" onClick={() => setSheet(null)}>Cancel</button>
+                </div>
+              </div>
+            )}
             {((canSaveAsTemplate && !asTemplate) || canReorder) && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {canReorder && (
@@ -9873,6 +9920,8 @@
     const OrderActions = ({ order, channels, channelLabels, defaultChannel, faxChannels, interpretations, onSent, onScheduled, onResult, busy,
       destinationFields, editableStatuses, onDestination, onCancel, onAccept, onComplete, onLabSubmitted, onCollected, onLabDetails, onFax, onFaxStatus }) => {
       const [mode, setMode] = useState('');
+      // An unsigned order is not sent (owner, 2026-12-08); the server refuses it too.
+      const unsigned = !!(order.signature && order.signature.signed === false) && !(order.orderType === 'referral' && (order.referral || {}).destination === 'internal');
       const labMeta = useLabMeta();
       const ringrxFax = useRingRxFax();
       const [faxNote, setFaxNote] = useState('');
@@ -9982,11 +10031,11 @@
             {!agencyPending && !isQuest && <a className="chip border bg-white text-primary border-stone-200" href={api.requisitionUrl(order.id)} target="_blank" rel="noopener noreferrer">
               <i className="ti ti-file-text" /> Open Requisition
             </a>}
-            {canAdvance && ringrxFax.configured && onFax && !agencyPending && !isQuest && (faxOk(sendTo().fax) || isLab) && (['ordered', 'sent', 'scheduled'].includes(order.status) || (isLab && order.status === 'collected')) &&
+            {canAdvance && !unsigned && ringrxFax.configured && onFax && !agencyPending && !isQuest && (faxOk(sendTo().fax) || isLab) && (['ordered', 'sent', 'scheduled'].includes(order.status) || (isLab && order.status === 'collected')) &&
               <button className="chip border bg-primary text-white border-primary" onClick={() => { if (mode !== 'fax') { setFaxNote(''); setLabFax({ name: (isLab && lab.labName) || ((sends[sends.length - 1] || {}).recipientName) || '', fax: ((sends[sends.length - 1] || {}).recipientFax) || '' }); } setMode(mode === 'fax' ? '' : 'fax'); }}>
                 <i className="ti ti-send" /> {sends.length ? 'Resend by RingRx' : 'Send by RingRx'}
               </button>}
-            {canAdvance && !agencyPending && !isQuest && (['ordered', 'sent', 'scheduled'].includes(order.status) || (isLab && order.status === 'collected')) &&
+            {canAdvance && !unsigned && !agencyPending && !isQuest && (['ordered', 'sent', 'scheduled'].includes(order.status) || (isLab && order.status === 'collected')) &&
               <button className="chip border bg-white text-primary border-stone-200" onClick={() => {
                 // Re-read the destination each time it opens: it can have been
                 // updated since this row first rendered, and a re-send must go

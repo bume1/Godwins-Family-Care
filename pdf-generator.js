@@ -1983,7 +1983,8 @@ async function stampRequisitionPages(bytes, ids) {
   const plain = await doc.embedFont(StandardFonts.Helvetica);
   const pages = doc.getPages();
   const total = pages.length;
-  const line = `${reqDash(ids.patientName)}   ·   DOB ${reqDash(ids.dob)}   ·   MBI ${reqDash(ids.mbi)}`;
+  const idPart = ids.mbi ? `MBI ${ids.mbi}` : (ids.altId ? `${ids.altId.label} ${reqDash(ids.altId.value)}` : null);
+  const line = [reqDash(ids.patientName), `DOB ${reqDash(ids.dob)}`, idPart].filter(Boolean).join('   ·   ');
   const ref = String(ids.reference || '');
   const black = rgb(0, 0, 0);
   pages.forEach((page, i) => {
@@ -2057,7 +2058,11 @@ async function generateRequisitionPDF(d) {
 
   const patientName = client.name || [intake.firstName, intake.lastName].filter(Boolean).join(' ') || 'Unknown patient';
   const dob = intake.dob || client.dob || '';
-  const mbi = (order.dme && order.dme.mbi) || client.mbi || intake.mbi || ((client.payer || {}).memberId) || '';
+  // "MBI" only for a number in the MBI format. A plan member ID prints under
+  // its payer's name, so a lab never bills Medicare with a plan number.
+  const ids = insuranceEligibility.patientIdentifiers(client);
+  const mbi = (order.dme && order.dme.mbi) || ids.mbi || '';
+  const altId = !mbi && ids.memberId ? ids.memberId : null;
   const reference = order.orderReference || '(no reference)';
 
   const base = await new Promise((resolve, reject) => {
@@ -2177,9 +2182,9 @@ async function generateRequisitionPDF(d) {
       // ── Patient ───────────────────────────────────────────────────────
       heading('Patient');
       twoUp({ label: 'Name', value: patientName, id: true, bold: true }, { label: 'Date of birth', value: dob, id: true });
-      const addr = client.address || intake.address || {};
-      const addrLine = [addr.line1 || addr.street, addr.line2, [addr.city, addr.state].filter(Boolean).join(', '), addr.zip || addr.postalCode]
-        .filter(Boolean).join(' ');
+      // The first address on file that has something in it, else the chart's
+      // demographics read by the caller (orderRequisitions.patientAddressLine).
+      const addrLine = d.patientAddress || require('./orderRequisitions').patientAddressLine(client);
       twoUp({ label: 'Sex', value: intake.gender || client.gender }, { label: 'Phone', value: client.phone || intake.phone });
       pair('Address', addrLine);
       // B1: read through the ONE payer vocabulary. `primaryName` was never
@@ -2187,9 +2192,15 @@ async function generateRequisitionPDF(d) {
       const payers = insuranceEligibility.normalizePayers(client);
       const p1 = payers.primary || payers.entries[0] || null;
       const p2 = payers.secondary || null;
-      twoUp({ label: 'MBI / Medicare id', value: mbi, id: true }, { label: 'Primary payer', value: p1 ? [p1.payerName, p1.memberId].filter(Boolean).join(' — ') : '' });
+      // The payer's member ID under the payer. An Advantage plan whose number
+      // was typed in the Medicare box shows that number here, never as the MBI.
+      const p1Id = p1 ? (p1.memberId || (ids.memberId && ids.memberId.kind === p1.kind ? ids.memberId.value : '')) : '';
+      const p1Text = p1 ? [p1.payerName, p1Id ? `Member ID ${p1Id}` : null].filter(Boolean).join(' — ') : '';
+      // The MBI line appears only when a real MBI is on file.
+      if (mbi) twoUp({ label: 'MBI', value: mbi, id: true }, { label: 'Primary payer', value: p1Text });
+      else pair('Primary payer', p1Text, { id: true });
       if (p2) {
-        pair('Secondary payer', [p2.payerName, p2.memberId].filter(Boolean).join(' — '));
+        pair('Secondary payer', [p2.payerName, p2.memberId ? `Member ID ${p2.memberId}` : null].filter(Boolean).join(' — '));
       }
 
       // ── Diagnoses ─────────────────────────────────────────────────────
@@ -2288,11 +2299,18 @@ async function generateRequisitionPDF(d) {
       // the treating practitioner's signature — and the wording is the standard
       // attestation form rather than a picture of a signature, which would not
       // survive a fax legibly anyway.
-      const signedAt = gfcTime.fmtDateTime(d.generatedAt || new Date().toISOString());
+      // AN UNSIGNED ORDER CARRIES NO SIGNATURE (owner, 2026-12-08). The caller
+      // says whether the order is signed (orderRequisitions.orderSignature);
+      // a requisition rendered before the clinician signs says so instead.
+      const generatedAtText = gfcTime.fmtDateTime(d.generatedAt || new Date().toISOString());
+      const sig = d.signature || { signed: false };
+      const signedAt = sig.signed ? gfcTime.fmtDateTime(sig.signedAt || d.generatedAt || new Date().toISOString()) : null;
       room(34);
       doc.rect(REQ.L, y, REQ.W, 26).lineWidth(1.2).strokeColor(REQ.rule).stroke();
       doc.font('Helvetica-Bold').fontSize(REQ.BODY).fillColor(REQ.ink)
-        .text(`Electronically signed by ${[clinician.name, clinician.licenseLevel].filter(Boolean).join(', ')}, NPI ${clinician.npi}, on ${signedAt} ET.`,
+        .text(sig.signed
+          ? `Electronically signed by ${[clinician.name, clinician.licenseLevel].filter(Boolean).join(', ')}, NPI ${clinician.npi}, on ${signedAt} ET.`
+          : `NOT SIGNED. Awaiting the signature of ${[clinician.name, clinician.licenseLevel].filter(Boolean).join(', ') || 'the ordering clinician'}.`,
           REQ.L + 8, y + 7, { width: REQ.W - 16 });
       y += 32;
 
@@ -2305,7 +2323,7 @@ async function generateRequisitionPDF(d) {
         { label: 'Telephone', value: settings.requisitionPhone || consentText.ORG.phone, id: true },
         { label: 'Attention', value: [clinician.name, clinician.licenseLevel].filter(Boolean).join(', ') }
       );
-      para(`Generated ${signedAt} ET. Please include ${reference} on every page returned.`, { size: 9, gap: 0 });
+      para(`Generated ${generatedAtText} ET. Please include ${reference} on every page returned.`, { size: 9, gap: 0 });
 
       doc.end();
     } catch (err) {
@@ -2327,7 +2345,7 @@ async function generateRequisitionPDF(d) {
     try { merged = await mergePDFBuffers([base, ...attachments]); }
     catch { merged = base; }
   }
-  return stampRequisitionPages(merged, { patientName, dob, mbi, reference });
+  return stampRequisitionPages(merged, { patientName, dob, mbi, altId, reference });
 }
 
 // ============================================================

@@ -3002,7 +3002,6 @@ const recordNumberOf = (row) => {
 const buildPatientBanner = ({ client, linked, emrAllergies, facility, lastVisitAt, today, careTierLabel }) => {
   const c = client || {};
   const intake = c.intake || {};
-  const medicare = intake.medicare || {};
   const advance = intake.advanceDirective || {};
   const team = intake.medicalTeam || {};
   const contact = intake.primaryContact || {};
@@ -3021,7 +3020,9 @@ const buildPatientBanner = ({ client, linked, emrAllergies, facility, lastVisitA
     // The random code staff say on a Mia call instead of a name or MRN.
     patientCode: c.patientCode || null,
     openEmrPatientId: c.openEmrPatientId || null,
-    mbi: String(medicare.id || '').trim() || null,
+    // Only a number in the MBI format is labelled MBI. A Medicare Advantage
+    // or other plan number shows under its payer's name instead.
+    ...(() => { const ids = insuranceEligibility.patientIdentifiers(c); return { mbi: ids.mbi, memberId: ids.memberId }; })(),
     codeStatus: String(advance.status || '').trim() || null,
     allergies: buildAllergyStrip({
       linked: linked !== false && !!c.openEmrPatientId,

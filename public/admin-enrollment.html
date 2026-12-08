@@ -833,15 +833,182 @@
     // Open a stored client document through the app, never a Drive link: the
     // Drive copy is not link-shared, and routing it here is what puts the read
     // in the activity trail.
-    const openStoredDoc = async (path) => {
-      try {
-        const res = await fetch(`${API_URL}${path}`, { headers: { 'Authorization': `Bearer ${getToken()}` } });
-        if (!res.ok) { alert('That file could not be opened.'); return; }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
-      } catch (e) { alert('That file could not be opened.'); }
+    // Opening a stored document previews it on the page: an image or a PDF is
+    // shown in place, with Open in new tab and Download beside it. A bare blob
+    // URL opened in a new tab downloaded instead whenever the stored type was
+    // missing, and a phone browser blocks a tab opened after an await.
+    const openStoredDoc = (path, name) => {
+      window.dispatchEvent(new CustomEvent('gfc-doc-preview', { detail: { path, name: name || '' } }));
+    };
+    const PREVIEWABLE = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/;
+    const DocPreviewHost = () => {
+      const [doc, setDoc] = useState(null);
+      useEffect(() => {
+        let current = null;
+        let seq = 0;
+        const close = () => { seq++; if (current && current.url) URL.revokeObjectURL(current.url); current = null; setDoc(null); };
+        const onOpen = async (e) => {
+          const { path, name } = e.detail || {};
+          const mine = ++seq;
+          if (current && current.url) URL.revokeObjectURL(current.url);
+          current = { name, loading: true };
+          setDoc(current);
+          try {
+            const res = await fetch(`${API_URL}${path}`, { headers: { 'Authorization': `Bearer ${getToken()}` } });
+            if (mine !== seq) return;
+            if (!res.ok) { current = { name, error: 'That file could not be opened.' }; setDoc(current); return; }
+            const type = String(res.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+            const blob = new Blob([await res.arrayBuffer()], { type: type || 'application/octet-stream' });
+            if (mine !== seq) return;
+            current = { name, type, url: URL.createObjectURL(blob) };
+            setDoc(current);
+          } catch (err) { if (mine !== seq) return; current = { name, error: 'That file could not be opened.' }; setDoc(current); }
+        };
+        const onKey = (e) => { if (e.key === 'Escape') close(); };
+        window.addEventListener('gfc-doc-preview', onOpen);
+        window.addEventListener('gfc-doc-preview-close', close);
+        window.addEventListener('keydown', onKey);
+        return () => {
+          window.removeEventListener('gfc-doc-preview', onOpen);
+          window.removeEventListener('gfc-doc-preview-close', close);
+          window.removeEventListener('keydown', onKey);
+        };
+      }, []);
+      if (!doc) return null;
+      const close = () => window.dispatchEvent(new Event('gfc-doc-preview-close'));
+      const isImage = doc.type && doc.type.startsWith('image/');
+      return (
+        <div data-doc-preview className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6" style={{ background: 'rgba(15,23,42,0.6)' }} onClick={close}>
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-4xl flex flex-col" style={{ maxHeight: '92vh' }} onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-gray-100">
+              <div className="text-sm font-medium text-gray-700 truncate">{doc.name || 'Document'}</div>
+              <div className="flex items-center gap-2 shrink-0">
+                {doc.url && <a className="btn btn-ghost text-xs" href={doc.url} target="_blank" rel="noreferrer">Open in New Tab</a>}
+                {doc.url && <a className="btn btn-ghost text-xs" href={doc.url} download={doc.name || 'document'}>Download</a>}
+                <button className="btn btn-ghost text-xs" onClick={close} aria-label="Close">Close</button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-gray-50 flex items-center justify-center" style={{ minHeight: 240 }}>
+              {doc.loading && <div className="text-sm text-gray-400 p-8">Loading…</div>}
+              {doc.error && <div className="text-sm text-danger-600 p-8">{doc.error}</div>}
+              {doc.url && isImage && <img src={doc.url} alt={doc.name || 'Document'} style={{ maxWidth: '100%', maxHeight: '80vh', objectFit: 'contain' }} />}
+              {doc.url && doc.type === 'application/pdf' && <iframe title={doc.name || 'Document'} src={doc.url} style={{ width: '100%', height: '80vh', border: 0 }} />}
+              {doc.url && !PREVIEWABLE.test(doc.type || '') && (
+                <div className="text-sm text-gray-500 p-8 text-center">This file type cannot be shown here. Use Download to open it.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // ── Payer / insurance, read through the enrollment declaration ──
+    // Every value is labelled by public/intake-fields.js, the same file the
+    // intake wizard and the editor use, so a nested block (Medicare, Medicaid,
+    // commercial, LTC) or a list (cards on file) is shown as what it is rather
+    // than as "[object Object]". The intake is the current answer; the payer
+    // summary on the client record fills in for a record whose intake has none
+    // (an older or hand-entered client).
+    const PAYER_GROUPS = [
+      ['', 'Coverage'], ['medicare', 'Medicare'], ['medicaid', 'Medicaid'],
+      ['commercial', 'Commercial insurance'], ['ltc', 'Long-term care insurance']
+    ];
+    // CMS's MBI format (insuranceEligibility.js MBI_RE): 11 characters, no S, L, O, I, B or Z.
+    const MBI_FORMAT = /^[1-9][AC-HJKMNP-RT-Y][AC-HJKMNP-RT-Y0-9][0-9][AC-HJKMNP-RT-Y][AC-HJKMNP-RT-Y0-9][0-9][AC-HJKMNP-RT-Y]{2}[0-9]{2}$/;
+    const readPath = (o, path) => path.split('.').reduce((acc, k) => (acc && typeof acc === 'object' ? acc[k] : undefined), o);
+    const shownValue = (v, type) => {
+      if (v == null) return '';
+      if (Array.isArray(v)) return v.filter(x => x != null && typeof x !== 'object' && String(x).trim()).join(', ');
+      if (typeof v === 'object') return '';
+      const t = String(v).trim();
+      if (type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(t)) {
+        const [y, m, d] = t.split('-'); return `${Number(m)}/${Number(d)}/${y}`;
+      }
+      return t;
+    };
+    const payerRows = (client) => {
+      const F = window.GFC_INTAKE_FIELDS;
+      const section = F && F.SECTIONS.find(x => x.key === 'insurance');
+      if (!section) return { groups: [], cards: [] };
+      const intake = client.intake || {};
+      const payer = client.payer || {};
+      const valueAt = (path) => {
+        const fromIntake = readPath(intake, path);
+        if (shownValue(fromIntake) !== '' || (Array.isArray(fromIntake) && fromIntake.length)) return fromIntake;
+        return readPath(payer, path === 'payerType' ? 'type' : path);
+      };
+      const groups = PAYER_GROUPS.map(([prefix, label]) => {
+        const rows = section.fields
+          .filter(fd => fd.type !== 'list' && (prefix ? fd.path.startsWith(prefix + '.') : !fd.path.includes('.')))
+          .map(fd => {
+            const value = shownValue(valueAt(fd.path), fd.type);
+            // The Medicare number's format is checked when it is saved. A value
+            // that is not an MBI is usually a plan member ID typed in the wrong box.
+            const block = readPath(intake, 'medicare') || readPath(payer, 'medicare') || {};
+            const notMbi = block.idValid === false || (block.idValid == null && !MBI_FORMAT.test(value.toUpperCase().replace(/[\s-]/g, '')));
+            const flag = fd.path === 'medicare.id' && value && notMbi ? 'Not in MBI format. Check the card.' : null;
+            return { path: fd.path, label: fd.label, value, flag };
+          })
+          .filter(r => r.value);
+        return { prefix, label, rows };
+      }).filter(g => g.rows.length);
+      const rawCards = valueAt('insuranceIds');
+      const cards = (Array.isArray(rawCards) ? rawCards : []).filter(c => c && (c.carrier || c.memberId));
+      return { groups, cards };
+    };
+    const PayerPanel = ({ client }) => {
+      const { groups, cards } = payerRows(client);
+      if (!groups.length && !cards.length) return <span className="text-sm text-gray-400">Not on file</span>;
+      return (
+        <div className="text-sm space-y-4" data-payer-panel>
+          {groups.map(g => (
+            <div key={g.prefix || 'general'}>
+              {groups.length > 1 && <div className="text-xs uppercase tracking-wide text-gray-500 font-medium mb-1.5">{g.label}</div>}
+              <dl className="space-y-1.5">
+                {g.rows.map(r => (
+                  <div key={r.path} className="flex justify-between gap-4">
+                    <dt className="text-gray-500">{r.label}</dt>
+                    <dd className="text-right">{r.value}{r.flag && <div className="text-xs text-warning-600">{r.flag}</div>}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+          {!!cards.length && (
+            <div>
+              <div className="text-xs uppercase tracking-wide text-gray-500 font-medium mb-1.5">Insurance cards on file</div>
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-xs text-gray-400"><th className="font-normal pb-1">Carrier</th><th className="font-normal pb-1">Member ID</th><th className="font-normal pb-1">Group</th></tr></thead>
+                <tbody>{cards.map((c, i) => (
+                  <tr key={i} className="border-t border-gray-100"><td className="py-1">{c.carrier || '—'}</td><td className="py-1">{c.memberId || '—'}</td><td className="py-1">{c.group || '—'}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    // A Files line: the stored uploads of that kind first (what the client or
+    // the office filed through Documents), then an older intake link if there
+    // is one and nothing was uploaded. Rejected files are not listed.
+    const FileLine = ({ label, kind, docState, legacyUrl, clientId }) => {
+      const row = docState && Array.isArray(docState.checklist) ? docState.checklist.find(r => r.kind === kind) : null;
+      const files = row ? (row.files || []).filter(f => f.status !== 'rejected') : [];
+      return (
+        <div data-file-line={kind}>
+          {label}:{' '}
+          {files.length ? files.map((f, i) => (
+            <span key={f.id}>
+              {i > 0 && ', '}
+              <button className="text-primary-500 underline" onClick={() => openStoredDoc(`/api/gfc/admin/enrollment/${clientId}/documents/${f.id}/file`, f.fileName)}>{f.fileName}</button>
+              {f.status !== 'accepted' && <span className="text-xs text-gray-400"> (awaiting review)</span>}
+            </span>
+          )) : legacyUrl
+            ? <a className="text-primary-500 underline" href={legacyUrl} target="_blank" rel="noreferrer">View</a>
+            : (docState ? '—' : <span className="text-gray-400">…</span>)}
+        </div>
+      );
     };
 
     // The staff half of the two-way exchange: what we asked for, what arrived,
@@ -1105,7 +1272,7 @@
       );
     };
 
-    const DocumentExchange = ({ clientId, canEdit, isAdmin }) => {
+    const DocumentExchange = ({ clientId, canEdit, isAdmin, onState }) => {
       const [state, setState] = useState(null);
       const [err, setErr] = useState('');
       const [busy, setBusy] = useState(false);
@@ -1133,7 +1300,7 @@
       const [pickedCaregiver, setPickedCaregiver] = useState('');
 
       const load = useCallback(() => {
-        api.documents(clientId).then(setState).catch(e => setErr(e.message));
+        api.documents(clientId).then(d => { setState(d); if (onState) onState(d); }).catch(e => setErr(e.message));
         fetch(`/api/gfc/admin/enrollment/${clientId}/extraction`, {
           headers: { Authorization: `Bearer ${getToken()}` }
         }).then(r => r.ok ? r.json() : null).then(d => { if (d) setExtraction(d); }).catch(() => {});
@@ -1323,7 +1490,7 @@
                 {(r.files || []).map(f => (
                   <div key={f.id}>
                     <div className="flex items-center gap-2 mt-2 text-xs flex-wrap">
-                      <button className="text-primary-500 underline" onClick={() => openStoredDoc(`/api/gfc/admin/enrollment/${clientId}/documents/${f.id}/file`)}>
+                      <button className="text-primary-500 underline" onClick={() => openStoredDoc(`/api/gfc/admin/enrollment/${clientId}/documents/${f.id}/file`, f.fileName)}>
                         {f.fileName}
                       </button>
                       {/* Date AND time, so files read in the order they arrived (2026-12-04). */}
@@ -2732,6 +2899,8 @@
       const canEdit = canManageRole(user);
       const canEditChecklist = canEdit || !!(user && user.hasClinicalAccess);
       const [client, setClient] = useState(null);
+      // The Documents card's last load, shared with the Files lines so both read one answer.
+      const [docState, setDocState] = useState(null);
       const [loading, setLoading] = useState(true);
       const [err, setErr] = useState('');
       const [busy, setBusy] = useState(false);
@@ -3187,19 +3356,13 @@
             </Section>
 
             <Section title="Payer / insurance">
-              {client.payer && Object.keys(client.payer).length ? (
-                <dl className="text-sm space-y-1.5">
-                  {Object.entries(client.payer).filter(([, v]) => v).map(([k, v]) => (
-                    <div key={k} className="flex justify-between"><dt className="text-gray-500 capitalize">{k.replace(/([A-Z])/g, ' $1')}</dt><dd>{String(v)}</dd></div>
-                  ))}
-                </dl>
-              ) : <span className="text-sm text-gray-400">Not on file</span>}
+              <PayerPanel client={client} />
             </Section>
 
             <Section title="Files">
               <div className="text-sm space-y-1.5">
-                <div>Advance directive: {client.files.advanceDirective ? <a className="text-primary-500 underline" href={client.files.advanceDirective} target="_blank" rel="noreferrer">View</a> : '—'}</div>
-                <div>Insurance card: {client.files.insuranceCard ? <a className="text-primary-500 underline" href={client.files.insuranceCard} target="_blank" rel="noreferrer">View</a> : '—'}</div>
+                <FileLine label="Advance directive" kind="advanceDirective" docState={docState} legacyUrl={client.files.advanceDirective} clientId={clientId} />
+                <FileLine label="Insurance card" kind="insuranceCard" docState={docState} legacyUrl={client.files.insuranceCard} clientId={clientId} />
                 <div>Enrollment packet: {client.files.enrollmentPacket && client.files.enrollmentPacket.url ? <a className="text-primary-500 underline" href={client.files.enrollmentPacket.url} target="_blank" rel="noreferrer">View</a> : '—'}</div>
                 {client.files.offlinePacketUrls.length > 0 && (
                   <div>
@@ -3213,7 +3376,7 @@
             </Section>
 
             <div className="lg:col-span-2">
-              <div id="cl-documents" style={{ scrollMarginTop: 64 }}><DocumentExchange clientId={clientId} canEdit={canEdit} isAdmin={canManageRole(user)} /></div>
+              <div id="cl-documents" style={{ scrollMarginTop: 64 }}><DocumentExchange clientId={clientId} canEdit={canEdit} isAdmin={canManageRole(user)} onState={setDocState} /></div>
             </div>
             {user && (user.role === 'admin' || (Array.isArray(user.modules) ? user.modules.includes('billing') : user.isManager)) && (
               <div className="lg:col-span-2">
@@ -3666,7 +3829,7 @@
       );
     };
 
-    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    ReactDOM.createRoot(document.getElementById('root')).render(<React.Fragment><App /><DocPreviewHost /></React.Fragment>);
   </script>
 </body>
 </html>

@@ -9943,7 +9943,10 @@ const serveStoredDocument = async (res, row, actor) => {
   if (actor) {
     await logActivity(actor.id, actor.name || actor.email, 'client_document_read', 'document', row.clientId, { kind: row.kind, documentId: row.id });
   }
-  res.setHeader('Content-Type', row.mimeType || 'application/octet-stream');
+  // Typed by the bytes first. Rows carried over from older uploads were typed
+  // by their file name, and a phone photo with no extension was stored as
+  // octet-stream, which every browser downloads instead of showing.
+  res.setHeader('Content-Type', detectFileType(buf) || row.mimeType || 'application/octet-stream');
   res.setHeader('Content-Disposition', contentDisposition('inline', row.fileName));
   res.send(buf);
 };
@@ -17048,11 +17051,14 @@ const requireOrderCoordinator = (req, res, next) => {
 };
 // An order as THIS viewer may act on it: the server answers which buttons the
 // page draws, so it never offers one the route refuses.
-const orderForViewer = (o, user) => {
+const orderForViewer = (o, user, attestations) => {
   const internal = orderReq.isInternalReferral(o);
   const to = (internal && (o.referral || {}).assignedTo) || null;
+  // Whether the order is signed, when the caller loaded the signatures.
+  const signature = attestations ? orderReq.orderSignature(o, attestations) : null;
   return {
     ...orderReq.publicOrder(o),
+    ...(signature ? { signature } : {}),
     ...(labOrders.isLab(o) ? { labSummary: labOrders.labSummary(o) } : {}),
     can: {
       coordinate: !internal && clinicalRoles.canCoordinateOrder(user, o),
@@ -17063,7 +17069,9 @@ const orderForViewer = (o, user) => {
       acceptOrComplete: !!to && !!user && String(to.id) === String(user.id) && ['ordered', 'accepted'].includes(o.status),
       // Holding the result from the portal until review: a provider, before
       // the result is filed.
-      holdResult: clinicalResults.canHoldResult(user) && !['cancelled', 'resulted', 'completed'].includes(String(o.status)) && !(o.resultIds || []).length
+      holdResult: clinicalResults.canHoldResult(user) && !['cancelled', 'resulted', 'completed'].includes(String(o.status)) && !(o.resultIds || []).length,
+      // The sheet's words stay editable by the ordering clinician until signed or sent.
+      editSheet: !!signature && !orderReq.sheetEditRefusal({ order: o, signature, actor: user })
     }
   };
 };
@@ -17991,9 +17999,10 @@ app.get('/api/clinical/patients/:clientId/orders', authenticateToken, requireCli
   try {
     const { client, wrongLine } = await loadClinicalClient(req.params.clientId);
     if (!client) return res.status(wrongLine ? 409 : 404).json({ error: wrongLine ? 'Client is not on a clinical service line' : 'Client not found' });
-    const [orders, rx] = await Promise.all([loadRows('clinical_orders'), loadRows('prescriptions')]);
+    const [orders, rx, attestations] = await Promise.all([loadRows('clinical_orders'), loadRows('prescriptions'), loadRows('encounter_attestations')]);
     res.json({
-      orders: orders.filter(o => o && o.clientId === client.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(o => orderForViewer(o, req.user)),
+      orders: orders.filter(o => o && o.clientId === client.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(o => orderForViewer(o, req.user, attestations)),
+      sheetFields: orderReq.SHEET_FIELDS,
       internalReferralTransitions: orderReq.INTERNAL_REFERRAL_TRANSITIONS,
       destinationFields: orderReq.destinationFormFields(),
       destinationEditableStatuses: orderReq.DESTINATION_EDITABLE_STATUSES,
@@ -18105,9 +18114,17 @@ const requisitionRefusal = (order) => {
 // and the app faxing it through RingRx. Two builders would be two documents,
 // and the one faxed must be the one the chart holds.
 const renderOrderRequisition = async (req, order, client) => {
-  const [settings, users, billing] = await Promise.all([
-    getRequisitionSettings(), getUsers(), loadRows('encounter_billing')
+  const [settings, users, billing, attestations] = await Promise.all([
+    getRequisitionSettings(), getUsers(), loadRows('encounter_billing'), loadRows('encounter_attestations')
   ]);
+  // Signed or not decides whether the sheet carries an e-signature.
+  const signature = orderReq.orderSignature(order, attestations);
+  // The address on our record first; the chart's demographics if ours is blank.
+  let patientAddress = orderReq.patientAddressLine(client);
+  if (!patientAddress && client.openEmrPatientId && openemr.isConfigured()) {
+    try { patientAddress = orderReq.patientAddressLine(client, await openemr.forActor(req.user).getPatient(client.openEmrPatientId)); }
+    catch { /* the requisition still renders; the address line reads blank */ }
+  }
   // The ordering clinician OF RECORD — under a standing order that is the
   // authorizing provider, whose NPI and credential live on THEIR user record.
   const oc = order.orderingClinician || {};
@@ -18149,10 +18166,11 @@ const renderOrderRequisition = async (req, order, client) => {
   const generatedAt = new Date().toISOString();
   // A REQUISITION_NO_NPI refusal propagates to the caller, which names it.
   const buffer = await pdfGenerator.generateRequisitionPDF({
-    order, client, orderingClinician, requisitionSettings: settings, diagnoses, standingOrder, attachments, generatedAt
+    order, client, orderingClinician, requisitionSettings: settings, diagnoses, standingOrder, attachments, generatedAt,
+    signature, patientAddress
   });
 
-  return { buffer, generatedAt, fileName: orderReq.requisitionFileName(order, client), attachmentCount: attachments.length };
+  return { buffer, generatedAt, signature, fileName: orderReq.requisitionFileName(order, client), attachmentCount: attachments.length };
 };
 const fileAndStampRequisition = async (req, { rows, idx, order, client }, built) => {
   const { buffer, generatedAt, fileName } = built;
@@ -18234,6 +18252,11 @@ app.post('/api/clinical/orders/:orderId/sent', authenticateToken, requireClinica
     if (!found) return;
     const { rows, idx, order, client } = found;
     if (refuseUnlessCoordinator(req, res, order)) return;
+    // An unsigned order is not sent (owner, 2026-12-08). An internal referral
+    // is never faxed and has its own accept/complete steps.
+    if (!orderReq.isInternalReferral(order) && !orderReq.orderSignature(order, await loadRows('encounter_attestations')).signed) {
+      return res.status(409).json(orderReq.ORDER_UNSIGNED_REFUSAL);
+    }
     const applied = orderReq.applySend({ order, input: req.body, actor: actorFromReq(req) });
     if (applied.error) return res.status(applied.status || 400).json({ error: applied.error, code: applied.code });
     rows[idx] = applied.order;
@@ -18285,6 +18308,8 @@ app.post('/api/clinical/orders/:orderId/fax', authenticateToken, requireClinical
     }
     const refused = requisitionRefusal(order);
     if (refused) return res.status(409).json(refused);
+    // An unsigned order is not sent (owner, 2026-12-08).
+    if (!orderReq.orderSignature(order, await loadRows('encounter_attestations')).signed) return res.status(409).json(orderReq.ORDER_UNSIGNED_REFUSAL);
     const actor = actorFromReq(req);
     // THE FAX GOES WHERE THE ORDER SAYS. An order with a destination on it
     // (referral, imaging, DME) is faxed to that number and no other; a change
@@ -22385,6 +22410,32 @@ app.post('/api/clinical/standing-orders/:id/status', authenticateToken, requireC
 // requires one. The clinical inbox that will QUEUE these is out of scope for
 // this session — the field exists and this is what clears it, so it is not a
 // number stored and left inert.
+// PUT …/orders/:orderId/sheet — the ordering clinician corrects the words on
+// the order sheet (notes; a referral's reason and clinical summary) while the
+// order is unsigned and unsent (owner, 2026-12-08). Each change is kept on the
+// order with who and when.
+app.put('/api/clinical/orders/:orderId/sheet', authenticateToken, requireClinicalWrite, async (req, res) => {
+  try {
+    const found = await loadOrderForActor(req.params.orderId, res, req);
+    if (!found) return;
+    const { rows, idx, order, client } = found;
+    const signature = orderReq.orderSignature(order, await loadRows('encounter_attestations'));
+    const refused = orderReq.sheetEditRefusal({ order, signature, actor: req.user });
+    if (refused) return res.status(refused.status).json({ error: refused.error, code: refused.code });
+    const applied = orderReq.applySheetEdit({ order, input: req.body, actor: { id: req.user.id, name: req.user.name } });
+    if (applied.error) return res.status(400).json({ error: applied.error, code: applied.code });
+    rows[idx] = applied.order;
+    await db.set('clinical_orders', rows);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'order_sheet_edited', 'client', client.id, {
+      orderId: order.id, orderReference: order.orderReference, fields: applied.changes.map(c => c.field)
+    });
+    res.json({ message: `Saved: ${applied.changes.map(c => c.label).join(', ')}.`, order: orderForViewer(rows[idx], req.user, await loadRows('encounter_attestations')) });
+  } catch (error) {
+    console.error('Order sheet edit error:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 app.post('/api/clinical/orders/:orderId/co-sign', authenticateToken, requireClinicalWrite, async (req, res) => {
   try {
     const rows = await loadRows('clinical_orders');

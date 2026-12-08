@@ -303,7 +303,12 @@ test('a stored file is served through the app, never a Drive link', () => {
   // what makes it authenticated and audited.
   assert.match(SERVER, /const serveStoredDocument = async \(res, row, actor\)/);
   assert.match(SERVER, /'client_document_read'/);
-  assert.match(ADMIN, /const openStoredDoc = async \(path\)/);
+  assert.match(ADMIN, /const openStoredDoc = \(path, name\)/);
+  // It previews on the page (image or PDF), fetched with the token, typed by
+  // the response — never a bare blob URL that downloads when the type is lost.
+  assert.match(ADMIN, /const DocPreviewHost = \(\) =>/);
+  assert.match(ADMIN, /res\.headers\.get\('Content-Type'\)/);
+  assert.match(ADMIN, /<App \/><DocPreviewHost \/>/);
 });
 
 test('the client portal can send documents back', () => {
