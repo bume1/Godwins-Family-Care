@@ -113,9 +113,9 @@ const DEFAULT_DOCS = Object.freeze([
   doc({ key: 'ADMIN_SOPS_SET6', source: 'ADMIN_SOPS_SET6', title: 'Running Payroll', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-05', 'Setting up the payroll system'),
     P('SOP-PAY-06', 'Running each pay period')] }),
-  doc({ key: 'SOP_PAY_07', fileId: '1TC8g79Flx9ICaldtSE0ISH9cH2E9KoZW', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
+  doc({ key: 'SOP_PAY_07', fileId: '1IQgzi_sOlNbkGCK7BqxYm4phS2MOMJsr', title: 'Contractor Time and Pay', roles: ['admin', 'manager', 'coordinator', 'provider', 'rn', 'lcsw', 'lmsw'], procedures: [
     P('SOP-PAY-07', 'Contractor time and pay')] }),
-  doc({ key: 'ADMIN_SOPS_SET8', fileId: '1yvd39OopjfrRTYmX8fzsPsfCInuvz_KI', title: 'Contractor Time and Payment, Office', roles: PAYROLL_OFFICE, procedures: [
+  doc({ key: 'ADMIN_SOPS_SET8', fileId: '14kUHiFEoIR-F7_RyK_dKTzNNAv1z2NS9', title: 'Contractor Time and Payment, Office', roles: PAYROLL_OFFICE, procedures: [
     P('SOP-PAY-08', 'Running the Apploye account and checking contractor time'),
     P('SOP-PAY-09', 'Paying contractors')] }),
   doc({ key: 'ADMIN_SOPS_SET10', fileId: '1vc56o6YyfHNKgO4-qWxc0t6ETRzzjdy_', title: 'Sending Pay Through PNC PINACLE', roles: PAYROLL_OFFICE, procedures: [

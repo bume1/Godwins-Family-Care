@@ -151,9 +151,9 @@ function answerFor(index, query) {
 // here is only a fallback.
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const EXTRA_SOURCES = Object.freeze([
-  { key: 'ADMIN_SOPS_SET8', title: 'SOP-PAY-08 and 09 · Contractor Time and Payment, Office', driveFileId: '1yvd39OopjfrRTYmX8fzsPsfCInuvz_KI', mimeType: DOCX },
+  { key: 'ADMIN_SOPS_SET8', title: 'SOP-PAY-08 and 09 · Contractor Time and Payment, Office', driveFileId: '14kUHiFEoIR-F7_RyK_dKTzNNAv1z2NS9', mimeType: DOCX },
   { key: 'ADMIN_SOPS_SET10', title: 'SOP-PAY-11 and 10 · Sending Pay Through PNC PINACLE', driveFileId: '1vc56o6YyfHNKgO4-qWxc0t6ETRzzjdy_', mimeType: DOCX },
-  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1TC8g79Flx9ICaldtSE0ISH9cH2E9KoZW', mimeType: DOCX },
+  { key: 'SOP_PAY_07', title: 'SOP-PAY-07 Contractor Time and Pay', driveFileId: '1IQgzi_sOlNbkGCK7BqxYm4phS2MOMJsr', mimeType: DOCX },
   { key: 'SOP_SCH_01', title: 'SOP-SCH-01 Staff Schedule and Availability', driveFileId: '19SyYCZ5KOGd5MhbRRp5CQ4eXyLFlSPt5', mimeType: DOCX },
   { key: 'SOP_INC_01', title: 'SOP-INC-01 Incidents and Near Misses', driveFileId: '1lHasMLmH323bbmHZagSGCpIGKjzHY--6', mimeType: DOCX },
   { key: 'SOP_RPT_01', title: 'SOP-RPT-01 Mandatory Reporting', driveFileId: '1HN3l8a_ISz0RoSt2YhA2zKp7tXhpwzNk', mimeType: DOCX },
