@@ -704,10 +704,19 @@ module.exports = function createCaregiverRoutes(deps) {
         .map(v => ({ note: v.note, byName: v.by_name, at: v.at }));
 
       const client = (await getUsers()).find(c => c && String(c.id) === String(row.client_id));
+      // The clock times of the shift the log was filed against, so a single
+      // log reads exactly like a page of the period file.
+      let clock = null;
+      if (row.shift_id) {
+        for (const l of await readRows('time_logs')) {
+          if (!l || String(l.shift_id) !== String(row.shift_id)) continue;
+          if (!clock || (!clock.clock_out_at && l.clock_out_at)) clock = l;
+        }
+      }
+      const base = { ...publicVisitLog(row), clientName: (client && client.name) || '', reviews };
+      const flat = visitLogExport.exportRow(base, clock);
       const buffer = await pdfGenerator.generateVisitLogPDF({
-        ...publicVisitLog(row),
-        clientName: (client && client.name) || '',
-        reviews
+        ...base, clockIn: flat.clockIn, clockOut: flat.clockOut, hours: flat.hours, minutes: flat.minutes
       });
 
       // Every read of a visit log is PHI leaving the building, so it is
@@ -761,7 +770,7 @@ module.exports = function createCaregiverRoutes(deps) {
       };
       const clock = r.shift_id ? clockByShift.get(String(r.shift_id)) || null : null;
       const flat = visitLogExport.exportRow(entry, clock, { dateTime: v => gfcTime.fmtDateTime(v) });
-      return { ...entry, clockIn: flat.clockIn, clockOut: flat.clockOut, hours: flat.hours, flat };
+      return { ...entry, clockIn: flat.clockIn, clockOut: flat.clockOut, hours: flat.hours, minutes: flat.minutes, flat };
     });
     const scopeParts = [];
     if (caregiverId) scopeParts.push(nameOf.get(caregiverId) || 'one caregiver');
