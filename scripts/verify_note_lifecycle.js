@@ -375,6 +375,18 @@ const HP_NOTE = {
   const unsigned = r.body && (r.body.unsignedEncounters || (r.body.queues && r.body.queues.unsignedEncounters));
   check('the work queue loads and lists the open drafts', r.status === 200 && Array.isArray(unsigned) && unsigned.some(q => q.encounterUuid === un), { status: r.status, keys: r.body && Object.keys(r.body) });
   check('and the discarded one waits on nobody', Array.isArray(unsigned) && !unsigned.some(q => q.encounterUuid === second));
+  // The queue shows the VISIT date: back-date the stored row's creation and
+  // its note's visit date apart, then read the queue again (Dec 8 2026 fix).
+  {
+    const rows = await new MemDb().get('encounter_billing');
+    const row = rows.find(x => x && x.encounterUuid === un);
+    row.createdAt = '2026-12-05T21:25:57.000Z';
+    if (row.note) row.note.visitDate = '2026-11-04'; else row.date = '2026-11-04';
+    await new MemDb().set('encounter_billing', rows);
+    const again = await call('GET', '/api/clinical/work-queues', tok.fnp);
+    const q = ((again.body && again.body.queues && again.body.queues.unsignedEncounters) || []).find(x => x.encounterUuid === un);
+    check('the Unsigned queue dates the draft by its visit, not its creation day', q && q.date === '2026-11-04', q);
+  }
 
   console.log('\n── 10. Who may write a note at all ──');
   // A social worker writes their own note types and must choose one (2026-10-11).
