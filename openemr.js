@@ -688,8 +688,31 @@ const forActor = (actor) => {
       let current = null;
       try { current = await getEncounterRow(puuid, encounterUuid); } catch (_) { current = null; }
       const tok = await tokenFor(actor);
-      const author = (current && (current.user || current.provider_username)) || (tok && tok.emrUser && tok.emrUser.username) || null;
-      if (!author) throw new OpenEmrError('Could not tell who authored this encounter in OpenEMR, so it was not updated.', 409, null);
+      // OpenEMR 8.4 refuses the PUT unless `user` is a real OpenEMR username.
+      // Neither the encounter row nor the sign-in token reliably carries one
+      // (live 2026-12-08: both empty), so the username is looked up, in order:
+      // the encounter's own author, the signed-in user, the encounter's
+      // provider in OpenEMR's practitioner list, then a configured fallback.
+      const tried = [];
+      let author = (current && (current.user || current.provider_username)) || null;
+      if (!author) { tried.push('encounter row'); author = (tok && tok.emrUser && tok.emrUser.username) || null; }
+      if (!author) {
+        tried.push('signed-in user');
+        const pid = current && current.provider_id != null ? String(current.provider_id) : null;
+        const want = [pid, actor && actor.openEmrProviderId != null ? String(actor.openEmrProviderId) : null].filter(Boolean);
+        try {
+          const rows = await this.getPractitionerRows();
+          for (const id of want) {
+            const hit = (Array.isArray(rows) ? rows : []).find(r => r && String(r.id) === id && r.username);
+            if (hit) { author = String(hit.username); break; }
+          }
+          if (!author) tried.push('practitioner list (no username)');
+        } catch (e) { tried.push(`practitioner list (${e.status || e.message})`); }
+      }
+      const fallbackAuthor = config.OPENEMR.ENCOUNTER_AUTHOR || process.env.OPENEMR_ENCOUNTER_AUTHOR || null;
+      if (!author && fallbackAuthor) author = fallbackAuthor;
+      else if (!author) tried.push('OPENEMR_ENCOUNTER_AUTHOR unset');
+      if (!author) throw new OpenEmrError(`Could not tell who authored this encounter in OpenEMR, so it was not updated (tried: ${tried.join('; ')}).`, 409, null);
       const group = config.OPENEMR.ENCOUNTER_GROUP;
       const res = await rawRequest({
         actor, method: 'PUT', url: apiUrl(`patient/${encodeURIComponent(puuid)}/encounter/${encodeURIComponent(encounterUuid)}`),

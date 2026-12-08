@@ -362,6 +362,9 @@ const OPENEMR = Object.freeze({
   // live 2026-09-06). `group` is OpenEMR's authorisation group name, which is
   // "Default" on a single-facility install.
   ENCOUNTER_GROUP: process.env.OPENEMR_ENCOUNTER_GROUP || 'Default',
+  // Last-resort OpenEMR username for the encounter PUT's required `user`
+  // field, used only when no real author can be found (openemr.updateEncounter).
+  ENCOUNTER_AUTHOR: process.env.OPENEMR_ENCOUNTER_AUTHOR || null,
   // Least-privilege scope set for 4.1/4.2: FHIR reads + Patient.write for the
   // link/create step, standard-API writes for H&P, med-rec, problems, docs,
   // and (4.2) appointments. The registered OAuth client must carry every scope
