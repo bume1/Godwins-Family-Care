@@ -80,7 +80,10 @@
   // the route will accept.
   function leadDaysFor(state) {
     var r = (state && state.availabilityRules) || {};
-    var first = typeof r.leadDays === 'number' ? r.leadDays : LEAD_DAYS;
+    // `ownFirstLeadDays` is this viewer's own first-submission floor: two
+    // weeks for a caregiver, short notice for other staff (owner, 2026-12-08).
+    var first = typeof r.ownFirstLeadDays === 'number' ? r.ownFirstLeadDays
+      : (typeof r.leadDays === 'number' ? r.leadDays : LEAD_DAYS);
     var change = typeof r.changeLeadDays === 'number' ? r.changeLeadDays : CHANGE_LEAD_DAYS;
     return (state && state.availability && state.availability.length) ? change : first;
   }
@@ -731,10 +734,16 @@
       state.open.map(function (s) { return openRow(s); }).join('') + '</div>';
   }
 
+  // The first date the form offers. The draft starts blank and shows this, so
+  // the default follows the served floor instead of one guessed at mount time.
+  function earliestFor(state) {
+    return new Date(Date.now() + leadDaysFor(state) * 86400000).toISOString().slice(0, 10);
+  }
+
   function renderAvailability(state) {
     var lead = leadDaysFor(state);
     var changing = !!(state.availability && state.availability.length);
-    var earliest = new Date(Date.now() + lead * 86400000).toISOString().slice(0, 10);
+    var earliest = earliestFor(state);
     var html = '<div class="gcard"><h3>' + (changing ? 'Change your availability' : 'Submit availability') + '</h3>' +
       '<p class="gmu" style="margin-bottom:10px">' +
       (changing
@@ -748,9 +757,15 @@
             ? '<strong>Visits and shifts already booked do not change.</strong> The office moves those with you.'
             : '<strong>Shifts you have already accepted do not change.</strong> To move or hand back one of those, ' +
               'use Request a change on the shift itself.')
-        : 'Availability is submitted at least ' + lead +
-          ' days ahead, so the office can build the schedule around it. The earliest you can start is ' + esc(fmtPlainDate(earliest)) + '. ' +
+        : (lead > CHANGE_LEAD_DAYS
+          ? 'Availability is submitted at least ' + lead +
+            ' days ahead, so the office can build the schedule around it. The earliest you can start is ' + esc(fmtPlainDate(earliest)) + '. '
+          : 'The earliest this can start is ' + esc(fmtPlainDate(earliest)) + '. ') +
           'Submitting again replaces what you have now — the office works from your most recent one.') +
+      // The pattern has no end date. Said plainly (owner report, 2026-12-08):
+      // a staff member read the start-date floor as a limit on how far ahead
+      // availability reaches.
+      ' Your days and times repeat every week from that date until you change them.' +
       '</p>' +
       '<div class="gfield"><label>Starts from</label>' +
       '<input type="date" id="gfcs-eff" min="' + esc(earliest) + '" value="' + esc(state.draft.effectiveFrom || earliest) + '"></div>';
@@ -1073,7 +1088,8 @@
     api(state, '/api/scheduling/availability', {
       method: 'POST',
       body: {
-        effectiveFrom: state.draft.effectiveFrom,
+        // Blank means the date the form showed: the earliest allowed.
+        effectiveFrom: state.draft.effectiveFrom || earliestFor(state),
         windows: state.draft.windows,
         blackoutDates: blackoutDates,
         note: state.draft.note || ''
@@ -1246,7 +1262,6 @@
     if (!options.authToken) throw new Error('caregiver-schedule: authToken is required');
     injectCss();
 
-    var earliest = new Date(Date.now() + leadDaysFor(state) * 86400000).toISOString().slice(0, 10);
     var state = {
       elementId: elementId,
       caregiverId: options.caregiverId || null,
@@ -1269,7 +1284,7 @@
       // The Schedule tab opens on the calendar; List is the old view.
       schedView: 'calendar', cal: null,
       plannedHours: null, phEdit: {}, phSaved: '',
-      draft: { effectiveFrom: earliest, windows: [{ day: 'Mon', start: '09:00', end: '17:00' }], blackoutDates: [], note: '' }
+      draft: { effectiveFrom: '', windows: [{ day: 'Mon', start: '09:00', end: '17:00' }], blackoutDates: [], note: '' }
     };
     instances[elementId] = state;
     render(state);

@@ -49,6 +49,18 @@ const AVAILABILITY_LEAD_DAYS = 14;
 // Changing what is already on file. One constant: the office can move it.
 const AVAILABILITY_CHANGE_LEAD_DAYS = 1;
 
+// THE TWO-WEEK FLOOR IS FOR CAREGIVERS ONLY (owner report, 2026-12-08). The
+// floor exists so the office can build caregiver shifts around a first
+// submission. Since 2026-12-02 every staff member keeps availability (office,
+// liaisons, clinicians, contractors), and none of them is scheduled into
+// caregiver shifts from it. Holding them to two weeks meant a new clinical
+// coordinator could not tell us when he works until two weeks after he
+// started. Everyone who is not a caregiver gets the short-notice floor, first
+// submission or not. Defaults to the strict floor when the caller says nothing.
+function availabilityLeadDays({ isChange = false, isCaregiver = true } = {}) {
+  return (isChange || !isCaregiver) ? AVAILABILITY_CHANGE_LEAD_DAYS : AVAILABILITY_LEAD_DAYS;
+}
+
 const DAYS = Object.freeze(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
 
 const DAY_ALIASES = Object.freeze({
@@ -89,10 +101,11 @@ function daysUntil(effectiveFrom, now = new Date()) {
 // `isChange` means this caregiver already has availability on file, so the
 // shorter floor applies. The CALLER establishes that from the store rather than
 // this function reading it, which keeps the rule pure and testable both ways.
-function validateAvailability(input, now = new Date(), { isChange = false } = {}) {
+function validateAvailability(input, now = new Date(), { isChange = false, isCaregiver = true } = {}) {
   const body = input && typeof input === 'object' ? input : {};
   const errors = [];
-  const required = isChange ? AVAILABILITY_CHANGE_LEAD_DAYS : AVAILABILITY_LEAD_DAYS;
+  const required = availabilityLeadDays({ isChange, isCaregiver });
+  const shortNotice = required === AVAILABILITY_CHANGE_LEAD_DAYS;
 
   const lead = daysUntil(body.effectiveFrom, now);
   if (lead === null) {
@@ -105,7 +118,9 @@ function validateAvailability(input, now = new Date(), { isChange = false } = {}
       field: 'effectiveFrom', code: 'AVAILABILITY_LEAD_TIME',
       message: isChange
         ? `A change to your availability starts at least ${required} day${required === 1 ? '' : 's'} ahead. That date is ${lead} day${lead === 1 ? '' : 's'} out.`
-        : `Availability is submitted at least ${required} days ahead. That date is ${lead} day${lead === 1 ? '' : 's'} out.`,
+        : shortNotice
+          ? `Availability starts at least ${required} day${required === 1 ? '' : 's'} ahead. That date is ${lead} day${lead === 1 ? '' : 's'} out.`
+          : `Availability is submitted at least ${required} days ahead. That date is ${lead} day${lead === 1 ? '' : 's'} out.`,
       daysOut: lead, required, isChange
     });
   }
@@ -1745,7 +1760,7 @@ module.exports = {
   hoursVoidedByCancel, shiftIndex,
   STAFF_SHIFT_ROLES, staffRoleOf, isStaffShift, staffRoleLabel,
   AVAILABILITY_LEAD_DAYS, DAYS, normalizeDay, isTime, minutesOfDay, isIsoDate, daysUntil,
-  validateAvailability, availabilityCoversShift, availabilityVerdict, AVAILABILITY_CHANGE_LEAD_DAYS,
+  validateAvailability, availabilityCoversShift, availabilityVerdict, AVAILABILITY_CHANGE_LEAD_DAYS, availabilityLeadDays,
   SHIFT_STATUSES, SHIFT_TRANSITIONS, SHIFT_STATUS_TIMESTAMP,
   canTransitionShift, transitionRefusal, validateShift,
   SHIFT_EDITABLE_FIELDS, EDITABLE_SHIFT_STATUSES, SHIFT_EDIT_COLUMN, canEditShift, validateShiftEdit,
