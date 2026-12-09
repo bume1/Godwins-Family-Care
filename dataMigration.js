@@ -155,6 +155,11 @@ const COLLECTION_REGISTRY = Object.freeze([
   // The Mia Desk (2026-12-02): staff requests to the owner and the office.
   // Free text that may name a patient, so PHI.
   { key: 'mia_desk_requests', phi: true, owner: 'mia-desk 12/2026' },
+  // Partner API (2026-12-09): the outside platforms' hashed keys, which patients
+  // each may read (PHI: it says who GFC serves), and the per-partner test lock.
+  { key: 'partner_api_keys', phi: false, owner: 'partner-api 12/2026' },
+  { key: 'partner_patient_sharing', phi: true, owner: 'partner-api 12/2026' },
+  { key: 'partner_settings', phi: false, owner: 'partner-api 12/2026' },
   { key: 'mia_desk_digests', phi: false, owner: 'mia-desk 12/2026', note: 'which 7 AM / 5 PM digest slots have gone (date:slot keys only)' },
   { key: 'mia_desk_settings', phi: false, owner: 'mia-desk 12/2026', note: 'the Nuance API key, encrypted, plus its last 4 and who connected it' },
   { key: 'mia_memory', phi: true, owner: 'mia-desk 12/2026', note: "what Mia remembers about each staff member (topics asked, notes on what they learned); patient-looking notes are refused, but held as PHI to be safe" },

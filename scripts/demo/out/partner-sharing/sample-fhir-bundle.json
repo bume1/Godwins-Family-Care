@@ -1,0 +1,196 @@
+{
+  "resourceType": "Bundle",
+  "type": "searchset",
+  "total": 5,
+  "entry": [
+    {
+      "fullUrl": "http://localhost:4799/api/partner/fhir/R4/Patient/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50",
+        "meta": {
+          "profile": [
+            "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"
+          ]
+        },
+        "identifier": [
+          {
+            "use": "usual",
+            "system": "https://godwinsfamilycarellc.com/fhir/patient-id",
+            "value": "cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50"
+          }
+        ],
+        "active": true,
+        "name": [
+          {
+            "use": "official",
+            "text": "TEST PatientOne",
+            "family": "PatientOne",
+            "given": [
+              "TEST"
+            ]
+          }
+        ],
+        "telecom": [
+          {
+            "system": "email",
+            "value": "test.patientone@example.test"
+          }
+        ],
+        "birthDate": "1941-03-04",
+        "generalPractitioner": [
+          {
+            "display": "TEST Dr Primary"
+          }
+        ]
+      },
+      "search": {
+        "mode": "match"
+      }
+    },
+    {
+      "fullUrl": "http://localhost:4799/api/partner/fhir/R4/Coverage/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-cov-1",
+      "resource": {
+        "resourceType": "Coverage",
+        "id": "cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-cov-1",
+        "status": "active",
+        "type": {
+          "coding": [
+            {
+              "system": "https://nahdo.org/sopt",
+              "code": "1",
+              "display": "MEDICARE"
+            }
+          ],
+          "text": "MEDICARE"
+        },
+        "subscriberId": "1EG4TE5MK73",
+        "identifier": [
+          {
+            "system": "http://hl7.org/fhir/sid/us-mbi",
+            "value": "1EG4TE5MK73"
+          }
+        ],
+        "beneficiary": {
+          "reference": "Patient/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50",
+          "display": "TEST PatientOne"
+        },
+        "relationship": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/subscriber-relationship",
+              "code": "self"
+            }
+          ]
+        },
+        "payor": [
+          {
+            "display": "Centers for Medicare and Medicaid Services"
+          }
+        ],
+        "order": 1
+      },
+      "search": {
+        "mode": "match"
+      }
+    },
+    {
+      "fullUrl": "http://localhost:4799/api/partner/fhir/R4/Condition/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-prob-1",
+      "resource": {
+        "resourceType": "Condition",
+        "id": "cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-prob-1",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/condition-category",
+                "code": "problem-list-item",
+                "display": "Problem List Item"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "text": "Hypertension"
+        },
+        "subject": {
+          "reference": "Patient/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50",
+          "display": "TEST PatientOne"
+        }
+      },
+      "search": {
+        "mode": "match"
+      }
+    },
+    {
+      "fullUrl": "http://localhost:4799/api/partner/fhir/R4/Condition/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-prob-2",
+      "resource": {
+        "resourceType": "Condition",
+        "id": "cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-prob-2",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "category": [
+          {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/condition-category",
+                "code": "problem-list-item",
+                "display": "Problem List Item"
+              }
+            ]
+          }
+        ],
+        "code": {
+          "text": "Heart failure"
+        },
+        "subject": {
+          "reference": "Patient/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50",
+          "display": "TEST PatientOne"
+        }
+      },
+      "search": {
+        "mode": "match"
+      }
+    },
+    {
+      "fullUrl": "http://localhost:4799/api/partner/fhir/R4/MedicationStatement/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-med-1",
+      "resource": {
+        "resourceType": "MedicationStatement",
+        "id": "cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50-med-1",
+        "status": "active",
+        "medicationCodeableConcept": {
+          "text": "Furosemide 20 mg"
+        },
+        "subject": {
+          "reference": "Patient/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50",
+          "display": "TEST PatientOne"
+        },
+        "informationSource": {
+          "reference": "Patient/cd5af3f0-2e2b-4bb0-9ba1-33fb76fbfa50"
+        },
+        "dosage": [
+          {
+            "text": "daily"
+          }
+        ]
+      },
+      "search": {
+        "mode": "match"
+      }
+    }
+  ]
+}

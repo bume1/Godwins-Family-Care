@@ -162,6 +162,8 @@ const welcomePacketRoutes = require('./routes/welcomePacket'); // caregiver onbo
 const staffPortalRoutes = require('./routes/staffPortal'); // My GFC, the staff portal (2026-11-08)
 const patientCodes = require('./patientCodes');
 const recruitingRoutes = require('./routes/recruiting'); // website job applications + the office's review queue (2026-12-03)
+const partnerRoutes = require('./routes/partners'); // the partner API: read-only shared patients for KaiCare (2026-12-09)
+const partnerApi = require('./partnerApi'); // partner logins: allow-list and scope
 const miaDeskRoutes = require('./routes/miaDesk'); // the Mia Desk: staff requests to Dr. Ume and the office (2026-12-02)
 // W-2 staff clock in through My GFC; 1099 staff come in from other platforms
 // later (owner, 2026-11-08).
@@ -2788,6 +2790,21 @@ const authenticateToken = async (req, res, next) => {
       // flag cannot widen someone the enum has narrowed.
       req.user.hasClinicalAccess = clinicalRoles.derivedHasClinicalAccess(req.user);
       audit.bindUser(req.user, req.session);   // 5.4: attribution for every logActivity() downstream
+      // A PARTNER LOGIN (KaiCare, 2026-12-09) reaches only the partner portal
+      // and its own account routes, on every route that exists now and every
+      // one added later: partnerApi.partnerLoginAllows is an allow-list.
+      if (freshUser.role === partnerApi.PARTNER_LOGIN_ROLE) {
+        if (!partnerApi.isPartnerLogin(freshUser)) return res.status(403).json(partnerApi.PARTNER_LOGIN_REFUSED);
+        req.user.partnerId = freshUser.partnerId;
+        req.user.clinicalRole = null;
+        req.user.hasClinicalAccess = false;
+        if (!partnerApi.partnerLoginAllows(req.method, req.originalUrl || req.path)) {
+          Promise.resolve(logActivity(req.user.id, req.user.name || req.user.email, 'partner_login_refused', 'partner', freshUser.partnerId,
+            { partnerId: freshUser.partnerId, resource: String(req.originalUrl || req.path).split('?')[0], method: req.method }))
+            .catch(err => console.error('Partner scope audit failed:', err.message));
+          return res.status(403).json(partnerApi.PARTNER_LOGIN_REFUSED);
+        }
+      }
       if (impersonation.isActingAs(req.session)) {
         req.actingAs = impersonation.describe(req.session, req.user);
         // Signatures and account changes stay with the real person. Not an
@@ -3398,6 +3415,20 @@ const miaDeskRouter = miaDeskRoutes({ db, logActivity, getUsers, authenticateTok
   // Read lazily: both are built further down this file.
   notify: () => notify, sms: () => (messagingRouter && messagingRouter.sms) || null });
 app.use(miaDeskRouter);
+// The partner API (owner, 2026-12-09): KaiCare reads only the patients the
+// Super Admin switches on, with its own key, and never gets an OpenEMR login.
+app.use(partnerRoutes({ db, getUsers, authenticateToken, logActivity, audit, patientPublish,
+  practiceToday: () => practiceToday(),
+  hashPassword: (pw) => bcrypt.hash(pw, config.BCRYPT_SALT_ROUNDS),
+  sendWelcomeEmail: (u, pw) => sendWelcomeEmail(u, pw),
+  revokeSessions: (id, why) => sessions.revokeAllForUser(id, why),
+  invalidateUsersCache: () => invalidateUsersCache(),
+  newId: () => uuidv4() }));
+// A partner login's one page (2026-12-09). Shell is public; its two routes
+// decide what comes back.
+app.get('/partner', (req, res) => {
+  res.sendFile(__dirname + '/public/partner.html');
+});
 // Recruiting (owner, 2026-12-03): the website's job applications land here,
 // and the office reviews resumes and books screening calls on /recruiting.
 app.use(recruitingRoutes({ db, logActivity, getUsers, authenticateToken, uuidv4, getAppBaseUrl, sendEmail, emailTemplates,

@@ -71,7 +71,10 @@ const PHI_PREFIXES = Object.freeze([
   '/api/my',
   // Pay stubs arriving from the payroll Apps Script. Not PHI, but pay is
   // exactly what a durable record of who sent what should cover.
-  '/api/payroll'
+  '/api/payroll',
+  // The partner API (2026-12-09): an outside platform reading shared patients.
+  '/api/partner',
+  '/api/partner-portal'
 ]);
 // Not PHI by construction: auth handshakes (audited by their own events),
 // templates/config/announcements, email unsubscribe tokens, bootstrap.

@@ -112,6 +112,8 @@ const MANAGER_LEVEL_FLAGS = Object.freeze(['isManager', 'hasAdminHubAccess', 'ha
 const mfaRequiredFor = (user, requiredRoles) => {
   if (!user) return false;
   if ((requiredRoles || []).includes(user.role)) return true;
+  // A partner login (KaiCare, 2026-12-09) reads PHI from outside GFC.
+  if (user.role === 'partner') return true;
   if (user.hasClinicalAccess || canClinicalRead(user)) return true;
   // A module the Super Admin GRANTED in the Modules grid (owner, 2026-11-13)
   // is office-level access, so it brings two-step sign-in with it even for an

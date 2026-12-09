@@ -102,9 +102,26 @@ html{scroll-behavior:smooth;scroll-padding-top:56px}
 .ccm-state{max-width:980px;margin:40px auto;padding:0 16px;color:var(--ink-2)}
 .ccm-state .alert a{color:inherit;font-weight:600}
 @media print{nav.sec{position:static}}
+#kaicare-access h3{font-family:var(--display);font-size:20px;margin:26px 0 4px}
+#kaicare-access h4{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--teal);margin:20px 0 6px}
+.pa-partner{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:6px 18px 18px;margin:16px 0 40px}
+.pa-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.pa-btn{font:inherit;font-size:13.5px;border:1px solid var(--teal);background:var(--teal);color:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+.pa-btn.pa-ghost{background:transparent;color:var(--teal)}
+.pa-btn:disabled{opacity:.55;cursor:default}
+#kaicare-access select,#kaicare-access input{font:inherit;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--surface);color:var(--ink);min-width:220px}
+.pa-table{width:100%;border-collapse:collapse;font-size:13.5px;margin:8px 0}
+.pa-table th,.pa-table td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.pa-muted{color:var(--ink-2);font-size:14px}
+.pa-err{color:var(--crit);font-weight:500}
+.pa-ok{color:var(--ok);font-weight:500}
+.pa-newkey{background:var(--gold-soft);border-left:3px solid var(--gold);padding:12px 14px;border-radius:0 8px 8px 0;margin:12px 0}
+.pa-newkey code{display:block;word-break:break-all;font-size:12.5px}
+@media print{#kaicare-access{display:none}}
   </style>
   <script src="/session-guard.js"></script>
   <script src="/staff-nav.js"></script>
+  <script src="/ccm-partners.js"></script>
 </head>
 <body>
 <div id="ccm"><div class="ccm-state" role="status">Loading the program…</div></div>
@@ -130,6 +147,8 @@ html{scroll-behavior:smooth;scroll-padding-top:56px}
     if (!r.ok || typeof r.body.html !== 'string') { state(r.body.error || 'The program page could not be loaded.'); return; }
     // The program is our own file from the server, not user input.
     root.innerHTML = r.body.html;
+    // Partner access (Super Admin only; the server decides).
+    if (window.GfcCcmPartners) window.GfcCcmPartners.mount(root, token);
     // The sections arrive after the browser has already looked for the
     // anchor, so a link to #bhi is honoured here, once the layout settles.
     if (location.hash) {
