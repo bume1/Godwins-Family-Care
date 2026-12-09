@@ -1522,7 +1522,11 @@ const RunAttachments = ({ runId, p, busy, act, onErr }) => {
           ))}
           <span className="lblu block mt-3 mb-1">Upload a file for this send</span>
           <div className="flex flex-wrap items-center gap-2">
-            <input key={inputKey} type="file" accept="application/pdf,image/jpeg,image/png" onChange={e => setFile(e.target.files && e.target.files[0] ? e.target.files[0] : null)} />
+            <label className="btn ghost !py-1 cursor-pointer">
+              <input key={inputKey} type="file" className="sr-only" accept="application/pdf,image/jpeg,image/png" onChange={e => setFile(e.target.files && e.target.files[0] ? e.target.files[0] : null)} />
+              {file ? 'Change File' : 'Choose File'}
+            </label>
+            <span className="text-stone-600 break-all">{file ? file.name : 'No file chosen'}</span>
             <input className="inp !py-1" placeholder="Name it (optional), e.g. Care Plan" value={label} maxLength={80} onChange={e => setLabel(e.target.value)} />
             <button className="btn !py-1" disabled={!file || !!busy} onClick={() => act(`u${p.clientId}`, () => runApi.uploadAttachment(runId, p.clientId, file, label.trim()), () => { setFile(null); setLabel(''); setInputKey(k => k + 1); })}>Upload and Attach</button>
           </div>
@@ -1740,7 +1744,7 @@ const RunDetail = ({ id, data, onBack, onChanged }) => {
             <span className="lblu block mb-2">Send</span>
             <p className="text-[12.5px] text-stone-500 mb-2">Each client's invoices go as one PDF from the office mailbox, with the office copied. A carrier gets them at its claims email. A family gets them at the Bill To email, and the client and their POA are told a statement is ready (no amount in that email). With Attach Visit Logs ticked, the client's caregiver visit logs for the same dates go as a second PDF in the same email. It starts ticked for a carrier and unticked for a family. Attach Files adds other documents to the same email, either one already on the client's file or a file uploaded for this send. Mark Sent is for invoices you mail or fax yourself.</p>
             {(v.send || []).map(p => (
-              <div key={p.clientId} className="flex flex-wrap justify-between gap-3 py-2 border-b border-stone-100">
+              <div key={p.clientId} className="flex flex-wrap items-start justify-between gap-3 py-2 border-b border-stone-100">
                 <div><b className="text-primary">{p.clientName}</b> · to {p.billTo}{p.format === 'carrier' ? ' (carrier)' : ' (family)'} · {p.invoiceIds.length} invoice{p.invoiceIds.length === 1 ? '' : 's'}
                   <div className="text-[12.5px] text-stone-500">{p.sent ? sentWith(p) : p.blocked ? p.blocked : p.toEmail ? `Emails to ${p.toEmail}.` : 'No Bill To email: the client and POA are told in the portal.'}</div>
                   {!p.sent && p.toEmail && (
