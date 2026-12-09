@@ -68,7 +68,7 @@ const PW = 'DemoPass!2026';
   await page.getByRole('button', { name: 'My Onboarding' }).click(); await page.waitForTimeout(2500);
   await page.getByRole('button', { name: 'Milestones' }).click(); await page.waitForTimeout(2000);
   let text = '';
-  for (const ph of ['2', '3']) {
+  for (const ph of ['2', '3', '5']) {
     await page.locator(`text=Phase ${ph} ·`).first().click(); await page.waitForTimeout(900);
     text += await page.evaluate(() => document.body.innerText);
     await page.screenshot({ path: path.join(OUT, `contractor_phase${ph}.png`) });

@@ -67,7 +67,7 @@ const SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   {
     const p = await page('admin@godwinsfamilycarellc.com', 'gfcforever2026');
     await p.goto(BASE + `/onboarding?person=${encodeURIComponent(id)}`); await p.waitForTimeout(4000);
-    await p.screenshot({ path: path.join(OUT, '00-before.png') }); await p.locator('text=Employment Paperwork').first().click(); await p.waitForTimeout(800); await p.locator('text=Policy acknowledgments').first().click(); await p.waitForTimeout(1500);
+    await p.screenshot({ path: path.join(OUT, '00-before.png') }); await p.locator('text=New-Hire Paperwork').first().click(); await p.waitForTimeout(800); await p.locator('text=Policy acknowledgments').first().click(); await p.waitForTimeout(1500);
     await p.screenshot({ path: path.join(OUT, '01-office-policy-task.png'), fullPage: false });
     ok(await p.locator('text=Upload the Document They Sign').count() === 0, 'office: no "Upload the Document They Sign" button on a policy task');
     ok(await p.locator('button', { hasText: 'Open Policy' }).count() >= 1, 'office: each policy has Open Policy');
@@ -86,7 +86,7 @@ const SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
   // Staff.
   {
     const p = await page('riley.brooks@example.com', PW);
-    await p.goto(BASE + '/onboarding'); await p.waitForTimeout(3500); await p.locator('.bottom button', { hasText: 'Milestones' }).click(); await p.waitForTimeout(1000); if (await p.locator('text=Employment Paperwork').count()) { await p.locator('text=Employment Paperwork').first().click(); await p.waitForTimeout(800); } await p.screenshot({ path: path.join(OUT, '00-staff-landing.png') });
+    await p.goto(BASE + '/onboarding'); await p.waitForTimeout(3500); await p.locator('.bottom button', { hasText: 'Milestones' }).click(); await p.waitForTimeout(1000); if (await p.locator('text=New-Hire Paperwork').count()) { await p.locator('text=New-Hire Paperwork').first().click(); await p.waitForTimeout(800); } await p.screenshot({ path: path.join(OUT, '00-staff-landing.png') });
     await p.screenshot({ path: path.join(OUT, '00-before.png') }); await (async () => { const t = p.locator('text=Policy acknowledgments'); if (!(await t.count())) { const ph = p.locator('text=/F\.5/').first(); if (await ph.count()) await ph.click(); await p.waitForTimeout(800); } await p.locator('text=Policy acknowledgments').first().click(); })(); await p.waitForTimeout(1500);
     await p.screenshot({ path: path.join(OUT, '02-staff-policy-task.png') });
     ok(await p.locator('button', { hasText: 'Open My Copy' }).count() === 1, 'staff: the signed Code of Conduct has Open My Copy');
