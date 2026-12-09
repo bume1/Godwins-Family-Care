@@ -743,14 +743,17 @@ module.exports = function createCaregiverRoutes(deps) {
   // status and caregiverId narrow it to what the screen is showing. Each log
   // carries the clock times of the shift it was filed against, so the period's
   // documentation reads beside its hours. Audited like the single-log PDF.
-  const periodExport = async (req) => {
-    const from = String(req.query.from || '');
-    const to = String(req.query.to || '');
+  // One builder for the period file, read by this export and by the home care
+  // invoice send (server.js), which attaches a client's visit logs for the
+  // invoice period (owner, 2026-12-09). Same pages either way.
+  const buildVisitLogPeriod = async ({ from, to, status = '', caregiverId = '', clientId = '' } = {}) => {
+    from = String(from || ''); to = String(to || '');
     const bad = visitLogExport.rangeError(from, to);
     if (bad) return { bad };
-    const status = req.query.status ? String(req.query.status) : '';
-    const caregiverId = req.query.caregiverId ? String(req.query.caregiverId) : '';
-    const rows = visitLogExport.inPeriod(await readRows('caregiver_visit_logs'), { from, to, status, caregiverId });
+    status = status ? String(status) : '';
+    caregiverId = caregiverId ? String(caregiverId) : '';
+    clientId = clientId ? String(clientId) : '';
+    const rows = visitLogExport.inPeriod(await readRows('caregiver_visit_logs'), { from, to, status, caregiverId, clientId });
     const reviews = await readRows('caregiver_visit_log_reviews');
     const timeLogs = await readRows('time_logs');
     const clockByShift = new Map();
@@ -775,8 +778,11 @@ module.exports = function createCaregiverRoutes(deps) {
     const scopeParts = [];
     if (caregiverId) scopeParts.push(nameOf.get(caregiverId) || 'one caregiver');
     if (status) scopeParts.push(({ pending_review: 'Pending review', submitted: 'Submitted', reviewed: 'Reviewed' })[status] || status);
-    return { from, to, status, caregiverId, entries, scope: scopeParts.join(' · ') };
+    if (clientId) scopeParts.unshift(nameOf.get(clientId) || 'one client');
+    return { from, to, status, caregiverId, clientId, entries, scope: scopeParts.join(' · ') };
   };
+  if (typeof deps.exposeVisitLogPeriod === 'function') deps.exposeVisitLogPeriod(buildVisitLogPeriod);
+  const periodExport = (req) => buildVisitLogPeriod({ from: req.query.from, to: req.query.to, status: req.query.status, caregiverId: req.query.caregiverId });
   const periodFileName = (p, ext) => {
     const who = p.caregiverId ? '_' + String(p.scope.split(' · ')[0] || 'caregiver').replace(/[^A-Za-z0-9]+/g, '_') : '';
     return `GFC_visit_logs_${p.from}_to_${p.to}${who}.${ext}`;

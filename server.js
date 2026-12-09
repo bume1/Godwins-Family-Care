@@ -3321,7 +3321,11 @@ const buildConsentSignature = (args) =>
 
 // Caregiver app (Session 6) — page shell + /api/caregiver/*. Every route inside
 // enforces its own access (caregiver / review staff / admin) at the API layer.
+// The visit-log period builder, handed back by the caregiver routes so the
+// home care invoice send can attach a client's logs (owner, 2026-12-09).
+let visitLogPeriodBuilder = null;
 app.use(caregiverRoutes({ db, config, logActivity, queueNotification, getUsers, invalidateUsersCache, authenticateToken, uuidv4,
+  exposeVisitLogPeriod: (fn) => { visitLogPeriodBuilder = fn; },
   // The notifier reaches these routes as a GETTER: `notify` is built far below
   // this mount, so naming it here reads it in its temporal dead zone. A
   // missing notifier is LOUD at the call site and never throws (2026-11-09).
@@ -21949,6 +21953,25 @@ const phcCombinedPdf = async (invs, users) => {
   return Buffer.from(await out.save());
 };
 
+// ---- Visit logs with the invoices (owner, 2026-12-09) -------------------------
+// "What is sent to LTC companies is the invoices and the associated visit
+// logs." A client's visit logs for the run's dates go as a second PDF beside
+// the invoice PDF, in the same layout the period export prints. On by default
+// for a carrier, off for a family; the office changes it per client before
+// sending. Attaching with no logs on file stops that client's send, because an
+// insurer told logs are attached and handed none will deny the claim.
+const runAttachesLogs = (run, clientId, format) => {
+  const c = (run.visitLogChoices || {})[clientId];
+  return typeof c === 'boolean' ? c : format === 'carrier';
+};
+const runVisitLogs = async (run, clientId) => {
+  if (typeof visitLogPeriodBuilder !== 'function') return { entries: [], unavailable: true };
+  const p = await visitLogPeriodBuilder({ from: run.from, to: run.to, clientId });
+  return p && !p.bad ? p : { entries: [] };
+};
+const visitLogsFileName = (clientName, from, to) =>
+  `GFC_visit_logs_${String(clientName || 'client').replace(/[^A-Za-z0-9]+/g, '_')}_${from}_to_${to}.pdf`;
+
 // ---- Invoice runs (owner, 2026-11-15) ------------------------------------------
 // The billing side of a payroll run: a period's approved hours become that
 // period's invoices. Draft first, where the office changes a shift's billed
@@ -22041,7 +22064,12 @@ const billingRunView = async (run) => {
     invoices: invs.map(i => ({ id: i.id, clientId: i.clientId, clientName: i.clientName, format: i.format, displayNumber: i.displayNumber, serviceDate: i.serviceDate,
       billTo: i.billTo && i.billTo.name, status: i.status, totalCents: i.totalCents, total: usdPlain(i.totalCents), sentAt: i.sentAt || null })),
     totalCents: invs.filter(i => i.status !== 'void').reduce((a, i) => a + i.totalCents, 0),
-    send: invoiceRuns.sendPlan(byClient)
+    send: await Promise.all(invoiceRuns.sendPlan(byClient).map(async (p) => {
+      const sent = (run.sends || []).filter(s => s.clientId === p.clientId).slice(-1)[0];
+      return { ...p, attachVisitLogs: runAttachesLogs(run, p.clientId, p.format),
+        visitLogCount: (await runVisitLogs(run, p.clientId)).entries.length,
+        visitLogsSent: sent ? (sent.visitLogs || 0) : null };
+    }))
   };
 };
 const loadRun = async (id) => (await readBillingRuns()).find(r => r.id === id && r.status !== 'deleted');
@@ -22210,6 +22238,41 @@ app.get('/api/gfc/admin/billing-runs/:id/clients/:clientId/pdf', authenticateTok
     res.send(buf);
   } catch (e) { console.error('Invoice run PDF error:', e); res.status(500).json({ error: 'Server error' }); }
 });
+// Attach visit logs or not, per client, before the send (owner, 2026-12-09).
+app.post('/api/gfc/admin/billing-runs/:id/visit-logs', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const run = await loadRun(req.params.id);
+    if (!run || run.status !== 'approved') return res.status(409).json({ error: 'Approve the run first.', code: 'RUN_NOT_APPROVED' });
+    const b = req.body || {};
+    const clientId = String(b.clientId || '');
+    if (!clientId || !(await readInvoices()).some(i => (run.invoiceIds || []).includes(i.id) && i.clientId === clientId)) return res.status(404).json({ error: 'No invoices for that client in this run.', code: 'RUN_CLIENT_NONE' });
+    if (typeof b.attach !== 'boolean') return res.status(400).json({ error: 'Say whether to attach the visit logs.', code: 'VISIT_LOG_CHOICE_REQUIRED' });
+    if ((run.sends || []).some(s => s.clientId === clientId)) return res.status(409).json({ error: 'These invoices are already sent.', code: 'RUN_CLIENT_SENT' });
+    run.visitLogChoices = { ...(run.visitLogChoices || {}), [clientId]: b.attach };
+    await saveBillingRun(run);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_visit_logs_choice', 'client', clientId, { runId: run.id, attach: b.attach });
+    await runReply(res, run);
+  } catch (e) { console.error('Invoice run visit-log choice error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+// One client's visit logs for the run's dates, as the PDF that goes with the
+// invoices (to check before sending, or to send by hand with Mark Sent).
+app.get('/api/gfc/admin/billing-runs/:id/clients/:clientId/visit-logs.pdf', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const run = await loadRun(req.params.id);
+    if (!run || run.status !== 'approved') return res.status(404).json({ error: 'Approve the run first.', code: 'RUN_NOT_APPROVED' });
+    if (!(await readInvoices()).some(i => (run.invoiceIds || []).includes(i.id) && i.clientId === req.params.clientId)) return res.status(404).json({ error: 'No invoices for that client in this run.', code: 'RUN_CLIENT_NONE' });
+    const p = await runVisitLogs(run, req.params.clientId);
+    if (!p.entries.length) return res.status(404).json({ error: 'No visit logs are on file for this client in these dates.', code: 'RUN_NO_VISIT_LOGS' });
+    const buf = await pdfGenerator.generateVisitLogsPeriodPDF(p);
+    const name = ((await getUsers()).find(u => u.id === req.params.clientId) || {}).name || '';
+    await logActivity(req.user.id, req.user.name || req.user.email, 'caregiver_visit_logs_exported', 'visit_log', null,
+      { role: req.user.role, format: 'pdf', from: run.from, to: run.to, clientId: req.params.clientId, count: p.entries.length, runId: run.id });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', contentDisposition('inline', visitLogsFileName(name, run.from, run.to)));
+    res.send(buf);
+  } catch (e) { console.error('Invoice run visit-log PDF error:', e); res.status(500).json({ error: 'Server error' }); }
+});
 // Send each client's draft invoices: a carrier by email to its claims address,
 // a family to the Bill To email, with the client and POA told a statement is
 // ready. From the practice's own mailbox, with the office copied.
@@ -22234,8 +22297,14 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
       if (qmb.blocked) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: qmb.message }); continue; }
       const invs = mine.filter(i => p.draftIds.includes(i.id));
       let emailedTo = [];
+      let logCount = 0;
       if (!b.manual) {
         if (p.blocked) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: p.blocked }); continue; }
+        const attachLogs = runAttachesLogs(run, p.clientId, p.format) && !!(invs[0].billTo || {}).email;
+        const logs = attachLogs ? await runVisitLogs(run, p.clientId) : null;
+        if (attachLogs && !logs.entries.length) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: 'No visit logs are on file for these dates. File them, or untick Attach Visit Logs to send the invoices alone. Nothing was sent.' }); continue; }
+        const logPdf = attachLogs ? await pdfGenerator.generateVisitLogsPeriodPDF(logs) : null;
+        logCount = attachLogs ? logs.entries.length : 0;
         const bt = invs[0].billTo || {};
         const pdf = await phcCombinedPdf(invs.map(i => ({ ...i, sentAt: at })), users);
         const periodLabel = `${phcFmtDate(run.from)} to ${phcFmtDate(run.to)}`;
@@ -22246,6 +22315,7 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
           const ref = carrier ? [bt.insuredName ? `Insured: ${bt.insuredName}` : null, bt.policyNumber ? `Policy #: ${bt.policyNumber}` : null, bt.claimNumber ? `Claim #: ${bt.claimNumber}` : null].filter(Boolean).join(' · ') : null;
           const paragraphs = [
             `Attached ${invs.length === 1 ? 'is our invoice' : `are our ${invs.length} invoices`} for home care services from ${periodLabel}, in one PDF.`,
+            ...(logPdf ? [`The caregiver visit logs for the same dates (${logCount}) are attached as a second PDF.`] : []),
             ...(ref ? [ref] : []),
             `${list.join('; ')}. Total ${total}.`,
             `Questions about these invoices: reply to this email or call ${consentText.ORG.phone || 'our office'}.`
@@ -22254,7 +22324,8 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
           const subject = carrier ? `Godwins Family Care invoices${bt.policyNumber ? `, policy ${bt.policyNumber}` : ''}, ${periodLabel}` : `Your Godwins Family Care invoice, ${periodLabel}`;
           const to = [bt.email, config.ROI_ADMIN_EMAIL].filter((v, k, a) => v && a.findIndex(x => x.toLowerCase() === v.toLowerCase()) === k);
           const r = await sendEmail(to, subject, paragraphs.join('\n\n'), { htmlBody: html, phi: true, ...financeMail.financeOptions(),
-            attachments: [{ filename: invoiceRuns.combinedFileName(p.clientName, run.from, run.to), content: pdf, contentType: 'application/pdf' }] });
+            attachments: [{ filename: invoiceRuns.combinedFileName(p.clientName, run.from, run.to), content: pdf, contentType: 'application/pdf' },
+              ...(logPdf ? [{ filename: visitLogsFileName(p.clientName, run.from, run.to), content: logPdf, contentType: 'application/pdf' }] : [])] });
           if (!r || !r.success) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: `The email did not go: ${(r && (r.error || r.reason)) || 'unknown error'}. Nothing was marked sent.` }); continue; }
           emailedTo = to;
         }
@@ -22268,10 +22339,11 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
       // A family's client and POA are told a statement is waiting (no amount);
       // anyone the PDF already went to is not told twice.
       if (p.format !== 'carrier') notifyStatement(p.clientId, { skipEmails: emailedTo });
-      const send = { clientId: p.clientId, at, by: runWho(req.user), channel: b.manual ? 'manual' : (emailedTo.length ? 'email' : 'portal'), to: emailedTo, invoiceIds: invs.map(i => i.id) };
+      const send = { clientId: p.clientId, at, by: runWho(req.user), channel: b.manual ? 'manual' : (emailedTo.length ? 'email' : 'portal'), to: emailedTo, invoiceIds: invs.map(i => i.id),
+        visitLogs: emailedTo.length ? logCount : 0 };
       run.sends = [...(run.sends || []), send];
-      results.push({ clientId: p.clientId, clientName: p.clientName, sent: true, channel: send.channel, to: emailedTo });
-      await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_sent', 'client', p.clientId, { runId: run.id, invoices: invs.length, channel: send.channel });
+      results.push({ clientId: p.clientId, clientName: p.clientName, sent: true, channel: send.channel, to: emailedTo, visitLogs: send.visitLogs });
+      await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_sent', 'client', p.clientId, { runId: run.id, invoices: invs.length, channel: send.channel, visitLogs: send.visitLogs });
     }
     run.sentCount = new Set((run.sends || []).map(s => s.clientId)).size;
     await saveBillingRun(run);

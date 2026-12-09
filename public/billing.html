@@ -1416,6 +1416,7 @@ const runApi = {
   remove: (id) => call(`/api/gfc/admin/billing-runs/${enc(id)}`, { method: 'DELETE' }),
   approve: (id) => post(`/api/gfc/admin/billing-runs/${enc(id)}/approve`),
   send: (id, body) => post(`/api/gfc/admin/billing-runs/${enc(id)}/send`, body),
+  visitLogs: (id, body) => post(`/api/gfc/admin/billing-runs/${enc(id)}/visit-logs`, body),
   voidRun: (id, body) => post(`/api/gfc/admin/billing-runs/${enc(id)}/void`, body)
 };
 const hrs = (m) => (Number(m || 0) / 60).toFixed(2);
@@ -1449,10 +1450,10 @@ const downloadTemplate = () => {
   const a = document.createElement('a'); a.href = href; a.download = 'hours-template.csv'; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(href), 60000);
 };
-const openRunPdf = async (runId, clientId) => {
+const openRunPdf = async (runId, clientId, which) => {
   const w = window.open('', '_blank');
   try {
-    const res = await fetch(`${API}/api/gfc/admin/billing-runs/${enc(runId)}/clients/${enc(clientId)}/pdf`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    const res = await fetch(`${API}/api/gfc/admin/billing-runs/${enc(runId)}/clients/${enc(clientId)}/${which === 'logs' ? 'visit-logs.pdf' : 'pdf'}`, { headers: { Authorization: `Bearer ${getToken()}` } });
     if (!res.ok) { let j = {}; try { j = await res.json(); } catch (e) { /* not json */ } throw new Error(j.error || `Could not open the PDF (${res.status})`); }
     const url = URL.createObjectURL(await res.blob());
     if (w) w.location.href = url; else window.location.href = url;
@@ -1664,13 +1665,20 @@ const RunDetail = ({ id, data, onBack, onChanged }) => {
         {run.status === 'approved' && (
           <div>
             <span className="lblu block mb-2">Send</span>
-            <p className="text-[12.5px] text-stone-500 mb-2">Each client's invoices go as one PDF from the office mailbox, with the office copied. A carrier gets them at its claims email. A family gets them at the Bill To email, and the client and their POA are told a statement is ready (no amount in that email). Mark Sent is for invoices you mail or fax yourself.</p>
+            <p className="text-[12.5px] text-stone-500 mb-2">Each client's invoices go as one PDF from the office mailbox, with the office copied. A carrier gets them at its claims email. A family gets them at the Bill To email, and the client and their POA are told a statement is ready (no amount in that email). With Attach Visit Logs ticked, the client's caregiver visit logs for the same dates go as a second PDF in the same email. It starts ticked for a carrier and unticked for a family. Mark Sent is for invoices you mail or fax yourself.</p>
             {(v.send || []).map(p => (
               <div key={p.clientId} className="flex flex-wrap justify-between gap-3 py-2 border-b border-stone-100">
                 <div><b className="text-primary">{p.clientName}</b> · to {p.billTo}{p.format === 'carrier' ? ' (carrier)' : ' (family)'} · {p.invoiceIds.length} invoice{p.invoiceIds.length === 1 ? '' : 's'}
-                  <div className="text-[12.5px] text-stone-500">{p.sent ? 'Sent.' : p.blocked ? p.blocked : p.toEmail ? `Emails to ${p.toEmail}.` : 'No Bill To email: the client and POA are told in the portal.'}</div></div>
+                  <div className="text-[12.5px] text-stone-500">{p.sent ? (p.visitLogsSent ? `Sent with ${p.visitLogsSent} visit log${p.visitLogsSent === 1 ? '' : 's'}.` : 'Sent.') : p.blocked ? p.blocked : p.toEmail ? `Emails to ${p.toEmail}.` : 'No Bill To email: the client and POA are told in the portal.'}</div>
+                  {!p.sent && p.toEmail && (
+                    <label className="flex items-center gap-2 text-[12.5px] mt-1">
+                      <input type="checkbox" checked={!!p.attachVisitLogs} disabled={!!busy} onChange={(e) => { const attach = e.target.checked; act(`l${p.clientId}`, () => runApi.visitLogs(run.id, { clientId: p.clientId, attach })); }} />
+                      <span>Attach Visit Logs · <span className={p.visitLogCount ? 'text-stone-500' : 'text-amber-800'}>{p.visitLogCount ? `${p.visitLogCount} on file for these dates` : 'none on file for these dates'}</span></span>
+                    </label>
+                  )}</div>
                 <span className="flex flex-wrap gap-2">
                   <button className="btn ghost !py-1.5" onClick={() => openRunPdf(run.id, p.clientId).catch(e => setErr(e.message))}>View PDF</button>
+                  {p.visitLogCount > 0 && <button className="btn ghost !py-1.5" onClick={() => openRunPdf(run.id, p.clientId, 'logs').catch(e => setErr(e.message))}>View Visit Logs</button>}
                   {!p.sent && !p.blocked && <button className="btn !py-1.5" disabled={!!busy} onClick={() => act(`s${p.clientId}`, () => runApi.send(run.id, { clientId: p.clientId }), (r) => { const x = (r.results || [])[0]; setMsg(x && x.sent ? `Sent for ${x.clientName}.` : ''); if (x && !x.sent) setErr(x.reason); })}>Send</button>}
                   {!p.sent && <button className="btn ghost !py-1.5" disabled={!!busy} onClick={() => { if (window.confirm(`Mark ${p.clientName}'s invoices sent without emailing them?`)) act(`m${p.clientId}`, () => runApi.send(run.id, { clientId: p.clientId, manual: true })); }}>Mark Sent</button>}
                   {!p.sent && <button className="btn ghost !py-1.5" disabled={!!busy} onClick={() => { const r = window.prompt(`Void ${p.clientName}'s invoices in this run? Their hours can go on a new run. Say why.`); if (r && r.trim()) act(`v${p.clientId}`, () => runApi.voidRun(run.id, { clientId: p.clientId, reason: r.trim() }), () => setMsg(`${p.clientName}'s invoices are void.`)); }}>Void</button>}

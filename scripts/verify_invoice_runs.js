@@ -118,6 +118,11 @@ const at = (ymd, hh, mm = 0) => new Date(Date.parse(`${ymd}T${String(hh + 5).pad
   console.log('\n--- 6. sending ---');
   const plan = ap.body.send || [];
   ok('a carrier with no claims email cannot be emailed', (plan.find(p => p.clientId === c2.id) || {}).blocked, plan);
+  // A carrier attaches visit logs by default and none are filed here; that
+  // refusal is verify_invoice_visit_logs.js's. Untick it to reach the email.
+  const noLogs = await call('POST', `/api/gfc/admin/billing-runs/${runId}/send`, admin, { clientId: c1.id });
+  ok('with visit logs ticked and none on file, nothing is sent', ((noLogs.body.results || [])[0] || {}).sent === false && /No visit logs/.test(((noLogs.body.results || [])[0] || {}).reason || ''), noLogs.body);
+  await call('POST', `/api/gfc/admin/billing-runs/${runId}/visit-logs`, admin, { clientId: c1.id, attach: false });
   const send = await call('POST', `/api/gfc/admin/billing-runs/${runId}/send`, admin, { clientId: c1.id });
   const res1 = (send.body.results || [])[0] || {};
   ok('when the email does not go, nothing is marked sent', send.status === 200 && res1.sent === false && /did not go|not configured/i.test(res1.reason || ''), send.body);
