@@ -359,24 +359,64 @@ function FieldOwners({ lines, onChange }) {
 }
 
 // Signed documents with lines for GFC, waiting on a countersignature.
-function CountersignQueue({ userId }) {
+function CountersignQueue({ userId, onDone }) {
   const [d, setD] = useState(null); const [err, setErr] = useState(''); const [open, setOpen] = useState(null); const [msg, setMsg] = useState('');
   const [name, setName] = useState(''); const [title, setTitle] = useState(''); const [sig, setSig] = useState(''); const [ack, setAck] = useState(false); const [busy, setBusy] = useState(false);
   const Pad = window.GFCWelcomePacketUI && window.GFCWelcomePacketUI.SignaturePad;
   const load = useCallback(() => call(`/api/my/admin/countersign${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`).then(setD).catch(e => setErr(e.message)), [userId]);
   useEffect(() => { load(); }, [load]);
-  if (!d || !d.documents.length) return msg ? <div className="ds"><div className="ds-okmsg">{msg}</div></div> : null;
+  const offers = (d && d.offers) || [];
+  if (!d || (!d.documents.length && !offers.length)) return msg ? <div className="ds"><div className="ds-okmsg">{msg}</div></div> : null;
   const go = async (x) => {
     setBusy(true); setErr('');
     try {
       await call(`/api/my/admin/documents/${encodeURIComponent(x.documentId)}/countersign`, { method: 'POST', body: { printedName: name.trim(), title: title.trim(), signaturePng: sig, acknowledged: ack } });
-      setOpen(null); setSig(''); setAck(false); setMsg(`Countersigned. The fully executed copy of "${x.title}" is in ${x.name}'s Documents.`); await load();
+      setOpen(null); setSig(''); setAck(false); setMsg(`Countersigned. The fully executed copy of "${x.title}" is in ${x.name}'s Documents.`); await load(); if (onDone) onDone();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
+  // An offer's agreements are signed together, through the offer's own route
+  // (the same one the offer card in Staff Onboarding uses).
+  const goOffer = async (o) => {
+    setBusy(true); setErr('');
+    try {
+      const r = await call(`/api/onboarding/admin/people/${encodeURIComponent(o.userId)}/offer/countersign`, { method: 'POST', body: { printedName: name.trim(), title: title.trim(), signaturePng: sig, acknowledged: ack } });
+      const n = (r && r.countersigned) || o.documents.length;
+      setOpen(null); setSig(''); setAck(false);
+      setMsg(`Countersigned ${n} agreement${n === 1 ? '' : 's'} for ${o.name}. The fully executed copies are in their Documents. Release their access from their offer card in Staff Onboarding.`);
+      await load(); if (onDone) onDone();
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const form = (key, label, onGo) => open === key && (
+    <div className="ds-box">
+      <label className="ds-check"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /><span>{label}</span></label>
+      <label className="ds-l">Your full name</label>
+      <input type="text" value={name} maxLength={160} onChange={e => setName(e.target.value)} autoComplete="name" />
+      <label className="ds-l">Your title (printed on any Title line)</label>
+      <input type="text" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} />
+      <label className="ds-l">Your signature</label>
+      {Pad ? <Pad onChange={setSig} /> : <div className="ds-note">Loading the signature pad…</div>}
+      <div className="ds-acts">
+        <button className="ds-btn" disabled={busy || !ack || !name.trim() || !sig} onClick={onGo}>{busy ? 'Signing…' : 'Countersign'}</button>
+        <button className="ds-btn ds-ghost" disabled={busy} onClick={() => setOpen(null)}>Cancel</button>
+      </div>
+    </div>
+  );
   return (
     <div className="ds" style={{ marginBottom: 14 }}>
       <h3 style={{ margin: '0 0 4px', color: 'var(--n)' }}>Waiting for GFC to countersign</h3>
       {msg && <div className="ds-okmsg">{msg}</div>}{err && <div className="ds-err">{err}</div>}
+      {offers.map(o => (
+        <div key={`offer-${o.userId}`}>
+          <div className="ds-row">
+            <i className="ti ti-signature" style={{ fontSize: 22, color: 'var(--n)' }} />
+            <div className="ds-grow"><b>{userId ? 'Offer and agreements' : `${o.name}: offer and agreements`}</b>
+              <small>{o.documents.length} agreement{o.documents.length === 1 ? '' : 's'}{o.signedAt ? ` · signed ${fmtDate(o.signedAt)}` : ''}{o.signer ? ` · GFC lines for ${o.signer}` : ''}</small>
+              <small>{o.documents.join(' · ')}</small></div>
+            {open !== `offer-${o.userId}` && <button className="ds-btn" onClick={() => { setOpen(`offer-${o.userId}`); setMsg(''); }}>Countersign</button>}
+          </div>
+          {form(`offer-${o.userId}`, 'I have reviewed the signed agreements and sign them for Godwins Family Care LLC.', () => goOffer(o))}
+        </div>
+      ))}
       {d.documents.map(x => (
         <div key={x.documentId}>
           <div className="ds-row">
@@ -385,21 +425,7 @@ function CountersignQueue({ userId }) {
             <button className="ds-btn ds-ghost" onClick={() => openPdf(`/api/caregiver/documents/${encodeURIComponent(x.documentId)}/file`, `${x.title}.pdf`).catch(e => setErr(e.message))}>Their Signed Copy</button>
             {open !== x.documentId && <button className="ds-btn" onClick={() => { setOpen(x.documentId); setMsg(''); }}>Countersign</button>}
           </div>
-          {open === x.documentId && (
-            <div className="ds-box">
-              <label className="ds-check"><input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} /><span>I reviewed their signed copy and sign it for Godwins Family Care LLC.</span></label>
-              <label className="ds-l">Your full name</label>
-              <input type="text" value={name} maxLength={160} onChange={e => setName(e.target.value)} autoComplete="name" />
-              <label className="ds-l">Your title (printed on any Title line)</label>
-              <input type="text" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} />
-              <label className="ds-l">Your signature</label>
-              {Pad ? <Pad onChange={setSig} /> : <div className="ds-note">Loading the signature pad…</div>}
-              <div className="ds-acts">
-                <button className="ds-btn" disabled={busy || !ack || !name.trim() || !sig} onClick={() => go(x)}>{busy ? 'Signing…' : 'Countersign'}</button>
-                <button className="ds-btn ds-ghost" disabled={busy} onClick={() => setOpen(null)}>Cancel</button>
-              </div>
-            </div>
-          )}
+          {form(x.documentId, 'I reviewed their signed copy and sign it for Godwins Family Care LLC.', () => go(x))}
         </div>
       ))}
     </div>
@@ -414,6 +440,11 @@ const scopeText = (scope, types) => {
   const label = (id) => ((types || []).find(t => t.id === id) || { label: id }).label;
   return (scope.types || []).map(label).join(', ');
 };
+
+// An offer agreement with lines for GFC that they have signed and GFC has not
+// countersigned is not done (owner, 2026-12-09). The Countersign button sits
+// in the queue above the list.
+const gfcWait = (s, doneCount) => !!(s.offer && s.gfcSigns && !s.countersignedAt && s.recipients.length && doneCount === s.recipients.length);
 
 // Sent documents with who has and hasn't done them. With `userId`, only the
 // documents that reach that person, and their own status on each.
@@ -430,7 +461,7 @@ function OfficeDocuments({ userId, userName }) {
   const openCopy = (r, s) => openPdf(`/api/caregiver/documents/${encodeURIComponent(r.documentId)}/file`, `${s.title} - ${r.name}.pdf`).catch(e => setErr(e.message));
   return (
     <div className="ds">
-      <CountersignQueue userId={userId} />
+      <CountersignQueue userId={userId} onDone={load} />
       {err && <div className="ds-err">{err}</div>}{msg && <div className="ds-okmsg">{msg}</div>}
       {!adding && <button className="ds-btn" onClick={() => { setAdding(true); setMsg(''); }}><i className="ti ti-send" />Send a Document</button>}
       {adding && <SendForm userId={userId} userName={userName} types={d && d.types} onCancel={() => setAdding(false)}
@@ -444,9 +475,13 @@ function OfficeDocuments({ userId, userName }) {
               <i className="ti ti-file-certificate" style={{ fontSize: 22, color: 'var(--n)' }} />
               <div className="ds-grow"><b>{s.title}</b>
                 <small>{s.action === 'sign' ? 'To sign' : 'To acknowledge'} · sent {fmtDate(s.createdAt)}{s.createdByName ? ` by ${s.createdByName}` : ''}{userId ? '' : ` · ${scopeText(s.scope, d.types)}`}</small></div>
-              {mine
-                ? <span className={`ds-pill ${mine.done ? 'ds-ok' : 'ds-wait'}`}>{mine.done ? `${done(s.action)} ${fmtDate(mine.doneAt)}` : 'Not yet'}</span>
-                : <span className="ds-pill">{doneCount} of {s.recipients.length} done</span>}
+              {gfcWait(s, doneCount)
+                ? <span className="ds-pill ds-wait">Signed · GFC to countersign</span>
+                : s.countersignedAt
+                  ? <span className="ds-pill ds-ok">Fully executed {fmtDate(s.countersignedAt)}</span>
+                  : mine
+                    ? <span className={`ds-pill ${mine.done ? 'ds-ok' : 'ds-wait'}`}>{mine.done ? `${done(s.action)} ${fmtDate(mine.doneAt)}` : 'Not yet'}</span>
+                    : <span className="ds-pill">{doneCount} of {s.recipients.length} done</span>}
               <button className="ds-btn ds-ghost" onClick={() => openOriginal(s)}>Original</button>
               {mine && mine.done && mine.documentId && <button className="ds-btn ds-ghost" onClick={() => openCopy(mine, s)}>Signed Copy</button>}
               {!userId && <button className="ds-btn ds-ghost" onClick={() => setOpenId(openId === s.id ? null : s.id)}>{openId === s.id ? 'Hide' : 'Who'}</button>}

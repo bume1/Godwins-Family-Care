@@ -266,6 +266,21 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   check('her onboarding stays closed until released', (await call('GET', '/api/onboarding/me', null, kTok)).body.code === 'OFFER_PENDING');
   r = await call('GET', `/api/onboarding/admin/people/${kara.id}/offer`, null, adminTok);
   check('the office card shows four to countersign and what is held', r.status === 200 && r.body.offer.docs.every(d => d.needsCountersign && !d.countersignedAt) && r.body.offer.held.some(m => m.id === 'clinical'), r.body.offer);
+  // Documents to Sign (owner, 2026-12-09): the offer waits for GFC there too,
+  // and its agreements never read "done" before GFC countersigns.
+  r = await call('GET', '/api/my/admin/countersign', null, adminTok);
+  const kOffer = r.status === 200 && (r.body.offers || []).find(o => o.userId === String(kara.id));
+  check('Documents to Sign lists her offer as waiting for GFC, all four agreements', !!kOffer && kOffer.documents.length === 4 && kOffer.signer === 'GFC Admin', r.body);
+  check('the offer is not also listed one document at a time', !(r.body.documents || []).some(d => d.userId === String(kara.id)), r.body.documents);
+  r = await call('GET', `/api/my/admin/countersign?userId=${kara.id}`, null, adminTok);
+  check('her Staff Record shows the same offer', r.status === 200 && (r.body.offers || []).length === 1, r.body);
+  r = await call('GET', '/api/my/admin/document-sends', null, adminTok);
+  const kOfferSends = (r.body.sends || []).filter(x => k1.offer.docs.some(d => d.sendId === x.id));
+  check('each agreement reads as waiting on GFC, not finished', kOfferSends.length === 4 && kOfferSends.every(x => x.offer && x.gfcSigns && !x.countersignedAt && x.recipients.every(p => p.done)), kOfferSends);
+  STORE.set('staff_document_sends', (STORE.get('staff_document_sends') || []).concat([{ id: 'send_orphan_test', title: 'Sent to someone gone (TEST)', action: 'sign', scope: { userId: 'no-such-user' }, fields: [], offer: true, createdAt: new Date().toISOString(), removedAt: null }]));
+  r = await call('GET', '/api/my/admin/document-sends', null, adminTok);
+  check('a document sent to someone no longer on staff is not listed', r.status === 200 && !(r.body.sends || []).some(x => x.id === 'send_orphan_test'), (r.body.sends || []).map(x => x.id));
+  check('and it is kept in the store', (STORE.get('staff_document_sends') || []).some(x => x.id === 'send_orphan_test'));
   r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/countersign`, { printedName: 'GFC Admin', signaturePng: SIG }, coordTok);
   check('a coordinator without the onboarding module cannot countersign', r.status === 403, r.body);
   r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/countersign`, { printedName: 'GFC Admin', signaturePng: SIG }, adminTok);
@@ -276,6 +291,10 @@ const CG = { id: 'u_cgx', role: 'vendor', accountType: 'caregiver', licenseLevel
   check('the executed copy has every date line filled', eText.split('\n').filter(l => l.includes(today)).length === 3, eText);
   r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/countersign`, { printedName: 'GFC Admin', signaturePng: SIG }, adminTok);
   check('nothing is countersigned twice', r.status === 409 && r.body.code === 'OFFER_NOTHING_TO_COUNTERSIGN', r.body);
+  r = await call('GET', '/api/my/admin/countersign', null, adminTok);
+  check('Documents to Sign no longer lists her offer', r.status === 200 && !(r.body.offers || []).some(o => o.userId === String(kara.id)), r.body.offers);
+  r = await call('GET', '/api/my/admin/document-sends', null, adminTok);
+  check('each agreement now reads fully executed', (r.body.sends || []).filter(x => k1.offer.docs.some(d => d.sendId === x.id)).every(x => x.countersignedAt && x.countersignedByName === 'GFC Admin'), r.body.sends);
   r = await call('POST', `/api/onboarding/admin/people/${kara.id}/offer/release`, { modules: ['ime'] }, coordTok);
   check('released with the IME module, the clinical workspace still held', r.status === 200 && userBy('kara@example.test').offer.heldModules.includes('clinical') && !userBy('kara@example.test').offer.heldModules.includes('ime'), userBy('kara@example.test').offer);
   check('her onboarding opens now', (await call('GET', '/api/onboarding/me', null, kTok)).status === 200);
