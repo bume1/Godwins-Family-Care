@@ -22,6 +22,22 @@ const capture = async (to, subject, text, opts = {}) => {
 };
 email.sendEmail = capture;
 
+// With PROBE_DRIVE=1, Drive is an in-memory stand-in too:
+//   POST /drive/put  { base64 }  stores a file and returns its fileId
+//   POST /drive/fail { fileId }  makes that file fail to read
+const drive = new Map();
+const driveFail = new Set();
+if (process.env.PROBE_DRIVE === '1') {
+  const googledrive = require(path.join(process.cwd(), 'googledrive'));
+  googledrive.uploadClientDocumentFile = async (_client, _meta, buf) => {
+    const fileId = `probe-drive-${drive.size + 1}`; drive.set(fileId, Buffer.from(buf)); return { fileId };
+  };
+  googledrive.downloadFileBuffer = async (fileId) => {
+    if (driveFail.has(fileId) || !drive.has(fileId)) throw new Error('File not found');
+    return drive.get(fileId);
+  };
+}
+
 let store = null;
 const create = dataStore.createStore;
 dataStore.createStore = (...args) => { store = create(...args); return store; };
@@ -30,6 +46,17 @@ const port = Number(process.env.PROBE_SIDE_PORT || 3198);
 http.createServer((req, res) => {
   const done = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
   if (req.method === 'GET' && req.url === '/mail') return done(200, { sent });
+  if (req.method === 'POST' && (req.url === '/drive/put' || req.url === '/drive/fail')) {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      const b = JSON.parse(raw || '{}');
+      if (req.url === '/drive/fail') { driveFail.add(b.fileId); return done(200, { ok: true }); }
+      const fileId = `probe-drive-${drive.size + 1}`; drive.set(fileId, Buffer.from(b.base64 || '', 'base64'));
+      done(200, { fileId });
+    });
+    return;
+  }
   if (req.method === 'POST' && req.url === '/seed') {
     let raw = '';
     req.on('data', c => { raw += c; });

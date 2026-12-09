@@ -1417,6 +1417,16 @@ const runApi = {
   approve: (id) => post(`/api/gfc/admin/billing-runs/${enc(id)}/approve`),
   send: (id, body) => post(`/api/gfc/admin/billing-runs/${enc(id)}/send`, body),
   visitLogs: (id, body) => post(`/api/gfc/admin/billing-runs/${enc(id)}/visit-logs`, body),
+  attachments: (id, clientId) => call(`/api/gfc/admin/billing-runs/${enc(id)}/clients/${enc(clientId)}/attachments`),
+  attach: (id, clientId, documentId) => post(`/api/gfc/admin/billing-runs/${enc(id)}/clients/${enc(clientId)}/attachments`, { documentId }),
+  detach: (id, clientId, attId) => call(`/api/gfc/admin/billing-runs/${enc(id)}/clients/${enc(clientId)}/attachments/${enc(attId)}`, { method: 'DELETE' }),
+  uploadAttachment: async (id, clientId, file, label) => {
+    const fd = new FormData(); fd.append('file', file); if (label) fd.append('label', label);
+    const res = await fetch(`${API}/api/gfc/admin/billing-runs/${enc(id)}/clients/${enc(clientId)}/attachments/upload`, { method: 'POST', headers: { Authorization: `Bearer ${getToken()}` }, body: fd });
+    let data = null; try { data = await res.json(); } catch (e) { /* empty */ }
+    if (!res.ok) { const err = new Error((data && data.error) || `Upload failed (${res.status})`); err.code = data && data.code; throw err; }
+    return data;
+  },
   voidRun: (id, body) => post(`/api/gfc/admin/billing-runs/${enc(id)}/void`, body)
 };
 const hrs = (m) => (Number(m || 0) / 60).toFixed(2);
@@ -1458,6 +1468,69 @@ const openRunPdf = async (runId, clientId, which) => {
     const url = URL.createObjectURL(await res.blob());
     if (w) w.location.href = url; else window.location.href = url;
   } catch (e) { if (w) w.close(); throw e; }
+};
+const openRunAttachment = async (runId, clientId, attId) => {
+  const w = window.open('', '_blank');
+  try {
+    const res = await fetch(`${API}/api/gfc/admin/billing-runs/${enc(runId)}/clients/${enc(clientId)}/attachments/${enc(attId)}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+    if (!res.ok) { let j = {}; try { j = await res.json(); } catch (e) { /* not json */ } throw new Error(j.error || `Could not open the file (${res.status})`); }
+    const url = URL.createObjectURL(await res.blob());
+    if (w) w.location.href = url; else window.location.href = url;
+  } catch (e) { if (w) w.close(); throw e; }
+};
+const sentWith = (p) => {
+  const parts = [];
+  if (p.visitLogsSent) parts.push(`${p.visitLogsSent} visit log${p.visitLogsSent === 1 ? '' : 's'}`);
+  if ((p.attachmentsSent || []).length) parts.push((p.attachmentsSent || []).join(', '));
+  return parts.length ? `Sent with ${parts.join(' and ')}.` : 'Sent.';
+};
+const fileSize = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((n || 0) / 1024))} KB`;
+// Other documents that go with one client's invoices: one already on the
+// client's file, or a file uploaded for this send only. Kept at module scope so
+// typing a label never remounts it.
+const RunAttachments = ({ runId, p, busy, act, onErr }) => {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState(null);
+  const [file, setFile] = useState(null); const [label, setLabel] = useState('');
+  const [inputKey, setInputKey] = useState(0);
+  const attached = p.attachments || [];
+  const loadList = () => runApi.attachments(runId, p.clientId).then(r => setList(r.onFile || [])).catch(e => { setList([]); onErr(e.message); });
+  useEffect(() => { if (open) loadList(); }, [open, attached.length]);
+  return (
+    <div className="mt-1 text-[12.5px]">
+      {attached.length > 0 && (
+        <div className="mb-1">
+          {attached.map(a => (
+            <div key={a.id} className="flex flex-wrap items-center gap-2 py-0.5">
+              <span>Attached: <b>{a.label || a.fileName}</b>{a.label ? ` (${a.fileName})` : ''} · {fileSize(a.size)} · {a.source === 'upload' ? 'uploaded for this send' : 'from the client\'s file'}</span>
+              <button className="underline text-primary" onClick={() => openRunAttachment(runId, p.clientId, a.id).catch(e => onErr(e.message))}>Open</button>
+              <button className="underline text-red-700" disabled={!!busy} onClick={() => act(`d${a.id}`, () => runApi.detach(runId, p.clientId, a.id))}>Remove</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <button className="underline text-primary" onClick={() => setOpen(!open)}>{open ? 'Close Attach Files' : 'Attach Files'}</button>
+      {open && (
+        <div className="mt-2 p-3 rounded-lg bg-stone-50 border border-stone-200 max-w-[560px]">
+          <span className="lblu block mb-1">On this client's file</span>
+          {list === null ? <p className="text-stone-500">Loading…</p> : list.length === 0 ? <p className="text-stone-500">No documents on file.</p> : list.map(d => (
+            <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-1 border-b border-stone-100">
+              <span><b>{d.label}</b> · {d.fileName} · {fileSize(d.size)}</span>
+              {d.attached ? <span className="text-emerald-700">Attached</span>
+                : <button className="btn ghost !py-1" disabled={!!busy} onClick={() => act(`a${d.id}`, () => runApi.attach(runId, p.clientId, d.id))}>Attach</button>}
+            </div>
+          ))}
+          <span className="lblu block mt-3 mb-1">Upload a file for this send</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <input key={inputKey} type="file" accept="application/pdf,image/jpeg,image/png" onChange={e => setFile(e.target.files && e.target.files[0] ? e.target.files[0] : null)} />
+            <input className="inp !py-1" placeholder="Name it (optional), e.g. Care Plan" value={label} maxLength={80} onChange={e => setLabel(e.target.value)} />
+            <button className="btn !py-1" disabled={!file || !!busy} onClick={() => act(`u${p.clientId}`, () => runApi.uploadAttachment(runId, p.clientId, file, label.trim()), () => { setFile(null); setLabel(''); setInputKey(k => k + 1); })}>Upload and Attach</button>
+          </div>
+          <p className="text-stone-500 mt-2">PDF, JPG or PNG. An uploaded file goes with these invoices only and is not added to the client's file.</p>
+        </div>
+      )}
+    </div>
+  );
 };
 const runStatusChip = (r) => r.status === 'draft' ? ['DRAFT', 'bg-stone-100 text-stone-600']
   : r.status === 'void' ? ['VOID', 'bg-stone-100 text-stone-500']
@@ -1665,17 +1738,18 @@ const RunDetail = ({ id, data, onBack, onChanged }) => {
         {run.status === 'approved' && (
           <div>
             <span className="lblu block mb-2">Send</span>
-            <p className="text-[12.5px] text-stone-500 mb-2">Each client's invoices go as one PDF from the office mailbox, with the office copied. A carrier gets them at its claims email. A family gets them at the Bill To email, and the client and their POA are told a statement is ready (no amount in that email). With Attach Visit Logs ticked, the client's caregiver visit logs for the same dates go as a second PDF in the same email. It starts ticked for a carrier and unticked for a family. Mark Sent is for invoices you mail or fax yourself.</p>
+            <p className="text-[12.5px] text-stone-500 mb-2">Each client's invoices go as one PDF from the office mailbox, with the office copied. A carrier gets them at its claims email. A family gets them at the Bill To email, and the client and their POA are told a statement is ready (no amount in that email). With Attach Visit Logs ticked, the client's caregiver visit logs for the same dates go as a second PDF in the same email. It starts ticked for a carrier and unticked for a family. Attach Files adds other documents to the same email, either one already on the client's file or a file uploaded for this send. Mark Sent is for invoices you mail or fax yourself.</p>
             {(v.send || []).map(p => (
               <div key={p.clientId} className="flex flex-wrap justify-between gap-3 py-2 border-b border-stone-100">
                 <div><b className="text-primary">{p.clientName}</b> · to {p.billTo}{p.format === 'carrier' ? ' (carrier)' : ' (family)'} · {p.invoiceIds.length} invoice{p.invoiceIds.length === 1 ? '' : 's'}
-                  <div className="text-[12.5px] text-stone-500">{p.sent ? (p.visitLogsSent ? `Sent with ${p.visitLogsSent} visit log${p.visitLogsSent === 1 ? '' : 's'}.` : 'Sent.') : p.blocked ? p.blocked : p.toEmail ? `Emails to ${p.toEmail}.` : 'No Bill To email: the client and POA are told in the portal.'}</div>
+                  <div className="text-[12.5px] text-stone-500">{p.sent ? sentWith(p) : p.blocked ? p.blocked : p.toEmail ? `Emails to ${p.toEmail}.` : 'No Bill To email: the client and POA are told in the portal.'}</div>
                   {!p.sent && p.toEmail && (
                     <label className="flex items-center gap-2 text-[12.5px] mt-1">
                       <input type="checkbox" checked={!!p.attachVisitLogs} disabled={!!busy} onChange={(e) => { const attach = e.target.checked; act(`l${p.clientId}`, () => runApi.visitLogs(run.id, { clientId: p.clientId, attach })); }} />
                       <span>Attach Visit Logs · <span className={p.visitLogCount ? 'text-stone-500' : 'text-amber-800'}>{p.visitLogCount ? `${p.visitLogCount} on file for these dates` : 'none on file for these dates'}</span></span>
                     </label>
-                  )}</div>
+                  )}
+                  {!p.sent && p.toEmail && <RunAttachments runId={run.id} p={p} busy={busy} act={act} onErr={setErr} />}</div>
                 <span className="flex flex-wrap gap-2">
                   <button className="btn ghost !py-1.5" onClick={() => openRunPdf(run.id, p.clientId).catch(e => setErr(e.message))}>View PDF</button>
                   {p.visitLogCount > 0 && <button className="btn ghost !py-1.5" onClick={() => openRunPdf(run.id, p.clientId, 'logs').catch(e => setErr(e.message))}>View Visit Logs</button>}
