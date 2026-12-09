@@ -195,3 +195,19 @@ test('the Clients page has a Feedback tab for the office, with no instructional 
   assert.ok(!/<p className="text-sm text-gray-500/.test(panel), 'no explainer paragraph on a staff view');
   assert.ok(panel.includes("api.websiteFeedback()"));
 });
+
+test('seminar link: its own path and redirect, an attendee option, and no "where were you seen" for it', () => {
+  const html = page();
+  assert.strictEqual(website.PAGES['/feedback/seminar'], 'feedback.html');
+  assert.deepStrictEqual(website.resolveRedirect('/seminar/feedback'), { app: false, to: '/feedback/seminar' });
+  assert.strictEqual(fb.WHO.seminar, 'Seminar or event attendee');
+  assert.ok(html.includes('value="seminar"'));
+  const js = page().match(/<script>\(function\(\)\{var f=document\.getElementById\('gfc-feedback'\)[\s\S]*?<\/script>/)[0];
+  assert.ok(/\\\/seminar\\\/\?\$/.test(js), 'the seminar path presets the attendee option');
+  assert.ok(js.includes("where.hidden=sem"), 'the location question hides for a seminar attendee');
+  assert.ok(js.includes("location:picked('who')==='seminar'?'':"), 'a seminar response never carries a visit location');
+  const out = fb.normalize({ who: 'seminar', rating: 5, comments: 'Great talk', src: 'sanford-dec-2026' });
+  assert.ok(out.ok);
+  assert.strictEqual(out.row.who, 'seminar');
+  assert.strictEqual(out.row.src, 'sanford-dec-2026');
+});

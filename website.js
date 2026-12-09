@@ -73,6 +73,7 @@ const REDIRECTS = Object.freeze({
   '/review': '/feedback',
   '/reviews': '/feedback',
   '/veterans/feedback': '/feedback/veterans',
+  '/seminar/feedback': '/feedback/seminar',
 });
 
 // WordPress machinery nobody should be able to find any more.

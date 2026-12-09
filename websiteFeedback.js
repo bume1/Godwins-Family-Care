@@ -23,6 +23,7 @@ const WHO = Object.freeze({
   family: 'Family member or caregiver',
   veteran: 'Veteran (VA exam)',
   partner: 'Facility or community partner',
+  seminar: 'Seminar or event attendee',
   other: 'Other',
 });
 

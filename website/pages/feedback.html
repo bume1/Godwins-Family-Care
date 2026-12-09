@@ -319,7 +319,7 @@ src="https://www.facebook.com/tr?id=2216588288614760&ev=PageView
 <div class="gfc-fb">
   <section class="gfc-fb-hero">
     <h1>Share Your Experience</h1>
-    <p>How was your visit with Godwins Family Care? It takes about a minute, and every response is read by our team.</p>
+    <p id="gfc-fb-lead">How was your visit with Godwins Family Care? It takes about a minute, and every response is read by our team.</p>
   </section>
   <div class="gfc-fb-card">
     <form id="gfc-feedback" novalidate>
@@ -330,11 +330,12 @@ src="https://www.facebook.com/tr?id=2216588288614760&ev=PageView
           <label class="opt"><input type="radio" name="who" value="family"><span>Family member or caregiver</span></label>
           <label class="opt"><input type="radio" name="who" value="veteran"><span>Veteran (VA exam)</span></label>
           <label class="opt"><input type="radio" name="who" value="partner"><span>Facility or partner</span></label>
+          <label class="opt"><input type="radio" name="who" value="seminar"><span>Seminar or event attendee</span></label>
           <label class="opt"><input type="radio" name="who" value="other"><span>Other</span></label>
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset id="gfc-where">
         <legend>Where were you seen?</legend>
         <select name="location" aria-label="Where were you seen">
           <option value="">Choose one (optional)</option>
@@ -627,7 +628,14 @@ var src=(new URLSearchParams(location.search).get('src')||'').toLowerCase().slic
 function q(n){return f.querySelector('[name="'+n+'"]');}
 function picked(n){var el=f.querySelector('[name="'+n+'"]:checked');return el?el.value:'';}
 if(/\/veterans\/?$/.test(location.pathname)){var v=f.querySelector('[name="who"][value="veteran"]');if(v)v.checked=true;}
+var where=document.getElementById('gfc-where');
+function syncWhere(){var sem=picked('who')==='seminar';where.hidden=sem;if(sem)q('location').value='';}
+if(/\/seminar\/?$/.test(location.pathname)){var s=f.querySelector('[name="who"][value="seminar"]');if(s)s.checked=true;
+  document.getElementById('gfc-fb-lead').textContent='How was the seminar? It takes about a minute, and every response is read by our team.';
+  q('comments').previousElementSibling.textContent='What was most helpful, and what would you like to hear more about?';}
+syncWhere();
 f.addEventListener('change',function(e){
+  if(e.target.name==='who')syncWhere();
   if(e.target.name==='publishOk')document.getElementById('gfc-nameas').hidden=!e.target.checked;
   if(e.target.name==='wantsContact')document.getElementById('gfc-contact').hidden=!e.target.checked;
 });
@@ -635,7 +643,7 @@ f.addEventListener('submit',function(e){e.preventDefault();
   var btn=f.querySelector('[type=submit]');msg.className='msg';
   if(!picked('who')){msg.className='msg err';msg.textContent='Please choose who you are at the top.';return;}
   btn.disabled=true;msg.textContent='Sending...';
-  var body={who:picked('who'),location:q('location').value,rating:picked('rating'),comments:q('comments').value,
+  var body={who:picked('who'),location:picked('who')==='seminar'?'':q('location').value,rating:picked('rating'),comments:q('comments').value,
     firstName:q('firstName').value,lastName:q('lastName').value,email:q('wantsContact').checked?q('email').value:'',phone:q('wantsContact').checked?q('phone').value:'',
     publishOk:q('publishOk').checked,wantsContact:q('wantsContact').checked,nameAs:picked('nameAs'),website:q('website').value,src:src};
   fetch('/api/website/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})

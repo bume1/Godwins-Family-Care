@@ -176,6 +176,42 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
       await shot('office-03-followed-up');
     }
   }
+  // Seminar link (owner, 2026-12-09): attendees of a talk, not patients.
+  for (const [label, size] of [['desktop', { width: 1360, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+    await fresh(size);
+    await pg.goto(BASE + '/site/feedback/seminar?src=sanford-dec-2026'); await pg.waitForTimeout(1200);
+    expect(await pg.locator('input[name=who][value=seminar]').isChecked(), `${label}: the seminar link opens with Seminar or event attendee chosen`);
+    expect(!(await pg.locator('#gfc-where').isVisible()), `${label}: "Where were you seen?" is not asked`);
+    expect(/How was the seminar\?/.test(await pg.locator('.gfc-fb').innerText()), `${label}: the page asks about the seminar`);
+    await pg.locator('.gfc-fb-card').scrollIntoViewIfNeeded();
+    await pg.locator('.gfc-fb-card').screenshot({ path: path.join(OUT, `seminar-01-form-${label}.png`) }); console.log('SHOT', `seminar-01-form-${label}`);
+    await pg.click('label[for=r5]');
+    await pg.fill('textarea[name=comments]', `TEST Very helpful talk on care options (${label}).`);
+    await pg.click('button[type=submit]'); await pg.waitForTimeout(1200);
+    expect(await pg.locator('#gfc-done').isVisible(), `${label}: the seminar thank-you shows`);
+    const last = (STORE.get('website_feedback') || []).slice(-1)[0];
+    expect(last && last.who === 'seminar' && last.src === 'sanford-dec-2026' && last.location === '' && last.rating === 5, `${label}: stored as a seminar response with the send tag and no visit location`);
+  }
+  // Switching away from the attendee option brings the location question back.
+  await fresh();
+  await pg.goto(BASE + '/site/feedback'); await pg.waitForTimeout(1000);
+  await pg.check('input[name=who][value=seminar]');
+  expect(!(await pg.locator('#gfc-where').isVisible()), 'on the main link, choosing Seminar hides the location question');
+  await pg.check('input[name=who][value=patient]');
+  expect(await pg.locator('#gfc-where').isVisible(), 'and choosing Patient brings it back');
+  // The office sees them under the send name.
+  await fresh({ width: 1360, height: 900 });
+  await pg.goto(BASE + '/login'); await pg.fill('input[autocomplete=username]', 'casey.ward@example.com'); await pg.fill('input[type=password]', PW); await pg.click('button[type=submit]'); await pg.waitForTimeout(2500);
+  await pg.goto(BASE + '/clients?tab=feedback'); await pg.waitForTimeout(3500);
+  await pg.locator('button', { hasText: /^All \(/ }).click(); await pg.waitForTimeout(500);
+  const sel = pg.locator('select', { has: pg.locator('option', { hasText: 'Every send' }) }).first();
+  const opts = await sel.locator('option').allInnerTexts();
+  expect(opts.some(o => /sanford-dec-2026/.test(o)), 'the office can pick the sanford-dec-2026 send');
+  await sel.selectOption({ label: opts.find(o => /sanford-dec-2026/.test(o)) }); await pg.waitForTimeout(800);
+  const ot = await pg.locator('body').innerText();
+  expect(/Seminar or event attendee/.test(ot) && /Very helpful talk/.test(ot) && !/Wonderful team/.test(ot), 'filtered to the seminar: attendee responses only, labeled Seminar or event attendee');
+  await shot('seminar-02-office-filtered');
+
   // A caregiver sees no Feedback tab.
   await fresh();
   await pg.goto(BASE + '/login'); await pg.fill('input[autocomplete=username]', 'tasha.reed@example.com'); await pg.fill('input[type=password]', PW); await pg.click('button[type=submit]'); await pg.waitForTimeout(2500);
