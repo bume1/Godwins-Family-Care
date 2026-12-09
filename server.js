@@ -21972,6 +21972,35 @@ const runVisitLogs = async (run, clientId) => {
 const visitLogsFileName = (clientName, from, to) =>
   `GFC_visit_logs_${String(clientName || 'client').replace(/[^A-Za-z0-9]+/g, '_')}_${from}_to_${to}.pdf`;
 
+// ---- Other documents with the invoices (owner, 2026-12-09) --------------------
+// "Add an option to attach documents, not just visit logs." Per client in an
+// approved run, before that client is sent: pick a document already on the
+// client's file, or upload one for this send only. Each goes as its own file
+// in the same email, after the invoices and visit logs. A file that cannot be
+// read at send time stops that client's send rather than go out without it.
+const RUN_ATTACH_MAX_FILES = 10;
+const RUN_ATTACH_MAX_BYTES = 18 * 1024 * 1024;   // all files on one email, under Gmail's 25 MB with the PDFs
+const runAttachments = (run, clientId) => ((run.attachments || {})[clientId] || []);
+const publicRunAttachment = (a) => ({ id: a.id, source: a.source, fileName: a.fileName, label: a.label || '', size: a.size, addedBy: a.addedBy, at: a.at });
+const docKindLabel = (kind) => ((GFC_EXPECTED_DOCUMENTS.find(d => d.kind === kind) || {}).label || 'Document').split(' — ')[0];
+const runClientGate = async (req, res) => {
+  const run = await loadRun(req.params.id);
+  if (!run || run.status !== 'approved') { res.status(409).json({ error: 'Approve the run first.', code: 'RUN_NOT_APPROVED' }); return null; }
+  if (!(await readInvoices()).some(i => (run.invoiceIds || []).includes(i.id) && i.clientId === req.params.clientId)) { res.status(404).json({ error: 'No invoices for that client in this run.', code: 'RUN_CLIENT_NONE' }); return null; }
+  return run;
+};
+const runClientUnsent = (res, run, clientId) => {
+  if ((run.sends || []).some(s => s.clientId === clientId)) { res.status(409).json({ error: 'These invoices are already sent.', code: 'RUN_CLIENT_SENT' }); return false; }
+  return true;
+};
+const addRunAttachment = (res, run, clientId, att) => {
+  const list = runAttachments(run, clientId);
+  if (list.length >= RUN_ATTACH_MAX_FILES) { res.status(400).json({ error: `Up to ${RUN_ATTACH_MAX_FILES} files can go with one client's invoices.`, code: 'RUN_ATTACH_TOO_MANY' }); return false; }
+  if (list.reduce((a, x) => a + (x.size || 0), 0) + (att.size || 0) > RUN_ATTACH_MAX_BYTES) { res.status(400).json({ error: 'That would make the email too large to send. Leave a file off, or send the rest by hand.', code: 'RUN_ATTACH_TOO_LARGE' }); return false; }
+  run.attachments = { ...(run.attachments || {}), [clientId]: [...list, att] };
+  return true;
+};
+
 // ---- Invoice runs (owner, 2026-11-15) ------------------------------------------
 // The billing side of a payroll run: a period's approved hours become that
 // period's invoices. Draft first, where the office changes a shift's billed
@@ -22067,6 +22096,8 @@ const billingRunView = async (run) => {
     send: await Promise.all(invoiceRuns.sendPlan(byClient).map(async (p) => {
       const sent = (run.sends || []).filter(s => s.clientId === p.clientId).slice(-1)[0];
       return { ...p, attachVisitLogs: runAttachesLogs(run, p.clientId, p.format),
+        attachments: runAttachments(run, p.clientId).map(publicRunAttachment),
+        attachmentsSent: sent ? (sent.attachments || []) : null,
         visitLogCount: (await runVisitLogs(run, p.clientId)).entries.length,
         visitLogsSent: sent ? (sent.visitLogs || 0) : null };
     }))
@@ -22273,6 +22304,102 @@ app.get('/api/gfc/admin/billing-runs/:id/clients/:clientId/visit-logs.pdf', auth
     res.send(buf);
   } catch (e) { console.error('Invoice run visit-log PDF error:', e); res.status(500).json({ error: 'Server error' }); }
 });
+// The client's documents on file that can go with the invoices, and what is attached.
+app.get('/api/gfc/admin/billing-runs/:id/clients/:clientId/attachments', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const run = await runClientGate(req, res);
+    if (!run) return;
+    const uploads = docRules.liveUploads((await db.get('client_document_uploads')) || [])
+      .filter(u => u.clientId === req.params.clientId && u.status !== 'rejected' && u.driveFileId)
+      .sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')));
+    const attached = runAttachments(run, req.params.clientId);
+    res.json({
+      attachments: attached.map(publicRunAttachment),
+      onFile: uploads.map(u => ({ id: u.id, kind: u.kind, label: docKindLabel(u.kind), fileName: u.fileName, size: u.size || 0, uploadedAt: u.uploadedAt || null,
+        attached: attached.some(a => a.documentId === u.id) }))
+    });
+  } catch (e) { console.error('Invoice run attachments read error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+// Attach a document already on the client's file.
+app.post('/api/gfc/admin/billing-runs/:id/clients/:clientId/attachments', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const run = await runClientGate(req, res);
+    if (!run || !runClientUnsent(res, run, req.params.clientId)) return;
+    const documentId = String((req.body || {}).documentId || '');
+    const doc = docRules.liveUploads((await db.get('client_document_uploads')) || [])
+      .find(u => u.id === documentId && u.clientId === req.params.clientId && u.status !== 'rejected' && u.driveFileId);
+    if (!doc) return res.status(404).json({ error: 'That document is not on this client\'s file.', code: 'RUN_ATTACH_DOC_NOT_FOUND' });
+    if (runAttachments(run, req.params.clientId).some(a => a.documentId === doc.id)) return res.status(409).json({ error: 'That document is already attached.', code: 'RUN_ATTACH_DUPLICATE' });
+    const att = { id: `ratt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, source: 'on_file', documentId: doc.id, driveFileId: doc.driveFileId,
+      fileName: doc.fileName, label: docKindLabel(doc.kind), mimeType: doc.mimeType || null, size: doc.size || 0, addedBy: runWho(req.user), at: new Date().toISOString() };
+    if (!addRunAttachment(res, run, req.params.clientId, att)) return;
+    await saveBillingRun(run);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_attachment_added', 'client', req.params.clientId, { runId: run.id, source: 'on_file', documentId: doc.id, kind: doc.kind });
+    await runReply(res, run);
+  } catch (e) { console.error('Invoice run attach error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+// Upload a file for this send only. It is kept with the run, not filed on the
+// client's record.
+app.post('/api/gfc/admin/billing-runs/:id/clients/:clientId/attachments/upload', authenticateToken, requireBilling, uploadLimiter,
+  upload.single('file'), async (req, res) => {
+  try {
+    const run = await runClientGate(req, res);
+    if (!run || !runClientUnsent(res, run, req.params.clientId)) return;
+    if (!req.file || !req.file.buffer || !req.file.buffer.length) return res.status(400).json({ error: 'Choose a file to attach.', code: 'RUN_ATTACH_FILE_MISSING' });
+    const mime = detectFileType(req.file.buffer);
+    if (!mime) return res.status(400).json({ error: 'Only PDF, JPG, and PNG files are accepted.', code: 'RUN_ATTACH_BAD_TYPE' });
+    const fileName = String(req.file.originalname || 'document').replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200);
+    const label = String((req.body || {}).label || '').trim().slice(0, 80);
+    const client = (await getUsers()).find(u => u.id === req.params.clientId) || {};
+    // Size first, so a too-large file is never stored.
+    const probe = { size: req.file.buffer.length };
+    if (runAttachments(run, req.params.clientId).length >= RUN_ATTACH_MAX_FILES || runAttachments(run, req.params.clientId).reduce((a, x) => a + (x.size || 0), 0) + probe.size > RUN_ATTACH_MAX_BYTES) {
+      return addRunAttachment(res, run, req.params.clientId, probe);
+    }
+    let stored;
+    try {
+      stored = await googledrive.uploadClientDocumentFile(client.name || 'Client',
+        { kind: 'invoiceAttachment', label: label || 'Invoice attachment', fileName, at: new Date() }, req.file.buffer, mime);
+    } catch (e) {
+      console.error('[INVOICE ATTACH] Drive upload failed:', e.message);
+      return res.status(502).json({ error: 'We could not store that file. Please try again.', code: 'RUN_ATTACH_STORAGE_UNAVAILABLE' });
+    }
+    const att = { id: `ratt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, source: 'upload', driveFileId: stored.fileId,
+      fileName, label, mimeType: mime, size: req.file.buffer.length, addedBy: runWho(req.user), at: new Date().toISOString() };
+    if (!addRunAttachment(res, run, req.params.clientId, att)) return;
+    await saveBillingRun(run);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_attachment_added', 'client', req.params.clientId, { runId: run.id, source: 'upload' });
+    await runReply(res, run);
+  } catch (e) { console.error('Invoice run attach upload error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+app.delete('/api/gfc/admin/billing-runs/:id/clients/:clientId/attachments/:attId', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const run = await runClientGate(req, res);
+    if (!run || !runClientUnsent(res, run, req.params.clientId)) return;
+    const list = runAttachments(run, req.params.clientId);
+    if (!list.some(a => a.id === req.params.attId)) return res.status(404).json({ error: 'That file is not attached.', code: 'RUN_ATTACH_NOT_FOUND' });
+    run.attachments = { ...(run.attachments || {}), [req.params.clientId]: list.filter(a => a.id !== req.params.attId) };
+    await saveBillingRun(run);
+    await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_attachment_removed', 'client', req.params.clientId, { runId: run.id, attachmentId: req.params.attId });
+    await runReply(res, run);
+  } catch (e) { console.error('Invoice run attach remove error:', e); res.status(500).json({ error: 'Server error' }); }
+});
+// Open an attached file through the app, so every read is audited.
+app.get('/api/gfc/admin/billing-runs/:id/clients/:clientId/attachments/:attId', authenticateToken, requireBilling, async (req, res) => {
+  try {
+    const run = await loadRun(req.params.id);
+    const att = run && runAttachments(run, req.params.clientId).find(a => a.id === req.params.attId);
+    if (!att) return res.status(404).json({ error: 'That file is not attached.', code: 'RUN_ATTACH_NOT_FOUND' });
+    let buf;
+    try { buf = await googledrive.downloadFileBuffer(att.driveFileId); }
+    catch (e) { return res.status(502).json({ error: 'The stored copy could not be read.', code: 'RUN_ATTACH_READ_FAILED' }); }
+    await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_attachment_opened', 'client', req.params.clientId, { runId: run.id, attachmentId: att.id });
+    res.setHeader('Content-Type', detectFileType(buf) || att.mimeType || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', contentDisposition('inline', att.fileName));
+    res.send(buf);
+  } catch (e) { console.error('Invoice run attachment open error:', e); res.status(500).json({ error: 'Server error' }); }
+});
 // Send each client's draft invoices: a carrier by email to its claims address,
 // a family to the Bill To email, with the client and POA told a statement is
 // ready. From the practice's own mailbox, with the office copied.
@@ -22298,6 +22425,8 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
       const invs = mine.filter(i => p.draftIds.includes(i.id));
       let emailedTo = [];
       let logCount = 0;
+      let attachedNames = [];
+      let extras = [];
       if (!b.manual) {
         if (p.blocked) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: p.blocked }); continue; }
         const attachLogs = runAttachesLogs(run, p.clientId, p.format) && !!(invs[0].billTo || {}).email;
@@ -22305,6 +22434,20 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
         if (attachLogs && !logs.entries.length) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: 'No visit logs are on file for these dates. File them, or untick Attach Visit Logs to send the invoices alone. Nothing was sent.' }); continue; }
         const logPdf = attachLogs ? await pdfGenerator.generateVisitLogsPeriodPDF(logs) : null;
         logCount = attachLogs ? logs.entries.length : 0;
+        // The other documents chosen for this client, read now. One that will
+        // not read stops the send: it was meant to go.
+        extras = [];
+        let extraFailed = null;
+        if ((invs[0].billTo || {}).email) {
+          for (const a of runAttachments(run, p.clientId)) {
+            try {
+              const buf = await googledrive.downloadFileBuffer(a.driveFileId);
+              extras.push({ filename: a.fileName, content: buf, contentType: detectFileType(buf) || a.mimeType || 'application/octet-stream', name: a.label || a.fileName });
+            } catch (e) { extraFailed = a.fileName; break; }
+          }
+        }
+        if (extraFailed) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: `${extraFailed} could not be read, so nothing was sent. Remove it or attach it again.` }); continue; }
+        attachedNames = extras.map(x => x.filename);
         const bt = invs[0].billTo || {};
         const pdf = await phcCombinedPdf(invs.map(i => ({ ...i, sentAt: at })), users);
         const periodLabel = `${phcFmtDate(run.from)} to ${phcFmtDate(run.to)}`;
@@ -22316,6 +22459,7 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
           const paragraphs = [
             `Attached ${invs.length === 1 ? 'is our invoice' : `are our ${invs.length} invoices`} for home care services from ${periodLabel}, in one PDF.`,
             ...(logPdf ? [`The caregiver visit logs for the same dates (${logCount}) are attached as a second PDF.`] : []),
+            ...(extras.length ? [`Also attached: ${extras.map(x => x.name).join('; ')}.`] : []),
             ...(ref ? [ref] : []),
             `${list.join('; ')}. Total ${total}.`,
             `Questions about these invoices: reply to this email or call ${consentText.ORG.phone || 'our office'}.`
@@ -22325,7 +22469,8 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
           const to = [bt.email, config.ROI_ADMIN_EMAIL].filter((v, k, a) => v && a.findIndex(x => x.toLowerCase() === v.toLowerCase()) === k);
           const r = await sendEmail(to, subject, paragraphs.join('\n\n'), { htmlBody: html, phi: true, ...financeMail.financeOptions(),
             attachments: [{ filename: invoiceRuns.combinedFileName(p.clientName, run.from, run.to), content: pdf, contentType: 'application/pdf' },
-              ...(logPdf ? [{ filename: visitLogsFileName(p.clientName, run.from, run.to), content: logPdf, contentType: 'application/pdf' }] : [])] });
+              ...(logPdf ? [{ filename: visitLogsFileName(p.clientName, run.from, run.to), content: logPdf, contentType: 'application/pdf' }] : []),
+              ...extras.map(x => ({ filename: x.filename, content: x.content, contentType: x.contentType }))] });
           if (!r || !r.success) { results.push({ clientId: p.clientId, clientName: p.clientName, sent: false, reason: `The email did not go: ${(r && (r.error || r.reason)) || 'unknown error'}. Nothing was marked sent.` }); continue; }
           emailedTo = to;
         }
@@ -22340,10 +22485,10 @@ app.post('/api/gfc/admin/billing-runs/:id/send', authenticateToken, requireBilli
       // anyone the PDF already went to is not told twice.
       if (p.format !== 'carrier') notifyStatement(p.clientId, { skipEmails: emailedTo });
       const send = { clientId: p.clientId, at, by: runWho(req.user), channel: b.manual ? 'manual' : (emailedTo.length ? 'email' : 'portal'), to: emailedTo, invoiceIds: invs.map(i => i.id),
-        visitLogs: emailedTo.length ? logCount : 0 };
+        visitLogs: emailedTo.length ? logCount : 0, attachments: emailedTo.length ? attachedNames : [] };
       run.sends = [...(run.sends || []), send];
-      results.push({ clientId: p.clientId, clientName: p.clientName, sent: true, channel: send.channel, to: emailedTo, visitLogs: send.visitLogs });
-      await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_sent', 'client', p.clientId, { runId: run.id, invoices: invs.length, channel: send.channel, visitLogs: send.visitLogs });
+      results.push({ clientId: p.clientId, clientName: p.clientName, sent: true, channel: send.channel, to: emailedTo, visitLogs: send.visitLogs, attachments: send.attachments });
+      await logActivity(req.user.id, req.user.name || req.user.email, 'billing_run_sent', 'client', p.clientId, { runId: run.id, invoices: invs.length, channel: send.channel, visitLogs: send.visitLogs, attachments: send.attachments.length });
     }
     run.sentCount = new Set((run.sends || []).map(s => s.clientId)).size;
     await saveBillingRun(run);
