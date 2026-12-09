@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Godwins Family Care — Partner Access</title>
+  <link rel="icon" type="image/png" href="/brand/logo-mark-color-transparent.png">
+  <!-- A partner login's one page (2026-12-09). It shows the patients GFC has
+       shared with the partner, read from the same builder as the partner API.
+       The shell holds no data; /api/partner-portal/* decides what comes back. -->
+  <style>
+:root{--bg:#FBF8F2;--surface:#FFF;--ink:#1F3352;--ink-2:#4A5A6E;--line:#E3DCCD;--teal:#3F6F80;--gold:#C9A24F;--crit:#A43B32;--crit-soft:#F8E4E1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 Inter,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
+.bar img{height:36px}
+.bar button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+h1{font:600 26px/1.2 Georgia,"Times New Roman",serif;margin:24px 0 4px}
+.sub{color:var(--ink-2);margin:0 0 18px}
+.grid{display:grid;grid-template-columns:minmax(240px,320px) 1fr;gap:18px;align-items:start;padding-bottom:40px}
+@media (max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px}
+.list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 6px;font:inherit;color:var(--ink);cursor:pointer}
+.list button:last-child{border-bottom:0}
+.list button[aria-current="true"]{background:#E4EEF1;border-radius:8px}
+.list small{display:block;color:var(--ink-2)}
+h2{font:600 20px/1.25 Georgia,serif;margin:0 0 6px}
+h3{font-size:14px;margin:18px 0 6px;color:var(--teal);text-transform:uppercase;letter-spacing:.04em}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink-2);font-weight:600}
+.empty{color:var(--ink-2)}
+.alert{background:var(--crit-soft);border-left:3px solid var(--crit);padding:12px 14px;border-radius:0 8px 8px 0}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0}
+dt{color:var(--ink-2)}
+dd{margin:0}
+  </style>
+  <script src="/session-guard.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <img src="/brand/logo-full-color-transparent.png" alt="Godwins Family Care" onerror="this.replaceWith(document.createTextNode('Godwins Family Care'))">
+  <button type="button" id="signout">Sign Out</button>
+</div></header>
+<main class="wrap">
+  <h1 id="title">Shared Patients</h1>
+  <p class="sub" id="sub">Loading…</p>
+  <div class="grid">
+    <div class="card list" id="list" aria-label="Patients"></div>
+    <div class="card" id="detail"><p class="empty">Choose a patient to see their record.</p></div>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var token = null;
+  try { token = localStorage.getItem('portal_token') || localStorage.getItem('admin_token') || localStorage.getItem('unified_token'); } catch (e) {}
+  if (!token) { window.location.replace('/login'); return; }
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, text, cls) { var n = document.createElement(tag); if (text != null) n.textContent = String(text); if (cls) n.className = cls; return n; }
+  function get(url) {
+    return fetch(url, { headers: { Authorization: 'Bearer ' + token } }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, status: r.status, body: b }; });
+    });
+  }
+  function fail(box, msg) { box.innerHTML = ''; box.appendChild(el('div', msg, 'alert')); }
+  function fmt(d) {
+    if (!d) return '';
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d));
+    return m ? (m[2] + '/' + m[3] + '/' + m[1]) : String(d);
+  }
+  function table(rows, cols) {
+    if (!rows || !rows.length) return el('p', 'None on file.', 'empty');
+    var t = el('table'), h = el('tr');
+    cols.forEach(function (c) { h.appendChild(el('th', c[0])); });
+    var thead = el('thead'); thead.appendChild(h); t.appendChild(thead);
+    var tb = el('tbody');
+    rows.forEach(function (r) {
+      var tr = el('tr');
+      cols.forEach(function (c) { var v = c[1](r); tr.appendChild(el('td', v == null ? '' : v)); });
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb); return t;
+  }
+  function show(p) {
+    var d = $('detail'); d.innerHTML = '';
+    var name = (p.name && p.name.full) || 'Patient';
+    d.appendChild(el('h2', name));
+    var dl = el('dl');
+    [['Date of birth', fmt(p.dateOfBirth)], ['Sex', p.sex], ['Phone', p.phone], ['Language', p.preferredLanguage],
+     ['Address', p.address ? [p.address.line1, p.address.line2, p.address.city, p.address.state, p.address.zip].filter(Boolean).join(', ') : ''],
+     ['Primary care', p.primaryCareProvider ? [p.primaryCareProvider.name, p.primaryCareProvider.practice, p.primaryCareProvider.phone].filter(Boolean).join(' · ') : ''],
+     ['Pharmacy', p.preferredPharmacy ? [p.preferredPharmacy.name, p.preferredPharmacy.phone].filter(Boolean).join(' · ') : '']
+    ].forEach(function (x) { if (x[1]) { dl.appendChild(el('dt', x[0])); dl.appendChild(el('dd', x[1])); } });
+    d.appendChild(dl);
+    d.appendChild(el('h3', 'Coverage'));
+    d.appendChild(table(p.coverage, [['Type', function (r) { return ({ medicare: 'Medicare', medicare_advantage: 'Medicare Advantage', medicaid: 'Medicaid', commercial: 'Commercial' })[r.kind] || r.kind; }], ['Plan', function (r) { return r.planName || r.carrier; }], ['Member ID', function (r) { return r.memberId || r.mbi; }], ['Order', function (r) { return r.rank; }]]));
+    d.appendChild(el('h3', 'Diagnoses (ICD-10)'));
+    d.appendChild(table(p.diagnoses, [['Code', function (r) { return r.code; }], ['Description', function (r) { return r.description; }], ['Last coded', function (r) { return fmt(r.lastCodedOn); }]]));
+    d.appendChild(el('h3', 'Problems'));
+    d.appendChild(table((p.problems || {}).rows, [['Problem', function (r) { return r.name; }], ['Since', function (r) { return fmt(r.since); }]]));
+    d.appendChild(el('h3', 'Medications'));
+    d.appendChild(table((p.medications || {}).rows, [['Medication', function (r) { return r.name; }], ['Instructions', function (r) { return r.instructions; }], ['Since', function (r) { return fmt(r.since); }]]));
+    d.appendChild(el('h3', 'Allergies'));
+    d.appendChild(table((p.allergies || {}).rows, [['Allergy', function (r) { return r.name; }], ['Severity', function (r) { return r.severity; }]]));
+    d.appendChild(el('h3', 'Recent Visits'));
+    d.appendChild(table(p.visits, [['Date', function (r) { return fmt(r.date); }], ['Clinician', function (r) { return r.clinician; }], ['Reason', function (r) { return r.reason; }]]));
+    d.appendChild(el('h3', 'Upcoming Visits'));
+    d.appendChild(table(p.upcomingVisits, [['Date', function (r) { return fmt(r.date); }], ['Time', function (r) { return r.startTime; }], ['Clinician', function (r) { return r.clinician; }], ['Visit', function (r) { return r.title; }]]));
+  }
+  function open(id, btn) {
+    Array.prototype.forEach.call(document.querySelectorAll('#list button'), function (b) { b.setAttribute('aria-current', b === btn ? 'true' : 'false'); });
+    $('detail').innerHTML = ''; $('detail').appendChild(el('p', 'Loading…', 'empty'));
+    get('/api/partner-portal/patients/' + encodeURIComponent(id)).then(function (r) {
+      if (r.status === 401) { window.location.replace('/login'); return; }
+      if (!r.ok) { fail($('detail'), r.body.error || 'That record could not be loaded.'); return; }
+      show(r.body.patient || {});
+    }).catch(function () { fail($('detail'), 'That record could not be loaded. Check your connection and try again.'); });
+  }
+  get('/api/partner-portal/patients').then(function (r) {
+    if (r.status === 401) { window.location.replace('/login'); return; }
+    if (!r.ok) { $('sub').textContent = ''; fail($('list'), r.body.error || 'The patient list could not be loaded.'); return; }
+    var pts = r.body.patients || [];
+    $('title').textContent = 'Patients Shared With ' + (r.body.partner || 'You');
+    $('sub').textContent = pts.length === 1 ? '1 patient' : pts.length + ' patients';
+    var list = $('list'); list.innerHTML = '';
+    if (!pts.length) { list.appendChild(el('p', 'No patients are shared with you yet.', 'empty')); return; }
+    pts.forEach(function (p) {
+      var b = el('button'); b.type = 'button';
+      b.appendChild(document.createTextNode(p.name || 'Patient'));
+      if (p.dateOfBirth) b.appendChild(el('small', 'DOB ' + fmt(p.dateOfBirth)));
+      b.addEventListener('click', function () { open(p.patientId, b); });
+      list.appendChild(b);
+    });
+  }).catch(function () { fail($('list'), 'The patient list could not be loaded. Check your connection and try again.'); });
+  $('signout').addEventListener('click', function () {
+    fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }).catch(function () {}).then(function () {
+      try { localStorage.clear(); } catch (e) {}
+      window.location.replace('/login');
+    });
+  });
+})();
+</script>
+</body>
+</html>

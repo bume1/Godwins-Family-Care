@@ -321,6 +321,8 @@ function isConsistent(u) {
 // for ALL internal staff, clinicians included, so every staff type lands
 // there. Clients, family, caregivers and liaisons keep their own landing.
 function landingFor(u) {
+  // A partner login (KaiCare, 2026-12-09) has one page: the partner portal.
+  if (u && u.role === 'partner') return '/partner';
   const type = accountTypeOf(u);
   // A record waiting on an admin to choose its type keeps the clinical
   // landing it had, rather than losing its way in on sign-in.
