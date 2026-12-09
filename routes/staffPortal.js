@@ -750,9 +750,14 @@ module.exports = function createStaffPortalRoutes(deps) {
       return { userId: String(u.id), name: u.name || u.email, audience: audienceOf(u), chapter: (r && r.inputs && r.inputs.chapter) || null };
     });
   };
+  // An agreement with lines for GFC is not finished when they sign it: it
+  // waits on GFC's countersignature (owner, 2026-12-09), so the office list
+  // says so instead of reading "done".
   const sendView = (s, people, rows) => ({
     id: s.id, title: s.title, note: s.note || null, action: s.action, fileName: s.fileName, scope: s.scope,
-    createdAt: s.createdAt, createdByName: s.createdByName, recipients: DS.recipients(s, people, rows)
+    createdAt: s.createdAt, createdByName: s.createdByName, recipients: DS.recipients(s, people, rows),
+    offer: !!s.offer, gfcSigns: (s.fields || []).some(f => f && f.party === 'office'),
+    countersignedAt: s.countersignedAt || null, countersignedByName: s.countersignedByName || null
   });
 
   const notifier = () => (typeof deps.notify === 'function' ? deps.notify() : deps.notify) || null;
@@ -837,7 +842,10 @@ module.exports = function createStaffPortalRoutes(deps) {
   });
   router.get('/api/my/admin/document-sends', authenticateToken, requireAdmin, async (req, res) => {
     const people = await staffPeople(); const rows = await signings();
-    let list = (await sends()).filter(s => !s.removedAt).map(s => sendView(s, people, rows));
+    let list = (await sends()).filter(s => !s.removedAt).map(s => sendView(s, people, rows))
+      // Sent to one person who is no longer on staff: nobody can do it, so it
+      // is not listed (owner, 2026-12-09). The row and any signed copy stay.
+      .filter(s => !(s.scope && s.scope.userId && !s.recipients.length));
     if (req.query.userId) list = list.filter(s => s.recipients.some(r => r.userId === String(req.query.userId)));
     return res.json({ sends: list, types: STAFF_TYPES.map(t => ({ id: t, label: TYPE_LABELS[t] })) });
   });
@@ -1062,8 +1070,9 @@ module.exports = function createStaffPortalRoutes(deps) {
   // Addendum, the company's block on an agreement the office sent) waits here
   // after the person signs. The person named on GFC's lines signs them;
   // where nobody is named, anyone on the admin team does. The fully executed
-  // copy files beside theirs. An offer's agreements are countersigned on the
-  // offer card instead, which also tracks the offer.
+  // copy files beside theirs. An offer's agreements are listed separately
+  // (offersOwed below) and signed through the offer's own route, which also
+  // tracks the offer.
   const countersignOwed = async (filterUserId) => {
     const docsAll = (await db.get('caregiver_documents')) || [];
     const sendsAll = await sends();
@@ -1084,8 +1093,30 @@ module.exports = function createStaffPortalRoutes(deps) {
     }
     return out;
   };
+  // Offers whose agreements are all signed and still wait on GFC (owner,
+  // 2026-12-09: "I dont have option to countersign here"). One
+  // countersignature covers every agreement in the offer, through the same
+  // route the offer card uses, so the two places cannot disagree.
+  const SO = require('../staffOffers');
+  const offersOwed = async (filterUserId) => {
+    const sendsAll = await sends();
+    const out = [];
+    for (const u of await getUsers()) {
+      if (!u.offer || u.accountStatus === 'inactive') continue;
+      if (filterUserId && String(u.id) !== String(filterUserId)) continue;
+      if (!SO.allSigned(u.offer)) continue;
+      const todo = SO.docsOf(u.offer).filter(d => !d.countersignedAt)
+        .map(d => sendsAll.find(x => x.id === d.sendId)).filter(x => x && (x.fields || []).some(f => f.party === 'office'));
+      if (!todo.length) continue;
+      const named = [...new Set(todo.flatMap(x => x.fields.filter(f => f.party === 'office' && f.context).map(f => f.context)))];
+      out.push({ userId: String(u.id), name: u.name || u.email, signedAt: u.offer.signedAt || null,
+        documents: todo.map(x => x.title), signer: named[0] || null });
+    }
+    return out;
+  };
   router.get('/api/my/admin/countersign', authenticateToken, requireAdmin, async (req, res) => {
-    return res.json({ documents: await countersignOwed(req.query.userId ? String(req.query.userId) : null) });
+    const who = req.query.userId ? String(req.query.userId) : null;
+    return res.json({ documents: await countersignOwed(who), offers: await offersOwed(who) });
   });
   router.post('/api/my/admin/documents/:documentId/countersign', authenticateToken, requireAdmin, async (req, res) => {
     const b = req.body || {};
