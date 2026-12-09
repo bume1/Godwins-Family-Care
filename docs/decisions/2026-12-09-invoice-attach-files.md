@@ -20,3 +20,5 @@ The files go in the same email as the invoices (and visit logs, if ticked), afte
 **Verified:** 7 mutations each failed the probe (read failure ignored, type sniff dropped, file cap dropped, another client's document allowed, duplicate allowed, upload after sent, files left off the email). Full suite 4891 pass, 0 fail. `verify_invoice_visit_logs.js` 30/30, `verify_invoice_runs.js` 59/59.
 
 **Open:** no SOP covers home care invoice runs (Billing → Invoice runs). Flagged to the owner.
+
+**Render check (follow-up PR):** `scripts/verify_invoice_attachments_render.js` drives the real page in Chromium at 1440px and 390px (26/26). It found two rough spots, both fixed: on desktop the Send row's buttons stretched to the height of the open picker, and the file input showed the browser's bare "Choose File No file chosen". The buttons now sit at the top of the row, and the picker uses a Choose File button with the file name beside it.
