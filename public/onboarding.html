@@ -91,6 +91,11 @@
     .rl-drag{opacity:.45} .rl-over{border-color:#C9A44A;box-shadow:0 0 0 2px rgba(201,164,74,.35);transform:translateY(-1px)}
     .rl-grip{border:none;background:none;color:var(--mut);cursor:grab;font-size:18px;padding:2px;display:flex}
     .rl-grip:focus-visible{outline:2px solid #C9A44A;border-radius:6px}
+    .rl-title{flex:1;min-width:0} .rl-tools{display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+    .rl-arrow{border:1px solid var(--line);background:#fff;border-radius:8px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;color:var(--navy);cursor:pointer;font-size:17px}
+    .rl-arrow:disabled{opacity:.35;cursor:default}
+    .rl-move{width:auto;max-width:170px;font-size:13px;padding:6px 8px;height:34px}
+    @media (max-width:720px){.rl-row{flex-wrap:wrap}.rl-tools{width:100%;box-sizing:border-box;flex-wrap:nowrap;justify-content:flex-start;padding-left:32px}.rl-move{max-width:none;flex:1 1 0;min-width:0;width:0}}
     .rl-num{width:22px;height:22px;border-radius:50%;background:#F6EFE2;color:var(--navy);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
     /* The title keeps room; tags and status drop under it rather than squeeze it (owner, 2026-11-18). */
     .item .t{flex:1 1 260px;min-width:0} .item .t b{font-weight:500}
@@ -126,7 +131,7 @@
     .bottom button{background:none;border:0;display:flex;flex-direction:column;align-items:center;font-size:12px;color:var(--mut);cursor:pointer;min-width:64px;min-height:44px}
     .bottom button.on{color:#A97E2B} .bottom i{font-size:22px}
     @media (max-width:1100px){.grid2{grid-template-columns:1fr}.phases{grid-template-columns:repeat(3,1fr)}}
-    @media (max-width:820px){.shell{grid-template-columns:1fr;background:none}.side{position:static;height:auto;border-bottom:1px solid #ECE4D6;display:flex;align-items:center;gap:6px;overflow-x:auto;padding:10px}.brand{padding:0 6px 0 0}.brand img{height:30px}.nav{display:flex;gap:4px}.nav button{white-space:nowrap;padding:8px 10px}.main{padding:16px}.phases{grid-template-columns:repeat(2,1fr)}.hide-sm{display:none}}
+    @media (max-width:820px){.shell{grid-template-columns:minmax(0,1fr);background:none}.side,.main{min-width:0}.side{position:static;height:auto;border-bottom:1px solid #ECE4D6;display:flex;align-items:center;gap:6px;overflow-x:auto;padding:10px}.brand{padding:0 6px 0 0}.brand img{height:30px}.nav{display:flex;gap:4px}.nav button{white-space:nowrap;padding:8px 10px}.main{padding:16px}.phases{grid-template-columns:repeat(2,1fr)}.hide-sm{display:none}}
   </style>
 </head>
 <body>
@@ -959,35 +964,103 @@ const FileTools = ({ f, fileUrl, onReplace, run, busy }) => {
   );
 };
 
-// Drag a task by its handle to reorder the phase (owner, 2026-11-18: "more
-// user friendly and modern"). Saves on drop; keyboard users press the arrow
-// keys on a focused handle.
-const ReorderList = ({ items, onSave }) => {
+// Reorder a phase and move tasks between phases (owner, 2026-11-18; phone
+// and Move to Phase, 2026-12-09). Drag works with a mouse; the up and down
+// arrows work everywhere, a phone included; Move To sends a task to another
+// phase. Everything saves as it happens, for everyone on this checklist.
+const ReorderList = ({ items, phases, phaseId, chapter, onSave, onMoved }) => {
   const [list, setList] = useState(items.filter(i => i.id !== 'WELCOME'));
   const fixed = items.filter(i => i.id === 'WELCOME');
+  useEffect(() => { setList(items.filter(i => i.id !== 'WELCOME')); }, [items.map(i => i.id).join('|')]);
   const [drag, setDrag] = useState(null); const [over, setOver] = useState(null);
   const [state, setState] = useState(''); const [err, setErr] = useState('');
+  const flash = (t) => { setState(t); setTimeout(() => setState(''), 1500); };
   const save = async (next) => {
     setList(next); setState('Saving…'); setErr('');
-    try { await onSave(next.map(i => i.id)); setState('Saved'); setTimeout(() => setState(''), 1500); } catch (e) { setErr(e.message); setState(''); }
+    try { await onSave(next.map(i => i.id)); flash('Saved'); } catch (e) { setErr(e.message); setState(''); }
   };
-  const moveTo = (from, to) => { if (from === to || to < 0 || to >= list.length) return; const next = list.slice(); const [x] = next.splice(from, 1); next.splice(to, 0, x); save(next); };
+  const moveTo = (from, to) => { if (from === null || from === to || to < 0 || to >= list.length) return; const next = list.slice(); const [x] = next.splice(from, 1); next.splice(to, 0, x); save(next); };
+  const toPhase = async (i, target) => {
+    if (!target || target === phaseId) return;
+    setState('Moving…'); setErr('');
+    try {
+      await call(`/api/onboarding/admin/items/${encodeURIComponent(i.id)}`, { method: 'PUT', body: { chapter, phase: target } });
+      const p = (phases || []).find(x => x.id === target) || {};
+      flash(`Moved to Phase ${p.number} · ${p.label}`);
+      if (onMoved) await onMoved();
+    } catch (e) { setErr(e.message); setState(''); }
+  };
   return (
     <div style={{ margin: '4px 0 10px' }}>
-      <div style={{ fontSize: 13, color: 'var(--mut)', marginBottom: 8 }}>Drag a task by its handle to change the order. It saves as you go, for everyone on this checklist. {state && <b style={{ color: 'var(--ok, #2f6b4f)' }}>{state}</b>}</div>
+      <div style={{ fontSize: 13, color: 'var(--mut)', marginBottom: 8 }}>Use the arrows, or drag a task by its handle, to change the order. Use Move To for another phase. Changes save as you go, for everyone on this checklist. {state && <b style={{ color: 'var(--ok, #2f6b4f)' }}>{state}</b>}</div>
       {err && <div className="err">{err}</div>}
       {fixed.map(i => <div key={i.id} className="rl-row" style={{ opacity: 0.6 }}><i className="ti ti-lock" />{i.title}</div>)}
+      {list.length === 0 && fixed.length === 0 && <div className="note">No tasks in this phase.</div>}
       {list.map((i, n) => (
-        <div key={i.id} className={`rl-row${over === n && drag !== null && drag !== n ? ' rl-over' : ''}${drag === n ? ' rl-drag' : ''}`}
+        <div key={i.id} data-task={i.id} className={`rl-row${over === n && drag !== null && drag !== n ? ' rl-over' : ''}${drag === n ? ' rl-drag' : ''}`}
           draggable onDragStart={e => { setDrag(n); e.dataTransfer.effectAllowed = 'move'; }}
           onDragOver={e => { e.preventDefault(); setOver(n); }} onDragLeave={() => setOver(o => (o === n ? null : o))}
           onDrop={e => { e.preventDefault(); moveTo(drag, n); setDrag(null); setOver(null); }} onDragEnd={() => { setDrag(null); setOver(null); }}>
-          <button className="rl-grip" aria-label={`Move ${i.title}. Use the arrow keys.`} title="Drag to reorder"
+          <button className="rl-grip hide-sm" aria-label={`Drag ${i.title}`} title="Drag to reorder"
             onKeyDown={e => { if (e.key === 'ArrowUp') { e.preventDefault(); moveTo(n, n - 1); } if (e.key === 'ArrowDown') { e.preventDefault(); moveTo(n, n + 1); } }}><i className="ti ti-grip-vertical" /></button>
           <span className="rl-num">{n + 1}</span>
-          <span style={{ flex: 1 }}>{i.title}</span>
+          <span className="rl-title">{i.title}{i.conditional && <small style={{ display: 'block', color: 'var(--mut)', fontSize: 12 }}>Only when it applies to the person</small>}</span>
+          <span className="rl-tools">
+            <button className="rl-arrow" aria-label={`Move ${i.title} up`} title="Move up" disabled={n === 0} onClick={() => moveTo(n, n - 1)}><i className="ti ti-chevron-up" /></button>
+            <button className="rl-arrow" aria-label={`Move ${i.title} down`} title="Move down" disabled={n === list.length - 1} onClick={() => moveTo(n, n + 1)}><i className="ti ti-chevron-down" /></button>
+            {phases && phases.length > 1 && (
+              <select className="rl-move" aria-label={`Move ${i.title} to another phase`} value="" onChange={e => toPhase(i, e.target.value)}>
+                <option value="">Move To…</option>
+                {phases.filter(p => p.id !== phaseId).map(p => <option key={p.id} value={p.id}>Phase {p.number} · {p.label}</option>)}
+              </select>
+            )}
+          </span>
         </div>
       ))}
+    </div>
+  );
+};
+
+// ONE ROLE'S CHECKLIST (owner, 2026-12-09): reorder and move tasks for
+// everyone of a type, without opening a person first.
+const Checklists = () => {
+  const [chapter, setChapter] = useState('C'); const [d, setD] = useState(null); const [err, setErr] = useState('');
+  const [phase, setPhase] = useState(null);
+  const load = useCallback(async () => { try { setD(await call(`/api/onboarding/admin/checklists/${encodeURIComponent(chapter)}`)); setErr(''); } catch (e) { setErr(e.message); } }, [chapter]);
+  useEffect(() => { setD(null); setPhase(null); load(); }, [load]);
+  const unhide = (h) => call(`/api/onboarding/admin/items/${encodeURIComponent(h.id)}`, { method: 'PUT', body: { hidden: false, chapter } }).then(load).catch(e => setErr(e.message));
+  const cur = phase || (d && d.phases[0] && d.phases[0].id);
+  const ph = d && d.phases.find(p => p.id === cur);
+  const items = d ? d.items.filter(i => i.phase === cur) : [];
+  return (
+    <div className="card">
+      <div className="card-h"><h2>Checklists by Role</h2></div>
+      <label className="f">Role</label>
+      <select value={chapter} onChange={e => setChapter(e.target.value)} style={{ maxWidth: 560 }}>
+        {CHAPTER_CHOICES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <div style={{ fontSize: 13, color: 'var(--mut)', margin: '8px 0 12px' }}>Changes here apply to everyone on this checklist, now and later. Each task keeps what was already recorded on it.</div>
+      {err && <div className="err">{err}</div>}
+      {!d && !err && <div className="note">Loading…</div>}
+      {d && (
+        <>
+          <div className="phases">
+            {d.phases.map(p => (
+              <button key={p.id} className={`ph ${p.id === cur ? 'on' : ''}`} onClick={() => setPhase(p.id)}>
+                <span className="num">{p.number}</span><b>{p.label}</b><small>{d.items.filter(i => i.phase === p.id).length} task{d.items.filter(i => i.phase === p.id).length === 1 ? '' : 's'}</small>
+              </button>
+            ))}
+          </div>
+          {ph && <div className="card-h"><h2>Phase {ph.number} · {ph.label}</h2></div>}
+          {ph && <ReorderList key={`${chapter}-${cur}`} items={items} phases={d.phases} phaseId={cur} chapter={chapter}
+            onSave={(ids) => call(`/api/onboarding/admin/phases/${encodeURIComponent(cur)}/order`, { method: 'PUT', body: { chapter, ids } }).then(load)} onMoved={load} />}
+          {(d.hidden || []).filter(h => h.phase === cur).length > 0 && (
+            <div className="meta" style={{ marginTop: 8, color: 'var(--mut)' }}>Hidden from this checklist:{' '}
+              {d.hidden.filter(h => h.phase === cur).map(h => <span key={h.id} style={{ marginRight: 10 }}>{h.title} <button className="btn sm ghost" onClick={() => unhide(h)}>Restore</button></span>)}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };
@@ -1012,7 +1085,7 @@ const TaskEditor = ({ item, track, onSaved }) => {
       <div style={{ fontSize: 12.5, color: 'var(--mut)', margin: '6px 0' }}>Changes apply to everyone on this checklist.</div>
       {err && <div className="err">{err}</div>}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button className="btn sm" onClick={() => go(() => put({ title: f.title, phase: f.phase }))}>Save</button>
+        <button className="btn sm" onClick={() => go(() => put(Object.assign({ title: f.title }, f.phase !== item.phase ? { phase: f.phase } : {})))}>Save</button>
         <button className="btn sm warn" onClick={() => { if (window.confirm('Take this task off this checklist for everyone? Anything already recorded is kept, and you can restore it.')) go(() => put({ hidden: true })); }}>Hide From Checklist</button>
         {item.edited && <button className="btn sm ghost" onClick={() => go(() => call(`/api/onboarding/admin/items/${encodeURIComponent(item.id)}/override`, { method: 'DELETE' }))}>Restore Original</button>}
         <button className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
@@ -1646,12 +1719,12 @@ const Person = ({ userId, onBack }) => {
           <div className="card-h"><h2>Phase {ph.number} · {ph.label}</h2>
             {ph.separateRecord && <span className="note" style={{ margin: 0 }}>Also tracked on its own credentialing record, so a payer delay never reads as not ready.</span>}
             <span style={{ display: 'flex', gap: 6 }}>
-              {items.length > 1 && !adding && (reordering
+              {items.filter(i => i.id !== 'WELCOME').length > 0 && !adding && (reordering
                 ? <button className="btn sm" onClick={() => setReordering(false)}><i className="ti ti-check" />Done</button>
-                : <button className="btn sm ghost" onClick={() => setReordering(true)}><i className="ti ti-arrows-sort" />Reorder</button>)}
+                : <button className="btn sm ghost" onClick={() => setReordering(true)}><i className="ti ti-arrows-sort" />Reorder or Move</button>)}
               {!adding && !reordering && <button className="btn sm" onClick={() => setAdding(true)}><i className="ti ti-plus" />Add a Task</button>}
             </span></div>
-          {reordering && <ReorderList items={items} onSave={(ids) => call(`/api/onboarding/admin/phases/${encodeURIComponent(ph.id)}/order`, { method: 'PUT', body: { chapter: t.chapter.id, userId, ids } }).then(load)} />}
+          {reordering && <ReorderList key={ph.id} items={items} phases={t.phases} phaseId={ph.id} chapter={t.chapter.id} onSave={(ids) => call(`/api/onboarding/admin/phases/${encodeURIComponent(ph.id)}/order`, { method: 'PUT', body: { chapter: t.chapter.id, userId, ids } }).then(load)} onMoved={load} />}
           {adding && <AddTaskForm person={{ userId, name: t.person.name, chapter: t.chapter.id }} chapters={CHAPTER_CHOICES} phase={ph.id}
             onAdded={async () => { setAdding(false); await load(); }} onCancel={() => setAdding(false)} />}
           {items.length === 0 && ph.requiredModules.length === 0 && <div className="note">{ph.readiness ? 'This phase is opened service line by service line. See Ready to See Patients.' : 'Nothing in this phase applies to her.'}</div>}
@@ -2280,7 +2353,7 @@ const OfficeShell = ({ viewer, mineTrack, onChanged }) => {
   // ?person=<id> opens straight to one person: the staff record in User
   // Management links here for the full checklist (owner, 2026-11-09).
   const linked = (() => { try { return new URLSearchParams(window.location.search).get('person'); } catch (e) { return null; } })();
-  const [view, setView] = useState(linked ? 'person' : window.location.hash === '#library' ? 'staffLibrary' : window.location.hash === '#office-library' ? 'library' : 'overview'); const [person, setPerson] = useState(linked || null);
+  const [view, setView] = useState(linked ? 'person' : window.location.hash === '#library' ? 'staffLibrary' : window.location.hash === '#checklists' ? 'checklists' : window.location.hash === '#office-library' ? 'library' : 'overview'); const [person, setPerson] = useState(linked || null);
   const open = (id) => { setPerson(id); setView('person'); };
   return (
     <div className="shell">
@@ -2288,6 +2361,7 @@ const OfficeShell = ({ viewer, mineTrack, onChanged }) => {
         <div className="brand"><img src="/brand/logo-full-color-transparent.png" alt="Godwins Family Care" /></div>
         <nav className="nav">
           <button className={view === 'overview' || view === 'person' ? 'on' : ''} onClick={() => { setView('overview'); setPerson(null); }}><i className="ti ti-layout-dashboard" />Onboarding</button>
+          <button className={view === 'checklists' ? 'on' : ''} onClick={() => setView('checklists')}><i className="ti ti-list-check" />Checklists</button>
           <button className={view === 'library' || view === 'staffLibrary' ? 'on' : ''} onClick={() => setView('library')}><i className="ti ti-school" />Training Library</button>
           {mineTrack && <button className={view === 'mine' ? 'on' : ''} onClick={() => setView('mine')}><i className="ti ti-user" />My Onboarding</button>}
           <button onClick={() => { window.location.href = '/login?hub=1'; }}><i className="ti ti-layout-grid" />Portal Hub</button>
@@ -2310,6 +2384,7 @@ const OfficeShell = ({ viewer, mineTrack, onChanged }) => {
               : <button className="btn sm ghost" onClick={() => setView('library')}><i className="ti ti-arrow-left" />Back to Office View</button>}
           </div>
         )}
+        {view === 'checklists' && <Checklists />}
         {view === 'library' && <Library />}
         {view === 'staffLibrary' && <div className="card"><StaffLibrary /></div>}
         {view === 'mine' && mineTrack && <Mine viewer={viewer} track={mineTrack} onChanged={onChanged} useHash={false} />}

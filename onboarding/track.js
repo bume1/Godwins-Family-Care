@@ -22,10 +22,12 @@
 'use strict';
 
 const V = require('./vocabulary');
-const C = require('./chapterC');
+const PL = require('./phaseLayout');
+// The checklist as shown: one phase order for every role (owner, 2026-12-09).
+const C = PL.layoutChapter('C', require('./chapterC'));
 // Every chapter built so far. A person's record names theirs in inputs.chapter
 // (owner, 2026-11-08: clinicians first, the admin team next, the rest after).
-const CHAPTERS = Object.freeze({ A: require('./chapterA'), B: require('./chapterB'), C, D: require('./chapterD'), E: require('./chapterE'), F: require('./chapterF'), G: require('./chapterG'), H: require('./chapterH'), R1: require('./chapterR1') });
+const CHAPTERS = Object.freeze({ A: PL.layoutChapter('A', require('./chapterA')), B: PL.layoutChapter('B', require('./chapterB')), C, D: PL.layoutChapter('D', require('./chapterD')), E: PL.layoutChapter('E', require('./chapterE')), F: PL.layoutChapter('F', require('./chapterF')), G: PL.layoutChapter('G', require('./chapterG')), H: PL.layoutChapter('H', require('./chapterH')), R1: PL.layoutChapter('R1', require('./chapterR1')) });
 const chapterOf = (inputs) => CHAPTERS[(inputs && inputs.chapter) || 'C'] || C;
 // Item and acknowledgment ids are unique across chapters, so one lookup serves all.
 // Chapter E carries C's items as they are, so an id appears once here.
@@ -209,19 +211,21 @@ const findItem = (id) => ALL_ITEMS.find(it => it.id === String(id || '')) || nul
 // chapter's last phase.
 const CUSTOM_PHASE = Object.freeze({ id: 'GFC', label: 'Added by GFC', plainWhen: 'Tasks added by the office',
   title: 'Added by GFC', when: 'Added by the office', ref: null }); // retired 2026-11-10; kept for old references
-function phaseForCustom(row, phases) {
+function phaseForCustom(row, phases, legacy) {
   const ids = (phases || []).map(p => p.id);
   if (row && row.phase && ids.includes(row.phase)) return row.phase;
+  // A phase retired by the 2026-12-09 layout maps to where its tasks went.
+  if (row && row.phase && legacy && ids.includes(legacy[row.phase])) return legacy[row.phase];
   return ids.length ? ids[ids.length - 1] : CUSTOM_PHASE.id;
 }
-function customItem(row, phases) {
+function customItem(row, phases, legacy) {
   // A task carrying a document (owner, 2026-11-09) is done by signing or
   // acknowledging that document, never by a "mark done".
   const firstAction = row.documentSendId ? (row.documentAction === 'sign' ? ACTIONS.SIGN : ACTIONS.ACKNOWLEDGE) : ACTIONS.COMPLETE;
   const steps = [Object.freeze({ actor: ACTORS.NEW_HIRE, action: firstAction, actorBasis: 'STATED' })];
   if (row.review) steps.push(Object.freeze({ actor: ACTORS.OFFICE, action: ACTIONS.REVIEW, actorBasis: 'STATED' }));
   return Object.freeze({
-    id: String(row.id), chapter: 'GFC', phase: phaseForCustom(row, phases), title: String(row.title || 'Task'), ref: null,
+    id: String(row.id), chapter: 'GFC', phase: phaseForCustom(row, phases, legacy), title: String(row.title || 'Task'), ref: null,
     elements: row.details ? [String(row.details)] : undefined,
     steps: Object.freeze(steps), classifications: [], classificationNote: 'Added by the office; not a Playbook item.',
     custom: true, askForFile: !!row.askForFile,
@@ -232,10 +236,10 @@ function customItem(row, phases) {
 /** The office-added tasks that apply to this person: theirs, or their chapter's. Removed ones never. */
 function customItemsFor(rows, inputs, userId) {
   const ch = normalizeInputs(inputs).chapter || 'C';
-  const phases = (CHAPTERS[ch] || C).PHASES;
+  const chap = CHAPTERS[ch] || C;
   return (rows || []).filter(r => r && !r.removedAt && r.scope
     && ((r.scope.userId && String(r.scope.userId) === String(userId)) || (!r.scope.userId && r.scope.chapter === ch)))
-    .map(r => customItem(r, phases));
+    .map(r => customItem(r, chap.PHASES, chap.LEGACY_PHASE));
 }
 
 // ---- one item's state ------------------------------------------------------
@@ -657,7 +661,7 @@ function recWithCourseDuties(ch, rec) {
 // the chapter exactly as written.
 const STAFF_WELCOME_ITEM_ID = 'WELCOME';
 const staffWelcomeItem = (ch) => Object.freeze({
-  id: STAFF_WELCOME_ITEM_ID, phase: ch.PHASES[0].id, title: 'Welcome packet signed', ref: null,
+  id: STAFF_WELCOME_ITEM_ID, phase: ch.WELCOME_PHASE || ch.PHASES[0].id, title: 'Welcome packet signed', ref: null,
   classifications: [], classificationNote: null, steps: [], packet: ['staff_welcome'],
   link: { url: '/my#welcome', label: 'Open Welcome Packet' }
 });
@@ -668,7 +672,7 @@ const staffWelcomeItem = (ch) => Object.freeze({
 // chapter does not have is ignored; a hidden task leaves the checklist but its
 // recorded steps stay, so restoring it brings them back. Order sorts within a
 // phase; a task with no order keeps the Playbook's.
-function applyItemOverrides(list, overrides, phases) {
+function applyItemOverrides(list, overrides, phases, legacy) {
   const ov = overrides || {};
   const ids = (phases || []).map(p => p.id);
   return list
@@ -678,7 +682,8 @@ function applyItemOverrides(list, overrides, phases) {
       const base = Object.assign({}, it, { _seq: idx });
       if (!o) return base;
       if (o.title && String(o.title).trim()) base.title = String(o.title).trim();
-      if (o.phase && ids.includes(o.phase)) base.phase = o.phase;
+      const op = o.phase && (ids.includes(o.phase) ? o.phase : (legacy || {})[o.phase]);
+      if (op && ids.includes(op)) base.phase = op;
       if (Number.isFinite(o.order)) base._order = o.order;
       base.edited = true;
       return base;
@@ -704,7 +709,7 @@ function buildTrack({ inputs, record, today, audience = 'new_hire', manualVersio
   const checklist = composeChecklist(i);
   if (ch.CHAPTER.id !== 'A' && Array.isArray(packetRows) && ch.PHASES.length) checklist.unshift(staffWelcomeItem(ch));
   const custom = customItemsFor(customTasks, i, rec.userId);
-  const items = applyItemOverrides(checklist.concat(custom), itemOverrides, ch.PHASES).map(it => {
+  const items = applyItemOverrides(checklist.concat(custom), itemOverrides, ch.PHASES, ch.LEGACY_PHASE).map(it => {
     const st0 = (rec.items || {})[it.id] || null;
     // Her SUBMIT on a Pay Setup item reads done once Pay Setup is done
     // (2026-11-18): shown done and never named as her next step.

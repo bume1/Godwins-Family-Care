@@ -8776,6 +8776,23 @@ async function seedDefaultTrainingMaterial() {
   return out;
 }
 
+// One phase order for every onboarding checklist (owner, 2026-12-09). Runs
+// once: what the office stored against the old phases is moved to the new
+// ones (onboarding/phaseLayout.js migrateStored). Task progress and files are
+// keyed by task, not phase, and are never touched.
+async function migrateOnboardingPhaseLayout() {
+  const PL = require('./onboarding/phaseLayout');
+  if (await db.get(PL.MIGRATION_KEY)) return null;
+  const raw = new Map();
+  ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'R1'].forEach(id => require(`./onboarding/chapter${id}`).ITEMS.forEach(it => { if (!raw.has(it.id)) raw.set(it.id, it.phase); }));
+  const out = PL.migrateStored({ overrides: await db.get('onboarding_item_overrides'), customTasks: await db.get('onboarding_custom_tasks'), playbookPhaseOf: (id) => raw.get(id) || null });
+  await db.set('onboarding_item_overrides', out.overrides);
+  if (await db.get('onboarding_custom_tasks')) await db.set('onboarding_custom_tasks', out.customTasks);
+  await db.set(PL.MIGRATION_KEY, Object.assign({ at: new Date().toISOString() }, out.log));
+  console.log(`[Onboarding] Phase layout: ${out.log.orderCleared.length} saved order(s) reset, ${out.log.phasePinCleared.length} old phase pin(s) cleared, ${out.log.tasksMoved.length} added task(s) moved.`);
+  return out.log;
+}
+
 async function seedRequisitionReturnFax() {
   const stored = (await db.get('requisition_settings')) || {};
   const out = orderReq.seedReturnFax(stored, consentText.ORG.fax);
@@ -38797,6 +38814,11 @@ app.listen(PORT, () => {
       await seedDefaultTrainingMaterial();
     } catch (err) {
       console.error('Training material seed failed (non-fatal):', err.message);
+    }
+    try {
+      await migrateOnboardingPhaseLayout();
+    } catch (err) {
+      console.error('Onboarding phase layout move failed (non-fatal):', err.message);
     }
     try {
       await seedOrderTemplates();

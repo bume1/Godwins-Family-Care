@@ -18,7 +18,7 @@ const D_INPUTS = { chapter: 'D', serviceLines: ['IME', 'PRIVATE_PAY', 'INSURED',
 test('D is a 1099 chapter that does not train clinically', () => {
   assert.strictEqual(D.CHAPTER.relationship, '1099');
   assert.strictEqual(D.CHAPTER.trainsClinically, false);
-  assert.strictEqual(T.CHAPTERS.D, D);
+  assert.strictEqual(T.CHAPTERS.D.CHAPTER, D.CHAPTER);
 });
 
 test('D.2 / D.8: no Employee Handbook, no Code of Conduct, no I-9 or W-4', () => {
