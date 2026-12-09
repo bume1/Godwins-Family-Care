@@ -142,7 +142,7 @@ test('the office library lists who has each training, and the pages connect onbo
   assert.match(my, /href="\/onboarding#training"/);
 });
 
-test('drag-and-drop reorder saves a whole phase at once; one row of controls, not arrows on every row', async (t) => {
+test('reorder saves a whole phase at once; the arrows and Move To live in Reorder mode, not on every checklist row', async (t) => {
   const h = await mount(t);
   let tr = await trackOf(h, CG.id);
   const a5 = ids(tr, 'A.5');
@@ -153,8 +153,13 @@ test('drag-and-drop reorder saves a whole phase at once; one row of controls, no
   assert.strictEqual((await h.call('PUT', '/api/onboarding/admin/phases/A.5/order', { chapter: 'A', ids: ['A.4.01'] })).data.code, 'ORDER_MISMATCH');
   assert.strictEqual((await h.call('PUT', '/api/onboarding/admin/phases/Z.9/order', { chapter: 'A', ids: [] })).data.code, 'PHASE_UNKNOWN');
   const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'onboarding.html'), 'utf8');
-  assert.match(page, /<ReorderList items=\{items\}/);
-  assert.doesNotMatch(page, /aria-label="Move up"/, 'no arrows on every row');
+  assert.match(page, /<ReorderList key=\{ph\.id\} items=\{items\}/);
+  assert.doesNotMatch(page, /aria-label="Move up"/, 'no arrows on every checklist row');
+  // A phone cannot drag (owner, 2026-12-09): Reorder mode has arrows and Move To.
+  const rl = page.slice(page.indexOf('const ReorderList'), page.indexOf('const Checklists'));
+  assert.match(rl, /Move \$\{i\.title\} up/);
+  assert.match(rl, /Move \$\{i\.title\} down/);
+  assert.match(rl, /Move To…/);
 });
 
 test('admins and managers rename and remove a file on a task; staff cannot', async (t) => {
@@ -228,4 +233,28 @@ test('hand-added tasks that copy a built-in one are removed once, and what they 
   assert.ok(moved.notes.some(n => n.text === 'ID 123'));
   assert.ok(moved.steps[0], 'her step moved');
   assert.ok((await D.dedupeOnce(db, { T, now: 'x' })).skipped, 'once');
+});
+
+test('one role\'s checklist with no person open: reorder and Move To apply to everyone; saving a title never pins a task (2026-12-09)', async (t) => {
+  const h = await mount(t);
+  const cl = (await h.call('GET', '/api/onboarding/admin/checklists/A')).data;
+  assert.deepStrictEqual(cl.phases.map(p => p.label), ['Before the Offer', 'Offer and Agreements', 'Welcome and New-Hire Paperwork', 'Background and Health Clearance', 'Orientation and Training', 'Go-Live: First Shifts', 'First 90 Days']);
+  assert.ok(cl.items.find(i => i.id === 'A.6.05').conditional, 'a task that applies only sometimes says so');
+  assert.strictEqual((await h.call('GET', '/api/onboarding/admin/checklists/ZZ')).status, 404);
+  // Move To from the role view reaches the person's checklist.
+  assert.strictEqual((await h.call('PUT', '/api/onboarding/admin/items/A.6.08', { chapter: 'A', phase: 'A.6' })).status, 200);
+  assert.ok(ids(await trackOf(h, CG.id), 'A.6').includes('A.6.08'));
+  // Moving it back home clears the move rather than pinning it.
+  await h.call('PUT', '/api/onboarding/admin/items/A.6.08', { chapter: 'A', phase: 'A.PW' });
+  assert.ok(!h.store.onboarding_item_overrides['A.6.08'], 'nothing left stored');
+  // A title saved with its own phase does not pin the phase.
+  await h.call('PUT', '/api/onboarding/admin/items/A.5.02', { chapter: 'A', title: 'Tax forms', phase: 'A.PW' });
+  assert.deepStrictEqual(Object.keys(h.store.onboarding_item_overrides['A.5.02']).filter(k => !['byName', 'at'].includes(k)), ['title']);
+  // Reorder from the role view (no person): the person's checklist follows.
+  const pw = (await h.call('GET', '/api/onboarding/admin/checklists/A')).data.items.filter(i => i.phase === 'A.PW').map(i => i.id);
+  await h.call('PUT', '/api/onboarding/admin/phases/A.PW/order', { chapter: 'A', ids: pw.slice().reverse() });
+  assert.deepStrictEqual(ids(await trackOf(h, CG.id), 'A.PW'), pw.slice().reverse());
+  // Staff cannot.
+  h.as(CG);
+  assert.strictEqual((await h.call('GET', '/api/onboarding/admin/checklists/A')).status, 403);
 });

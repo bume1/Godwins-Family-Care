@@ -1452,7 +1452,7 @@ module.exports = function createOnboardingRoutes(deps) {
         // office chose. An office-added training carries no manual flag.
         audience: LT.audienceLabel(x), addedByOffice: !!x.addedByOffice, types: x.types || null, description: x.description || null,
         forTypes: who[x.id] || [],
-        id: x.id, title: x.title, phase: x.phase, phaseLabel: (x.addedByOffice || x.audience || LT.SHARED_MODULE_IDS.includes(x.id)) ? 'Training phase of each role' : (C.PHASES.find(p => p.id === x.phase) || {}).label, phaseNumber: (C.PHASES.find(p => p.id === x.phase) || {}).number,
+        id: x.id, title: x.title, phase: x.phase, phaseLabel: (x.addedByOffice || x.audience || LT.SHARED_MODULE_IDS.includes(x.id)) ? 'Training phase of each role' : (T.CHAPTERS.C.PHASES.find(p => p.id === x.phase) || {}).label, phaseNumber: (T.CHAPTERS.C.PHASES.find(p => p.id === x.phase) || {}).number,
         format: x.format, shownFormat: TM.shownFormat(x.format, mm.byModule[x.id]).format, formatPlanned: TM.shownFormat(x.format, mm.byModule[x.id]).planned,
         minutes: x.minutes, host: x.host, signoff: x.signoff,
         manualRefs: x.manualRefs, proposedManualRefs: x.proposedManualRefs, proposedBasis: x.proposedBasis,
@@ -1804,7 +1804,11 @@ module.exports = function createOnboardingRoutes(deps) {
       if (b.phase) {
         const ch = T.CHAPTERS[String(b.chapter || '')];
         if (!ch || !ch.PHASES.some(p => p.id === b.phase)) return res.status(400).json({ error: 'Choose a phase of this checklist.', code: 'PHASE_UNKNOWN' });
-        cur.phase = String(b.phase);
+        // Its own phase is not a move (2026-12-09): saving a title never pins
+        // a task, so a later change to the standard order still reaches it.
+        const own = ch.ITEMS.find(x => x.id === id) || (await customTasks()).find(t => t.id === id) || {};
+        const home = own.phase ? (T.CHAPTERS[String(b.chapter)].PHASES.some(p => p.id === own.phase) ? own.phase : (ch.LEGACY_PHASE || {})[own.phase]) : null;
+        if (String(b.phase) === home) delete cur.phase; else cur.phase = String(b.phase);
       } else delete cur.phase;
     }
     if ('hidden' in b) { if (b.hidden) cur.hidden = true; else delete cur.hidden; }
@@ -1813,6 +1817,23 @@ module.exports = function createOnboardingRoutes(deps) {
     await db.set(OVERRIDES, all);
     await logActivity(req.user.id, req.user.name, 'onboarding_item_edited', 'onboarding', id, { fields: Object.keys(b) });
     return res.json({ ok: true, override: all[id] || null });
+  });
+  // ONE ROLE'S CHECKLIST, WITH NO PERSON OPEN (owner, 2026-12-09): the
+  // office reorders tasks and moves them between phases for everyone of a
+  // type. Every task the role can carry is listed, with when it applies.
+  router.get('/api/onboarding/admin/checklists/:chapter', authenticateToken, requireOffice, async (req, res) => {
+    const chId = String(req.params.chapter);
+    const ch = T.CHAPTERS[chId];
+    if (!ch) return res.status(404).json({ error: 'No such checklist.', code: 'CHAPTER_UNKNOWN' });
+    const all = await itemOverrides();
+    const custom = T.customItemsFor(await customTasks(), { chapter: chId }, null);
+    const base = (chId !== 'A' ? [Object.assign({}, { id: T.STAFF_WELCOME_ITEM_ID, phase: ch.WELCOME_PHASE || ch.PHASES[0].id, title: 'Welcome packet signed' })] : []).concat(ch.ITEMS);
+    const items = T.applyItemOverrides(base.concat(custom), all, ch.PHASES, ch.LEGACY_PHASE).map(it => ({
+      id: it.id, title: it.title, phase: it.phase, edited: !!it.edited, custom: !!it.custom, conditional: !!it.when, fixed: it.id === T.STAFF_WELCOME_ITEM_ID
+    }));
+    const hidden = (ch.ITEMS.concat(custom)).filter(it => all[it.id] && all[it.id].hidden).map(it => ({ id: it.id, title: (all[it.id] && all[it.id].title) || it.title, phase: it.phase }));
+    return res.json({ chapter: { id: chId, label: (CHAPTER_CHOICES.find(c => c.id === chId) || {}).label || chId },
+      phases: ch.PHASES.map(p => ({ id: p.id, number: p.number, label: p.label, plainWhen: p.plainWhen })), items, hidden, chapters: CHAPTER_CHOICES });
   });
   // Drag-and-drop reorder (owner, 2026-11-18: "more user friendly and
   // modern"): the whole phase's new order in one save.
@@ -1823,7 +1844,7 @@ module.exports = function createOnboardingRoutes(deps) {
     const order = Array.isArray(b.ids) ? b.ids.map(String) : [];
     const all = await itemOverrides();
     const custom = T.customItemsFor(await customTasks(), { chapter: String(b.chapter) }, b.userId ? String(b.userId) : null);
-    const inPhase = T.applyItemOverrides(ch.ITEMS.concat(custom), all, ch.PHASES).filter(x => x.phase === req.params.phaseId).map(x => x.id);
+    const inPhase = T.applyItemOverrides(ch.ITEMS.concat(custom), all, ch.PHASES, ch.LEGACY_PHASE).filter(x => x.phase === req.params.phaseId).map(x => x.id);
     if (order.some(id => !inPhase.includes(id))) return res.status(400).json({ error: 'That list has a task from another phase.', code: 'ORDER_MISMATCH' });
     // Anything not sent keeps its place after the ones that were.
     const full = order.concat(inPhase.filter(id => !order.includes(id)));

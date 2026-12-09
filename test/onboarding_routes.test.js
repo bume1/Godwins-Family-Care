@@ -76,8 +76,9 @@ test('her door: she sees her track only once the office starts it, and is told w
   h.as(NP);
   me = await h.call('GET', '/api/onboarding/me');
   assert.strictEqual(me.data.started, true);
-  // Step 1 is the welcome packet (2026-11-09), which has no steps of its own.
-  assert.strictEqual(me.data.track.items[0].id, 'WELCOME');
+  // The welcome packet opens the paperwork phase (owner, 2026-12-09), after
+  // the office's checks and the agreements. It has no steps of its own.
+  assert.strictEqual(me.data.track.items.find(x => x.id === 'WELCOME').phase, 'C.PW');
   assert.strictEqual(me.data.track.items.find(x => x.steps.length).steps[0].actorBasis, undefined, 'the internal basis never reaches her');
   assert.deepStrictEqual(me.data.track.checks.byModule, {}, 'check questions are OFF for staff by default');
   h.as(OFFICE);
@@ -229,7 +230,7 @@ test('the Clinical Director confirms a pending module\'s sections, and they then
   assert.deepStrictEqual(h.store.onboarding_module_reviews['TRN-210'].confirmedManualRefs, ['18.1']);
   const lib = await h.call('GET', '/api/onboarding/admin/library');
   assert.strictEqual(lib.data.modules.find(m => m.id === 'TRN-210').flag.status, 'CURRENT');
-  assert.strictEqual(lib.data.modules.find(m => m.id === 'TRN-207').phaseNumber, 4);
+  assert.strictEqual(lib.data.modules.find(m => m.id === 'TRN-207').phaseNumber, 7);
 });
 
 test('the admin team is onboarded on Chapter F: no clinical training, and a Field Addendum only for a role that enters a home', async (t) => {
@@ -292,17 +293,17 @@ test('a registered nurse is onboarded on Chapter B: PHC P&P 3.1, clearance befor
   const d = T.buildTrack({ inputs: { chapter: 'B', supervisoryDelegation: true, directsTraining: true }, record: {} });
   assert.ok(d.items.some(i => i.id === 'B.7.04') && d.items.some(i => i.id === 'B.7.05'));
   assert.ok(d.recurring.some(r => r.id === 'B.8.R3'), 'supervisory visits recur when delegated');
-  assert.deepStrictEqual(d.renewals.items.map(x => x.id), ['B.6.01', 'B.6.04', 'B.6.05']);
+  assert.deepStrictEqual(d.renewals.items.map(x => x.id).sort(), ['B.6.01', 'B.6.04', 'B.6.05']);
   // An RN account starts on Chapter B without anybody choosing it.
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'onboarding.js'), 'utf8');
   assert.match(src, /if \(t === 'rn'\) return 'B';/);
 });
 
-test('step 1 is the welcome packet: it ticks itself from the signed packet and cannot be ticked by hand', async (t) => {
+test('the welcome packet task: it ticks itself from the signed packet and cannot be ticked by hand', async (t) => {
   const h = await mount(t);
   await startHer(h);
   h.as(NP);
-  let w = (await h.call('GET', '/api/onboarding/me')).data.track.items[0];
+  let w = (await h.call('GET', '/api/onboarding/me')).data.track.items.find(x => x.id === 'WELCOME');
   assert.strictEqual(w.id, 'WELCOME');
   assert.strictEqual(w.status, 'NOT_STARTED');
   assert.strictEqual(w.waitingOnHer, true);
@@ -314,13 +315,13 @@ test('step 1 is the welcome packet: it ticks itself from the signed packet and c
   // Started but not signed is still hers to do.
   h.store.staff_welcome_packets = [{ user_id: NP.id, status: 'in_progress' }];
   h.as(NP);
-  w = (await h.call('GET', '/api/onboarding/me')).data.track.items[0];
+  w = (await h.call('GET', '/api/onboarding/me')).data.track.items.find(x => x.id === 'WELCOME');
   assert.notStrictEqual(w.status, 'COMPLETE');
   h.store.staff_welcome_packets = [{ user_id: NP.id, status: 'submitted', signed_at: '2026-11-09T12:00:00Z' }];
-  w = (await h.call('GET', '/api/onboarding/me')).data.track.items[0];
+  w = (await h.call('GET', '/api/onboarding/me')).data.track.items.find(x => x.id === 'WELCOME');
   assert.strictEqual(w.status, 'COMPLETE');
   assert.strictEqual(w.waitingOnHer, false);
   // Someone else's signed packet never counts for her.
   h.store.staff_welcome_packets = [{ user_id: 'someone-else', status: 'submitted' }];
-  assert.strictEqual((await h.call('GET', '/api/onboarding/me')).data.track.items[0].status, 'NOT_STARTED');
+  assert.strictEqual((await h.call('GET', '/api/onboarding/me')).data.track.items.find(x => x.id === 'WELCOME').status, 'NOT_STARTED');
 });
