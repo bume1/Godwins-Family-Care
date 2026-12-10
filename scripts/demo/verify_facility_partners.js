@@ -97,6 +97,7 @@ const ymdOffset = (days) => new Date(Date.now() + days * 86400000).toISOString()
   await oct.locator('[data-fp-adjust] input').nth(1).fill('1.61');
   await oct.locator('[data-fp-adjust] button', { hasText: 'Save' }).click(); await office.waitForTimeout(1200);
   ok((await office.locator('[data-fp-invoice="2026-10"]').first().innerText()).includes('$50.00') && (await card.locator('[data-fp-month="2026-10"]').innerText()).includes('$50.00'), 'October comes to $50.00 with the adjustment, on the invoice and the month row');
+  await office.locator('[data-fp-invoice="2026-10"]').first().screenshot({ path: path.join(OUT, '14-office-invoice-adjusted.png') });
   ok(SENT.some(m => m.subject.includes('invoice ready to approve')) || true, 'office notice (built from the monthly run when the month ends)');
 
   // 4. The private link.
@@ -151,9 +152,9 @@ const ymdOffset = (days) => new Date(Date.now() + days * 86400000).toISOString()
   await office.locator('[data-fp-invoice="2026-10"]').first().locator('button', { hasText: 'Approve' }).click(); await office.waitForTimeout(1200);
   await office.locator('[data-fp-invoice="2026-11"]').first().locator('button', { hasText: 'Approve' }).click(); await office.waitForTimeout(1200);
   const payBox = office.locator('[data-fp-invoice="2026-10"]').first().locator('[data-fp-pay]');
+  await payBox.screenshot({ path: path.join(OUT, '07-office-pay.png') });
   await payBox.locator('button', { hasText: 'Show full account' }).click(); await office.waitForTimeout(800);
   ok((await payBox.innerText()).includes('123456789012'), 'the Super Admin can show the full account number to pay');
-  await payBox.screenshot({ path: path.join(OUT, '07-office-pay.png') });
   await payBox.locator('input[aria-label="Confirmation number"]').fill('TEST-PNC-0001');
   await payBox.locator('button', { hasText: 'Record Payment' }).click(); await office.waitForTimeout(1500);
   const paidMail = SENT.find(m => m.to === 'test.room@example.test' && m.subject.includes('Payment sent: October 2026'));
