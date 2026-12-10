@@ -74,7 +74,10 @@ const PHI_PREFIXES = Object.freeze([
   '/api/payroll',
   // The partner API (2026-12-09): an outside platform reading shared patients.
   '/api/partner',
-  '/api/partner-portal'
+  '/api/partner-portal',
+  // A facility partner's private-link page (2026-12-10): bank and W-9 details
+  // go in through it, so who sent what belongs in the durable trail.
+  '/api/facility-portal'
 ]);
 // Not PHI by construction: auth handshakes (audited by their own events),
 // templates/config/announcements, email unsubscribe tokens, bootstrap.

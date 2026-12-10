@@ -943,6 +943,198 @@ const Contractors = ({ data, reload }) => {
   );
 };
 
+// ---- Facility partners (owner, 2026-12-10) ------------------------------------------
+// Businesses GFC pays for space on visit days. The rate is the agreement's,
+// set here; visit days come from the veteran check-ins at the partner's site
+// plus days added or removed by hand; GFC builds the monthly invoice or the
+// partner uploads theirs through their private link; approve and pay work
+// like contractor invoices. Visit days are dates only, never veterans.
+const FP_BLANK = { name: '', contactName: '', email: '', phone: '', site: '', spaceLabel: '', rateType: 'monthly_prorated', rateAmount: '', invoiceMode: 'auto', startMonth: '', agreementNote: '' };
+const FP_CHIP = { submitted: 'bg-amber-50 text-amber-800', approved: 'bg-emerald-50 text-emerald-700', paid: 'bg-stone-100 text-stone-700', rejected: 'bg-red-50 text-red-700' };
+const FP_STATUS = { submitted: 'WAITING FOR REVIEW', approved: 'APPROVED', paid: 'PAID', rejected: 'RETURNED' };
+const PartnerForm = ({ d, initial, onDone, onCancel }) => {
+  const [f, setF] = useState(initial ? { ...FP_BLANK, ...initial, rateAmount: (initial.rateCents / 100).toFixed(2) } : FP_BLANK);
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const save = () => { setErr(''); setBusy(true);
+    (initial ? put(`/api/payroll/admin/facility-partners/${enc(initial.id)}`, f) : post('/api/payroll/admin/facility-partners', f))
+      .then(() => onDone()).catch(e => setErr(e.message)).finally(() => setBusy(false)); };
+  const box = (k, label, ph, type) => <label className="block"><span className="lblu">{label}</span><input className="inp mt-1" type={type || 'text'} value={f[k] || ''} placeholder={ph || ''} onChange={set(k)} data-fp-field={k} /></label>;
+  const month = f.rateType === 'monthly_prorated' && f.rateAmount ? Number(String(f.rateAmount).replace(/[$,]/g, '')) : null;
+  return (
+    <div className="rounded-xl border border-stone-200 p-3 mb-3" data-fp-form>
+      <Err e={err} />
+      <div className="grid sm:grid-cols-2 gap-3">
+        {box('name', 'Business name', 'Rhonda Jones, NP, LLC')}
+        {box('contactName', 'Contact name')}
+        {box('email', 'Email for payment notices', '', 'email')}
+        {box('phone', 'Phone on file')}
+        <label className="block"><span className="lblu">Site (counts visit days from check-ins there)</span>
+          <select className="inp mt-1" value={f.site} onChange={set('site')} data-fp-field="site"><option value="">None: add visit days by hand</option>{Object.entries(d.sites).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {box('spaceLabel', 'Space', 'Exam room, Savannah')}
+        <label className="block"><span className="lblu">How the rate works</span>
+          <select className="inp mt-1" value={f.rateType} onChange={set('rateType')} data-fp-field="rateType">{Object.entries(d.rateTypes).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {box('rateAmount', f.rateType === 'per_day' ? 'Amount per visit day ($)' : 'Monthly amount ($)', f.rateType === 'per_day' ? '50.00' : '1500.00')}
+        <label className="block"><span className="lblu">Invoice</span>
+          <select className="inp mt-1" value={f.invoiceMode} onChange={set('invoiceMode')} data-fp-field="invoiceMode">{Object.entries(d.invoiceModes).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        {box('startMonth', 'First month GFC owes for', '', 'month')}
+      </div>
+      {month > 0 && <p className="text-stone-500 mt-2">A 30-day month comes to {usd(Math.round(month * 100 / 30))} per visit day; a 31-day month {usd(Math.round(month * 100 / 31))}.</p>}
+      <label className="block mt-3"><span className="lblu">Agreement note (office only)</span><input className="inp mt-1" value={f.agreementNote || ''} onChange={set('agreementNote')} data-fp-field="agreementNote" /></label>
+      <div className="flex gap-2 mt-3"><button className="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : initial ? 'Save Changes' : 'Add Partner'}</button><button className="btn ghost" onClick={onCancel}>Cancel</button></div>
+    </div>
+  );
+};
+const PartnerLink = ({ p, reload, setErr }) => {
+  const [url, setUrl] = useState(''); const [note, setNote] = useState('');
+  const create = () => { if (p.link && p.link.live && !window.confirm('This turns off the current link. Create a new one?')) return;
+    setErr(''); post(`/api/payroll/admin/facility-partners/${enc(p.id)}/link`).then(r => { setUrl(r.url); setNote(''); reload(); }).catch(e => setErr(e.message)); };
+  const off = () => { if (!window.confirm('Turn off this partner\'s link?')) return; del(`/api/payroll/admin/facility-partners/${enc(p.id)}/link`).then(() => { setUrl(''); reload(); }).catch(e => setErr(e.message)); };
+  const email = () => { if (!window.confirm(`Email the link to ${p.email}?`)) return; post(`/api/payroll/admin/facility-partners/${enc(p.id)}/link/email`, { url }).then(r => { setNote(`Emailed to ${r.emailedTo}.`); reload(); }).catch(e => setErr(e.message)); };
+  const copy = () => { try { navigator.clipboard.writeText(url); setNote('Copied.'); } catch (e) { setNote('Select the link and copy it.'); } };
+  const l = p.link;
+  return (
+    <div className="mt-2" data-fp-link>
+      <span className="lblu">Private link</span>
+      <div className="flex flex-wrap items-center gap-2 mt-1">
+        <span className="text-stone-600">{!l ? 'None yet.' : l.live ? `Live until ${new Date(l.expiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}${l.emailedAt ? ` · emailed ${new Date(l.emailedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}${l.lastUsedAt ? ` · last opened ${new Date(l.lastUsedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ' · not opened yet'}` : 'Turned off or expired.'}</span>
+        {d_canManage(p) && <button className="btn ghost !py-1" onClick={create}>{l && l.live ? 'Replace Link' : 'Create Link'}</button>}
+        {d_canManage(p) && l && l.live && <button className="btn ghost !py-1" onClick={off}>Turn Off</button>}
+      </div>
+      {url && <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2" data-fp-new-link>
+        <div className="text-[12.5px] text-amber-900 mb-1">Shown once. Copy it now or email it.</div>
+        <code className="block break-all text-[12px] bg-white rounded p-2 border border-amber-100">{url}</code>
+        <div className="flex gap-2 mt-2"><button className="btn !py-1" onClick={copy}>Copy Link</button>{p.email && <button className="btn ghost !py-1" onClick={email}>Email to {p.email}</button>}<button className="btn ghost !py-1" onClick={() => setUrl('')}>Done</button></div>
+      </div>}
+      {note && <div className="text-[12.5px] text-emerald-700 mt-1">{note}</div>}
+    </div>
+  );
+};
+let FP_CAN_MANAGE = false;
+const d_canManage = () => FP_CAN_MANAGE;
+const Reveal = ({ p, field, label, setErr }) => {
+  const [v, setV] = useState('');
+  return v ? <span className="font-mono text-[12.5px] ml-1" data-fp-revealed={field}>{v} <button className="underline text-primary" onClick={() => setV('')}>Hide</button></span>
+    : <button className="underline text-primary text-[12.5px] ml-1" onClick={() => post(`/api/payroll/admin/facility-partners/${enc(p.id)}/reveal`, { field }).then(r => setV(r.value)).catch(e => setErr(e.message))}>Show full {label}</button>;
+};
+const PartnerMonths = ({ p, invoices, reload, setErr }) => {
+  const [add, setAdd] = useState({ date: '', note: '' });
+  const dayAct = (body) => post(`/api/payroll/admin/facility-partners/${enc(p.id)}/days`, body).then(() => { setAdd({ date: '', note: '' }); reload(); }).catch(e => setErr(e.message));
+  const remove = (date) => { const note = window.prompt(`Why does ${day(date)} not count?`); if (note) dayAct({ date, action: 'remove', note }); };
+  const build = (m) => post(`/api/payroll/admin/facility-partners/${enc(p.id)}/build/${m}`).then(reload).catch(e => setErr(e.message));
+  const months = p.months.filter(m => m.days.length || m.possible.length || m.removed.length || m.invoiceIds.length);
+  return (
+    <div className="mt-3" data-fp-months>
+      <span className="lblu">Visit days</span>
+      {months.length === 0 && <p className="text-stone-500 mt-1">No visit days yet{p.site ? ` at ${p.siteLabel}` : ''}.</p>}
+      {months.length > 0 && <table className="w-full text-[13px] mt-1"><thead><tr className="text-left text-stone-500"><th className="py-1">Month</th><th>Days</th><th className="text-right">Amount</th><th className="text-right">Invoice</th></tr></thead><tbody>
+        {months.map(m => { const inv = invoices.find(i => m.invoiceIds.includes(i.id) && i.status !== 'rejected');
+          return (
+          <tr key={m.month} className="border-t border-stone-100 align-top" data-fp-month={m.month}>
+            <td className="py-2 pr-2 whitespace-nowrap"><b className="text-primary">{m.monthLabel}</b><div className="text-[12px] text-stone-500">{usd(m.dayRateCents)}/day</div></td>
+            <td className="py-2 pr-2">
+              {m.days.map(x => <span key={x.date} className={`chip mr-1 mb-1 ${x.source === 'added' ? 'bg-sky-50 text-sky-800' : 'bg-stone-100 text-stone-700'}`} title={x.note || 'From check-ins'}>{day(x.date)}{x.source === 'added' ? ' (added)' : ''}{!(inv && inv.status !== 'submitted') && <button className="ml-1 text-stone-400 hover:text-red-700" aria-label={`Remove ${x.date}`} onClick={() => remove(x.date)}>×</button>}</span>)}
+              {m.possible.map(x => <span key={x} className="chip mr-1 mb-1 bg-amber-50 text-amber-800">{day(x)}? <button className="underline ml-1" onClick={() => { const note = window.prompt(`Count ${day(x)}? Say why (for example, the provider saw veterans there).`); if (note) dayAct({ date: x, action: 'add', note }); }}>Count</button></span>)}
+              {m.removed.map(x => <span key={x.date} className="chip mr-1 mb-1 bg-red-50 text-red-700 line-through" title={x.note}>{day(x.date)}</span>)}
+            </td>
+            <td className="py-2 text-right whitespace-nowrap">{usd(m.totalCents)}</td>
+            <td className="py-2 text-right whitespace-nowrap">{inv ? <span className={`chip ${FP_CHIP[inv.status]}`}>{FP_STATUS[inv.status]}</span>
+              : p.invoiceMode === 'auto' && m.days.length ? (m.ended ? <button className="btn ghost !py-1" onClick={() => build(m.month)}>Build Invoice</button> : <span className="text-stone-500 text-[12px]">Builds after month ends</span>)
+              : p.invoiceMode === 'upload' && m.ended ? <span className="text-stone-500 text-[12px]">Waiting for their invoice</span> : null}</td>
+          </tr>); })}
+      </tbody></table>}
+      <div className="flex flex-wrap items-end gap-2 mt-2" data-fp-add-day>
+        <label><span className="lblu block">Add a visit day</span><input className="inp mt-1 !w-40" type="date" value={add.date} onChange={e => setAdd({ ...add, date: e.target.value })} /></label>
+        <label className="flex-1 min-w-[200px]"><span className="lblu block">Why</span><input className="inp mt-1" value={add.note} placeholder="Provider saw veterans there before check-in was in use" onChange={e => setAdd({ ...add, note: e.target.value })} /></label>
+        <button className="btn ghost" onClick={() => dayAct({ ...add, action: 'add' })}>Add Day</button>
+      </div>
+    </div>
+  );
+};
+const FacilityInvoice = ({ i, d, reload, setErr }) => {
+  const [adj, setAdj] = useState(null); const [pay, setPay] = useState({ method: 'pnc', confirmation: '' }); const [busy, setBusy] = useState(false);
+  const act = (action, body) => { setErr(''); setBusy(true); post(`/api/payroll/admin/facility-invoices/${enc(i.id)}/${action}`, body || {}).then(reload).catch(e => setErr(e.message)).finally(() => setBusy(false)); };
+  const reject = () => { const note = window.prompt(i.source === 'upload' ? 'What should they fix? They get this by email.' : 'Why is this invoice set aside?'); if (note) act('reject', { note }); };
+  const saveAdj = () => post(`/api/payroll/admin/facility-invoices/${enc(i.id)}/adjust`, adj).then(() => { setAdj(null); reload(); }).catch(e => setErr(e.message));
+  const p = d.partners.find(x => x.id === i.partnerId) || {};
+  return (
+    <div className="py-3 border-b border-stone-100" data-fp-invoice={i.month}>
+      <div className="flex flex-wrap justify-between gap-2"><span><b className="text-primary">{i.partnerName}</b> · {new Date(`${i.month}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} · {i.source === 'auto' ? 'built by GFC' : `their invoice ${i.invoiceNo}`} <span className={`chip ml-1 ${FP_CHIP[i.status]}`}>{FP_STATUS[i.status]}{i.status === 'paid' && i.paidVia ? ` · ${d.payMethods[i.paidVia].toUpperCase()}` : ''}</span></span><b>{usd(i.totalCents)}</b></div>
+      {i.source === 'auto' && <div className="text-[12.5px] text-stone-500">{i.dayCount} visit day{i.dayCount === 1 ? '' : 's'} ({(i.days || []).map(day).join(', ')}) · {i.rateLabel}</div>}
+      {(i.adjustments || []).map((a, k) => <div key={k} className="text-[12.5px] text-stone-500">Adjustment: {a.description} · {usd(a.amountCents)} · {a.by}</div>)}
+      {i.source === 'upload' && i.expectedCents !== null && <div className={`text-[12.5px] ${i.expectedCents === i.totalCents ? 'text-stone-500' : 'text-amber-800 font-semibold'}`}>GFC's visit days that month: {i.dayCount} day{i.dayCount === 1 ? '' : 's'}, {usd(i.expectedCents)}{i.expectedCents === i.totalCents ? ' (matches)' : ` · differs by ${usd(Math.abs(i.totalCents - i.expectedCents))}`}</div>}
+      {i.status === 'rejected' && i.reviewNote && <div className="text-[12.5px] text-red-700">Returned: {i.reviewNote}</div>}
+      {i.status === 'paid' && <div className="text-[12.5px] text-stone-500">Paid {new Date(i.paidAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} · ref. {i.paymentConfirmation} · {i.paidBy}</div>}
+      <div className="flex flex-wrap gap-3 mt-1 text-[12.5px]">
+        {i.source === 'auto' && <button className="underline text-primary" onClick={() => download(`/api/payroll/facility-invoices/${enc(i.id)}/statement.pdf`, `GFC statement ${i.partnerName} ${i.month}.pdf`, setErr)}>Statement (PDF)</button>}
+        {i.attachment && <button className="underline text-primary" onClick={() => download(`/api/payroll/facility-invoices/${enc(i.id)}/file`, i.attachment.name, setErr)}>Open their invoice: {i.attachment.name}</button>}
+      </div>
+      {i.status === 'submitted' && <div className="flex flex-wrap gap-2 mt-2">
+        <button className="btn !py-1" disabled={busy} onClick={() => act('approve')}>Approve</button>
+        <button className="btn ghost !py-1" disabled={busy} onClick={reject}>{i.source === 'upload' ? 'Send Back' : 'Set Aside'}</button>
+        {i.source === 'auto' && !adj && <button className="btn ghost !py-1" onClick={() => setAdj({ description: '', amount: '' })}>Add Adjustment</button>}
+      </div>}
+      {adj && <div className="flex flex-wrap items-end gap-2 mt-2" data-fp-adjust>
+        <label className="flex-1 min-w-[220px]"><span className="lblu block">Adjustment</span><input className="inp mt-1" value={adj.description} placeholder="October rounded up to $50 a day, as agreed" onChange={e => setAdj({ ...adj, description: e.target.value })} /></label>
+        <label><span className="lblu block">Amount ($, minus for a credit)</span><input className="inp mt-1 !w-40" value={adj.amount} placeholder="1.61" onChange={e => setAdj({ ...adj, amount: e.target.value })} /></label>
+        <button className="btn !py-1" onClick={saveAdj}>Save</button><button className="btn ghost !py-1" onClick={() => setAdj(null)}>Cancel</button>
+      </div>}
+      {i.status === 'approved' && d.canPay && <div className="mt-2 rounded-lg border border-stone-200 p-2" data-fp-pay>
+        {(i.missingForPay || []).length > 0 ? <Warn>Before paying, GFC needs: {i.missingForPay.join(', ')}.</Warn>
+          : p.bank && <div className="text-[12.5px] text-stone-600 mb-1">Pay to {p.bank.holderName} · {p.bank.bankName} {p.bank.accountType} · routing ••••{p.bank.routingLast4}<Reveal p={p} field="routing" label="routing" setErr={setErr} /> · account ••••{p.bank.accountLast4}<Reveal p={p} field="account" label="account" setErr={setErr} /></div>}
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="inp !w-52 !py-1" value={pay.method} onChange={e => setPay({ ...pay, method: e.target.value })} aria-label="Paid with">{Object.entries(d.payMethods).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          <input className="inp !w-56 !py-1" placeholder="Confirmation #" value={pay.confirmation} onChange={e => setPay({ ...pay, confirmation: e.target.value })} aria-label="Confirmation number" />
+          <button className="btn !py-1" disabled={busy || (i.missingForPay || []).length > 0} onClick={() => act('pay', pay)}>Record Payment</button>
+        </div>
+        <div className="text-[12px] text-stone-500 mt-1">Send {usd(i.totalCents)} in the PNC app (or by check or wire), then record the confirmation number. {i.partnerName} gets an email with the amount and reference.</div>
+      </div>}
+    </div>
+  );
+};
+const FacilityPartners = () => {
+  const [d, setD] = useState(null); const [err, setErr] = useState(''); const [form, setForm] = useState(null);
+  const load = () => call('/api/payroll/admin/facility-partners').then(x => { FP_CAN_MANAGE = !!x.canManage; setD(x); }).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  if (!d) return err ? <Err e={err} /> : <p>Loading…</p>;
+  const confirmBank = (p) => { const note = window.prompt(`How did you confirm ${p.name}'s new bank details? (Call them at a number already on file, not one from the change.)`); if (note) post(`/api/payroll/admin/facility-partners/${enc(p.id)}/bank/confirm`, { note }).then(load).catch(e => setErr(e.message)); };
+  const waiting = d.invoices.filter(i => i.status === 'submitted' || i.status === 'approved');
+  const done = d.invoices.filter(i => i.status === 'paid' || i.status === 'rejected');
+  return (
+    <>
+      <Card title="Facility Partner Invoices">
+        <Err e={err} />
+        {waiting.length === 0 && <p className="text-stone-500">Nothing waiting.</p>}
+        {waiting.map(i => <FacilityInvoice key={i.id} i={i} d={d} reload={load} setErr={setErr} />)}
+        {done.length > 0 && <details className="mt-3"><summary className="cursor-pointer text-primary font-semibold">Paid and returned (last 120 days)</summary>{done.map(i => <FacilityInvoice key={i.id} i={i} d={d} reload={load} setErr={setErr} />)}</details>}
+      </Card>
+      <Card title="Facility Partners" right={d.canManage && !form ? <button className="btn !py-1" onClick={() => setForm('new')}>Add Partner</button> : null}>
+        {!d.encryptionReady && <Warn>Bank and tax ID numbers cannot be saved until PAYROLL_ENCRYPTION_KEY is set on the server.</Warn>}
+        {form === 'new' && <PartnerForm d={d} onDone={() => { setForm(null); load(); }} onCancel={() => setForm(null)} />}
+        {d.partners.length === 0 && form !== 'new' && <p className="text-stone-500">No facility partners yet.</p>}
+        {d.partners.map(p => (
+          <div key={p.id} className="py-3 border-b border-stone-100" data-fp-partner={p.name}>
+            {form === p.id ? <PartnerForm d={d} initial={p} onDone={() => { setForm(null); load(); }} onCancel={() => setForm(null)} /> : <>
+            <div className="flex flex-wrap justify-between gap-2">
+              <span><b className="text-primary text-[15px]">{p.name}</b>{!p.active && <span className="chip bg-stone-100 text-stone-600 ml-2">INACTIVE</span>}<div className="text-[12.5px] text-stone-500">{[p.contactName, p.email, p.phone].filter(Boolean).join(' · ')}</div>
+                <div className="text-[12.5px] text-stone-500">{p.spaceLabel || 'Space'}{p.siteLabel ? ` · days from ${p.siteLabel} check-ins` : ' · days added by hand'} · {p.rateType === 'per_day' ? `${usd(p.rateCents)} per visit day` : `${usd(p.rateCents)} a month ÷ days in month, per visit day`} · {d.invoiceModes[p.invoiceMode]} · from {new Date(`${p.startMonth}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</div>
+                {p.agreementNote && <div className="text-[12.5px] text-stone-500">Note: {p.agreementNote}</div>}</span>
+              {d.canManage && <button className="btn ghost !py-1 self-start" onClick={() => setForm(p.id)}>Edit</button>}
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3 mt-2 text-[13px]">
+              <div data-fp-bank><span className="lblu">Direct deposit</span><div className="mt-1">{p.bank ? <>{p.bank.bankName} · {p.bank.holderName} · account ••••{p.bank.accountLast4}{p.bank.needsConfirm ? <><span className="chip bg-red-50 text-red-700 ml-2">CHANGED · CONFIRM BY PHONE</span>{d.canManage && <button className="btn ghost !py-1 ml-2" onClick={() => confirmBank(p)}>Confirm Bank Change</button>}</> : <span className="chip bg-emerald-50 text-emerald-700 ml-2">ON FILE</span>}</> : <span className="text-stone-500">Not entered yet.</span>}</div></div>
+              <div data-fp-w9><span className="lblu">W-9</span><div className="mt-1">{p.w9 ? <>{p.w9.legalName} · {p.w9.tinType.toUpperCase()} ••••{p.w9.tinLast4} <span className="chip bg-emerald-50 text-emerald-700 ml-1">SIGNED</span>{d.canManage && <Reveal p={p} field="tin" label="tax ID" setErr={setErr} />}</> : <span className="text-stone-500">Not signed yet.</span>}</div></div>
+            </div>
+            <PartnerLink p={p} reload={load} setErr={setErr} />
+            <PartnerMonths p={p} invoices={d.invoices} reload={load} setErr={setErr} />
+            </>}
+          </div>
+        ))}
+      </Card>
+    </>
+  );
+};
+
 // ---- Taxes ----------------------------------------------------------------------------
 const Taxes = () => {
   const [d, setD] = useState(null); const [err, setErr] = useState(''); const [q, setQ] = useState(null);
@@ -1297,12 +1489,12 @@ const Connections = () => {
   );
 };
 
-const TABS = [['runs', 'Runs'], ['timesheets', 'Timesheets'], ['people', 'People'], ['contractors', 'Contractors'], ['taxes', 'Taxes'], ['yearend', 'Year End'], ['tables', 'Tax Tables'], ['qbo', 'QuickBooks'], ['settings', 'Settings']];
+const TABS = [['runs', 'Runs'], ['timesheets', 'Timesheets'], ['people', 'People'], ['contractors', 'Contractors'], ['facility', 'Facility Partners'], ['taxes', 'Taxes'], ['yearend', 'Year End'], ['tables', 'Tax Tables'], ['qbo', 'QuickBooks'], ['settings', 'Settings']];
 // A payroll PREPARER (the Payroll module granted in the Modules grid, owner
 // 2026-11-13) drafts and reviews runs and records tax payments. These tabs and
 // the Super Admin's buttons are not drawn for them; the server refuses them
 // whatever this page shows. Set once the overview says who is looking.
-const PREPARER_TABS = ['runs', 'timesheets', 'people', 'contractors', 'taxes'];
+const PREPARER_TABS = ['runs', 'timesheets', 'people', 'contractors', 'facility', 'taxes'];
 let SUPER = true;
 // A manager or care coordinator without the Payroll module sees Timesheets only.
 let TIMESHEETS_ONLY = false;
@@ -1334,6 +1526,7 @@ const App = () => {
         {data && tab === 'timesheets' && <Timesheets data={data} />}
         {data && tab === 'people' && <People data={data} reload={load} />}
         {data && tab === 'contractors' && <Contractors data={data} reload={load} />}
+        {data && tab === 'facility' && <FacilityPartners />}
         {data && tab === 'taxes' && <Taxes />}
         {data && tab === 'yearend' && <YearEnd />}
         {data && tab === 'tables' && <TaxTables data={data} reload={load} />}

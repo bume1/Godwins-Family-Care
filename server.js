@@ -3477,6 +3477,28 @@ const payrollRouter = payrollRoutes({
   qboRetry: () => qbo.retry()
 });
 app.use(payrollRouter);
+// Facility partners (owner, 2026-12-10): businesses GFC pays for space on
+// visit days (first: the Savannah exam room). Rate set per agreement in the
+// app; visit days counted from veteran check-ins; invoices built by GFC or
+// uploaded by the partner; paid like contractor invoices. The partner's page
+// is /facility, reached through a private link the office creates.
+const facilityPartnerRouter = require('./routes/facilityPartners')({
+  db, authenticateToken, logActivity, uuidv4, audit,
+  requirePayrollPreparer: (req, res, next) => requirePayrollPreparer(req, res, next),
+  requirePayrollRunner: (req, res, next) => requirePayrollRunner(req, res, next),
+  hasFullPayroll: (u) => accountTypes.hasFullPayroll(u),
+  localDate: (v) => (practiceTime.zonedParts(v) || {}).isoDate,
+  practiceToday: () => practiceToday(),
+  sendEmail, officeEmail: config.ROI_ADMIN_EMAIL, getAppBaseUrl: () => getAppBaseUrl(),
+  drive: googledrive, crypto: require('./payrollCrypto'),
+  sites: require('./veteranRoster').SITES,
+  makePdf: require('./facilityStatementPdf').makeStatementPdf
+});
+app.use(facilityPartnerRouter);
+app.get('/facility', (req, res) => {
+  res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer');
+  res.sendFile(__dirname + '/public/facility.html');
+});
 // QuickBooks connection: the Super Admin's, and anyone with full payroll
 // access (owner, 2026-11-27).
 app.get('/api/payroll/admin/qbo', authenticateToken, (req, res, next) => requirePayrollRunner(req, res, next), async (req, res) => {
@@ -38897,6 +38919,9 @@ app.listen(PORT, () => {
   // the button, so caregiver shifts never outlive it.
   sweepScheduledDischarges();
   setInterval(sweepScheduledDischarges, 60 * 60 * 1000).unref?.();
+  // Facility partners who leave the invoice to GFC: once a month ends, its
+  // invoice is built from the visit days and the office is told (idempotent).
+  setInterval(() => { facilityPartnerRouter.sweep().catch(err => console.error('Facility invoice run failed:', err.message)); }, 6 * 60 * 60 * 1000).unref?.();
   // The Mia Desk digest: 7 AM and 5 PM Eastern, once per slot (miaDesk.js).
   setInterval(() => { miaDeskRouter.sweepDigest(); }, 60 * 1000).unref?.();
   // The Availity mailbox: 999 / 277CA / 835 files pulled into the claim ledger
