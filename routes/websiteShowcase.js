@@ -112,6 +112,8 @@ module.exports = function createWebsiteShowcaseRoutes(deps) {
           return {
             id: r.id, at: r.at, who: r.who, rating: r.rating || null, comments: r.comments || '',
             displayName: r.displayName || 'Anonymous', src: r.src || '',
+            shownAs: (() => { const p = showcase.publicTestimonial(r); return [p.name, p.who].filter(Boolean).join(' · '); })(),
+            placement: showcase.publicTestimonial(r).seminar ? 'seminars' : 'stories',
             eligible: elig.ok, reason: elig.ok ? '' : elig.reason, reasonCode: elig.ok ? '' : elig.code,
             consentVersion: r.publishConsent && r.publishConsent.version ? r.publishConsent.version : 1,
             consentSignedName: r.publishConsent ? r.publishConsent.signedName || '' : '',

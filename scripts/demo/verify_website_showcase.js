@@ -113,10 +113,14 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     const last = (STORE.get('website_feedback') || []).slice(-1)[0];
     expect(last.publishOk && last.publishConsent && last.publishConsent.version === 2 && /Sample/.test(last.publishConsent.signedName), `${label}: the signed permission is stored with its words and name`);
   }
-  // A veteran never sees the share box.
-  await fresh();
+  // A veteran can give permission, and is told their name is never shown.
+  await fresh({ width: 390, height: 844 });
   await pg.goto(BASE + '/site/feedback/veterans'); await pg.waitForTimeout(900);
-  expect(!(await pg.locator('#gfc-share').isVisible()), 'the veteran link does not offer the share permission');
+  expect(await pg.locator('#gfc-share').isVisible(), 'the veteran link offers the share permission');
+  await pg.check('input[name=publishOk]'); await pg.waitForTimeout(300);
+  expect(!(await pg.locator('#gfc-nameas-choice').isVisible()) && await pg.locator('#gfc-vet-name').isVisible(), 'a veteran gets no name choice, and is told the name is never shown');
+  await pg.locator('#gfc-share').scrollIntoViewIfNeeded();
+  await shot('public-04-veteran-permission-phone', pg.locator('#gfc-share'));
   // Older responses and a veteran, as they would sit in the live list.
   const rows = STORE.get('website_feedback');
   rows.push({ id: 'old-family', who: 'family', rating: 5, comments: 'TEST Older response on the earlier checkbox.', publishOk: true, displayName: 'Old F.', at: '2026-12-01T12:00:00Z', src: '' });
@@ -138,7 +142,9 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     expect(/Jordan Hale/.test(t) && /Riley Moss/.test(t), `${label}: staff with bios are listed`);
     expect(!/Casey Ward/.test(t), `${label}: staff without a bio are not`);
     expect(/In Leadership/.test(t), `${label}: a leadership name is marked`);
-    expect(/VA exam veterans are never shown/.test(t), `${label}: the veteran response cannot be shown, and says why`);
+    expect(/Shown as Anonymous · Veteran/.test(t), `${label}: the veteran response shows as Anonymous · Veteran`);
+    expect(/Shown as Sam T\. · Seminar attendee, in Long-Term Care Seminars/.test(t), `${label}: the seminar response says it goes in the seminar section`);
+    expect(/Our Team/i.test(t) && !/Our Care Team/i.test(t), `${label}: the section is called Our Team`);
     expect(/needs the signed permission before/.test(t), `${label}: the older family response says it needs the signed permission`);
     const sideways = await pg.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
     expect(!sideways, `${label}: nothing scrolls sideways`);
@@ -150,12 +156,11 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
       expect(await bethel.locator('button', { hasText: /^Publish$/ }).count() === 0, 'leadership has no Publish button');
       await jordan.locator('button', { hasText: /^Publish$/ }).click(); await pg.waitForTimeout(1500);
       await pg.locator('[data-member-row]', { hasText: 'Riley Moss' }).locator('button', { hasText: /^Publish$/ }).click(); await pg.waitForTimeout(1500);
-      for (const who of ['Dana S.', 'Lee S.', 'Sam T.']) {
+      for (const who of ['Dana S.', 'Lee S.', 'Sam T.', 'Anonymous · Veteran']) {
         await pg.locator('[data-testimonial-row]', { hasText: who }).locator('button', { hasText: 'Show on Website' }).click(); await pg.waitForTimeout(1200);
       }
       const t2 = await pg.locator('body').innerText();
-      expect((t2.match(/On the website/g) || []).length >= 5, 'two bios and three testimonials read "On the website"');
-      expect(await pg.locator('[data-testimonial-row]', { hasText: 'Vet V.' }).locator('button').count() === 0, 'the veteran row has no Show button');
+      expect((t2.match(/On the website/g) || []).length >= 6, 'two bios and four testimonials read "On the website"');
       await shot('admin-02-website-published');
       await pg.locator('[data-testid=website-testimonials]').scrollIntoViewIfNeeded();
       await shot('admin-03-testimonials');
@@ -172,7 +177,7 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     await fresh(size);
     await pg.goto(BASE + '/site/about'); await pg.waitForTimeout(1500);
     const team = pg.locator('#our-team');
-    expect(await team.count() === 1, `${label}: About has Our Care Team`);
+    expect(await team.count() === 1 && /Our Team/i.test(await team.innerText()) && !/Our Care Team/i.test(await team.innerText()), `${label}: About has Our Team`);
     const tt = await team.innerText();
     expect(/Jordan Hale/.test(tt) && /Riley Moss/.test(tt) && !/Bethel/.test(tt), `${label}: the two published bios, and not leadership`);
     await team.scrollIntoViewIfNeeded(); await pg.waitForTimeout(800);
@@ -181,18 +186,29 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     // The page header has a pre-existing overflow when its scripts are
     // blocked here, so the check is on the new section itself.
     const fits = await pg.evaluate(() => [...document.querySelectorAll('#our-team *')].every(e => e.getBoundingClientRect().right <= window.innerWidth + 1));
-    expect(fits, `${label}: Our Care Team fits the screen`);
+    expect(fits, `${label}: Our Team fits the screen`);
     await team.scrollIntoViewIfNeeded();
     await shot(`public-02-about-team-${label}`, team);
     await pg.goto(BASE + '/site/'); await pg.waitForTimeout(1500);
     const stories = pg.locator('#stories');
     const st = await stories.innerText();
-    expect(/Florence/.test(st) && /caught my mother/.test(st) && /Part B/.test(st), `${label}: Home keeps the existing stories and adds the published ones`);
-    expect(!/veteran comment|Older response/.test(st), `${label}: nothing ineligible is shown`);
+    expect(/Florence/.test(st) && /caught my mother/.test(st), `${label}: Home keeps the existing stories and adds the published ones`);
+    expect(/veteran comment/.test(st) && /Anonymous/.test(st) && /Veteran/.test(st) && !/Vet V\./.test(st), `${label}: the veteran quote shows without a name`);
+    expect(!/Part B/.test(st), `${label}: seminar feedback is not in the family stories`);
+    expect(!/Older response/.test(st), `${label}: nothing ineligible is shown`);
     expect(!/Dana Sample/.test(st), `${label}: the signed full name is never public`);
     expect(/Share your experience/.test(st), `${label}: the footer links to the feedback form`);
     await stories.scrollIntoViewIfNeeded();
     await shot(`public-03-home-stories-${label}`, stories);
+    const sem = pg.locator('#ltc-seminars');
+    expect(await sem.count() === 1, `${label}: Home has the Long-Term Care Seminars section`);
+    const semT = await sem.innerText();
+    expect(/Part B/.test(semT) && /Sam T\./.test(semT), `${label}: seminar feedback sits in the seminar section`);
+    expect(!/wellness exam/i.test(semT), `${label}: no wellness exam content`);
+    await sem.scrollIntoViewIfNeeded(); await pg.waitForTimeout(800);
+    expect(await pg.evaluate(() => { const i = document.querySelector('#ltc-seminars img'); return !!i && i.complete && i.naturalWidth > 0; }), `${label}: the flyer image loads`);
+    expect(await pg.evaluate(() => [...document.querySelectorAll('#ltc-seminars *')].every(e => e.getBoundingClientRect().right <= window.innerWidth + 1)), `${label}: the seminar section fits the screen`);
+    await shot(`public-05-home-seminars-${label}`, sem);
   }
 
   // ---- a staff edit waits for approval ----

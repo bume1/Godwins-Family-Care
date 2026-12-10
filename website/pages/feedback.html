@@ -378,11 +378,14 @@ src="https://www.facebook.com/tr?id=2216588288614760&ev=PageView
         <label class="check"><input type="checkbox" name="publishOk"> <span>I give Godwins Family Care permission to post my comments and star rating on its website and in its marketing materials, with my name shown the way I choose below.</span></label>
         <div id="gfc-nameas" hidden>
           <p class="hint" style="margin:0 0 12px;font-size:15px">Posting my comments shows that I, or my family member, received care or services from Godwins Family Care. My care does not depend on this choice. I can withdraw this permission at any time by calling or emailing the office. It ends three years from today unless I withdraw it sooner. Once posted publicly, my comments may be seen or shared by others.</p>
+          <div id="gfc-nameas-choice">
           <p class="hint" style="margin:0 0 8px">Show my name as</p>
           <div class="opts">
             <label class="opt"><input type="radio" name="nameAs" value="first_initial" checked><span>First name and last initial</span></label>
             <label class="opt"><input type="radio" name="nameAs" value="anonymous"><span>Anonymous</span></label>
           </div>
+          </div>
+          <p class="hint" id="gfc-vet-name" style="margin:0 0 8px" hidden>Your name is never shown. Your comments appear as from a Veteran.</p>
           <p class="hint" style="margin:14px 0 8px">Type your full name to sign</p>
           <input type="text" name="consentName" autocomplete="name" maxlength="120" aria-label="Type your full name to sign">
         </div>
@@ -633,7 +636,8 @@ function picked(n){var el=f.querySelector('[name="'+n+'"]:checked');return el?el
 if(/\/veterans\/?$/.test(location.pathname)){var v=f.querySelector('[name="who"][value="veteran"]');if(v)v.checked=true;}
 var where=document.getElementById('gfc-where');
 function syncWhere(){var sem=picked('who')==='seminar';where.hidden=sem;if(sem)q('location').value='';
-  var vet=picked('who')==='veteran';document.getElementById('gfc-share').hidden=vet;if(vet){q('publishOk').checked=false;document.getElementById('gfc-nameas').hidden=true;}}
+  var vet=picked('who')==='veteran';document.getElementById('gfc-nameas-choice').hidden=vet;document.getElementById('gfc-vet-name').hidden=!vet;
+  if(vet){var an=f.querySelector('[name="nameAs"][value="anonymous"]');if(an)an.checked=true;}}
 if(/\/seminar\/?$/.test(location.pathname)){var s=f.querySelector('[name="who"][value="seminar"]');if(s)s.checked=true;
   document.getElementById('gfc-fb-lead').textContent='How was the seminar? It takes about a minute, and every response is read by our team.';
   q('comments').previousElementSibling.textContent='What was most helpful, and what would you like to hear more about?';}

@@ -18,17 +18,45 @@ const signed = (over = {}) => Object.assign({
   publishConsent: sc.consentRecord('Ada Bell', '2026-12-01T00:00:00Z'),
 }, over);
 
-test('a VA exam veteran is never eligible, by role or by link tag', () => {
-  assert.strictEqual(sc.testimonialEligibility(signed({ who: 'veteran' }), NOW).code, 'EXAM_VETERAN');
+test('a veteran who gave permission can be shown, and never with a name', () => {
+  const vet = signed({ who: 'veteran', displayName: 'Vic V.', publishConsent: undefined });
+  assert.ok(sc.testimonialEligibility(vet, NOW).ok, 'the earlier checkbox is enough, since no name is shown');
+  assert.strictEqual(sc.testimonialEligibility(signed({ who: 'veteran', publishOk: false }), NOW).code, 'NO_PERMISSION');
+  const pub = sc.publicTestimonial(vet);
+  assert.strictEqual(pub.name, 'Anonymous');
+  assert.strictEqual(pub.who, 'Veteran');
+  // An exam-program link tag is treated as a veteran whatever was picked.
   for (const src of ['ves', 'dec-ves-2026', 'mde4vets', 'loyal-source', 'va-exam']) {
-    assert.strictEqual(sc.testimonialEligibility(signed({ src }), NOW).code, 'EXAM_SOURCE', src);
+    const p = sc.publicTestimonial(signed({ who: 'patient', src }));
+    assert.strictEqual(p.name, 'Anonymous', src);
+    assert.strictEqual(p.who, 'Veteran', src);
   }
-  assert.ok(sc.testimonialEligibility(signed({ src: 'dec-2026-patients' }), NOW).ok);
+  assert.strictEqual(sc.publicTestimonial(signed({ src: 'dec-2026-patients' })).name, 'Ada B.');
+  const html = sc.renderTestimonialCards([pub]);
+  assert.ok(!html.includes('Vic'), 'the veteran name never reaches the page');
 });
 
-test('the form never takes permission from a veteran, even if sent', () => {
-  const out = fb.normalize({ who: 'veteran', rating: 5, comments: 'x', publishOk: true, consentName: 'A B' });
-  assert.strictEqual(out.row.publishOk, false);
+test('the form takes permission from a veteran but always as Anonymous', () => {
+  const out = fb.normalize({ who: 'veteran', rating: 5, comments: 'x', publishOk: true, nameAs: 'first_initial', firstName: 'Vic', lastName: 'Vale', consentName: 'Vic Vale' });
+  assert.strictEqual(out.row.publishOk, true);
+  assert.strictEqual(out.row.nameAs, 'anonymous');
+  assert.strictEqual(out.row.displayName, 'Anonymous');
+});
+
+test('seminar feedback goes in the seminar section, not the family stories', () => {
+  const home = fs.readFileSync(path.join(__dirname, '..', 'website', 'pages', 'home.html'), 'utf8');
+  assert.ok(home.includes('id="ltc-seminars"'));
+  assert.ok(home.includes('/wp-content/gfc-seminars/ltc-seminar-flyers.webp'));
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'website', 'static', 'wp-content', 'gfc-seminars', 'ltc-seminar-flyers.webp')));
+  assert.ok(!/wellness exam/i.test(home.slice(home.indexOf('id="ltc-seminars"'), home.indexOf('id="how-it-works"'))));
+  const sem = sc.publicTestimonial(signed({ id: 's1', who: 'seminar', comments: 'Very helpful session.', publishConsent: undefined }));
+  const fam = sc.publicTestimonial(signed({ id: 'f1' }));
+  const out = sc.decorateHome(home, [sem, fam]);
+  const ltc = out.slice(out.indexOf('id="ltc-seminars"'), out.indexOf('id="how-it-works"'));
+  const stories = out.slice(out.indexOf('<section class="stories"'));
+  assert.ok(ltc.includes('data-testimonial="s1"') && !ltc.includes('data-testimonial="f1"'));
+  assert.ok(stories.includes('data-testimonial="f1"') && !stories.includes('data-testimonial="s1"'));
+  assert.ok(!sc.decorateHome(home, []).includes('class="ltcs-quotes"'), 'no empty quotes block');
 });
 
 test('patients and families need the signed permission; partners do not', () => {
@@ -68,7 +96,7 @@ test('a testimonial is quoted word for word, escaped, and a script cannot run', 
   assert.ok(two.includes('<p>They noticed her.</p><p>Thank you.</p>'));
   assert.ok(two.includes('Family member'));
   const pub = sc.publicTestimonial(signed({ email: 'a@b.c', phone: '1', firstName: 'Ada', lastName: 'Bell' }));
-  assert.deepStrictEqual(Object.keys(pub).sort(), ['id', 'name', 'quote', 'rating', 'who']);
+  assert.deepStrictEqual(Object.keys(pub).sort(), ['id', 'name', 'quote', 'rating', 'seminar', 'who']);
 });
 
 test('home page: cards join the stories, and the Google link becomes the feedback form', () => {
@@ -156,7 +184,9 @@ test('only the Super Admin manages the website', async () => {
     assert.strictEqual(kat.published, false);
     assert.strictEqual(r.json.team.find(m => m.id === 'u2').leadership, true);
     assert.ok(!r.json.testimonials.some(t => t.id === 'f-no'), 'no permission, not listed');
-    assert.strictEqual(r.json.testimonials.find(t => t.id === 'f-vet').eligible, false);
+    const vet = r.json.testimonials.find(t => t.id === 'f-vet');
+    assert.strictEqual(vet.eligible, true);
+    assert.ok(/^Anonymous · Veteran$/.test(vet.shownAs), vet.shownAs);
   } finally { s.close(); }
 });
 
@@ -196,13 +226,14 @@ test('publish a bio: a snapshot reaches the About page with its photo; a later e
 test('testimonials: only eligible ones can be shown, and they reach the Home page', async () => {
   const { s } = await harness();
   try {
-    assert.strictEqual((await call(s, 'PUT', '/api/gfc/admin/website/testimonials/f-vet', { user: 'admin', body: { published: true } })).json.code, 'EXAM_VETERAN');
+    assert.strictEqual((await call(s, 'PUT', '/api/gfc/admin/website/testimonials/f-vet', { user: 'admin', body: { published: true } })).status, 200);
     assert.strictEqual((await call(s, 'PUT', '/api/gfc/admin/website/testimonials/f-old', { user: 'admin', body: { published: true } })).json.code, 'NEEDS_SIGNED_PERMISSION');
     assert.strictEqual((await call(s, 'PUT', '/api/gfc/admin/website/testimonials/f-ok', { user: 'admin', body: { published: true } })).status, 200);
     let home = await call(s, 'GET', '/', { host: 'godwinsfamilycarellc.com' });
     assert.ok(home.body.includes('data-testimonial="f-ok"'));
     assert.ok(home.body.includes('They noticed her.'));
     assert.ok(!home.body.includes('Ada Bell'), 'the signed name is never public');
+    assert.ok(home.body.includes('data-testimonial="f-vet"') && home.body.includes('Veteran'));
     await call(s, 'PUT', '/api/gfc/admin/website/testimonials/f-ok', { user: 'admin', body: { published: false } });
     home = await call(s, 'GET', '/', { host: 'godwinsfamilycarellc.com' });
     assert.ok(!home.body.includes('data-testimonial="f-ok"'));

@@ -57,10 +57,11 @@ function normalize(body) {
   const email = clip(b.email, 200);
   const phone = clip(b.phone, 40);
   const wantsContact = b.wantsContact === true || b.wantsContact === 'true' || b.wantsContact === 'on';
-  // A VA exam veteran is never quoted (contract limits), so the box is not
-  // offered to them and is ignored if sent.
-  const publishOk = who !== 'veteran' && (b.publishOk === true || b.publishOk === 'true' || b.publishOk === 'on');
-  const nameAs = Object.prototype.hasOwnProperty.call(NAME_AS, b.nameAs) ? b.nameAs : 'first_initial';
+  // A veteran may give permission too (owner, 2026-12-10), but a veteran's
+  // name is never shown: the website quotes them as "Veteran", anonymously.
+  const publishOk = b.publishOk === true || b.publishOk === 'true' || b.publishOk === 'on';
+  const nameAs = who === 'veteran' ? 'anonymous'
+    : (Object.prototype.hasOwnProperty.call(NAME_AS, b.nameAs) ? b.nameAs : 'first_initial');
   const src = cleanSource(b.src);
   // The typed name that signs the website permission (owner, 2026-12-10).
   const consentName = publishOk ? clip(b.consentName, 120) : '';

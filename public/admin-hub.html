@@ -1659,7 +1659,7 @@
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
                 <h2 style={{ marginBottom: 4 }}>Team Bios on the About Page</h2>
-                <p className="mg-lead">Bios and headshots staff keep in My GFC → My Profile. Published bios appear under "Our Care Team", after Leadership. Leadership ({(d.leadership || []).join(', ')}) is written into the page and is not listed here.</p>
+                <p className="mg-lead">Bios and headshots staff keep in My GFC → My Profile. Published bios appear under "Our Team", after Leadership. Leadership ({(d.leadership || []).join(', ')}) is written into the page and is not listed here.</p>
               </div>
               <a className="text-sm text-primary underline" href="https://godwinsfamilycarellc.com/about#our-team" target="_blank" rel="noopener">View About page ({liveTeam} live)</a>
             </div>
@@ -1712,7 +1712,7 @@
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
                 <h2 style={{ marginBottom: 4 }}>Testimonials on the Home Page</h2>
-                <p className="mg-lead">Responses to the feedback form where the person gave permission to share. Shown word for word, up to {d.maxTestimonials} at a time, next to the stories already on the page. A patient or family member needs the signed permission on the current form; VA exam veterans are never shown.</p>
+                <p className="mg-lead">Responses to the feedback form where the person gave permission to share. Shown word for word, up to {d.maxTestimonials} at a time. Seminar feedback goes in the Long-Term Care Seminars section; everything else joins the family stories. A patient or family member needs the signed permission on the current form. A veteran is always shown without a name.</p>
               </div>
               <a className="text-sm text-primary underline" href="https://godwinsfamilycarellc.com/#stories" target="_blank" rel="noopener">View Home page ({liveQuotes} live)</a>
             </div>
@@ -1731,6 +1731,7 @@
                           {t.published && <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">On the website</span>}
                         </div>
                         <p className="text-sm text-gray-700 whitespace-pre-wrap mt-1">{t.comments || <span className="text-gray-400">Rating only.</span>}</p>
+                        <p className="text-xs text-gray-500 mt-1" data-shown-as>Shown as {t.shownAs || 'Anonymous'}, in {t.placement === 'seminars' ? 'Long-Term Care Seminars' : 'family stories'}.</p>
                         <p className="text-xs text-gray-500 mt-1">
                           {t.consentVersion >= 2 ? `Signed permission: ${t.consentSignedName}${t.consentExpiresAt ? `, until ${fmt(t.consentExpiresAt)}` : ''}.` : 'Permission: earlier checkbox (unsigned).'}
                         </p>

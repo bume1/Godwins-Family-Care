@@ -13,9 +13,13 @@
 //     published again, so the website never shows words nobody approved.
 //   - TESTIMONIALS. Only what the person wrote, word for word. The office can
 //     show or hide a response; it can never edit one.
-//   - WHO MAY NEVER BE SHOWN. Veterans seen for a VA exam (the VES and Loyal
-//     Source contracts bar using exam veterans for GFC's own marketing), and
-//     anything sent from a link tagged for those programs.
+//   - VETERANS (owner, 2026-12-10: "give the VA feedback as well, just keep
+//     their name private"). A veteran's words may be shown once they ticked
+//     the permission box, but never with a name: always "Anonymous", captioned
+//     "Veteran". A response sent from a link tagged for the exam programs is
+//     treated the same way whatever the person picked.
+//   - SEMINARS. Seminar attendees' words go in the Long-Term Care Seminars
+//     section of the Home page, not with the family stories.
 //   - PERMISSION. A patient or family member's words identify them as someone
 //     GFC cares for, so showing them needs a signed permission (version 2 of
 //     the form: who, what, where, how long, how to withdraw, typed name). The
@@ -38,12 +42,18 @@ const CONSENT_TEXT = Object.freeze({
 const NEEDS_SIGNED_PERMISSION = new Set(['patient', 'family']);
 const EXAM_SOURCE = /(^|-)(ves|mde4vets?|loyal|loyalsource|exam|va-exam|cp-exam)(-|$)/;
 
+// A veteran's name is never shown on the website.
+function isVeteranRow(row) {
+  return !!row && (row.who === 'veteran' || EXAM_SOURCE.test(String(row.src || '')));
+}
+
 // Short caption labels for the public site.
 const PUBLIC_WHO = Object.freeze({
   patient: 'Client',
   family: 'Family member',
   partner: 'Community partner',
   seminar: 'Seminar attendee',
+  veteran: 'Veteran',
   other: '',
 });
 
@@ -58,14 +68,12 @@ function addYears(iso, years) {
 // { ok: true } or { ok: false, reason, code }.
 function testimonialEligibility(row, now = new Date()) {
   if (!row) return { ok: false, reason: 'Not found.', code: 'NOT_FOUND' };
-  if (row.who === 'veteran') return { ok: false, reason: 'VA exam veterans are never shown on the website.', code: 'EXAM_VETERAN' };
-  if (EXAM_SOURCE.test(String(row.src || ''))) return { ok: false, reason: 'Sent from a VA exam link. Never shown on the website.', code: 'EXAM_SOURCE' };
   if (!String(row.comments || '').trim()) return { ok: false, reason: 'Rating only. There are no words to quote.', code: 'NO_COMMENTS' };
   if (row.publishOk !== true) return { ok: false, reason: 'Did not give permission to share.', code: 'NO_PERMISSION' };
   if (row.consentWithdrawnAt) return { ok: false, reason: 'Permission was withdrawn.', code: 'WITHDRAWN' };
   const c = row.publishConsent || null;
   const version = c && Number.isInteger(c.version) ? c.version : 1;
-  if (NEEDS_SIGNED_PERMISSION.has(row.who) && (version < CONSENT_VERSION || !c.signedName)) {
+  if (NEEDS_SIGNED_PERMISSION.has(row.who) && !isVeteranRow(row) && (version < CONSENT_VERSION || !c.signedName)) {
     return { ok: false, reason: 'Gave permission on the earlier checkbox. A patient or family member needs the signed permission before their words are shown.', code: 'NEEDS_SIGNED_PERMISSION' };
   }
   if (c && c.expiresAt && new Date(c.expiresAt) <= now) return { ok: false, reason: 'Permission has expired.', code: 'EXPIRED' };
@@ -110,11 +118,13 @@ function stars(rating) {
 // What the public page gets for one published testimonial. Only these fields
 // ever leave the server.
 function publicTestimonial(row) {
+  const veteran = isVeteranRow(row);
   return {
     id: row.id,
     quote: String(row.comments || ''),
-    name: row.displayName || 'Anonymous',
-    who: PUBLIC_WHO[row.who] || '',
+    name: veteran ? 'Anonymous' : (row.displayName || 'Anonymous'),
+    who: veteran ? PUBLIC_WHO.veteran : (PUBLIC_WHO[row.who] || ''),
+    seminar: !veteran && row.who === 'seminar',
     rating: Number.isInteger(row.rating) ? row.rating : null,
   };
 }
@@ -175,6 +185,36 @@ function injectTestimonials(html, list) {
   return out;
 }
 
+// Home page: seminar attendees' words sit in the Long-Term Care Seminars
+// section (marker <!--gfcw-seminar-quotes--> in home.html).
+const SEMINAR_MARKER = '<!--gfcw-seminar-quotes-->';
+function renderSeminarQuotes(list) {
+  if (!list || !list.length) return '';
+  return `<div class="ltcs-quotes">${list.map(t => `
+    <figure class="ltcs-quote" data-testimonial="${esc(t.id)}">
+      ${stars(t.rating)}
+      <blockquote>${paragraphs(t.quote)}</blockquote>
+      <figcaption><strong>${esc(t.name)}</strong>${t.who ? ` · ${esc(t.who)}` : ''}</figcaption>
+    </figure>`).join('')}</div>`;
+}
+function injectSeminarQuotes(html, list) {
+  if (!html.includes(SEMINAR_MARKER)) return html;
+  return html.replace(SEMINAR_MARKER, renderSeminarQuotes(list));
+}
+
+function decorateHome(html, list) {
+  const all = list || [];
+  const seminar = all.filter(t => t.seminar);
+  const stories = all.filter(t => !t.seminar);
+  let out = injectTestimonials(html, stories);
+  out = injectSeminarQuotes(out, seminar);
+  if (seminar.length && !stories.length && !out.includes('id="gfcw-story-style"')) {
+    const head = out.indexOf('</head>');
+    if (head >= 0) out = out.slice(0, head) + STORY_STYLE + out.slice(head);
+  }
+  return out;
+}
+
 // What the public page gets for one published team member.
 function publicTeamMember(m) {
   return {
@@ -219,9 +259,9 @@ function renderTeamSection(list) {
     </article>`;
   }).join('');
   return `
-<section class="gfcw-team" id="our-team" data-screen-label="Our Care Team">
+<section class="gfcw-team" id="our-team" data-screen-label="Our Team">
   <div class="gfcw-team-head">
-    <span class="gfcw-eyebrow">Our Care Team</span>
+    <span class="gfcw-eyebrow">Our Team</span>
     <h2>The people who <em>show up for your family.</em></h2>
   </div>
   <div class="gfcw-team-grid">${cards}
@@ -266,7 +306,7 @@ function isLeadership(name, names) {
 // applies.
 function decorate(html, pagePath, data) {
   if (!data) return html;
-  if (pagePath === '/' ) return injectTestimonials(html, data.testimonials || []);
+  if (pagePath === '/' ) return decorateHome(html, data.testimonials || []);
   if (pagePath === '/about') return injectTeam(html, data.team || []);
   return html;
 }
@@ -274,6 +314,6 @@ function decorate(html, pagePath, data) {
 module.exports = {
   CONSENT_VERSION, CONSENT_YEARS, CONSENT_TEXT, PUBLIC_WHO,
   testimonialEligibility, consentRecord, publicTestimonial, publicTeamMember,
-  renderTestimonialCards, injectTestimonials, renderTeamSection, injectTeam,
+  renderTestimonialCards, injectTestimonials, renderSeminarQuotes, injectSeminarQuotes, decorateHome, isVeteranRow, renderTeamSection, injectTeam,
   leadershipNames, isLeadership, decorate, paragraphs, esc,
 };
