@@ -1163,6 +1163,7 @@
                 <MG.Tile icon="ti-inbox" title="Inbox" sub="Messages, feed posts, feedback, password resets" onClick={() => onNavigate('inbox')} />
                 <MG.Tile icon="ti-users" title="User Management" sub="Add and edit accounts" onClick={() => onNavigate('users')} />
                 <MG.Tile icon="ti-bell" title="Notifications" sub="Templates and the send queue" onClick={() => onNavigate('notifications')} />
+                {user?.role === 'admin' && <MG.Tile icon="ti-world" title="Website" sub="Team bios on About and testimonials on Home" onClick={() => onNavigate('website')} />}
                 {/* Super Admin only, because GET /api/admin/audit-log is
                     requireAdmin: a tile that answers 403 is worse than no tile. */}
                 {user?.role === 'admin' && (
@@ -1610,6 +1611,148 @@
               </div>
             </div>
           )}
+        </div>
+      );
+    };
+
+
+    // THE WEBSITE PAGE (owner, 2026-12-10): which staff bios go on the About
+    // page and which feedback is quoted on the Home page. Publishing a bio takes
+    // a snapshot; a later edit in My GFC waits here until it is published again.
+    // A testimonial is shown or hidden, never edited. The rules are on the
+    // server (websiteShowcase.js); this page draws what the server answers.
+    const WebsitePage = ({ token }) => {
+      const [d, setD] = React.useState(null);
+      const [err, setErr] = React.useState('');
+      const [busy, setBusy] = React.useState('');
+      const [rowErr, setRowErr] = React.useState({});
+      const [photos, setPhotos] = React.useState({});
+      const api = (url, opts = {}) => fetch(url, Object.assign({}, opts, { headers: Object.assign({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, opts.headers || {}) }))
+        .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error || 'Something went wrong.'); return j; }));
+      const load = React.useCallback(() => { api('/api/gfc/admin/website').then(setD).catch(e => setErr(e.message)); }, [token]);
+      React.useEffect(() => { load(); }, [load]);
+      React.useEffect(() => {
+        if (!d) return undefined;
+        const urls = []; let live = true;
+        d.team.filter(m => m.hasHeadshot && !photos[m.id]).forEach(m => {
+          fetch(`/api/my/admin/bios/${m.id}/headshot`, { headers: { Authorization: `Bearer ${token}` } })
+            .then(r => (r.ok ? r.blob() : null)).then(b => { if (b && live) { const u = URL.createObjectURL(b); urls.push(u); setPhotos(p => Object.assign({}, p, { [m.id]: u })); } });
+        });
+        return () => { live = false; };
+      }, [d]);
+      const act = (key, url, body) => {
+        setBusy(key); setRowErr(e => Object.assign({}, e, { [key]: '' }));
+        api(url, { method: 'PUT', body: JSON.stringify(body) }).then(load)
+          .catch(e => setRowErr(x => Object.assign({}, x, { [key]: e.message })))
+          .finally(() => setBusy(''));
+      };
+      const fmt = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+      const whoLabel = { patient: 'Patient or client', family: 'Family member', partner: 'Community partner', seminar: 'Seminar attendee', veteran: 'Veteran (VA exam)', other: 'Other' };
+      const Stars = ({ n }) => (n ? <span className="text-amber-500 text-sm" aria-label={`${n} of 5`}>{'★'.repeat(n)}<span className="text-gray-300">{'★'.repeat(5 - n)}</span></span> : null);
+      if (err) return <div className="mg-card"><p className="text-sm text-red-600">{err}</p></div>;
+      if (!d) return <div className="mg-card"><p className="text-sm text-gray-500">Loading…</p></div>;
+      const liveTeam = d.team.filter(m => m.published).length;
+      const liveQuotes = d.testimonials.filter(t => t.published).length;
+      return (
+        <div>
+          <div className="mg-card" data-testid="website-team">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h2 style={{ marginBottom: 4 }}>Team Bios on the About Page</h2>
+                <p className="mg-lead">Bios and headshots staff keep in My GFC → My Profile. Published bios appear under "Our Care Team", after Leadership. Leadership ({(d.leadership || []).join(', ')}) is written into the page and is not listed here.</p>
+              </div>
+              <a className="text-sm text-primary underline" href="https://godwinsfamilycarellc.com/about#our-team" target="_blank" rel="noopener">View About page ({liveTeam} live)</a>
+            </div>
+            {!d.team.length && <p className="text-sm text-gray-500 mt-3">No one has added a bio yet.</p>}
+            <div className="mt-3 space-y-3">
+              {d.team.map(m => {
+                const key = `team-${m.id}`;
+                return (
+                  <div key={m.id} className={`border rounded-lg p-4 ${m.published ? 'border-emerald-300 bg-emerald-50/40' : 'bg-white'}`} data-member-row={m.id}>
+                    <div className="flex gap-4 items-start flex-wrap sm:flex-nowrap">
+                      {photos[m.id]
+                        ? <img src={photos[m.id]} alt={m.name} className="w-20 h-20 rounded-full object-cover border flex-shrink-0" />
+                        : <div className="w-20 h-20 rounded-full bg-gray-100 border flex items-center justify-center text-xs text-gray-400 text-center flex-shrink-0">No photo</div>}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-semibold text-gray-900">{m.name}</p>
+                          {m.published && <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">On the website</span>}
+                          {m.changedSincePublished && <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Updated since published</span>}
+                          {m.leadership && <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">In Leadership</span>}
+                        </div>
+                        {m.title && <p className="text-sm text-gray-700">{m.title}</p>}
+                        <p className="text-sm text-gray-600 whitespace-pre-wrap mt-1">{m.bio || <span className="text-gray-400">No bio yet.</span>}</p>
+                        {m.published && <p className="text-xs text-gray-500 mt-1">Published {fmt(m.publishedAt)}{m.publishedBy && m.publishedBy.name ? ` by ${m.publishedBy.name}` : ''}.{m.changedSincePublished ? ' The website still shows the version published then.' : ''}</p>}
+                        {rowErr[key] && <p className="text-sm text-red-600 mt-1">{rowErr[key]}</p>}
+                      </div>
+                      <div className="flex flex-col gap-2 items-stretch flex-shrink-0">
+                        {!m.leadership && (!m.published || m.changedSincePublished) && (
+                          <button type="button" className="px-3 py-1.5 rounded bg-primary text-white text-sm disabled:opacity-50" disabled={!!busy || !m.bio}
+                            onClick={() => act(key, `/api/gfc/admin/website/team/${m.id}`, { published: true })}>{m.published ? 'Publish Update' : 'Publish'}</button>
+                        )}
+                        {m.published && (
+                          <button type="button" className="px-3 py-1.5 rounded border text-sm disabled:opacity-50" disabled={!!busy}
+                            onClick={() => act(key, `/api/gfc/admin/website/team/${m.id}`, { published: false })}>Remove</button>
+                        )}
+                        {m.published && (
+                          <label className="text-xs text-gray-600 flex items-center gap-1">Order
+                            <input type="number" min="0" max="99" defaultValue={m.order} className="w-14 border rounded px-1 py-0.5"
+                              onBlur={e => { const v = parseInt(e.target.value, 10); if (Number.isInteger(v) && v !== m.order) act(key, `/api/gfc/admin/website/team/${m.id}`, { order: v }); }} />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mg-card" data-testid="website-testimonials">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h2 style={{ marginBottom: 4 }}>Testimonials on the Home Page</h2>
+                <p className="mg-lead">Responses to the feedback form where the person gave permission to share. Shown word for word, up to {d.maxTestimonials} at a time, next to the stories already on the page. A patient or family member needs the signed permission on the current form; VA exam veterans are never shown.</p>
+              </div>
+              <a className="text-sm text-primary underline" href="https://godwinsfamilycarellc.com/#stories" target="_blank" rel="noopener">View Home page ({liveQuotes} live)</a>
+            </div>
+            {!d.testimonials.length && <p className="text-sm text-gray-500 mt-3">No one has given permission to share their feedback yet.</p>}
+            <div className="mt-3 space-y-3">
+              {d.testimonials.map(t => {
+                const key = `quote-${t.id}`;
+                return (
+                  <div key={t.id} className={`border rounded-lg p-4 ${t.published ? 'border-emerald-300 bg-emerald-50/40' : 'bg-white'}`} data-testimonial-row={t.id}>
+                    <div className="flex gap-4 items-start flex-wrap sm:flex-nowrap">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-semibold text-gray-900">{t.displayName}</p>
+                          <span className="text-xs text-gray-500">{whoLabel[t.who] || t.who} · {fmt(t.at)}{t.src ? ` · ${t.src}` : ''}</span>
+                          <Stars n={t.rating} />
+                          {t.published && <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">On the website</span>}
+                        </div>
+                        <p className="text-sm text-gray-700 whitespace-pre-wrap mt-1">{t.comments || <span className="text-gray-400">Rating only.</span>}</p>
+                        <p className="text-xs text-gray-500 mt-1">
+                          {t.consentVersion >= 2 ? `Signed permission: ${t.consentSignedName}${t.consentExpiresAt ? `, until ${fmt(t.consentExpiresAt)}` : ''}.` : 'Permission: earlier checkbox (unsigned).'}
+                        </p>
+                        {!t.eligible && <p className="text-xs text-amber-800 mt-1">{t.reason}</p>}
+                        {rowErr[key] && <p className="text-sm text-red-600 mt-1">{rowErr[key]}</p>}
+                      </div>
+                      <div className="flex flex-col gap-2 flex-shrink-0">
+                        {!t.published && t.eligible && (
+                          <button type="button" className="px-3 py-1.5 rounded bg-primary text-white text-sm disabled:opacity-50" disabled={!!busy}
+                            onClick={() => act(key, `/api/gfc/admin/website/testimonials/${t.id}`, { published: true })}>Show on Website</button>
+                        )}
+                        {t.published && (
+                          <button type="button" className="px-3 py-1.5 rounded border text-sm disabled:opacity-50" disabled={!!busy}
+                            onClick={() => act(key, `/api/gfc/admin/website/testimonials/${t.id}`, { published: false })}>Hide</button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       );
     };
@@ -6783,6 +6926,7 @@
           );
           case 'messages': return <InboxPage token={token} user={user} initialTab="messages" />;
           case 'policy_files': return <><SopRegisterCard token={token} /><PolicyFilesPage token={token} /></>;
+          case 'website': return isSuperAdmin ? <WebsitePage token={token} /> : <DashboardPage token={token} onNavigate={handleNavigation} user={user} />;
           default: return <DashboardPage token={token} onNavigate={handleNavigation} user={user} />;
         }
       };
@@ -6800,7 +6944,8 @@
             { id: 'service_portal', label: 'Service Portal', icon: 'ti-clipboard-check', short: 'Service' },
             { id: 'documents', label: 'Documents to Sign', icon: 'ti-signature', short: 'Sign' },
             { id: 'notifications', label: 'Notifications', icon: 'ti-bell', short: 'Alerts' },
-            { id: 'policy_files', label: 'Policy & SOP Files', icon: 'ti-files', short: 'Files' }
+            { id: 'policy_files', label: 'Policy & SOP Files', icon: 'ti-files', short: 'Files' },
+            ...(isSuperAdmin ? [{ id: 'website', label: 'Website', icon: 'ti-world', short: 'Website' }] : [])
           ];
       const view = activePage === 'dashboard' ? 'home' : activePage;
       const go = (id) => { handleNavigation(id === 'home' ? 'dashboard' : id); window.scrollTo(0, 0); };

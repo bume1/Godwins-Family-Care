@@ -31,7 +31,7 @@ test('asking for a follow-up needs a way to reach them', () => {
 });
 
 test('the public name is never more than first name and last initial', () => {
-  assert.strictEqual(fb.normalize({ who: 'patient', rating: 5, firstName: 'Ada', lastName: 'bell', publishOk: true }).row.displayName, 'Ada B.');
+  assert.strictEqual(fb.normalize({ who: 'patient', rating: 5, firstName: 'Ada', lastName: 'bell', publishOk: true, consentName: 'Ada Bell' }).row.displayName, 'Ada B.');
   assert.strictEqual(fb.normalize({ who: 'patient', rating: 5, firstName: 'Ada', lastName: 'Bell', nameAs: 'anonymous' }).row.displayName, 'Anonymous');
   assert.strictEqual(fb.normalize({ who: 'patient', rating: 5 }).row.displayName, 'Anonymous');
   assert.strictEqual(fb.normalize({ who: 'patient', rating: 5 }).row.publishOk, false, 'permission is opt-in');

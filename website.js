@@ -156,8 +156,19 @@ function withApplyButton(html, pagePath) {
   return at >= 0 ? html.slice(0, at) + btn + html.slice(at) : html + btn;
 }
 
-function sendPage(res, file, preview, pagePath) {
+// ---- Sections that come from the app (owner, 2026-12-10) -------------------
+// Staff bios on About and testimonials on Home are chosen in the Admin Hub
+// (websiteShowcase.js). server.js sets the loader; a failed load serves the
+// page as written rather than failing it.
+const showcase = require('./websiteShowcase');
+let sectionLoader = null;
+function setSectionLoader(fn) { sectionLoader = typeof fn === 'function' ? fn : null; }
+
+async function sendPage(res, file, preview, pagePath) {
   let html = withApplyButton(readPage(file), pagePath || '');
+  if (sectionLoader && (pagePath === '/' || pagePath === '/about')) {
+    try { html = showcase.decorate(html, pagePath, await sectionLoader()); } catch (e) { /* page as written */ }
+  }
   if (preview) html = toPreview(html);
   res.set('Cache-Control', 'no-cache');
   res.type('html').send(html);
@@ -171,12 +182,13 @@ function siteHostRouter() {
     const p = req.path;
     // The site's own forms post here; let the app routes handle them.
     if (p === '/api/website/contact' || p === '/api/website/feedback' || p === '/api/website/apply' || p === '/api/website/apply/options') return next();
+    if (p.startsWith('/api/website/team-photo/')) return next();
     if (p.startsWith('/wp-content/') || p.startsWith('/wp-includes/')) return assets(req, res, next);
     if (GONE.some(rx => rx.test(p))) return res.status(410).type('text').send('Gone');
     const file = PAGES[trimSlash(p)];
     if (file && (req.method === 'GET' || req.method === 'HEAD')) {
       if (p !== '/' && p.endsWith('/')) return res.redirect(301, trimSlash(p) + qs(req));
-      return sendPage(res, file, false, trimSlash(p));
+      return sendPage(res, file, false, trimSlash(p)).catch(next);
     }
     const r = resolveRedirect(p);
     if (r) return res.redirect(301, (r.app ? APP_ORIGIN : '') + r.to + (r.to.includes('#') ? '' : qs(req)));
@@ -198,7 +210,7 @@ function previewRouter() {
     const p = req.path;
     if (p.startsWith('/wp-content/') || p.startsWith('/wp-includes/')) return assets(req, res, next);
     const file = PAGES[trimSlash(p)];
-    if (file) return sendPage(res, file, true, trimSlash(p));
+    if (file) return sendPage(res, file, true, trimSlash(p)).catch(next);
     const r = resolveRedirect(p);
     if (r) return res.redirect(302, r.app ? r.to : PREVIEW + (r.to === '/' ? '' : r.to));
     res.status(404).type('text').send('Not a website page');
@@ -206,4 +218,4 @@ function previewRouter() {
   return router;
 }
 
-module.exports = { withApplyButton, applyHrefFor, APPLY_PATH, siteHostRouter, previewRouter, PAGES, REDIRECTS, SITE_HOSTS, resolveRedirect, toPreview, isSiteHost, PREVIEW };
+module.exports = { setSectionLoader, withApplyButton, applyHrefFor, APPLY_PATH, siteHostRouter, previewRouter, PAGES, REDIRECTS, SITE_HOSTS, resolveRedirect, toPreview, isSiteHost, PREVIEW };

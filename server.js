@@ -4736,6 +4736,7 @@ app.post('/api/website/contact', async (req, res) => {
 // review link, once GOOGLE_REVIEW_URL is set, goes back to EVERY submitter:
 // Google bans offering it only to happy reviewers.
 const websiteFeedback = require('./websiteFeedback');
+const websiteShowcase = require('./websiteShowcase');
 // 20 an hour from one address (owner, 2026-12-08, before a send to past
 // patients): a facility or a family on one Wi-Fi can answer several times,
 // and the honeypot still turns away bots.
@@ -4750,7 +4751,12 @@ app.post('/api/website/feedback', async (req, res) => {
     if (!out.ok) return res.status(out.status).json({ error: out.error, code: out.code, missingFields: out.missingFields });
     const ipKey = roiRepo.hashIp(clientIpFrom(req), JWT_SECRET);
     if (websiteFeedbackLimited(ipKey)) return res.status(429).json({ error: 'Too many submissions from here. Please try again in an hour, or call the office.', code: 'FEEDBACK_RATE_LIMITED' });
-    const row = { id: uuidv4(), ...out.row, at: new Date().toISOString(), ipHash: ipKey, source: 'website_feedback' };
+    const { consentName, ...fields } = out.row;
+    const at = new Date().toISOString();
+    const row = { id: uuidv4(), ...fields, at, ipHash: ipKey, source: 'website_feedback' };
+    // Permission to quote them on the website, with the exact words they
+    // agreed to and their typed name (websiteShowcase.js, 2026-12-10).
+    if (row.publishOk) row.publishConsent = websiteShowcase.consentRecord(consentName, at);
     await withWebsiteFormLock(async () => {
       const rows = (await db.get('website_feedback')) || [];
       rows.push(row);
@@ -4827,6 +4833,17 @@ app.put('/api/gfc/admin/website-feedback/:id', authenticateToken, requireFeedbac
     res.status(500).json({ error: 'Could not save. Please try again.' });
   }
 });
+
+// The Admin Hub's Website page (owner, 2026-12-10): staff bios on About and
+// testimonials on Home, chosen by the Super Admin. The public pages read the
+// published choices through website.setSectionLoader.
+const websiteShowcaseRoutes = require('./routes/websiteShowcase')({
+  db, logActivity, authenticateToken, getUsers, drive: googledrive,
+  isSuperAdmin: (u) => u.role === config.ROLES.ADMIN,
+  withFeedbackLock: withWebsiteFormLock,
+});
+app.use(websiteShowcaseRoutes);
+website.setSectionLoader(websiteShowcaseRoutes.loadSections);
 
 // ============== VETERANS: IME ROSTER + CLINIC CHECK-IN (owner, 2026-10-30) ==============
 // The clinic iPad at /veterans, and the roster it matches against. The rules
