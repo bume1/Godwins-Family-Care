@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Godwins Family Care — Partner Page</title>
+  <link rel="icon" type="image/png" href="/brand/logo-mark-color-transparent.png">
+  <!-- A facility partner's one page (2026-12-10). Reached through a private
+       link: the key sits after the # so it is never sent in a URL or kept in a
+       server log; the page sends it as the X-Facility-Link header. The shell
+       holds no data; /api/facility-portal decides what comes back. -->
+  <style>
+:root{--navy:#033D50;--navy2:#0a5066;--gold:#C9A44A;--gold-ink:#9A7430;--cream:#FAF7F2;--wash:#F6EFE2;--edge:#ECE4D6;--edge2:#E1D7C5;--ink:#1a2a32;--mut:#5b6b73;--danger:#B5462E;--ok:#2f6b4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--cream);color:var(--ink);font:15px/1.55 "DM Sans",-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+header{background:var(--navy)}
+.wrap{max-width:860px;margin:0 auto;padding:0 16px}
+.bar{display:flex;align-items:center;gap:12px;padding:14px 0}
+.bar img{height:34px}
+h1{font:600 28px/1.2 "Cormorant Garamond",Georgia,serif;color:var(--navy);margin:26px 0 2px}
+.sub{color:var(--mut);margin:0 0 18px}
+.card{background:#fff;border:1px solid var(--edge);border-radius:14px;padding:16px 18px;margin-bottom:16px;box-shadow:0 1px 2px rgba(3,61,80,.04),0 6px 18px -12px rgba(3,61,80,.18)}
+h2{font:600 21px/1.25 "Cormorant Garamond",Georgia,serif;color:var(--navy);margin:0 0 8px}
+.lbl{font-size:10.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--gold-ink);font-weight:700}
+label{display:block;font-size:13px;font-weight:600;color:var(--ink);margin:10px 0 4px}
+input,select{width:100%;border:1px solid var(--edge2);border-radius:10px;padding:9px 11px;font:inherit;font-size:15px;background:#fff;color:var(--ink)}
+input:focus,select:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px rgba(3,61,80,.1)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+@media (max-width:560px){.row{grid-template-columns:1fr}}
+button,.btn{display:inline-flex;align-items:center;gap:6px;border-radius:10px;padding:9px 16px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;border:1px solid var(--navy);background:var(--navy);color:#fff;text-decoration:none}
+button:hover{background:var(--navy2)}
+button:disabled{opacity:.55;cursor:wait}
+button.ghost{background:#fff;color:var(--navy);border-color:var(--edge2)}
+.actions{margin-top:14px;display:flex;gap:8px;flex-wrap:wrap}
+.onfile{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.chip{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.chip.ok{background:#e6f2ec;color:var(--ok)} .chip.wait{background:#f6efe2;color:var(--gold-ink)} .chip.bad{background:#f8e4e1;color:var(--danger)}
+.err{background:#f8e4e1;color:#7a2a1c;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:14px}
+.okmsg{background:#e6f2ec;color:#1f4d37;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--edge);vertical-align:top}
+th{color:var(--mut);font-weight:600;font-size:12.5px}
+td.num,th.num{text-align:right;white-space:nowrap}
+.days{color:var(--mut);font-size:13px}
+.muted{color:var(--mut)}
+.chk{display:flex;gap:8px;align-items:flex-start;font-weight:400}
+.chk input{width:auto;margin-top:4px}
+a.link{color:var(--navy);font-weight:600}
+  </style>
+</head>
+<body>
+<header><div class="wrap bar"><img src="/brand/logo-full-white-trimmed.png" alt="Godwins Family Care"></div></header>
+<main class="wrap" id="app"><p class="muted" style="padding:30px 0">Loading…</p></main>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'gfc_facility_link';
+  // The key arrives after the #. Keep it for this tab only and take it out of
+  // the address bar, so a screenshot or a shared screen does not show it.
+  var token = (location.hash || '').slice(1);
+  if (token) { try { sessionStorage.setItem(KEY, token); history.replaceState(null, '', '/facility'); } catch (e) {} }
+  else { try { token = sessionStorage.getItem(KEY) || ''; } catch (e) {} }
+  var app = document.getElementById('app');
+  var state = null;
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var usd = function (c) { return '$' + (Number(c || 0) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
+  var day = function (ymd) { return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); };
+  var when = function (iso) { return iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }) : ''; };
+  function api(method, path, body) {
+    return fetch(path, { method: method, headers: { 'Content-Type': 'application/json', 'X-Facility-Link': token }, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { var e = new Error(j.error || 'Something went wrong. Please try again.'); e.status = r.status; throw e; } return j; }); });
+  }
+  function download(path, name) {
+    fetch(path, { headers: { 'X-Facility-Link': token } }).then(function (r) { if (!r.ok) throw new Error('That file could not be opened.'); return r.blob(); })
+      .then(function (b) { var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000); })
+      .catch(function (e) { alertBox(e.message); });
+  }
+  function alertBox(msg) { var el = document.getElementById('top-msg'); if (el) { el.className = 'err'; el.textContent = msg; el.hidden = false; } }
+  function dead(msg) { app.innerHTML = '<h1>Partner Page</h1><div class="card"><p>' + esc(msg) + '</p><p class="muted">Godwins Family Care · (404) 913-6705 · admin@godwinsfamilycarellc.com</p></div>'; }
+  function load() {
+    if (!token) return dead('This page opens from the private link Godwins Family Care sent you. Please use that link, or ask us for a new one.');
+    api('GET', '/api/facility-portal').then(function (d) { state = d; render(); }).catch(function (e) { dead(e.message); });
+  }
+  function options(map, sel) { return Object.keys(map).map(function (k) { return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' + esc(map[k]) + '</option>'; }).join(''); }
+
+  function bankCard(d) {
+    var b = d.bank;
+    var onfile = b ? '<div class="onfile" data-bank-onfile><div><b>' + esc(b.bankName) + '</b> · ' + esc(d.accountTypes[b.accountType] || '') + ' account ending ' + esc(b.accountLast4) + '<div class="muted" style="font-size:13px">Name on account: ' + esc(b.holderName) + ' · Routing ending ' + esc(b.routingLast4) + ' · Saved ' + esc(when(b.updatedAt)) + '</div></div>' +
+      (b.needsConfirm ? '<span class="chip wait">Confirming with you by phone</span>' : '<span class="chip ok">On file</span>') + '</div>' +
+      '<div class="actions"><button class="ghost" data-bank-change>Change Bank Details</button></div>' : '';
+    var form = '<form data-bank-form' + (b ? ' hidden' : '') + '>' +
+      '<div class="row"><div><label for="holderName">Name on the account</label><input id="holderName" autocomplete="off" value="' + esc(b ? b.holderName : '') + '"></div>' +
+      '<div><label for="bankName">Bank name</label><input id="bankName" autocomplete="off" value="' + esc(b ? b.bankName : '') + '"></div></div>' +
+      '<label for="accountType">Account type</label><select id="accountType"><option value="">Choose…</option>' + options(d.accountTypes, b ? b.accountType : '') + '</select>' +
+      '<label for="routing">Routing number</label><input id="routing" inputmode="numeric" autocomplete="off" maxlength="12">' +
+      '<div class="row"><div><label for="account">Account number</label><input id="account" inputmode="numeric" autocomplete="off" maxlength="20"></div>' +
+      '<div><label for="accountConfirm">Account number again</label><input id="accountConfirm" inputmode="numeric" autocomplete="off" maxlength="20"></div></div>' +
+      '<div data-bank-msg hidden></div>' +
+      '<div class="actions"><button type="submit">Save Bank Details</button>' + (b ? '<button type="button" class="ghost" data-bank-cancel>Cancel</button>' : '') + '</div></form>';
+    return '<section class="card" data-bank><div class="lbl">Direct deposit</div><h2>Where we send payment</h2>' + onfile + form + '</section>';
+  }
+  function w9Card(d) {
+    var w = d.w9;
+    var onfile = w ? '<div class="onfile" data-w9-onfile><div><b>' + esc(w.legalName) + '</b>' + (w.businessName ? ' · ' + esc(w.businessName) : '') + '<div class="muted" style="font-size:13px">' + esc(d.taxClasses[w.taxClass] || '') + ' · ' + esc(w.tinType.toUpperCase()) + ' ending ' + esc(w.tinLast4) + ' · Signed ' + esc(when(w.signedAt)) + '</div></div><span class="chip ok">On file</span></div>' +
+      '<div class="actions"><button class="ghost" data-w9-change>Update W-9</button></div>' : '';
+    var form = '<form data-w9-form' + (w ? ' hidden' : '') + '>' +
+      '<div class="row"><div><label for="legalName">Legal name (as on your tax return)</label><input id="legalName" value="' + esc(w ? w.legalName : '') + '"></div>' +
+      '<div><label for="businessName">Business name, if different</label><input id="businessName" value="' + esc(w ? w.businessName : '') + '"></div></div>' +
+      '<label for="taxClass">Federal tax classification</label><select id="taxClass"><option value="">Choose…</option>' + options(d.taxClasses, w ? w.taxClass : '') + '</select>' +
+      '<div class="row"><div><label for="tinType">Tax ID type</label><select id="tinType"><option value="">Choose…</option><option value="ein"' + (w && w.tinType === 'ein' ? ' selected' : '') + '>EIN</option><option value="ssn"' + (w && w.tinType === 'ssn' ? ' selected' : '') + '>SSN</option></select></div>' +
+      '<div><label for="tin">Tax ID number</label><input id="tin" inputmode="numeric" autocomplete="off" maxlength="11"></div></div>' +
+      '<label for="address">Mailing address</label><input id="address" value="' + esc(w ? w.address : '') + '">' +
+      '<label class="chk"><input type="checkbox" id="certify"> <span>Under penalties of perjury, I certify that the number shown is my correct taxpayer identification number, that I am not subject to backup withholding, and that I am a U.S. person.</span></label>' +
+      '<label for="signedName">Type your full name to sign</label><input id="signedName">' +
+      '<div data-w9-msg hidden></div>' +
+      '<div class="actions"><button type="submit">Sign W-9</button>' + (w ? '<button type="button" class="ghost" data-w9-cancel>Cancel</button>' : '') + '</div></form>';
+    return '<section class="card" data-w9><div class="lbl">Tax form</div><h2>W-9</h2>' + onfile + form + '</section>';
+  }
+  function statusChip(inv, ended) {
+    if (!inv) return ended ? '<span class="chip wait">Being prepared</span>' : '<span class="chip wait">Month in progress</span>';
+    var cls = inv.status === 'paid' ? 'ok' : inv.status === 'rejected' ? 'bad' : 'wait';
+    return '<span class="chip ' + cls + '">' + esc(inv.statusLabel) + '</span>';
+  }
+  function monthsCard(d) {
+    var rows = d.months.filter(function (m) { return m.dayCount || m.invoice; }).map(function (m) {
+      var inv = m.invoice;
+      var paid = inv && inv.status === 'paid' ? '<div class="days">Paid ' + esc(when(inv.paidAt)) + (inv.paidVia ? ' by ' + esc(inv.paidVia.toLowerCase()) : '') + ' · Ref. ' + esc(inv.paymentConfirmation) + '</div>' : '';
+      var pdf = inv && inv.source === 'auto' ? '<div style="margin-top:4px"><a href="#" class="link" style="font-size:13px" data-statement="' + esc(inv.id) + '" data-month="' + esc(m.month) + '">Statement (PDF)</a></div>' : '';
+      return '<tr data-month-row="' + esc(m.month) + '"><td><b>' + esc(m.monthLabel) + '</b><div class="days">' + m.dayCount + ' day' + (m.dayCount === 1 ? '' : 's') + ': ' + m.days.map(day).join(', ') + '</div>' + paid + '</td>' +
+        '<td class="num">' + usd(m.totalCents) + '</td><td class="num">' + statusChip(inv, m.ended) + pdf + '</td></tr>';
+    }).join('');
+    return '<section class="card" data-months><div class="lbl">Visit days</div><h2>Our visit days and payments</h2>' +
+      '<p class="muted" style="margin:0 0 8px">' + esc(d.rateLabel) + '</p>' +
+      (rows ? '<table><thead><tr><th>Month</th><th class="num">Amount</th><th class="num">Status</th></tr></thead><tbody>' + rows + '</tbody></table>' : '<p class="muted">No visit days yet.</p>') + '</section>';
+  }
+  function uploadCard(d) {
+    if (d.invoiceMode !== 'upload') return '';
+    var open = d.months.filter(function (m) { return !m.invoice || m.invoice.status === 'rejected'; });
+    var returned = (d.returned || []).map(function (r) { return '<div class="err">Your ' + esc(r.monthLabel) + ' invoice ' + esc(r.invoiceNo) + ' was returned: ' + esc(r.returnNote) + '</div>'; }).join('');
+    return '<section class="card" data-upload><div class="lbl">Invoices</div><h2>Send your invoice</h2>' + returned +
+      '<form data-upload-form><div class="row"><div><label for="invMonth">Month</label><select id="invMonth"><option value="">Choose…</option>' + open.map(function (m) { return '<option value="' + m.month + '">' + esc(m.monthLabel) + ' (' + m.dayCount + ' day' + (m.dayCount === 1 ? '' : 's') + ', ' + usd(m.totalCents) + ')</option>'; }).join('') + '</select></div>' +
+      '<div><label for="invNo">Your invoice number</label><input id="invNo"></div></div>' +
+      '<div class="row"><div><label for="invTotal">Invoice total ($)</label><input id="invTotal" inputmode="decimal"></div>' +
+      '<div><label for="invFile">Invoice (PDF)</label><input id="invFile" type="file" accept="application/pdf,.pdf"></div></div>' +
+      '<div data-upload-msg hidden></div><div class="actions"><button type="submit">Send Invoice</button></div></form></section>';
+  }
+  function render() {
+    var d = state;
+    app.innerHTML = '<h1>' + esc(d.name) + '</h1><p class="sub">' + esc(d.spaceLabel || 'Partner page') + ' · Godwins Family Care</p>' +
+      '<div id="top-msg" hidden></div>' + bankCard(d) + monthsCard(d) + uploadCard(d) + w9Card(d) +
+      '<p class="muted" style="font-size:13px;padding-bottom:30px">Questions? Godwins Family Care · (404) 913-6705 · admin@godwinsfamilycarellc.com</p>';
+    wire();
+  }
+  function val(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+  function msg(sel, text, ok) { var el = app.querySelector(sel); el.hidden = false; el.className = ok ? 'okmsg' : 'err'; el.textContent = text; }
+  function busy(form, on) { var b = form.querySelector('button[type=submit]'); if (b) { b.disabled = on; b.dataset.label = b.dataset.label || b.textContent; b.textContent = on ? 'Saving…' : b.dataset.label; } }
+  function wire() {
+    var q = function (s) { return app.querySelector(s); };
+    var bf = q('[data-bank-form]');
+    if (q('[data-bank-change]')) q('[data-bank-change]').onclick = function () { bf.hidden = false; q('[data-bank-onfile]').hidden = true; this.parentNode.hidden = true; };
+    if (q('[data-bank-cancel]')) q('[data-bank-cancel]').onclick = function () { render(); };
+    bf.onsubmit = function (e) {
+      e.preventDefault(); busy(bf, true);
+      api('PUT', '/api/facility-portal/bank', { holderName: val('holderName'), bankName: val('bankName'), accountType: val('accountType'), routing: val('routing'), account: val('account'), accountConfirm: val('accountConfirm') })
+        .then(function (r) { state.bank = r.bank; render(); var m = document.getElementById('top-msg'); m.hidden = false; m.className = 'okmsg'; m.textContent = r.bank.needsConfirm ? 'Saved. We will call you to confirm the change before the next payment.' : 'Saved. Thank you.'; })
+        .catch(function (err) { busy(bf, false); msg('[data-bank-msg]', err.message); });
+    };
+    var wf = q('[data-w9-form]');
+    if (q('[data-w9-change]')) q('[data-w9-change]').onclick = function () { wf.hidden = false; q('[data-w9-onfile]').hidden = true; this.parentNode.hidden = true; };
+    if (q('[data-w9-cancel]')) q('[data-w9-cancel]').onclick = function () { render(); };
+    wf.onsubmit = function (e) {
+      e.preventDefault(); busy(wf, true);
+      api('PUT', '/api/facility-portal/w9', { legalName: val('legalName'), businessName: val('businessName'), taxClass: val('taxClass'), tinType: val('tinType'), tin: val('tin'), address: val('address'), certify: document.getElementById('certify').checked, signedName: val('signedName') })
+        .then(function (r) { state.w9 = r.w9; render(); var m = document.getElementById('top-msg'); m.hidden = false; m.className = 'okmsg'; m.textContent = 'W-9 signed. Thank you.'; })
+        .catch(function (err) { busy(wf, false); msg('[data-w9-msg]', err.message); });
+    };
+    var uf = q('[data-upload-form]');
+    if (uf) uf.onsubmit = function (e) {
+      e.preventDefault();
+      var f = document.getElementById('invFile').files[0];
+      if (!f) return msg('[data-upload-msg]', 'Attach your invoice (PDF).');
+      busy(uf, true);
+      var rd = new FileReader();
+      rd.onload = function () {
+        api('POST', '/api/facility-portal/invoices', { month: val('invMonth'), invoiceNo: val('invNo'), total: val('invTotal'), attachment: { name: f.name, dataBase64: String(rd.result).split(',')[1] } })
+          .then(function () { load(); }).catch(function (err) { busy(uf, false); msg('[data-upload-msg]', err.message); });
+      };
+      rd.readAsDataURL(f);
+    };
+    Array.prototype.forEach.call(app.querySelectorAll('[data-statement]'), function (a) {
+      a.onclick = function (e) { e.preventDefault(); download('/api/facility-portal/invoices/' + encodeURIComponent(a.dataset.statement) + '/statement.pdf', 'GFC statement ' + a.dataset.month + '.pdf'); };
+    });
+  }
+  load();
+})();
+</script>
+</body>
+</html>
