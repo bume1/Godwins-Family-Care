@@ -1037,7 +1037,7 @@ const PartnerMonths = ({ p, invoices, reload, setErr }) => {
               {m.possible.map(x => <span key={x} className="chip mr-1 mb-1 bg-amber-50 text-amber-800">{day(x)}? <button className="underline ml-1" onClick={() => { const note = window.prompt(`Count ${day(x)}? Say why (for example, the provider saw veterans there).`); if (note) dayAct({ date: x, action: 'add', note }); }}>Count</button></span>)}
               {m.removed.map(x => <span key={x.date} className="chip mr-1 mb-1 bg-red-50 text-red-700 line-through" title={x.note}>{day(x.date)}</span>)}
             </td>
-            <td className="py-2 text-right whitespace-nowrap">{usd(m.totalCents)}</td>
+            <td className="py-2 text-right whitespace-nowrap">{usd(m.totalCents)}{m.daysChanged && <div className="text-[12px] text-amber-800 font-semibold whitespace-normal max-w-[220px] ml-auto" data-fp-days-changed>Days changed after this invoice was {inv && inv.status === 'paid' ? 'paid' : 'approved'}{m.daysChanged.added.length ? `: ${m.daysChanged.added.map(day).join(', ')} added` : ''}{m.daysChanged.removed.length ? `${m.daysChanged.added.length ? ';' : ':'} ${m.daysChanged.removed.map(day).join(', ')} removed` : ''}. Settle it as an adjustment on the next invoice.</div>}</td>
             <td className="py-2 text-right whitespace-nowrap">{inv ? <span className={`chip ${FP_CHIP[inv.status]}`}>{FP_STATUS[inv.status]}</span>
               : p.invoiceMode === 'auto' && m.days.length ? (m.ended ? <button className="btn ghost !py-1" onClick={() => build(m.month)}>Build Invoice</button> : <span className="text-stone-500 text-[12px]">Builds after month ends</span>)
               : p.invoiceMode === 'upload' && m.ended ? <span className="text-stone-500 text-[12px]">Waiting for their invoice</span> : null}</td>
@@ -1080,12 +1080,12 @@ const FacilityInvoice = ({ i, d, reload, setErr }) => {
         <button className="btn !py-1" onClick={saveAdj}>Save</button><button className="btn ghost !py-1" onClick={() => setAdj(null)}>Cancel</button>
       </div>}
       {i.status === 'approved' && d.canPay && <div className="mt-2 rounded-lg border border-stone-200 p-2" data-fp-pay>
-        {(i.missingForPay || []).length > 0 ? <Warn>Before paying, GFC needs: {i.missingForPay.join(', ')}.</Warn>
-          : p.bank && <div className="text-[12.5px] text-stone-600 mb-1">Pay to {p.bank.holderName} · {p.bank.bankName} {p.bank.accountType} · routing ••••{p.bank.routingLast4}<Reveal p={p} field="routing" label="routing" setErr={setErr} /> · account ••••{p.bank.accountLast4}<Reveal p={p} field="account" label="account" setErr={setErr} /></div>}
+        {pay.method !== 'check' && (i.missingForPay || []).length > 0 ? <Warn>Before paying by {pay.method === 'wire' ? 'wire' : 'direct deposit'}, GFC needs: {i.missingForPay.join(', ')}. A check can still be sent.</Warn>
+          : pay.method !== 'check' && p.bank && <div className="text-[12.5px] text-stone-600 mb-1">Pay to {p.bank.holderName} · {p.bank.bankName} {p.bank.accountType} · routing ••••{p.bank.routingLast4}<Reveal p={p} field="routing" label="routing" setErr={setErr} /> · account ••••{p.bank.accountLast4}<Reveal p={p} field="account" label="account" setErr={setErr} /></div>}
         <div className="flex flex-wrap items-center gap-2">
           <select className="inp !w-52 !py-1" value={pay.method} onChange={e => setPay({ ...pay, method: e.target.value })} aria-label="Paid with">{Object.entries(d.payMethods).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
           <input className="inp !w-56 !py-1" placeholder="Confirmation #" value={pay.confirmation} onChange={e => setPay({ ...pay, confirmation: e.target.value })} aria-label="Confirmation number" />
-          <button className="btn !py-1" disabled={busy || (i.missingForPay || []).length > 0} onClick={() => act('pay', pay)}>Record Payment</button>
+          <button className="btn !py-1" disabled={busy || (pay.method !== 'check' && (i.missingForPay || []).length > 0)} onClick={() => act('pay', pay)}>Record Payment</button>
         </div>
         <div className="text-[12px] text-stone-500 mt-1">Send {usd(i.totalCents)} in the PNC app (or by check or wire), then record the confirmation number. {i.partnerName} gets an email with the amount and reference.</div>
       </div>}

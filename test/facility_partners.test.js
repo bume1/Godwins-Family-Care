@@ -119,3 +119,17 @@ test('the partner page and its routes never read a veteran field', () => {
     assert.ok(!page.includes(f), `facility.html must not touch ${f}`);
   }
 });
+
+test('a check can be sent without bank details; a deposit or wire cannot', () => {
+  assert.deepStrictEqual(fp.missingForPay({}, 'check'), []);
+  assert.deepStrictEqual(fp.missingForPay({}, 'wire'), ['direct deposit details']);
+  assert.deepStrictEqual(fp.missingForPay({ bank: { needsConfirm: true } }, 'check'), []);
+});
+
+test('days that change after an invoice is approved or paid are flagged, never silently absorbed', () => {
+  const inv = { source: 'auto', status: 'paid', days: ['2026-11-05', '2026-11-12'] };
+  assert.strictEqual(fp.daysChangedSince(inv, [{ date: '2026-11-05' }, { date: '2026-11-12' }]), null);
+  assert.deepStrictEqual(fp.daysChangedSince(inv, [{ date: '2026-11-05' }, { date: '2026-11-19' }]), { added: ['2026-11-19'], removed: ['2026-11-12'] });
+  assert.strictEqual(fp.daysChangedSince({ ...inv, status: 'submitted' }, []), null);
+  assert.strictEqual(fp.daysChangedSince(null, []), null);
+});

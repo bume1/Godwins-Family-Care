@@ -204,6 +204,44 @@ const ymdOffset = (days) => new Date(Date.now() + days * 86400000).toISOString()
   await up2.reload(); await up2.waitForTimeout(1500);
   ok((await up2.locator('[data-upload]').innerText()).includes('was returned'), 'the partner sees it was returned and can send a corrected one');
 
+  // 7b. Audit checks (Dec 10): a set-aside month stays aside, this month is not
+  // invoiced early, a check needs no bank, and a late day after payment is flagged.
+  const thisMonth = ymdOffset(0).slice(0, 7);
+  r = await call('POST', `/api/payroll/admin/facility-partners/${up.id}/build/${thisMonth}`, a.token);
+  ok(r.status === 400 && r.body.code === 'FP_BUILD_MONTH', 'a month that has not ended cannot be invoiced');
+  r = await call('POST', '/api/payroll/admin/facility-partners', a.token, { name: 'TEST Check Partner LLC', email: 'test.check@example.test', site: '', rateType: 'per_day', rateAmount: '40', invoiceMode: 'auto', startMonth: '2026-11' });
+  const ck = r.body.partner;
+  r = await call('POST', '/api/payroll/admin/facility-partners', a.token, { name: 'test check partner llc', site: '', rateType: 'per_day', rateAmount: '40', invoiceMode: 'auto', startMonth: '2026-11' });
+  ok(r.status === 409, 'a second partner with the same name is refused');
+  r = await call('PUT', `/api/payroll/admin/facility-partners/${up.id}`, a.token, { name: 'TEST Check Partner LLC' });
+  ok(r.status === 409, 'renaming a partner onto another partner\'s name is refused');
+  await call('POST', `/api/payroll/admin/facility-partners/${ck.id}/days`, a.token, { date: '2026-11-03', action: 'add', note: 'TEST visit' });
+  let list = await call('GET', '/api/payroll/admin/facility-partners', a.token);
+  let ckInv = list.body.invoices.find(x => x.partnerId === ck.id && x.month === '2026-11');
+  ok(ckInv && ckInv.status === 'submitted', 'the check partner\'s November invoice is built');
+  await call('POST', `/api/payroll/admin/facility-invoices/${ckInv.id}/reject`, a.token, { note: 'TEST set aside' });
+  list = await call('GET', '/api/payroll/admin/facility-partners', a.token);
+  ok(!list.body.invoices.some(x => x.partnerId === ck.id && x.month === '2026-11' && x.status === 'submitted'), 'a month the office set aside is not rebuilt by the monthly run');
+  r = await call('POST', `/api/payroll/admin/facility-partners/${ck.id}/build/2026-11`, a.token);
+  ok(r.status === 200 && r.body.invoice.status === 'submitted', 'Build Invoice brings a set-aside month back on purpose');
+  ckInv = r.body.invoice;
+  await call('POST', `/api/payroll/admin/facility-invoices/${ckInv.id}/approve`, a.token);
+  r = await call('POST', `/api/payroll/admin/facility-invoices/${ckInv.id}/pay`, a.token, { method: 'pnc', confirmation: 'X' });
+  ok(r.status === 409 && r.body.code === 'FP_MISSING_FOR_PAY', 'direct deposit is refused with no bank details on file');
+  r = await call('POST', `/api/payroll/admin/facility-invoices/${ckInv.id}/pay`, a.token, { method: 'check', confirmation: 'TEST-CHK-1042' });
+  ok(r.status === 200 && r.body.invoice.status === 'paid', 'a check can be recorded with no bank details on file');
+  ok(SENT.some(m => m.to === 'test.check@example.test' && m.text.includes('by check') && !m.text.includes('ending')), 'the check payment email says check and names no account');
+  // A late check-in on a paid month is flagged, not silently paid or dropped.
+  await call('PUT', `/api/payroll/admin/facility-partners/${ck.id}`, a.token, { site: 'savannah' });
+  STORE.set('veteran_checkins', [...(STORE.get('veteran_checkins') || []), { id: 'c9', site: 'savannah', status: 'arrived', arrivedAt: '2026-11-17T15:00:00.000Z', examDate: '2026-11-17' }]);
+  list = await call('GET', '/api/payroll/admin/facility-partners', a.token);
+  const ckNov = list.body.partners.find(x => x.id === ck.id).months.find(m => m.month === '2026-11');
+  ok(ckNov.daysChanged && ckNov.daysChanged.added.includes('2026-11-17') && ckNov.totalCents === 4000, 'a day that appears after payment is flagged and the paid total is unchanged');
+  await office.reload(); await office.waitForTimeout(3000);
+  const flag = office.locator('[data-fp-partner="TEST Check Partner LLC"] [data-fp-days-changed]');
+  ok(await flag.count() === 1, 'the office sees the flag on the month');
+  await office.locator('[data-fp-partner="TEST Check Partner LLC"] [data-fp-months]').screenshot({ path: path.join(OUT, '13-office-days-changed.png') });
+
   // 8. Doors that must stay shut.
   const raw = async (u, headers) => { const x = await fetch(BASE + u, { headers }); return x.status; };
   ok(await raw('/api/facility-portal', { 'X-Facility-Link': 'x'.repeat(43) }) === 401, 'a wrong link is refused');

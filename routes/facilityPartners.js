@@ -53,10 +53,13 @@ module.exports = function facilityPartnerRoutes(deps) {
   // Build or refresh a month's GFC-built invoice. A submitted one is rebuilt
   // in place (its office adjustment lines are kept); one already approved,
   // paid or returned is never touched. A month with no visit days gets none.
-  async function buildMonth(partner, month, src, by) {
+  // Only Build Invoice brings back a month the office set aside; the monthly
+  // run, a rate change and a day change pass keepSetAside and leave it alone.
+  async function buildMonth(partner, month, src, by, { keepSetAside = false } = {}) {
     const all = await rows(INVOICES);
     const open = all.find(x => x.partnerId === partner.id && x.month === month && x.status !== 'rejected');
     if (open && (open.source !== 'auto' || open.status !== 'submitted')) return { invoice: open, changed: false };
+    if (!open && keepSetAside && all.some(x => x.partnerId === partner.id && x.month === month && x.status === 'rejected' && (x.history || []).some(h => h.action === 'reject'))) return { invoice: null, changed: false };
     const v = daysFor(partner, month, src);
     const st = fp.monthStatement(partner, month, v.days);
     if (!st.dayCount && !open) return { invoice: null, changed: false };
@@ -87,7 +90,7 @@ module.exports = function facilityPartnerRoutes(deps) {
     const src = await sources(); const last = lastFullMonth(); let built = 0;
     for (const p of partners) {
       for (const m of fp.monthsBetween(p.startMonth, last)) {
-        const r = await buildMonth(p, m, src, by);
+        const r = await buildMonth(p, m, src, by, { keepSetAside: true });
         if (r.created) {
           built++;
           await logActivity(null, by, 'facility_invoice_built', 'facility_invoice', r.invoice.id, { partnerId: p.id, month: m, totalCents: r.invoice.totalCents });
@@ -109,7 +112,8 @@ module.exports = function facilityPartnerRoutes(deps) {
       const v = daysFor(p, m, src);
       const st = fp.monthStatement(p, m, v.days);
       const inv = invoices.filter(x => x.partnerId === p.id && x.month === m).sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)));
-      return { month: m, monthLabel: st.monthLabel, rateLabel: st.rateLabel, dayRateCents: st.dayRateCents, days: v.days, removed: v.removed, possible: v.possible, totalCents: (inv.find(x => x.status !== 'rejected') || st).totalCents, ended: m <= lastFullMonth(), invoiceIds: inv.map(x => x.id) };
+      const current = inv.find(x => x.status !== 'rejected');
+      return { month: m, monthLabel: st.monthLabel, rateLabel: st.rateLabel, dayRateCents: st.dayRateCents, days: v.days, removed: v.removed, possible: v.possible, totalCents: (current || st).totalCents, ended: m <= lastFullMonth(), invoiceIds: inv.map(x => x.id), daysChanged: fp.daysChangedSince(current, v.days) };
     });
     return {
       id: p.id, name: p.name, contactName: p.contactName, email: p.email, phone: p.phone, site: p.site, siteLabel: sites[p.site] || null, spaceLabel: p.spaceLabel,
@@ -154,6 +158,7 @@ module.exports = function facilityPartnerRoutes(deps) {
     if (!p) return res.status(404).json({ error: 'Partner not found.' });
     const n = fp.normalizePartner({ ...p, rateAmount: (p.rateCents / 100).toFixed(2), ...(req.body || {}) }, { sites });
     if (n.error) return res.status(400).json(n);
+    if (all.some(x => x.id !== p.id && x.name.toLowerCase() === n.value.name.toLowerCase())) return res.status(409).json({ error: 'A partner with that name is already set up.', code: 'FP_DUPLICATE' });
     const rateChanged = n.value.rateType !== p.rateType || n.value.rateCents !== p.rateCents;
     Object.assign(p, n.value, { updatedAt: nowIso(), updatedBy: who(req) });
     if (rateChanged) p.rateHistory = [...(p.rateHistory || []), { at: nowIso(), by: who(req), rateType: p.rateType, rateCents: p.rateCents }];
@@ -161,7 +166,7 @@ module.exports = function facilityPartnerRoutes(deps) {
     await logActivity(req.user.id, who(req), 'facility_partner_updated', 'facility_partner', p.id, { rateChanged });
     // A rate change refreshes invoices not yet approved; approved and paid
     // ones keep the rate they were approved at.
-    if (rateChanged && p.invoiceMode === 'auto') { const src = await sources(); for (const m of monthsFor(p)) await buildMonth(p, m, src, who(req)); }
+    if (rateChanged && p.invoiceMode === 'auto') { const src = await sources(); for (const m of fp.monthsBetween(p.startMonth, lastFullMonth())) await buildMonth(p, m, src, who(req), { keepSetAside: true }); }
     res.json({ partner: await officeView(p, await sources(), await rows(INVOICES)) });
   });
 
@@ -220,7 +225,7 @@ module.exports = function facilityPartnerRoutes(deps) {
     await db.set(PARTNERS, all);
     await logActivity(req.user.id, who(req), `facility_day_${n.value.action === 'add' ? 'added' : 'removed'}`, 'facility_partner', p.id, { date: n.value.date });
     const month = fp.monthOf(n.value.date);
-    if (p.invoiceMode === 'auto' && month <= lastFullMonth()) await buildMonth(p, month, await sources(), who(req));
+    if (p.invoiceMode === 'auto' && month <= lastFullMonth()) await buildMonth(p, month, await sources(), who(req), { keepSetAside: true });
     res.json({ partner: await officeView(p, await sources(), await rows(INVOICES)) });
   });
 
@@ -228,7 +233,7 @@ module.exports = function facilityPartnerRoutes(deps) {
     const p = (await rows(PARTNERS)).find(x => x.id === req.params.id);
     if (!p) return res.status(404).json({ error: 'Partner not found.' });
     const month = req.params.month;
-    if (!fp.isMonth(month) || month < p.startMonth || month > fp.monthOf(today())) return res.status(400).json({ error: 'Pick a month between the start month and this month.', code: 'FP_BUILD_MONTH' });
+    if (!fp.isMonth(month) || month < p.startMonth || month > lastFullMonth()) return res.status(400).json({ error: 'A month is invoiced once it has ended. Pick a month from the start month through last month.', code: 'FP_BUILD_MONTH' });
     const r = await buildMonth(p, month, await sources(), who(req));
     if (!r.invoice) return res.status(409).json({ error: 'No visit days that month, so there is nothing to invoice.', code: 'FP_NO_DAYS' });
     if (r.invoice.source !== 'auto' || (r.invoice.status !== 'submitted' && !r.changed)) return res.status(409).json({ error: `${fp.monthLabel(month)} already has an invoice that is ${fp.STATUS_LABELS[r.invoice.status].toLowerCase()}.`, code: 'FP_ALREADY_INVOICED' });
@@ -298,10 +303,10 @@ module.exports = function facilityPartnerRoutes(deps) {
         Object.assign(inv, { status: 'rejected', reviewedAt: nowIso(), reviewedBy: who(req), reviewNote: note });
       } else if (act === 'pay') {
         if (inv.status !== 'approved') return res.status(409).json({ error: 'Approve it first.', code: 'FP_STATE' });
-        const missing = p ? fp.missingForPay(p) : ['the partner record'];
-        if (missing.length) return res.status(409).json({ error: `Before paying, GFC needs: ${missing.join(', ')}.`, code: 'FP_MISSING_FOR_PAY' });
         const method = String(b.method || 'pnc');
         if (!fp.PAY_METHODS[method]) return res.status(400).json({ error: `Use one of: ${Object.keys(fp.PAY_METHODS).join(', ')}.`, code: 'FP_PAY_METHOD' });
+        const missing = p ? fp.missingForPay(p, method) : ['the partner record'];
+        if (missing.length) return res.status(409).json({ error: `Before paying by ${fp.PAID_BY[method]}, GFC needs: ${missing.join(', ')}.`, code: 'FP_MISSING_FOR_PAY' });
         const conf = String(b.confirmation || '').trim().slice(0, 80);
         if (!conf) return res.status(400).json({ error: 'Paste the confirmation or receipt number.', code: 'FP_CONFIRMATION' });
         Object.assign(inv, { status: 'paid', paidAt: nowIso(), paidBy: who(req), paidVia: method, paymentConfirmation: conf });

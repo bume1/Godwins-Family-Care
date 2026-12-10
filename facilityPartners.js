@@ -268,11 +268,23 @@ const invoiceForPartner = (inv) => ({
   paidVia: inv.status === 'paid' ? (PAID_BY[inv.paidVia] || null) : null, returnNote: inv.status === 'rejected' ? inv.reviewNote || null : null
 });
 // What still has to be on file before the office can pay.
-function missingForPay(partner) {
+// A check needs no bank details, so only a deposit or wire is held for them.
+function missingForPay(partner, method = 'pnc') {
   const out = [];
+  if (method === 'check') return out;
   if (!partner.bank) out.push('direct deposit details');
   else if (partner.bank.needsConfirm) out.push('confirmation of the changed bank details');
   return out;
+}
+
+// Visit days that moved after a month's GFC-built invoice was approved or
+// paid (a late check-in, a roster fix). The invoice keeps what was approved;
+// the office settles the difference as an adjustment on a later invoice.
+function daysChangedSince(inv, liveDays) {
+  if (!inv || inv.source !== 'auto' || (inv.status !== 'approved' && inv.status !== 'paid')) return null;
+  const was = new Set(inv.days || []), now = new Set((liveDays || []).map(d => (typeof d === 'string' ? d : d.date)));
+  const added = [...now].filter(d => !was.has(d)).sort(), removed = [...was].filter(d => !now.has(d)).sort();
+  return added.length || removed.length ? { added, removed } : null;
 }
 
 module.exports = {
@@ -280,5 +292,5 @@ module.exports = {
   isYmd, isMonth, daysInMonth, monthOf, nextMonth, monthsBetween, monthLabel, toCents, usd,
   normalizePartner, dayRateCents, rateLabel, visitDays, monthStatement, normalizeAdjustment, normalizeDayAdjustment,
   checkRouting, normalizeBank, bankChangeNeedsConfirm, normalizeW9, normalizeUploadedInvoice,
-  newLinkToken, hashToken, linkLive, bankView, w9View, invoiceForPartner, missingForPay
+  newLinkToken, hashToken, linkLive, bankView, w9View, invoiceForPartner, missingForPay, daysChangedSince
 };
