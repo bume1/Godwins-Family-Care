@@ -57,14 +57,20 @@ function normalize(body) {
   const email = clip(b.email, 200);
   const phone = clip(b.phone, 40);
   const wantsContact = b.wantsContact === true || b.wantsContact === 'true' || b.wantsContact === 'on';
+  // A veteran may give permission too (owner, 2026-12-10), but a veteran's
+  // name is never shown: the website quotes them as "Veteran", anonymously.
   const publishOk = b.publishOk === true || b.publishOk === 'true' || b.publishOk === 'on';
-  const nameAs = Object.prototype.hasOwnProperty.call(NAME_AS, b.nameAs) ? b.nameAs : 'first_initial';
+  const nameAs = who === 'veteran' ? 'anonymous'
+    : (Object.prototype.hasOwnProperty.call(NAME_AS, b.nameAs) ? b.nameAs : 'first_initial');
   const src = cleanSource(b.src);
+  // The typed name that signs the website permission (owner, 2026-12-10).
+  const consentName = publishOk ? clip(b.consentName, 120) : '';
 
   const missing = [];
   if (!who) missing.push('who you are');
   if (!rating && !comments) missing.push('a rating or a few words');
   if (wantsContact && !email && !phone) missing.push('an email or phone so we can reach you');
+  if (publishOk && consentName.length < 2) missing.push('your full name to sign the permission to share');
   if (missing.length) {
     return { ok: false, status: 400, error: `Please add ${missing.join(' and ')}.`, code: 'FEEDBACK_INCOMPLETE', missingFields: missing };
   }
@@ -79,7 +85,7 @@ function normalize(body) {
     ok: true,
     row: {
       who, location, rating, comments, firstName, lastName, email, phone,
-      wantsContact, publishOk, nameAs, displayName, src,
+      wantsContact, publishOk, nameAs, displayName, src, consentName,
     },
   };
 }
@@ -157,6 +163,7 @@ function staffRow(row) {
     email: row.email || '', phone: row.phone || '',
     wantsContact: row.wantsContact === true,
     publishOk: row.publishOk === true, displayName: row.displayName || 'Anonymous',
+    onWebsite: !!(row.website && row.website.published),
     src: row.src || '',
     status: statusOf(row), statusLabel: STATUSES[statusOf(row)],
     needsFollowUp: needsFollowUp(row),
@@ -208,7 +215,7 @@ function officeFields(row) {
     { label: 'Email', value: row.email || '' },
     { label: 'Phone', value: row.phone || '' },
     { label: 'Wants a call back', value: row.wantsContact ? 'Yes' : 'No' },
-    { label: 'OK to quote on website', value: row.publishOk ? `Yes, as "${row.displayName}"` : 'No' },
+    { label: 'OK to quote on website', value: row.publishOk ? `Yes, as "${row.displayName}"${row.publishConsent && row.publishConsent.signedName ? `, signed by ${row.publishConsent.signedName}` : ''}` : 'No' },
     { label: 'Needs follow-up', value: needsFollowUp(row) ? 'Yes' : 'No' },
     { label: 'Sent from', value: row.src || 'Direct link' },
   ];

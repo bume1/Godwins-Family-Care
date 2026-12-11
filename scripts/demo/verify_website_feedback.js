@@ -124,7 +124,7 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
     await pg.fill('textarea[name=comments]', label === 'desktop' ? 'TEST The nurse was kind but the visit started late.' : 'TEST Wonderful team.');
     await pg.fill('input[name=firstName]', 'Pat'); await pg.fill('input[name=lastName]', 'Sample');
     if (label === 'desktop') { await pg.check('input[name=wantsContact]'); await pg.fill('input[name=phone]', '404-555-0199'); }
-    if (label === 'phone') { await pg.check('input[name=publishOk]'); }
+    if (label === 'phone') { await pg.check('input[name=publishOk]'); await pg.fill('input[name=consentName]', 'Pat Sample'); }
     await pg.locator('.gfc-fb-card').screenshot({ path: path.join(OUT, `public-02-filled-${label}.png`) }); console.log('SHOT', `public-02-filled-${label}`);
     await pg.click('button[type=submit]'); await pg.waitForTimeout(1200);
     expect(await pg.locator('#gfc-done').isVisible(), `${label}: the thank-you shows`);

@@ -766,7 +766,7 @@
                   </div>
                 </div>
                 {r.comments && <div className="mt-2 text-sm" style={{ whiteSpace: 'pre-wrap' }}>{r.comments}</div>}
-                {r.publishOk && <div className="text-xs text-gray-600 mt-2">OK to quote on the website as “{r.displayName}”</div>}
+                {r.publishOk && <div className="text-xs text-gray-600 mt-2">OK to quote on the website as “{r.displayName}”{r.onWebsite ? ' · On the website now' : ''}</div>}
                 {r.history.length > 0 && (
                   <div className="mt-2 text-sm">
                     {r.history.map((h, i) => (

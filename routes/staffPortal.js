@@ -599,7 +599,17 @@ module.exports = function createStaffPortalRoutes(deps) {
   // ---- headshot and website bio ------------------------------------------------
   // Each person keeps their own; the admin team reads them for the website.
   const profiles = async () => (await db.get(PROFILES)) || {};
-  const publicBio = (p) => ({ title: (p && p.title) || '', bio: (p && p.bio) || '', hasHeadshot: !!(p && p.headshotFileId), updatedAt: (p && p.updatedAt) || null });
+  // onWebsite / websiteUpdatePending: whether the About page shows this
+  // person, and whether an edit since then is waiting on the Super Admin
+  // (routes/websiteShowcase.js, 2026-12-10).
+  const publicBio = (p) => {
+    const w = (p && p.website && p.website.published) ? p.website : null;
+    return {
+      title: (p && p.title) || '', bio: (p && p.bio) || '', hasHeadshot: !!(p && p.headshotFileId), updatedAt: (p && p.updatedAt) || null,
+      onWebsite: !!w,
+      websiteUpdatePending: !!(w && ((w.title || '') !== ((p && p.title) || '') || (w.bio || '') !== ((p && p.bio) || '') || (w.headshotFileId || null) !== ((p && p.headshotFileId) || null))),
+    };
+  };
 
   router.get('/api/my/bio', authenticateToken, requireStaff, async (req, res) => res.json(publicBio((await profiles())[req.user.id])));
   router.put('/api/my/bio', authenticateToken, requireStaff, async (req, res) => {
@@ -1345,3 +1355,4 @@ module.exports.policiesFor = policiesFor;
 module.exports.roleFolderFor = roleFolderFor;
 module.exports.folderIdFrom = folderIdFrom;
 module.exports.STAFF_TYPES = STAFF_TYPES;
+module.exports.audienceOf = audienceOf;

@@ -503,6 +503,7 @@ function BioEditor() {
           <i className="ti ti-camera" />{bio.hasHeadshot ? 'Replace Photo' : 'Upload Photo'}
           <input type="file" accept="image/jpeg,image/png" style={{ display: 'none' }} onChange={e => uploadPhoto(e.target.files[0])} />
         </label>
+        {bio.onWebsite && <span className="mg-chip" data-bio-status style={{ padding: '4px 10px', borderRadius: 999, fontSize: 13, background: bio.websiteUpdatePending ? '#FEF3C7' : '#DCFCE7', color: bio.websiteUpdatePending ? '#92400E' : '#166534' }}>{bio.websiteUpdatePending ? 'Update waiting for approval' : 'On the website'}</span>}
       </div>
       <label>Title as it should read on the website</label>
       <input type="text" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Family Nurse Practitioner" />
